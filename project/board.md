@@ -33,7 +33,6 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 - OPS-2 Tracing with OpenTelemetry, kept on the home server.
 - OPS-3 A copy of the backups on another machine. Needs the owner to name the place.
 - OPS-4 The owner is told when a night's backup fails (fits with M5, Marcel speaks first).
-- GATE-1 Mutation testing sometimes marks one planted bug in 441 as "suspicious": the tool's own worker fails, a different one each run, and the same bug is caught when run again alone. Proposal for the owner: `make mutation` runs suspicious results a second time before judging.
 - IOS-GATES The same quality gates for the Swift code (lint, tests, coverage, CRAP, mutation).
 
 **M2 A family**
@@ -72,3 +71,4 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 | **BE-1** | Backend skeleton with the quality gates | 84 tests, the acceptance ones through the app's own endpoint; 100% branch coverage; worst CRAP score 7; 3 layering rules kept; every planted bug caught or exempt (2 lines exempt until CONN-1); Docker image builds and answers its health check | 2026-12-12 |
 | **NAME-1** | Two clear names: marcel-agent and marcel-conn | The AI service is `src/agent`, Python package `marcel_agent`, Docker service `marcel-agent`. Same 84 tests pass, 100% branch coverage, 361 of 361 planted bugs caught or exempt; the Docker image builds under the new name and answers its health check; the file-protection hook guards the new paths | 2026-12-12 |
 | **OPS-1** | Marcel runs on the home server | `marcel-agent` runs in Docker on the home server behind the tunnel. From the laptop, sent the way the app will send it: Marcel answered, remembered the conversation across a rebuild, and ran a tool from Harry. A backup runs every night at 03:40 into a folder on the server; the first copy was checked there (both databases whole, the conversation in it), and putting a copy back was drilled in Docker on the laptop. 99 tests, 100% branch coverage, mutation testing passed in CI. `marcel-conn` joins with CONN-0. | 2026-12-12 |
+| **GATE-1** | The slow gate no longer fails by accident | `make mutation` runs a "suspicious" result (the tool's own helper failed) once more on its own before judging; twice suspicious still fails. Approved by the owner. The name filter was tried on sample output, and a full run passed with 441 of 441 | 2026-12-12 |

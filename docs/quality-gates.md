@@ -16,7 +16,7 @@ whether work is done. Why this set was chosen is in
 | **Layering rules** (import-linter) | The parts only know what they are allowed to know | No rule broken | `make check` |
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all` |
 
-`make check` takes about 20 seconds. `make check-all` adds mutation testing and takes about a minute.
+`make check` takes about 20 seconds. `make check-all` adds mutation testing and takes about three minutes.
 
 ### Why coverage is not enough
 
@@ -54,6 +54,10 @@ Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 | Coverage or CRAP | Add tests for the untested paths, or split the function. |
 | Layering | Move the code to the layer it belongs in. |
 | Mutation | `cd src/agent && uv run mutmut results` lists what got through; `uv run mutmut show <name>` shows the planted bug. Write the test that catches it. |
+
+Now and then the mutation tool marks a planted bug as "suspicious". That means its own helper
+process failed, not that a test missed the bug. `make mutation` runs those once more, on their
+own, and says so. One that is suspicious twice still fails the gate.
 
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
 above and a story on the board that will remove it. Two lines are exempt today, both waiting

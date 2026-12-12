@@ -33,6 +33,11 @@ check: lint types crap arch  ## The fast gate: run before every commit
 mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a full fresh run each time.
 	rm -rf mutants
 	uv run mutmut run
+	@# "Suspicious" means the tool's own helper process failed, not that a test missed the bug.
+	@# It happens to about one planted bug in 400, a different one each run. Those are run once
+	@# more, on their own. One that is suspicious twice still fails the gate.
+	@again=$$(uv run mutmut results | awk -F': ' '$$2 == "suspicious" { gsub(/ /, "", $$1); print $$1 }'); \
+	  if [ -n "$$again" ]; then echo "Suspicious, run once more: $$again"; uv run mutmut run $$again; fi
 	uv run mutmut export-cicd-stats
 	uv run python -m factory.mutation_gate mutants/mutmut-cicd-stats.json
 
