@@ -11,8 +11,9 @@ A personal AI assistant a family runs for itself.
 
 **State today (December 2026):** the marcel-agent skeleton works and is fully tested: a family
 member can send a message and get a streamed reply, conversations continue across restarts
-and stay separate per member, spending limits and ask-first rules are enforced. There is no
-iPhone app in this repository yet, and connections are not wired end to end.
+and stay separate per member, spending limits and ask-first rules are enforced. It runs on
+the owner's home server and answers messages sent from a laptop, including one that used a
+tool from Harry. There is no iPhone app in this repository yet.
 See [project/board.md](project/board.md) for what is next.
 
 ## Find your way

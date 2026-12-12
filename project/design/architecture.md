@@ -148,8 +148,9 @@ Decided by the owner on 2026-12-12:
 
 - **A dropped phone connection loses the turn in progress.** The run must be detached from
   the request so the app can reconnect (BE-2). Needed before M1 is accepted.
-- **The link between the two services is not proven end to end.** The agent's side is built
-  and unit-tested; a test of the real pair comes with CONN-1, after Harry has moved in (CONN-0).
+- **The link between the two services is proven by hand only.** On 2026-12-12, on the home
+  server, marcel-agent opened Harry with the member's token, found the weather tool and ran it
+  without asking. An automated test of the pair comes with CONN-1, after Harry has moved in (CONN-0).
 - **If marcel-conn is down, Marcel cannot answer at all.** It should still chat and say that
   connections are unavailable (BE-5).
 - **Members are added by editing `family.json`.** A command for the owner comes with BE-3.

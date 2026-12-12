@@ -7,7 +7,15 @@ Milestones are described in [design/product.md](design/product.md).
 
 ## In progress
 
-Nothing. Pick the top story under "Next".
+**OPS-1** Marcel runs on the home server. Moved to the front by the owner on 2026-12-12.
+Done when: `docker compose up -d` on the home server starts `marcel-agent`; a message sent from
+the laptop, the way the app will send it, gets Marcel's reply; the data volume is in the backup.
+`marcel-conn` joins the same compose file with story CONN-0; until then Harry does that job.
+
+State on 2026-12-12: `marcel-agent` runs on the home server and is healthy. From the laptop,
+through the tunnel, Marcel answered, remembered the conversation and ran Harry's weather tool.
+Still open: nothing backs up the `marcel-data` volume. The nightly backup on the server
+covers only the stopped October attempt, and writes to the same disk.
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -20,7 +28,6 @@ Nothing. Pick the top story under "Next".
 | **APP-1** | Bring the iPhone app shell into `src/ios/` | The design kit, avatar, and the Chat and Welcome screens from `refs/marcel-src/ios` build and run in the simulator from this repo; the Quests, Map and Items screens are not brought over. |
 | **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. |
 | **APP-3** | Pairing | A fresh install asks for the backend link (QR or paste), stores its token in the Keychain, and reaches the conversation. |
-| **OPS-1** | Marcel runs on the home server | `docker compose up -d` starts `marcel-agent` and `marcel-conn`; the health check of `marcel-agent` is reachable through the tunnel; the data volume is in the backup. |
 | **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. Needs an Apple signing team. |
 
 ## Later
