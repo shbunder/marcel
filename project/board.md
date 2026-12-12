@@ -7,15 +7,7 @@ Milestones are described in [design/product.md](design/product.md).
 
 ## In progress
 
-**OPS-1** Marcel runs on the home server. Moved to the front by the owner on 2026-12-12.
-Done when: `docker compose up -d` on the home server starts `marcel-agent`; a message sent from
-the laptop, the way the app will send it, gets Marcel's reply; the data volume is in the backup.
-`marcel-conn` joins the same compose file with story CONN-0; until then Harry does that job.
-
-State on 2026-12-12: `marcel-agent` runs on the home server and is healthy. From the laptop,
-through the tunnel, Marcel answered, remembered the conversation and ran Harry's weather tool.
-Still open: nothing backs up the `marcel-data` volume. The nightly backup on the server
-covers only the stopped October attempt, and writes to the same disk.
+Nothing. Pick the top story under "Next".
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -79,3 +71,4 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 |---|---|---|---|
 | **BE-1** | Backend skeleton with the quality gates | 84 tests, the acceptance ones through the app's own endpoint; 100% branch coverage; worst CRAP score 7; 3 layering rules kept; every planted bug caught or exempt (2 lines exempt until CONN-1); Docker image builds and answers its health check | 2026-12-12 |
 | **NAME-1** | Two clear names: marcel-agent and marcel-conn | The AI service is `src/agent`, Python package `marcel_agent`, Docker service `marcel-agent`. Same 84 tests pass, 100% branch coverage, 361 of 361 planted bugs caught or exempt; the Docker image builds under the new name and answers its health check; the file-protection hook guards the new paths | 2026-12-12 |
+| **OPS-1** | Marcel runs on the home server | `marcel-agent` runs in Docker on the home server behind the tunnel. From the laptop, sent the way the app will send it: Marcel answered, remembered the conversation across a rebuild, and ran a tool from Harry. A backup runs every night at 03:40 into a folder on the server; the first copy was checked there (both databases whole, the conversation in it), and putting a copy back was drilled in Docker on the laptop. 99 tests, 100% branch coverage, mutation testing passed in CI. `marcel-conn` joins with CONN-0. | 2026-12-12 |

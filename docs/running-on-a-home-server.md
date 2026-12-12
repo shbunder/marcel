@@ -13,7 +13,7 @@ copy the family file in, start. The format of `family.json` is shown in
 
 ```sh
 cp env.example .env          # then put your ANTHROPIC_API_KEY in .env
-mkdir -p ~/marcel-backups    # where the nightly copies go; see "Backups" below
+mkdir -p -m 700 ~/marcel-backups   # where the nightly copies go; see "Backups" below
 docker compose build
 docker compose create
 docker compose cp family.json marcel-agent:/data/family.json
@@ -65,23 +65,26 @@ docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
 - **Where the copies go:** the folder `marcel-backups` in your home folder on the server (set
   `MARCEL_BACKUP_FOLDER` in `.env` for another place). It is a plain folder, not a Docker
   volume, so removing the volume does not remove the copies.
-- **Create that folder yourself, before starting Marcel.** If Docker has to create it, it
-  belongs to root and the backup fails with "permission denied". It must be writable by user
-  id 1000, which is the first user on most Linux servers.
+- **Create that folder yourself, before starting Marcel:** `mkdir -p -m 700 ~/marcel-backups`.
+  If Docker has to create it, it belongs to root and the backup fails with "permission
+  denied". It must be writable by user id 1000, which is the first user on most Linux servers.
 - **What a copy is:** the two databases, each copied whole even while Marcel is answering and
   checked for damage, plus `family.json`.
 - **When something is wrong the command fails,** and the earlier copies stay as they were. A
   day's folder only appears once every file in it is good.
 - **How many are kept:** the newest 14 days (`MARCEL_BACKUPS_TO_KEEP`). Running it twice on one
   day replaces that day's copy. Folders it did not make are left alone.
-- **Treat the folder as a secret.** `family.json` holds each member's gateway token.
+- **Treat the folder as a secret.** `family.json` holds each member's gateway token. What
+  keeps other users of the server out is that the folder, and each day's folder in it, can be
+  opened by you only (mode 700). Keep it that way.
 - **The copies are on the same disk as the data.** They protect against a mistake or a bad
   update, not against a dead disk. Copy the folder to another machine yourself for that.
 
 ### Every night
 
-Two small files in `~/.config/systemd/user/` run it at 03:40. Change the folder in the first
-one to where your checkout is.
+Two small files in `~/.config/systemd/user/` run it at 03:40, by the server's own clock.
+Change the folder in the first one to where your checkout is. Your user must be allowed to
+run `docker` without `sudo` (on most servers: be in the `docker` group).
 
 `marcel-agent-backup.service`:
 
@@ -117,7 +120,8 @@ systemctl --user start marcel-agent-backup.service && systemctl --user status ma
 ```
 
 Nobody is told when a night's backup fails; look at
-`systemctl --user status marcel-agent-backup.service` now and then.
+`systemctl --user status marcel-agent-backup.service` now and then. Between runs it says
+"inactive (dead)" with `status=0/SUCCESS`. That is the good state.
 
 ### Putting a copy back
 
@@ -147,11 +151,13 @@ Conversations and memory are in the volume and are not touched by an update. Run
 command first anyway.
 
 If your install is from before backups existed (12 December 2026), run
-`mkdir -p ~/marcel-backups` before this update, then set up the nightly timer above.
+`mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
 
 ## What is not there yet
 
 - The backups stay on the server's own disk, and nobody is told when one fails.
+- After a reboot the missed backup runs at once, possibly before Marcel is up. That run then
+  fails and the next one is the following night.
 - Adding a member means editing `family.json` by hand (story BE-3).
 - Daily spending counts start again when the container restarts (story BE-4).
 - If the gateway is down, Marcel cannot answer (story BE-5).

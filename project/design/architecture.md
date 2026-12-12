@@ -99,9 +99,9 @@ Everything lives in one data folder on the home server (a Docker volume):
   large, Claude sees a summary of the older part; the full text stays here for search.
 - `memory.sqlite`: each member's notes, in separate spaces.
 
-Back up this folder and Marcel is backed up. A backup command does that into a folder on the
-same server, meant to run every night (see `docs/running-on-a-home-server.md`). A copy on
-another machine is not arranged yet.
+Back up this folder and Marcel is backed up. A backup command does that every night into a
+folder on the same server (see `docs/running-on-a-home-server.md`). A copy on another machine
+is not arranged yet.
 
 ## What marcel-conn must grow
 
