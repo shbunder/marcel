@@ -9,8 +9,8 @@ from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.responses import Response
 
-from marcel.agent import MarcelAgent, MemberDeps
-from marcel.family import Family
+from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.family import Family
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]

@@ -6,7 +6,7 @@
       "Bash(make mutation)",
       "Bash(make fmt)",
       "Bash(make install)",
-      "Bash(make -C src/backend *)",
+      "Bash(make -C src/agent *)",
       "Bash(uv run pytest *)",
       "Bash(uv run ruff *)",
       "Bash(uv run pyrefly *)",
@@ -23,7 +23,7 @@
       "Read(./.env)",
       "Read(./.env.local)",
       "Read(./data/**)",
-      "Read(./src/backend/data/**)",
+      "Read(./src/agent/data/**)",
       "Edit(./refs/**)"
     ]
   },

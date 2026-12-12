@@ -1,4 +1,4 @@
-# Marcel backend. Run from here, or from the repo root, which passes these on.
+# marcel-agent, the AI service. Run from here, or from the repo root, which passes these on.
 # The limits (coverage floor, CRAP limit, complexity) are the bar. Lowering one needs the owner's say-so.
 
 .PHONY: install fmt lint types test crap arch check mutation check-all run
@@ -39,5 +39,5 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 check-all: check mutation  ## Everything. Run before calling a story done.
 	@echo "check-all: every gate passed"
 
-run:  ## Start the backend on this machine (needs ANTHROPIC_API_KEY and a data folder with family.json)
-	uv run uvicorn marcel.main:build --factory --host 127.0.0.1 --port 7420
+run:  ## Start marcel-agent on this machine (needs ANTHROPIC_API_KEY and a data folder with family.json)
+	uv run uvicorn marcel_agent.main:build --factory --host 127.0.0.1 --port 7420

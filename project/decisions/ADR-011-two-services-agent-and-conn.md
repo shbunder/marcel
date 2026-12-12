@@ -1,0 +1,56 @@
+# ADR-011: Two services, marcel-agent and marcel-conn; Harry moves here and becomes marcel-conn
+
+Date: 2026-12-12 · Status: decided by the owner; the rename is done, the move is story CONN-0
+
+## Decision
+Marcel is two services with two clear names:
+
+- **marcel-agent**: the AI backend. One agent, one conversation per member. Knows no connection.
+- **marcel-conn**: the connection service. Holds every connection and every sign-in, for every
+  member. Never thinks: it makes no model calls of its own.
+
+marcel-conn is not written from scratch. Harry's code moves into this repository as
+`src/conn` and is grown into a multi-user service there, story by story. The agent lives in
+`src/agent`.
+
+## Why move Harry instead of rewriting it
+- Its core is small (about 2,400 lines) and every connection is a plug-in folder. There is
+  little to throw away.
+- It was built for this step. It already has a tested "who is asking" record, tools that can
+  ask who is calling, and a per-person settings folder. Its own decision record says: "Build
+  the seams, not the feature." The feature is what is missing: a second token, accounts,
+  sign-in from a phone.
+- The spring 2026 attempt rebuilt its engine three times and never shipped. A rewrite is the
+  failure this project has already had.
+
+## Why in this repository and not next door
+- The two services are one product with one contract between them. In one repository a single
+  test can start both and prove that each member's own token arrives and that a read-only tool
+  runs without asking (story CONN-1 becomes a test of the real pair, not of a stand-in).
+- One set of quality gates, one board, one `docker compose up`.
+- A change to the contract changes both sides in one commit.
+
+## What we gave up
+- **Leaving Harry where it is and changing it there.** Fewer moving parts today, but two
+  repositories with different rules, and the contract tested on one side only.
+- **One Harry per family member.** Almost no change to Harry, but a container per person and
+  no place for family-wide rules such as "owner only".
+- **A fresh connection service.** Cleanest code, highest risk, and it discards 948 working tests.
+
+## What follows
+- Done (story NAME-1): the agent is `src/agent`, Python package `marcel_agent`, Docker service
+  `marcel-agent`. To come (story CONN-0): Harry arrives as `src/conn`, package `marcel_conn`,
+  service `marcel-conn`.
+- Harry's gates are lighter than this repository's (85% coverage, no mutation testing, no CRAP
+  score). It comes in at its own bar, which is then raised step by step. It is not held to
+  95% and zero surviving planted bugs on the day it arrives.
+- The running Harry on the home server stays as it is until marcel-conn does everything it
+  does, including serving the owner's own Claude. Then it is switched off.
+- Harry also runs scheduled jobs (the morning page). Those keep working unchanged at first.
+  Whether scheduling belongs in marcel-conn or in marcel-agent is decided with milestone M5.
+- The work marcel-conn needs for families is listed in `project/design/architecture.md` under
+  "What marcel-conn must grow". Smallest first: one token per member.
+
+## Open point
+The local copy of Harry is from September 2026. The one running on the home server may be
+newer; the move must start from the newest.

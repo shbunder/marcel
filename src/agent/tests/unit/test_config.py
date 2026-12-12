@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from marcel.config import Settings
+from marcel_agent.config import Settings
 
 
 def test_defaults_point_at_claude_and_the_local_gateway() -> None:

@@ -17,16 +17,16 @@ make check-all   # the above plus mutation testing (about a minute)
 
 If `make check` passes, your setup works. Nothing in the checks calls a real model or costs money.
 
-## Start the backend on your machine
+## Start marcel-agent on your machine
 
 1. Make a data folder with one family member in it.
 
    ```sh
-   mkdir -p src/backend/data
+   mkdir -p src/agent/data
    python3 -c "import secrets, hashlib; t = secrets.token_urlsafe(32); print('app token:  ', t); print('token_sha256:', hashlib.sha256(t.encode()).hexdigest())"
    ```
 
-   Keep the app token; it is shown once. Put the hash in `src/backend/data/family.json`:
+   Keep the app token; it is shown once. Put the hash in `src/agent/data/family.json`:
 
    ```json
    [
@@ -51,7 +51,7 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    make run                       # http://127.0.0.1:7420
    ```
 
-   The gateway (Harry) is expected at `http://localhost:7430/mcp`. Today the backend needs it
+   The gateway (Harry) is expected at `http://localhost:7430/mcp`. Today marcel-agent needs it
    to be reachable to answer a message; set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
 
 3. Send a message, as the app would.
@@ -83,8 +83,8 @@ All settings are environment variables. Defaults in brackets.
 ## Where the code is
 
 ```
-src/backend/
-  marcel/          the product
+src/agent/
+  marcel_agent/    the product
     api.py           the door the app talks to
     family.py        members, roles, limits, app tokens
     agent.py         the one agent
@@ -101,8 +101,8 @@ src/backend/
 ## Changing the code
 
 - Write the failing test first. Run one file with
-  `cd src/backend && uv run pytest tests/unit/test_family.py -q`.
-- Add a library with `cd src/backend && uv add <name>`, never by editing `pyproject.toml`.
+  `cd src/agent && uv run pytest tests/unit/test_family.py -q`.
+- Add a library with `cd src/agent && uv add <name>`, never by editing `pyproject.toml`.
 - Before you commit, `make check` must pass; the git hook runs it for you.
 - The model library is pinned to an exact version and changes fast. Upgrade it on purpose,
   both packages together, and run `make check-all` afterwards.

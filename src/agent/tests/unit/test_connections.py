@@ -7,8 +7,8 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.tools import ToolAnnotations, ToolDefinition
 from pydantic_ai.toolsets import ApprovalRequiredToolset, DeferredLoadingToolset
 
-from marcel.agent import MemberDeps
-from marcel.connections import connections_toolset, member_token, needs_approval
+from marcel_agent.agent import MemberDeps
+from marcel_agent.connections import connections_toolset, member_token, needs_approval
 
 
 def _ctx(token: str = 'ann-gateway') -> RunContext[MemberDeps]:

@@ -16,7 +16,7 @@ case "$rel" in
         echo "Blocked: refs/ links to other projects and is read-only here. Make the change in that project instead." >&2
         exit 2
         ;;
-    src/backend/tests/acceptance/* | src/backend/pyproject.toml | src/backend/Makefile | Makefile | \
+    src/agent/tests/acceptance/* | src/agent/pyproject.toml | src/agent/Makefile | Makefile | \
         .claude/hooks/* | .claude/settings.json | .github/workflows/* | .githooks/*)
         if [ -f "$root/.claude/guard-unlocked" ]; then
             exit 0

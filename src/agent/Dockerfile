@@ -1,4 +1,4 @@
-# Marcel backend. Built and started by docker-compose.yml in the repo root, as service "marcel-backend".
+# marcel-agent, the AI service of Marcel. Built and started by docker-compose.yml in the repo root, as service "marcel-agent".
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /bin/uv
@@ -16,11 +16,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev
 
-COPY marcel ./marcel
+COPY marcel_agent ./marcel_agent
 
 RUN useradd --create-home marcel && mkdir /data && chown marcel /data
 USER marcel
 VOLUME /data
 EXPOSE 7420
 
-CMD ["/app/.venv/bin/uvicorn", "marcel.main:build", "--factory", "--host", "0.0.0.0", "--port", "7420"]
+CMD ["/app/.venv/bin/uvicorn", "marcel_agent.main:build", "--factory", "--host", "0.0.0.0", "--port", "7420"]

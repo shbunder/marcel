@@ -1,7 +1,7 @@
 [project]
-name = "marcel"
+name = "marcel-agent"
 version = "0.1.0"
-description = "Marcel backend: one personal agent with one continuous conversation per user."
+description = "marcel-agent, the AI service of Marcel: one personal agent with one continuous conversation per user."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # The harness pins the exact pydantic-ai version it ships with. Upgrade both together, on purpose.
@@ -81,7 +81,7 @@ inline-quotes = "single"
 
 [tool.coverage.run]
 branch = true
-source = ["marcel", "factory"]
+source = ["marcel_agent", "factory"]
 
 [tool.coverage.report]
 fail_under = 95
@@ -89,40 +89,40 @@ show_missing = true
 skip_covered = true
 
 [tool.pyrefly]
-project-includes = ["marcel", "factory", "tests"]
+project-includes = ["marcel_agent", "factory", "tests"]
 
 [tool.importlinter]
-root_packages = ["marcel"]
+root_packages = ["marcel_agent"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Marcel is built in layers: app endpoint, then wiring to the outside, then the agent, then the basics"
 type = "layers"
 layers = [
-    "marcel.main",
-    "marcel.api",
-    "marcel.connections",
-    "marcel.agent",
-    "marcel.family | marcel.config",
+    "marcel_agent.main",
+    "marcel_agent.api",
+    "marcel_agent.connections",
+    "marcel_agent.agent",
+    "marcel_agent.family | marcel_agent.config",
 ]
 
 [[tool.importlinter.contracts]]
 name = "The agent knows nothing about the gateway or the web endpoint"
 type = "forbidden"
-source_modules = ["marcel.agent"]
-forbidden_modules = ["marcel.connections", "marcel.api", "fastapi", "starlette"]
+source_modules = ["marcel_agent.agent"]
+forbidden_modules = ["marcel_agent.connections", "marcel_agent.api", "fastapi", "starlette"]
 
 [[tool.importlinter.contracts]]
 name = "No connection is built into Marcel: mail, calendar and the like live behind the gateway"
 type = "forbidden"
-source_modules = ["marcel"]
+source_modules = ["marcel_agent"]
 forbidden_modules = [
     "googleapiclient", "google", "msal", "slack_sdk", "caldav", "imaplib", "smtplib",
     "requests", "subprocess",
 ]
 
 [tool.mutmut]
-source_paths = ["marcel", "factory"]
+source_paths = ["marcel_agent", "factory"]
 # The tests start threads (web test client, SQLite). Forking a process that has threads is
 # unreliable on a Mac, so each planted bug runs in a worker forked from a clean helper process.
 process_isolation = "forkserver"

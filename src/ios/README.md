@@ -9,6 +9,6 @@ Bringing it over is story **APP-1** on [the board](../../project/board.md):
   and Notebook screens, and the pairing and Keychain code from `MarcelKit`.
 - **Leave:** the Quests, Map and Items screens and the "buddies" feature.
 - **Change:** it speaks the old backend's own format. The new app speaks AG-UI to
-  `marcel-backend` (story APP-2).
+  `marcel-agent` (story APP-2).
 
 The design to build towards is in [project/design/experience.md](../../project/design/experience.md).

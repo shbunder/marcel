@@ -8,10 +8,10 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
-from marcel.agent import MemberDeps
-from marcel.config import Settings
-from marcel.family import hash_token
-from marcel.main import assemble, build
+from marcel_agent.agent import MemberDeps
+from marcel_agent.config import Settings
+from marcel_agent.family import hash_token
+from marcel_agent.main import assemble, build
 from tests.support.app_driver import turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}

@@ -11,24 +11,24 @@ on:
     - cron: "0 3 * * *"
 
 jobs:
-  backend-fast:
-    name: Backend, fast gate
+  agent-fast:
+    name: marcel-agent, fast gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: make -C src/backend install
-      - run: make -C src/backend check
+      - run: make -C src/agent install
+      - run: make -C src/agent check
 
-  backend-mutation:
-    name: Backend, mutation testing
+  agent-mutation:
+    name: marcel-agent, mutation testing
     runs-on: ubuntu-latest
-    needs: backend-fast
+    needs: agent-fast
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: make -C src/backend install
-      - run: make -C src/backend mutation
+      - run: make -C src/agent install
+      - run: make -C src/agent mutation
 
   protected-files:
     name: Protected files changed?
@@ -41,7 +41,7 @@ jobs:
       - name: Flag changes to the acceptance tests and the gate settings
         run: |
           changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- \
-            src/backend/tests/acceptance src/backend/pyproject.toml src/backend/Makefile Makefile \
+            src/agent/tests/acceptance src/agent/pyproject.toml src/agent/Makefile Makefile \
             .claude/hooks .claude/settings.json .github/workflows .githooks)
           if [ -n "$changed" ]; then
             echo "::warning::These protected files changed and need the owner's eyes:"

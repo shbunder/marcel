@@ -1,4 +1,4 @@
-"""Puts the pieces together. Start with: uvicorn marcel.main:build --factory"""
+"""Puts the pieces together. Start with: uvicorn marcel_agent.main:build --factory"""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -8,11 +8,11 @@ from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import SqliteMemoryStore
 
-from marcel.agent import MarcelAgent, MemberDeps, build_agent
-from marcel.api import create_app
-from marcel.config import Settings
-from marcel.connections import connections_toolset
-from marcel.family import Family
+from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
+from marcel_agent.api import create_app
+from marcel_agent.config import Settings
+from marcel_agent.connections import connections_toolset
+from marcel_agent.family import Family
 
 
 @dataclass(frozen=True)

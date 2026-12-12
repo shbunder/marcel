@@ -4,6 +4,8 @@ A personal AI assistant a family runs for itself. The iPhone app is the screen; 
 runs on the family's own home server. One backend is one family. Each member has their own
 Marcel: one continuous conversation, their own memory, their own connections.
 
+The backend is two services: `marcel-agent` (the AI) and `marcel-conn` (the connections).
+
 Where things are decided: `project/design/` (what and why), `project/decisions/` (one file
 per decision), `project/board.md` (what is being built now). Read the board before starting.
 
@@ -11,7 +13,8 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 
 - **One Marcel per person.** One agent, one continuous conversation. No chat list.
 - **The agent knows no connection.** Mail, calendar, files, Claude sessions: all of it arrives
-  as tools from the gateway (Harry, a separate project). Marcel never imports a service library.
+  as tools from `marcel-conn` (today Harry, which is moving into this repository). `marcel-agent`
+  never imports a service library.
 - **Sandbox, then connections.** Marcel runs code only in a sandbox. Anything outside it,
   including files on the home server, is reached through a named connection.
 - **Open standards first.** AG-UI to the app, A2UI for cards, MCP for connections, OAuth for
@@ -23,7 +26,8 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 
 ## Where things go
 
-- `src/` — all code. `src/backend/` is the Python backend (Docker service `marcel-backend`).
+- `src/` — all code. `src/agent/` is the AI service (Python package `marcel_agent`, Docker
+  service `marcel-agent`). `src/conn/` will hold the connection service, `marcel-conn`.
   `src/ios/` will hold the iPhone app.
 - `docs/` — for a developer who wants to install, run or change Marcel.
 - `project/` — working material: research, design, decisions, the board.
@@ -40,9 +44,9 @@ Run from the repo root.
 | `make check` | Fast gate, about 20 seconds: lint, types, tests with coverage, CRAP score, layering rules |
 | `make check-all` | Everything, including mutation testing. Required before a story is done |
 | `make fmt` | Format and auto-fix |
-| `cd src/backend && uv run pytest tests/unit/test_family.py -q` | One test file |
-| `cd src/backend && uv run mutmut results` | List planted bugs the tests missed |
-| `cd src/backend && uv add <library>` | Add a library (do not edit `pyproject.toml` by hand) |
+| `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
+| `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |
+| `cd src/agent && uv add <library>` | Add a library (do not edit `pyproject.toml` by hand) |
 
 ## How work is done here
 
@@ -56,8 +60,8 @@ try to finish with changed code, and blocks edits to protected files.
 
 ## Protected files
 
-The acceptance tests in `src/backend/tests/acceptance/`, the gate numbers in
-`src/backend/pyproject.toml`, both Makefiles, `.claude/hooks/`, `.claude/settings.json`,
+The acceptance tests in `src/agent/tests/acceptance/`, the gate numbers in
+`src/agent/pyproject.toml`, both Makefiles, `.claude/hooks/`, `.claude/settings.json`,
 `.githooks/` and `.github/workflows/` belong to the owner. A hook blocks edits to them.
 If one needs to change, stop and say what and why. Never work around the block.
 
@@ -66,7 +70,7 @@ If one needs to change, stop and say what and why. Never work around the block.
 - A test that calls a real model costs money and gives a different answer each run. Tests use
   the scripted stand-in in `tests/support/app_driver.py`. Real-model checks are a separate,
   later step.
-- The text in `marcel/agent.py: INSTRUCTIONS` must stay fixed. Changing it per member or per
+- The text in `marcel_agent/agent.py: INSTRUCTIONS` must stay fixed. Changing it per member or per
   day throws away the prompt cache and can make Claude reject the stored conversation.
 - The model library releases every few days and renames things. Versions are pinned. Check the
   installed code or the current docs before using an API from memory.

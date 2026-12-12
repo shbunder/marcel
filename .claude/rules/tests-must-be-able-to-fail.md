@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src/backend/tests/**"
+  - "src/agent/tests/**"
 ---
 # Tests must be able to fail
 

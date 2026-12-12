@@ -14,7 +14,7 @@ from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
 
-from marcel.config import Settings
+from marcel_agent.config import Settings
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation.

@@ -19,10 +19,10 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel.agent import MarcelAgent, build_agent
-from marcel.api import create_app
-from marcel.config import Settings
-from marcel.family import Family, Member, hash_token
+from marcel_agent.agent import MarcelAgent, build_agent
+from marcel_agent.api import create_app
+from marcel_agent.config import Settings
+from marcel_agent.family import Family, Member, hash_token
 
 FAMILY = (
     Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), 'ann-gateway-token', None),

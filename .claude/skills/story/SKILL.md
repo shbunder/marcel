@@ -11,7 +11,7 @@ description: Start work on one story from the board, test first. Use when the ow
    that will be shown. If you cannot say how it will be shown, ask before going on.
 4. Move the story to "In progress" on the board.
 5. If the story changes what a member can see or do, the owner's acceptance tests in
-   `src/backend/tests/acceptance/` should describe it. Those are protected: propose the new
+   `src/agent/tests/acceptance/` should describe it. Those are protected: propose the new
    test in your reply and wait for the owner to add it or lift the lock.
 6. Write the first failing unit test. Run it. Show that it fails for the right reason.
 7. Write the least code that makes it pass. Tidy. Repeat from 6 until the story holds.

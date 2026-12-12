@@ -2,9 +2,9 @@
 # One backend is one family. The iPhone app is given this backend's address when it first starts.
 
 services:
-  marcel-backend:
-    container_name: marcel-backend
-    build: src/backend
+  marcel-agent:
+    container_name: marcel-agent
+    build: src/agent
     restart: unless-stopped
     # Only reachable from the NUC itself; the Cloudflare tunnel forwards to it.
     ports:

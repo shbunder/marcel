@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from marcel.family import Family, Member, hash_token
+from marcel_agent.family import Family, Member, hash_token
 
 ANN = Member('ann', 'Ann', 'owner', hash_token('ann-token'), 'ann-gateway', None)
 BEN = Member('ben', 'Ben', 'member', hash_token('ben-token'), 'ben-gateway', Decimal('2.50'))

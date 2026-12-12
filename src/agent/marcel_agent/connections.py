@@ -11,7 +11,7 @@ from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset
 
-from marcel.agent import MemberDeps
+from marcel_agent.agent import MemberDeps
 
 
 def connections_toolset(url: str) -> AbstractToolset[MemberDeps]:

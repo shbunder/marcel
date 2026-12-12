@@ -12,8 +12,8 @@ from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 
-from marcel.agent import INSTRUCTIONS, MarcelAgent, MemberDeps, build_agent, daily_budget, member_id
-from marcel.config import Settings
+from marcel_agent.agent import INSTRUCTIONS, MarcelAgent, MemberDeps, build_agent, daily_budget, member_id
+from marcel_agent.config import Settings
 
 pytestmark = pytest.mark.anyio
 

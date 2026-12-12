@@ -32,13 +32,13 @@ switched off. Mutation testing is the gate that catches tests that only look lik
 
 With full coverage a function's score is simply its complexity. With no coverage a function
 of complexity 5 already scores 30. A limit of 10 means: nothing more tangled than 10, and
-anything near 10 must be fully tested. The script is `src/backend/factory/crap.py`.
+anything near 10 must be fully tested. The script is `src/agent/factory/crap.py`.
 
 ### The layering rules
 
-Checked on every `make check`, defined in `src/backend/pyproject.toml`:
+Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 
-1. The backend is built in layers: start-up, then the app's door, then the wiring to the
+1. marcel-agent is built in layers: start-up, then the app's door, then the wiring to the
    gateway, then the agent, then the basics. A lower layer never imports a higher one.
 2. The agent module knows nothing about the gateway or the web endpoint.
 3. No library for an outside service (Google, Microsoft, Slack, mail, calendar) and no way to
@@ -53,7 +53,7 @@ Checked on every `make check`, defined in `src/backend/pyproject.toml`:
 | Tests | Fix the code, unless the test is wrong, in which case say so and fix the test on its own. |
 | Coverage or CRAP | Add tests for the untested paths, or split the function. |
 | Layering | Move the code to the layer it belongs in. |
-| Mutation | `cd src/backend && uv run mutmut results` lists what got through; `uv run mutmut show <name>` shows the planted bug. Write the test that catches it. |
+| Mutation | `cd src/agent && uv run mutmut results` lists what got through; `uv run mutmut show <name>` shows the planted bug. Write the test that catches it. |
 
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
 above and a story on the board that will remove it. Two lines are exempt today, both waiting
