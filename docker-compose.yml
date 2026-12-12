@@ -1,0 +1,31 @@
+# Marcel on the NUC.   docker compose up -d --build
+# One backend is one family. The iPhone app is given this backend's address when it first starts.
+
+services:
+  marcel-backend:
+    container_name: marcel-backend
+    build: src/backend
+    restart: unless-stopped
+    # Only reachable from the NUC itself; the Cloudflare tunnel forwards to it.
+    ports:
+      - "127.0.0.1:7420:7420"
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?put ANTHROPIC_API_KEY in .env}
+      MARCEL_MODEL: ${MARCEL_MODEL:-anthropic:claude-opus-5-5}
+      MARCEL_FALLBACK_MODEL: ${MARCEL_FALLBACK_MODEL:-anthropic:claude-opus-4-8}
+      # Harry, the connections gateway, runs next to Marcel on the NUC.
+      MARCEL_CONNECTIONS_URL: ${MARCEL_CONNECTIONS_URL:-http://host.docker.internal:7430/mcp}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # The family file, conversations and memory. Back this up.
+      - marcel-data:/data
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7420/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  marcel-data:
+    name: marcel-data

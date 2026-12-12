@@ -1,0 +1,108 @@
+# Getting started
+
+## What you need
+
+- macOS or Linux
+- [uv](https://docs.astral.sh/uv/) (it installs the right Python, 3.12, by itself)
+- `make`, `git` and `jq`
+- An Anthropic API key, only for talking to the real model. The checks need none.
+
+## Install and check
+
+```sh
+make install     # installs the pinned libraries and turns on the git hook
+make check       # lint, types, tests with coverage, CRAP score, layering rules (about 20 s)
+make check-all   # the above plus mutation testing (about a minute)
+```
+
+If `make check` passes, your setup works. Nothing in the checks calls a real model or costs money.
+
+## Start the backend on your machine
+
+1. Make a data folder with one family member in it.
+
+   ```sh
+   mkdir -p src/backend/data
+   python3 -c "import secrets, hashlib; t = secrets.token_urlsafe(32); print('app token:  ', t); print('token_sha256:', hashlib.sha256(t.encode()).hexdigest())"
+   ```
+
+   Keep the app token; it is shown once. Put the hash in `src/backend/data/family.json`:
+
+   ```json
+   [
+     {
+       "id": "ann",
+       "name": "Ann",
+       "role": "owner",
+       "token_sha256": "<the hash you just printed>",
+       "connections_token": "<this member's token for the gateway>",
+       "daily_budget_usd": "5.00"
+     }
+   ]
+   ```
+
+   `role` is `owner`, `parent` or `member`. Leave `daily_budget_usd` out for no limit.
+   The `data/` folder is never committed.
+
+2. Start it.
+
+   ```sh
+   export ANTHROPIC_API_KEY=...   # your key
+   make run                       # http://127.0.0.1:7420
+   ```
+
+   The gateway (Harry) is expected at `http://localhost:7430/mcp`. Today the backend needs it
+   to be reachable to answer a message; set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
+
+3. Send a message, as the app would.
+
+   ```sh
+   curl -N http://127.0.0.1:7420/agent \
+     -H "Authorization: Bearer <the app token>" \
+     -H "Content-Type: application/json" \
+     -d '{"threadId":"t","runId":"r1","messages":[{"id":"m1","role":"user","content":"Hello Marcel"}],"tools":[],"context":[]}'
+   ```
+
+   The reply arrives as a stream of events (the AG-UI format). Send another message with a new
+   `runId` and message `id` and Marcel remembers the first.
+
+## Settings
+
+All settings are environment variables. Defaults in brackets.
+
+| Variable | Meaning |
+|---|---|
+| `ANTHROPIC_API_KEY` | Your key for the Claude API |
+| `MARCEL_MODEL` | The model [`anthropic:claude-opus-5-5`] |
+| `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
+| `MARCEL_DATA_DIR` | Where the family file, conversations and memory live [`data`] |
+| `MARCEL_CONNECTIONS_URL` | The gateway's address [`http://localhost:7430/mcp`] |
+| `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
+| `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
+
+## Where the code is
+
+```
+src/backend/
+  marcel/          the product
+    api.py           the door the app talks to
+    family.py        members, roles, limits, app tokens
+    agent.py         the one agent
+    connections.py   the only place that knows a gateway exists
+    main.py          puts the pieces together
+    config.py        settings
+  factory/         tools that guard quality (CRAP score, mutation gate); not part of the product
+  tests/
+    acceptance/      what Marcel must do, seen from the phone. Owned by the project owner.
+    unit/            everything else
+    support/         the scripted stand-in model and the app driver used by tests
+```
+
+## Changing the code
+
+- Write the failing test first. Run one file with
+  `cd src/backend && uv run pytest tests/unit/test_family.py -q`.
+- Add a library with `cd src/backend && uv add <name>`, never by editing `pyproject.toml`.
+- Before you commit, `make check` must pass; the git hook runs it for you.
+- The model library is pinned to an exact version and changes fast. Upgrade it on purpose,
+  both packages together, and run `make check-all` afterwards.

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs the fast gate before every commit. Turn it on once with: make hooks
+# The slow gate (mutation testing) runs in CI and in `make check-all`.
+set -e
+if git diff --cached --name-only | grep -q '^src/backend/'; then
+    make check
+fi

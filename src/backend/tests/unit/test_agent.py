@@ -1,0 +1,182 @@
+from decimal import Decimal
+from typing import cast
+
+import pytest
+from pydantic_ai import DeferredToolRequests, RunContext
+from pydantic_ai.capabilities import ModelFallback
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.anthropic import AnthropicCompaction
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai_harness.memory import InMemoryMemoryStore
+from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
+
+from marcel.agent import INSTRUCTIONS, MarcelAgent, MemberDeps, build_agent, daily_budget, member_id
+from marcel.config import Settings
+
+pytestmark = pytest.mark.anyio
+
+ANN = MemberDeps(member_id='ann', connections_token='ann-gateway', daily_budget_usd=Decimal('5'))
+BEN = MemberDeps(member_id='ben', connections_token='ben-gateway', daily_budget_usd=None)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return 'asyncio'
+
+
+def _ctx(deps: MemberDeps) -> RunContext[MemberDeps]:
+    return cast(RunContext[MemberDeps], type('Ctx', (), {'deps': deps})())
+
+
+def test_memory_and_spending_are_kept_per_member() -> None:
+    assert member_id(_ctx(ANN)) == 'ann'
+    assert member_id(_ctx(BEN)) == 'ben'
+
+
+def test_the_daily_budget_comes_from_the_member() -> None:
+    assert daily_budget(_ctx(ANN)) == Decimal('5')
+    assert daily_budget(_ctx(BEN)) is None
+
+
+async def test_the_agent_answers_in_text() -> None:
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    with agent.override(model=TestModel(custom_output_text='Hello Ann', call_tools=[])):
+        result = await agent.run('Hi', deps=ANN)
+
+    assert result.output == 'Hello Ann'
+
+
+async def test_what_one_member_stores_in_memory_stays_out_of_anothers() -> None:
+    store = InMemoryMemoryStore()
+    agent = build_agent(Settings(), memory_store=store, toolsets=[])
+
+    with agent.override(model=TestModel(call_tools=['write_memory'])):
+        await agent.run('Remember this', deps=ANN)
+
+    written = sorted(store.files)
+    assert written
+    assert all(path.startswith('ann/') for path in written)
+
+
+async def test_a_turn_that_uses_too_many_tokens_is_stopped() -> None:
+    settings = Settings(max_tokens_per_turn=1)
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    # The budget is checked before each model request, so the turn needs a second one: here, after a tool call.
+    with agent.override(model=TestModel(call_tools=['write_memory'])), pytest.raises(SpendLimitExceeded):
+        await agent.run('Hi', deps=ANN)
+
+
+async def test_a_member_with_no_budget_left_is_stopped_before_the_model_is_called() -> None:
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    broke = MemberDeps(member_id='cas', connections_token='cas-gateway', daily_budget_usd=Decimal('0'))
+
+    with agent.override(model=TestModel(call_tools=[])):
+        with pytest.raises(SpendLimitExceeded, match="Budget 'daily' exhausted for this day"):
+            await agent.run('Hi', deps=broke)
+        # A member without a limit is not affected.
+        assert (await agent.run('Hi', deps=BEN)).output
+
+
+def test_the_daily_budget_is_counted_per_member_and_the_turn_budget_per_turn() -> None:
+    settings = Settings(max_tokens_per_turn=1234)
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    daily, turn = _capability(agent, SpendLimits).budgets
+
+    assert (daily.name, daily.window, daily.usd, daily.scope) == ('daily', 'day', daily_budget, member_id)
+    assert (turn.name, turn.window, turn.tokens, turn.scope) == ('turn', 'run', 1234, None)
+
+
+def test_old_history_is_summarised_at_the_configured_size() -> None:
+    agent = build_agent(Settings(compaction_token_threshold=77_000), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    assert _capability(agent, AnthropicCompaction).token_threshold == 77_000
+
+
+def test_the_configured_model_is_used_with_prompt_caching_on() -> None:
+    agent = build_agent(Settings(model='anthropic:claude-sonnet-5-5'), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    assert agent.model == 'anthropic:claude-sonnet-5-5'
+    assert agent.model_settings == {'cache': True}
+    assert agent.deps_type is MemberDeps
+
+
+def test_the_fallback_model_is_the_configured_one_and_can_be_switched_off() -> None:
+    with_fallback = build_agent(
+        Settings(fallback_model='anthropic:claude-opus-5'), memory_store=InMemoryMemoryStore(), toolsets=[]
+    )
+    without = build_agent(Settings(fallback_model=''), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    assert _capability(with_fallback, ModelFallback).models == ['anthropic:claude-opus-5']
+    assert _capability_names(without).count('ModelFallback') == 0
+
+
+async def test_the_model_is_given_the_fixed_instructions() -> None:
+    seen: list[str | None] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions)
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('Hi', deps=ANN)
+
+    assert seen[0] is not None
+    assert INSTRUCTIONS.strip() in seen[0]
+
+
+async def test_the_agent_can_use_the_tools_it_is_handed() -> None:
+    calls: list[str] = []
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain
+    def ping() -> str:
+        """Answer a ping."""
+        calls.append('ping')
+        return 'pong'
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[tools])
+    with agent.override(model=TestModel(call_tools=['ping'])):
+        await agent.run('Ping', deps=ANN)
+
+    assert calls == ['ping']
+
+
+async def test_a_tool_that_needs_approval_pauses_the_turn_instead_of_running() -> None:
+    sent: list[str] = []
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain(requires_approval=True)
+    def send_mail(to: str) -> str:
+        """Send a mail."""
+        sent.append(to)
+        return 'sent'
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[tools])
+    with agent.override(model=TestModel(call_tools=['send_mail'])):
+        result = await agent.run('Mail the plumber', deps=ANN)
+
+    assert isinstance(result.output, DeferredToolRequests)
+    assert [call.tool_name for call in result.output.approvals] == ['send_mail']
+    assert sent == []
+
+
+def test_the_instructions_are_fixed_text_and_name_no_connection() -> None:
+    # A fixed text keeps the prompt cache warm. Naming no service keeps the agent connection-agnostic.
+    assert '{' not in INSTRUCTIONS
+    for service in ('gmail', 'google', 'outlook', 'slack', 'icloud', 'harry'):
+        assert service not in INSTRUCTIONS.lower()
+
+
+def _capability_names(agent: MarcelAgent) -> list[str]:
+    return [type(capability).__name__ for capability in agent.root_capability.capabilities]
+
+
+def _capability[T](agent: MarcelAgent, kind: type[T]) -> T:
+    [capability] = [capability for capability in agent.root_capability.capabilities if isinstance(capability, kind)]
+    return capability

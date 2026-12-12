@@ -1,0 +1,42 @@
+"""What Marcel must do, seen from the phone. These tests are the agreement with the owner.
+
+Coding agents may not edit this folder (a hook blocks it). Change it only on the owner's say-so.
+"""
+
+from tests.support.app_driver import AppDriver
+
+
+def test_a_family_member_gets_an_answer(marcel: AppDriver) -> None:
+    assert marcel.say('ann', 'Hello Marcel') == 'Heard 1. Last: Hello Marcel'
+
+
+def test_the_conversation_continues_from_one_message_to_the_next(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Remember the plumber comes Tuesday')
+
+    assert marcel.say('ann', 'When does he come?') == 'Heard 2. Last: When does he come?'
+
+
+def test_each_member_has_their_own_conversation(marcel: AppDriver) -> None:
+    marcel.say('ann', 'A secret for Ann only')
+
+    assert marcel.say('ben', 'What did Ann say?') == 'Heard 1. Last: What did Ann say?'
+
+
+def test_the_app_cannot_pick_or_fork_a_conversation(marcel: AppDriver) -> None:
+    marcel.post_turn('First', token='ann-app-token', thread='thread-a')
+
+    second = marcel.post_turn('Second', token='ann-app-token', thread='thread-b')
+
+    assert 'Heard 2. ' in second.text
+
+
+def test_someone_without_a_valid_token_is_refused(marcel: AppDriver) -> None:
+    assert marcel.post_turn('Hello', token=None).status_code == 401
+    assert marcel.post_turn('Hello', token='not-a-family-token').status_code == 401
+
+
+def test_the_backend_reports_that_it_is_up(marcel: AppDriver) -> None:
+    response = marcel.client.get('/health')
+
+    assert response.status_code == 200
+    assert response.json() == {'status': 'ok'}

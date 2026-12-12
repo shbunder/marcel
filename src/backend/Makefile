@@ -1,0 +1,43 @@
+# Marcel backend. Run from here, or from the repo root, which passes these on.
+# The limits (coverage floor, CRAP limit, complexity) are the bar. Lowering one needs the owner's say-so.
+
+.PHONY: install fmt lint types test crap arch check mutation check-all run
+
+install:  ## Install the pinned libraries
+	uv sync
+
+fmt:  ## Format and auto-fix
+	uv run ruff format .
+	uv run ruff check --fix .
+
+lint:
+	uv run ruff format --check .
+	uv run ruff check .
+
+types:
+	uv run pyrefly check
+
+test:  ## All tests, with branch coverage (floor: 95%, set in pyproject.toml)
+	@mkdir -p .quality
+	uv run pytest --cov --cov-report=term --cov-report=json:.quality/coverage.json
+
+crap: test  ## No function may be both complicated and poorly tested
+	uv run python -m factory.crap .quality/coverage.json --max 10
+
+arch:  ## The layering rules, including "the agent knows no connection"
+	uv run lint-imports --no-cache
+
+check: lint types crap arch  ## The fast gate: run before every commit
+	@echo "check: all fast gates passed"
+
+mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a full fresh run each time.
+	rm -rf mutants
+	uv run mutmut run
+	uv run mutmut export-cicd-stats
+	uv run python -m factory.mutation_gate mutants/mutmut-cicd-stats.json
+
+check-all: check mutation  ## Everything. Run before calling a story done.
+	@echo "check-all: every gate passed"
+
+run:  ## Start the backend on this machine (needs ANTHROPIC_API_KEY and a data folder with family.json)
+	uv run uvicorn marcel.main:build --factory --host 127.0.0.1 --port 7420

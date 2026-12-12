@@ -1,0 +1,24 @@
+"""Settings, read from MARCEL_* environment variables.
+
+The Anthropic API key is not here: the model library reads ANTHROPIC_API_KEY itself.
+"""
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix='MARCEL_', extra='ignore')
+
+    model: str = 'anthropic:claude-opus-5-5'
+    # Used when the main model refuses or is unavailable. Empty string turns the fallback off.
+    fallback_model: str = 'anthropic:claude-opus-4-8'
+    # Where the family file, conversations and memory live.
+    data_dir: Path = Path('data')
+    # The connections gateway (Harry). Marcel knows this address and nothing else about connections.
+    connections_url: str = 'http://localhost:7430/mcp'
+    # Older history is summarised once a conversation grows past this many tokens.
+    compaction_token_threshold: int = 150_000
+    # Stops one runaway turn, whatever the member's daily budget is.
+    max_tokens_per_turn: int = 400_000

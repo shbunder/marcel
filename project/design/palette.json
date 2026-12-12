@@ -1,0 +1,10 @@
+{
+  "note": "Marcel's brand colours, set by the owner in March 2026. The one source for the app and the docs. See ADR-007 for the open question about the chat tints used in the earlier app.",
+  "colors": {
+    "blush-rose":  { "hex": "#cc5e76", "role": "Primary. Buttons, links, your own message bubbles, active states." },
+    "snow":        { "hex": "#faf5f8", "role": "Background in light mode." },
+    "shadow-grey": { "hex": "#262425", "role": "Background in dark mode. Text in light mode." },
+    "deep-teal":   { "hex": "#5e807f", "role": "Secondary, used sparingly. Quiet highlights, borders, 'done' states." },
+    "orange":      { "hex": "#f6aa1c", "role": "Secondary, used sparingly. Needs-you badges, warnings. Never together with teal." }
+  }
+}

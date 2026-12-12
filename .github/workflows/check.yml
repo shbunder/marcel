@@ -1,0 +1,49 @@
+# The real gate. Hooks on a laptop can be skipped; this cannot.
+# Protect the main branch on GitHub so nothing merges unless these jobs pass.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Every night at 03:00 UTC: the full run, so a slow drift is caught within a day.
+    - cron: "0 3 * * *"
+
+jobs:
+  backend-fast:
+    name: Backend, fast gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make -C src/backend install
+      - run: make -C src/backend check
+
+  backend-mutation:
+    name: Backend, mutation testing
+    runs-on: ubuntu-latest
+    needs: backend-fast
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make -C src/backend install
+      - run: make -C src/backend mutation
+
+  protected-files:
+    name: Protected files changed?
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Flag changes to the acceptance tests and the gate settings
+        run: |
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- \
+            src/backend/tests/acceptance src/backend/pyproject.toml src/backend/Makefile Makefile \
+            .claude/hooks .claude/settings.json .github/workflows .githooks)
+          if [ -n "$changed" ]; then
+            echo "::warning::These protected files changed and need the owner's eyes:"
+            echo "$changed"
+          fi

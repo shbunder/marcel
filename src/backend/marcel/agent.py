@@ -1,0 +1,80 @@
+"""The one agent.
+
+It knows nothing about any specific connection: everything outside arrives as tools handed in.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+
+from pydantic_ai import Agent, DeferredToolRequests, RunContext
+from pydantic_ai.capabilities import AbstractCapability, ModelFallback
+from pydantic_ai.models.anthropic import AnthropicCompaction
+from pydantic_ai.toolsets import AbstractToolset
+from pydantic_ai_harness.memory import Memory, MemoryStore
+from pydantic_ai_harness.spend_limits import Budget, SpendLimits
+
+from marcel.config import Settings
+
+# Keep this text fixed. It is sent on every turn; changing it per member or per day would
+# throw away the prompt cache and can make Claude reject the stored conversation.
+INSTRUCTIONS = """\
+You are Marcel, a personal assistant for one member of a family.
+You have one continuous conversation with this person. Earlier parts may be summarised.
+Use your memory tools to keep what matters about them, and check memory before asking again.
+You reach the outside world only through the tools you are given. Search for a tool when you need one.
+If a tool says a connection is missing or signed out, tell the person and offer to connect it.
+Say plainly what you did, what you could not do, and what you need from them.
+"""
+
+
+@dataclass(frozen=True)
+class MemberDeps:
+    """What a single turn knows about the member it runs for."""
+
+    member_id: str
+    connections_token: str
+    daily_budget_usd: Decimal | None
+
+
+type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
+
+
+def build_agent(
+    settings: Settings,
+    *,
+    memory_store: MemoryStore,
+    toolsets: Sequence[AbstractToolset[MemberDeps]],
+) -> MarcelAgent:
+    capabilities: list[AbstractCapability[MemberDeps]] = [
+        Memory(memory_store, namespace=member_id),
+        SpendLimits(
+            [
+                # Counted per day, which is the library's default window.
+                Budget(name='daily', usd=daily_budget, scope=member_id),
+                Budget(name='turn', tokens=settings.max_tokens_per_turn, window='run'),
+            ]
+        ),
+        AnthropicCompaction(token_threshold=settings.compaction_token_threshold),
+    ]
+    if settings.fallback_model:
+        capabilities.append(ModelFallback(settings.fallback_model))
+    return Agent(
+        settings.model,
+        deps_type=MemberDeps,
+        output_type=[str, DeferredToolRequests],
+        instructions=INSTRUCTIONS,
+        toolsets=toolsets,
+        capabilities=capabilities,
+        model_settings={'cache': True},
+        defer_model_check=True,
+    )
+
+
+def member_id(ctx: RunContext[MemberDeps]) -> str:
+    """Keeps memory and spending apart per member. The model cannot choose this value."""
+    return ctx.deps.member_id
+
+
+def daily_budget(ctx: RunContext[MemberDeps]) -> Decimal | None:
+    return ctx.deps.daily_budget_usd

@@ -1,0 +1,40 @@
+# Links to other projects on the owner's machine. Keep the folder, not the links.
+refs/*
+!refs/README.md
+
+# Secrets and local data
+.env
+.env.local
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.import_linter_cache/
+
+# Quality gate output
+.quality/
+mutants/
+
+# Claude Code, personal
+.claude/settings.local.json
+.claude/guard-unlocked
+.claude/.cache/
+CLAUDE.local.md
+
+# macOS / Xcode
+.DS_Store
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Research notes that describe how the owner's home server is set up. Kept on the laptop only.
+project/research/notes/harry_connections_gateway.md
+project/research/notes/earlier_marcel_attempts.md

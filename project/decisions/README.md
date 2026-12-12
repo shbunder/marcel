@@ -1,0 +1,17 @@
+# Decisions
+
+One short file per decision, with the reason. A decision that changes an earlier one gets a
+new file; the old one is marked "replaced by".
+
+| # | Decision | Status |
+|---|---|---|
+| [001](ADR-001-one-backend-is-one-family.md) | One backend is one family; every member has their own Marcel | decided |
+| [002](ADR-002-one-agent-one-conversation.md) | One agent, one continuous conversation per member, kept on the server | decided |
+| [003](ADR-003-pydantic-ai-on-the-claude-api.md) | The agent is built with pydantic-ai and its harness, on the Claude API | decided |
+| [004](ADR-004-connections-live-in-harry.md) | Every connection lives in Harry; the agent knows none | decided |
+| [005](ADR-005-open-standards-first.md) | Open standards first: AG-UI, A2UI, MCP, OAuth, OpenTelemetry | decided |
+| [006](ADR-006-sandbox-then-connections.md) | Code runs in a sandbox; the home server is reached only through connections | decided |
+| [007](ADR-007-native-app-chat-first.md) | A native iPhone app, chat first, reusing the earlier design kit | proposed |
+| [008](ADR-008-quality-gates.md) | Six quality gates decide whether work is done | decided |
+| [009](ADR-009-ask-first-unless-read-only.md) | Marcel asks first unless a tool is marked read-only | decided |
+| [010](ADR-010-reuse-the-existing-repository.md) | Reuse the existing GitHub repository; archive what is there | proposed |

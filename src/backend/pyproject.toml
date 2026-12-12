@@ -1,0 +1,128 @@
+[project]
+name = "marcel"
+version = "0.1.0"
+description = "Marcel backend: one personal agent with one continuous conversation per user."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # The harness pins the exact pydantic-ai version it ships with. Upgrade both together, on purpose.
+    "pydantic-ai-harness[anthropic]==0.81.0",
+    "pydantic-ai-slim[anthropic,mcp,ag-ui]==2.81.0",
+    # Approval prompts over AG-UI need 0.1.19 or newer; the ag-ui extra alone allows older.
+    "ag-ui-protocol>=0.1.19",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic-settings>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "anyio>=4.6",
+    "hypothesis>=6.120",
+    "ruff>=0.8",
+    "pyrefly>=1.0",
+    "mutmut>=3.10",
+    "radon>=6.0",
+    "import-linter>=2.15",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers --strict-config -q"
+filterwarnings = [
+    # The scripted test model has no price list; it counts as free, which is what tests want.
+    "ignore::pydantic_ai_harness.spend_limits.UnpricedModelWarning",
+]
+
+# ---------------------------------------------------------------------------
+# Quality gates. The numbers below are the bar. Lowering one needs the owner's say-so;
+# a hook blocks coding agents from editing this file.
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["mutants"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = [
+    "A",       # no shadowing of built-in names
+    "B",       # likely bugs
+    "C901",    # function too complex
+    "E", "F", "W",
+    "ERA",     # no commented-out code
+    "I",       # import order
+    "N",       # naming
+    "PLR0911", # too many return statements
+    "PLR0912", # too many branches
+    "PLR0913", # too many arguments
+    "PLR0915", # too many statements
+    "RUF",
+    "SIM",     # simpler ways to write the same thing
+    "T10",     # no debugger left behind
+    "T20",     # no print
+    "UP",      # modern Python
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-statements = 40
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
+
+[tool.coverage.run]
+branch = true
+source = ["marcel", "factory"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = true
+
+[tool.pyrefly]
+project-includes = ["marcel", "factory", "tests"]
+
+[tool.importlinter]
+root_packages = ["marcel"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Marcel is built in layers: app endpoint, then wiring to the outside, then the agent, then the basics"
+type = "layers"
+layers = [
+    "marcel.main",
+    "marcel.api",
+    "marcel.connections",
+    "marcel.agent",
+    "marcel.family | marcel.config",
+]
+
+[[tool.importlinter.contracts]]
+name = "The agent knows nothing about the gateway or the web endpoint"
+type = "forbidden"
+source_modules = ["marcel.agent"]
+forbidden_modules = ["marcel.connections", "marcel.api", "fastapi", "starlette"]
+
+[[tool.importlinter.contracts]]
+name = "No connection is built into Marcel: mail, calendar and the like live behind the gateway"
+type = "forbidden"
+source_modules = ["marcel"]
+forbidden_modules = [
+    "googleapiclient", "google", "msal", "slack_sdk", "caldav", "imaplib", "smtplib",
+    "requests", "subprocess",
+]
+
+[tool.mutmut]
+source_paths = ["marcel", "factory"]
+# The tests start threads (web test client, SQLite). Forking a process that has threads is
+# unreliable on a Mac, so each planted bug runs in a worker forked from a clean helper process.
+process_isolation = "forkserver"
