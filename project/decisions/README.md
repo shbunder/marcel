@@ -14,4 +14,4 @@ new file; the old one is marked "replaced by".
 | [007](ADR-007-native-app-chat-first.md) | A native iPhone app, chat first, reusing the earlier design kit | proposed |
 | [008](ADR-008-quality-gates.md) | Six quality gates decide whether work is done | decided |
 | [009](ADR-009-ask-first-unless-read-only.md) | Marcel asks first unless a tool is marked read-only | decided |
-| [010](ADR-010-reuse-the-existing-repository.md) | Reuse the existing GitHub repository; archive what is there | proposed |
+| [010](ADR-010-reuse-the-existing-repository.md) | Reuse the existing GitHub repository; archive what is there | decided |
