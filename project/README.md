@@ -10,5 +10,7 @@ Working material for building Marcel. Nothing here is needed to run it.
 | [design/architecture.md](design/architecture.md) | The parts, how they talk, and what marcel-conn must grow |
 | [decisions/](decisions/README.md) | One short file per decision, with the reason |
 | [research/](research/marcel-personal-agent-research.md) | The research report of December 2026, and the notes behind it |
+| [research/sandbox-files-connectors-research.md](research/sandbox-files-connectors-research.md) | Research on how the agent, a member's files, the code sandbox and the connectors should work together. A proposal, not yet a decision |
+| [design/agent-files-code-explainer.html](design/agent-files-code-explainer.html) | That research as one page with a map. Open it in a browser |
 
 Developer documentation (install, run, change) lives in [`docs/`](../docs/README.md).
