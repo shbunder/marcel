@@ -45,6 +45,7 @@ one conversation per member. It knows no connection.
 | `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; not yet proven against marcel-conn (story CONN-1) |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
 | `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables. | built |
+| `marcel_agent/backup.py` | A command that copies the data folder into a dated folder and keeps the newest 14. Run nightly on the server. | built |
 
 What the tests prove today, through the same endpoint the app will use:
 
@@ -98,7 +99,9 @@ Everything lives in one data folder on the home server (a Docker volume):
   large, Claude sees a summary of the older part; the full text stays here for search.
 - `memory.sqlite`: each member's notes, in separate spaces.
 
-Back up this folder and Marcel is backed up.
+Back up this folder and Marcel is backed up. A backup command does that into a folder on the
+same server, meant to run every night (see `docs/running-on-a-home-server.md`). A copy on
+another machine is not arranged yet.
 
 ## What marcel-conn must grow
 

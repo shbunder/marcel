@@ -8,7 +8,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     # Quiet start-up, and no daily "is there a new version" call from the model library.
     PYDANTIC_AI_NO_BANNER=1 \
     PYDANTIC_AI_NO_VERSION_CHECK=1 \
-    MARCEL_DATA_DIR=/data
+    MARCEL_DATA_DIR=/data \
+    MARCEL_BACKUP_DIR=/backup
 
 WORKDIR /app
 
@@ -18,7 +19,8 @@ RUN uv sync --frozen --no-dev
 
 COPY marcel_agent ./marcel_agent
 
-RUN useradd --create-home marcel && mkdir /data && chown marcel /data
+# User id 1000, stated so the folder mounted at /backup can be made writable for it on the server.
+RUN useradd --uid 1000 --create-home marcel && mkdir /data /backup && chown marcel /data /backup
 USER marcel
 VOLUME /data
 EXPOSE 7420

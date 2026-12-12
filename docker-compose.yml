@@ -20,6 +20,10 @@ services:
     volumes:
       # The family file, conversations and memory. Back this up.
       - marcel-data:/data
+      # The nightly copies of that data, in a plain folder on the server, so that removing the
+      # volume does not remove the copies. Create the folder yourself before starting: if Docker
+      # has to create it, it belongs to root and the backup cannot write to it.
+      - ${MARCEL_BACKUP_FOLDER:-${HOME}/marcel-backups}:/backup
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7420/health')"]
       interval: 30s

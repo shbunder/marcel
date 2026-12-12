@@ -5,6 +5,7 @@ The Anthropic API key is not here: the model library reads ANTHROPIC_API_KEY its
 
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +17,9 @@ class Settings(BaseSettings):
     fallback_model: str = 'anthropic:claude-opus-4-8'
     # Where the family file, conversations and memory live.
     data_dir: Path = Path('data')
+    # Where the nightly copies of the data folder go, one folder per day, and how many days are kept.
+    backup_dir: Path = Path('backups')
+    backups_to_keep: PositiveInt = 14
     # The connections gateway (Harry). Marcel knows this address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'
     # Older history is summarised once a conversation grows past this many tokens.

@@ -1,0 +1,245 @@
+import os
+import sqlite3
+from collections.abc import Generator
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+from typing import Self
+
+import pytest
+
+from marcel_agent.backup import BackupError, back_up, main
+
+TODAY = date(2026, 12, 12)
+
+
+class Calendar(date):
+    """A calendar that always says it is TODAY, so no test depends on when it runs."""
+
+    @classmethod
+    def today(cls) -> Self:
+        return cls(TODAY.year, TODAY.month, TODAY.day)
+
+
+def damage(database: Path) -> None:
+    """Change one letter of one stored note, behind SQLite's back. The file still opens and reads."""
+    content = database.read_bytes()
+    assert content.count(b'note 00001') == 2  # once in the table, once in its index
+    database.write_bytes(content.replace(b'note 00001', b'note 0000X', 1))
+
+
+def make_database(path: Path, rows: int = 3) -> None:
+    with closing(sqlite3.connect(path)) as database:
+        database.execute('create table notes (id integer primary key, text text)')
+        database.execute('create index notes_by_text on notes (text)')
+        database.executemany('insert into notes (text) values (?)', [(f'note {n:05d}',) for n in range(rows)])
+        database.commit()
+
+
+def notes_in(path: Path) -> int:
+    with closing(sqlite3.connect(path)) as database:
+        return database.execute('select count(*) from notes').fetchone()[0]
+
+
+def is_whole(path: Path) -> bool:
+    with closing(sqlite3.connect(path)) as database:
+        return database.execute('pragma integrity_check').fetchone()[0] == 'ok'
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    folder = tmp_path / 'data'
+    folder.mkdir()
+    (folder / 'family.json').write_text('[{"id": "ann"}]')
+    make_database(folder / 'conversations.sqlite', rows=3)
+    make_database(folder / 'memory.sqlite', rows=5)
+    return folder
+
+
+def test_a_backup_holds_every_database_and_the_family_file(data_dir: Path, tmp_path: Path) -> None:
+    copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    target = tmp_path / 'backups' / '2026-12-12'
+    assert sorted(copies) == [target / 'conversations.sqlite', target / 'family.json', target / 'memory.sqlite']
+    assert (target / 'family.json').read_text() == '[{"id": "ann"}]'
+    assert notes_in(target / 'conversations.sqlite') == 3
+    assert notes_in(target / 'memory.sqlite') == 5
+
+
+def test_a_database_marcel_is_writing_to_is_copied_whole(data_dir: Path, tmp_path: Path) -> None:
+    # In this mode new rows sit in a side file until the database is closed. Copying only
+    # the main file, as a plain file copy would, loses them.
+    with closing(sqlite3.connect(data_dir / 'conversations.sqlite')) as in_use:
+        in_use.execute('pragma journal_mode=wal')
+        in_use.execute("insert into notes (text) values ('said a moment ago')")
+        in_use.commit()
+
+        back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    target = tmp_path / 'backups' / '2026-12-12'
+    assert notes_in(target / 'conversations.sqlite') == 4
+    assert sorted(path.name for path in target.iterdir()) == ['conversations.sqlite', 'family.json', 'memory.sqlite']
+
+
+def test_a_damaged_database_fails_the_backup(data_dir: Path, tmp_path: Path) -> None:
+    damage(data_dir / 'memory.sqlite')
+
+    with pytest.raises(BackupError, match=r'memory\.sqlite'):
+        back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+
+def test_a_failed_backup_leaves_no_day_behind_and_removes_no_earlier_day(data_dir: Path, tmp_path: Path) -> None:
+    backups = tmp_path / 'backups'
+    for earlier in ('2026-12-10', '2026-12-11'):
+        (backups / earlier).mkdir(parents=True)
+    damage(data_dir / 'memory.sqlite')
+
+    with pytest.raises(BackupError):
+        back_up(data_dir, backups, day=TODAY, keep=1)
+
+    assert sorted(path.name for path in backups.iterdir() if path.name[0] != '.') == ['2026-12-10', '2026-12-11']
+
+
+def test_a_failed_backup_does_not_replace_a_good_copy_made_earlier_that_day(data_dir: Path, tmp_path: Path) -> None:
+    backups = tmp_path / 'backups'
+    back_up(data_dir, backups, day=TODAY, keep=14)
+    damage(data_dir / 'memory.sqlite')
+    (data_dir / 'family.json').write_text('[{"id": "changed after the good copy"}]')
+
+    with pytest.raises(BackupError):
+        back_up(data_dir, backups, day=TODAY, keep=14)
+
+    target = backups / '2026-12-12'
+    assert is_whole(target / 'memory.sqlite')
+    assert (target / 'family.json').read_text() == '[{"id": "ann"}]'
+
+
+def test_the_next_backup_after_a_failed_one_works_and_tidies_up(data_dir: Path, tmp_path: Path) -> None:
+    backups = tmp_path / 'backups'
+    good = (data_dir / 'memory.sqlite').read_bytes()
+    damage(data_dir / 'memory.sqlite')
+    with pytest.raises(BackupError):
+        back_up(data_dir, backups, day=TODAY, keep=14)
+    (data_dir / 'memory.sqlite').write_bytes(good)
+
+    back_up(data_dir, backups, day=TODAY, keep=14)
+
+    assert [path.name for path in backups.iterdir()] == ['2026-12-12']
+    assert notes_in(backups / '2026-12-12' / 'memory.sqlite') == 5
+
+
+def test_an_empty_data_folder_fails_the_backup(tmp_path: Path) -> None:
+    empty = tmp_path / 'data'
+    empty.mkdir()
+    (empty / 'notes.txt').write_text('not something Marcel keeps')
+
+    with pytest.raises(BackupError, match='nothing to back up'):
+        back_up(empty, tmp_path / 'backups', day=TODAY, keep=14)
+
+
+@pytest.fixture
+def ordinary_permissions() -> Generator[None]:
+    """New folders are readable by everyone unless the code says otherwise, as on most servers."""
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
+
+
+@pytest.mark.usefixtures('ordinary_permissions')
+def test_the_copies_are_readable_by_the_owner_only(data_dir: Path, tmp_path: Path) -> None:
+    back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    assert (tmp_path / 'backups' / '2026-12-12').stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.usefixtures('ordinary_permissions')
+def test_a_day_folder_that_was_open_to_everyone_is_closed(data_dir: Path, tmp_path: Path) -> None:
+    target = tmp_path / 'backups' / '2026-12-12'
+    target.mkdir(parents=True, mode=0o755)
+
+    back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    assert target.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_second_backup_on_the_same_day_replaces_the_first(data_dir: Path, tmp_path: Path) -> None:
+    back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+    with closing(sqlite3.connect(data_dir / 'memory.sqlite')) as database:
+        database.execute("insert into notes (text) values ('learned this afternoon')")
+        database.commit()
+    (data_dir / 'family.json').write_text('[{"id": "ann"}, {"id": "ben"}]')
+
+    back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    target = tmp_path / 'backups' / '2026-12-12'
+    assert notes_in(target / 'memory.sqlite') == 6
+    assert (target / 'family.json').read_text() == '[{"id": "ann"}, {"id": "ben"}]'
+
+
+def test_only_the_newest_days_are_kept_and_nothing_else_is_touched(data_dir: Path, tmp_path: Path) -> None:
+    backups = tmp_path / 'backups'
+    for earlier in ('2026-12-09', '2026-12-10', '2026-12-11', 'restore-drill', '2026-12-01-by-hand'):
+        (backups / earlier).mkdir(parents=True)
+        (backups / earlier / 'family.json').write_text('[]')
+    (backups / '2026-12-08').write_text('a file, not a day of backups')
+
+    back_up(data_dir, backups, day=TODAY, keep=2)
+
+    assert sorted(path.name for path in backups.iterdir()) == [
+        '2026-12-01-by-hand',
+        '2026-12-08',
+        '2026-12-11',
+        '2026-12-12',
+        'restore-drill',
+    ]
+
+
+def test_the_command_backs_up_the_configured_folders(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backups = tmp_path / 'elsewhere'
+    for earlier in ('2020-01-01', '2020-01-02'):
+        (backups / earlier).mkdir(parents=True)
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_BACKUP_DIR', str(backups))
+    monkeypatch.setenv('MARCEL_BACKUPS_TO_KEEP', '2')
+    monkeypatch.setattr('marcel_agent.backup.date', Calendar)
+
+    main()
+
+    target = backups / '2026-12-12'
+    assert capsys.readouterr().out == f'Backed up to {target}, files: 3\n'
+    assert notes_in(target / 'conversations.sqlite') == 3
+    assert sorted(path.name for path in backups.iterdir()) == ['2020-01-02', '2026-12-12']
+
+
+def test_the_command_also_works_before_marcel_has_said_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A fresh install has a family file and no databases yet.
+    fresh = tmp_path / 'data'
+    fresh.mkdir()
+    (fresh / 'family.json').write_text('[]')
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(fresh))
+    monkeypatch.setenv('MARCEL_BACKUP_DIR', str(tmp_path / 'backups'))
+    monkeypatch.setattr('marcel_agent.backup.date', Calendar)
+
+    main()
+
+    target = tmp_path / 'backups' / '2026-12-12'
+    assert capsys.readouterr().out == f'Backed up to {target}, files: 1\n'
+    assert (target / 'family.json').read_text() == '[]'
+
+
+def test_the_command_fails_when_the_backup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = tmp_path / 'data'
+    empty.mkdir()
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(empty))
+    monkeypatch.setenv('MARCEL_BACKUP_DIR', str(tmp_path / 'backups'))
+
+    with pytest.raises(BackupError, match='nothing to back up'):
+        main()
+
+    assert capsys.readouterr().out == ''

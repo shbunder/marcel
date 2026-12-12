@@ -76,6 +76,8 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_MODEL` | The model [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
 | `MARCEL_DATA_DIR` | Where the family file, conversations and memory live [`data`] |
+| `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
+| `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
 | `MARCEL_CONNECTIONS_URL` | The gateway's address [`http://localhost:7430/mcp`] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
@@ -90,6 +92,7 @@ src/agent/
     agent.py         the one agent
     connections.py   the only place that knows a gateway exists
     main.py          puts the pieces together
+    backup.py        copies the data folder into a dated folder; run nightly
     config.py        settings
   factory/         tools that guard quality (CRAP score, mutation gate); not part of the product
   tests/

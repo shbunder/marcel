@@ -13,6 +13,7 @@ copy the family file in, start. The format of `family.json` is shown in
 
 ```sh
 cp env.example .env          # then put your ANTHROPIC_API_KEY in .env
+mkdir -p ~/marcel-backups    # where the nightly copies go; see "Backups" below
 docker compose build
 docker compose create
 docker compose cp family.json marcel-agent:/data/family.json
@@ -45,12 +46,88 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 | `conversations.sqlite` | Every member's conversation |
 | `memory.sqlite` | Each member's notes |
 
-Back up this volume and Marcel is backed up. marcel-agent will not start without
-`family.json`. To change it later:
+marcel-agent will not start without `family.json`. To change it later:
 
 ```sh
 docker compose cp family.json marcel-agent:/data/family.json
 docker compose restart marcel-agent
+```
+
+## Backups
+
+One command copies everything in the data volume into a folder named after the day:
+
+```sh
+docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
+# Backed up to /backup/2026-12-12, files: 3
+```
+
+- **Where the copies go:** the folder `marcel-backups` in your home folder on the server (set
+  `MARCEL_BACKUP_FOLDER` in `.env` for another place). It is a plain folder, not a Docker
+  volume, so removing the volume does not remove the copies.
+- **Create that folder yourself, before starting Marcel.** If Docker has to create it, it
+  belongs to root and the backup fails with "permission denied". It must be writable by user
+  id 1000, which is the first user on most Linux servers.
+- **What a copy is:** the two databases, each copied whole even while Marcel is answering and
+  checked for damage, plus `family.json`.
+- **When something is wrong the command fails,** and the earlier copies stay as they were. A
+  day's folder only appears once every file in it is good.
+- **How many are kept:** the newest 14 days (`MARCEL_BACKUPS_TO_KEEP`). Running it twice on one
+  day replaces that day's copy. Folders it did not make are left alone.
+- **Treat the folder as a secret.** `family.json` holds each member's gateway token.
+- **The copies are on the same disk as the data.** They protect against a mistake or a bad
+  update, not against a dead disk. Copy the folder to another machine yourself for that.
+
+### Every night
+
+Two small files in `~/.config/systemd/user/` run it at 03:40. Change the folder in the first
+one to where your checkout is.
+
+`marcel-agent-backup.service`:
+
+```ini
+[Unit]
+Description=Copy Marcel's data into the backups folder
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/marcel
+ExecStart=/usr/bin/docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
+```
+
+`marcel-agent-backup.timer`:
+
+```ini
+[Unit]
+Description=Back up Marcel every night
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now marcel-agent-backup.timer
+loginctl enable-linger "$USER"     # so it also runs when you are not logged in
+systemctl --user start marcel-agent-backup.service && systemctl --user status marcel-agent-backup.service
+```
+
+Nobody is told when a night's backup fails; look at
+`systemctl --user status marcel-agent-backup.service` now and then.
+
+### Putting a copy back
+
+This replaces what Marcel has now with the copy of one day.
+
+```sh
+docker compose stop marcel-agent
+docker compose run --rm --no-deps -u root marcel-agent sh -c \
+  'rm -f /data/*.sqlite-wal /data/*.sqlite-shm && cp /backup/2026-12-12/* /data/ && chown marcel:marcel /data/*'
+docker compose start marcel-agent
 ```
 
 ## The gateway
@@ -66,11 +143,15 @@ git pull
 docker compose up -d --build
 ```
 
-Conversations and memory are in the volume and are not touched by an update.
+Conversations and memory are in the volume and are not touched by an update. Run the backup
+command first anyway.
+
+If your install is from before backups existed (12 December 2026), run
+`mkdir -p ~/marcel-backups` before this update, then set up the nightly timer above.
 
 ## What is not there yet
 
-- Nothing backs up the `marcel-data` volume yet (story OPS-1).
+- The backups stay on the server's own disk, and nobody is told when one fails.
 - Adding a member means editing `family.json` by hand (story BE-3).
 - Daily spending counts start again when the container restarts (story BE-4).
 - If the gateway is down, Marcel cannot answer (story BE-5).
