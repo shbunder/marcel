@@ -170,8 +170,9 @@ in the backend today)**, their Marcel says so plainly and offers to ask a parent
 
 - Reads like a calm, very clean messaging app. The pixel avatar is the accent, not the theme.
 - Colours follow the member's avatar (decided, [ADR-015](../decisions/ADR-015-the-look-of-the-app.md)):
-  the send button and the main button of a card take the avatar's main colour with dark text;
-  your bubble is a softer tint of it. Everything else is neutral, from the brand set in
+  your bubble is a soft tint of the avatar's main colour; the send button and the main button
+  of a card take the avatar's second colour with dark text, so one thing on the screen draws
+  the eye. Everything else is neutral, from the brand set in
   [`palette.json`](palette.json). The brand rose stays for the app icon and for screens shown
   before a member is known.
 - In dark mode the avatar's outline is a shade lighter, so the animal stays whole without a backdrop.
