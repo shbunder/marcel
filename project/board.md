@@ -128,8 +128,6 @@ Before connections for the family (M3), and partly before M2:
   Today the only defence is asking first, and read-only fetches and memory writes do not ask.
   The research on the sandbox and connectors (`research/sandbox-files-connectors-research.md`)
   proposes one.
-- BE-14 The approval flow is half tested: a turn pauses, but no test approves, refuses, or
-  sends an approval for a call the model never made. Three acceptance tests. Fits with CONN-1.
 - ARCH-2 Children. **Direction decided on 2026-12-13 (ADR-014):** a child may have a Marcel;
   not every connection is offered to a child, and some need a parent's permission. Still the
   owner's to decide before a child is added: from what age, which safeguards Anthropic's
@@ -190,3 +188,4 @@ Before connections for the family (M3), and partly before M2:
 | **BE-6** | A turn has a time limit | A turn still not finished after 15 minutes (a setting) is ended; its reply ends with an error event that says so, nothing from it is kept, and the member can send the next message. Shown by a test with a stand-in model that never finishes and a limit of a fifth of a second. Found on the way: left alone, the model library ends a stopped turn exactly like a finished one, so the app could not have told. 186 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |
 | **BE-15** | Marcel knows the day and the hour | Marcel is told the weekday, the date and the hour in the family's time zone (`MARCEL_TIMEZONE`). The fixed instructions are unchanged; when the hour moves on, a line is added to the conversation. One family-wide zone, not one per member. A time zone that does not exist stops the start. 189 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |
 | **BE-8** | The app can load the conversation so far | `GET /conversation` gives the newest messages (50 unless asked otherwise, 200 at most) as AG-UI messages, with the time each was said. What the member typed keeps the app's own id; every message keeps its id from one load to the next. Tool steps are included; Marcel's instructions and its notes about the member are not. Nothing is asked of the model. Shape agreed with the app design session. Going further back is not built. 202 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |
+| **BE-14** | The approval flow is proven end to end | Four acceptance tests through the app's own endpoint: Marcel asks first and acts once the member agrees; it does not act on a no, and a no cannot be turned into a yes afterwards; a yes for something it never asked is refused; one member cannot say yes for another. No product code changed: this was behaviour the model library already gave, now pinned. 206 tests | 2026-12-13 |

@@ -54,6 +54,45 @@ def test_a_pairing_link_works_once(marcel: AppDriver) -> None:
     assert marcel.try_to_pair(link).status_code == 404
 
 
+def test_marcel_asks_first_and_acts_once_the_member_agrees(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    assert marcel.outbox == []
+
+    marcel.answer('ann', question, approve=True)
+
+    assert marcel.outbox == ['a']
+
+
+def test_marcel_does_not_do_what_the_member_refused(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.answer('ann', question, approve=False)
+    # And a no cannot be turned into a yes afterwards.
+    too_late = marcel.answer('ann', question, approve=True)
+
+    assert too_late['type'] == 'RUN_ERROR'
+    assert marcel.outbox == []
+
+
+def test_a_yes_to_something_marcel_never_asked_is_not_acted_on(marcel: AppDriver) -> None:
+    made_up = marcel.answer('ann', 'int-pyd_ai_tool_call_id__send_mail', approve=True)
+
+    assert made_up['type'] == 'RUN_ERROR'
+    assert marcel.outbox == []
+
+
+def test_one_member_cannot_say_yes_for_another(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    not_theirs = marcel.answer('ben', question, approve=True)
+
+    assert not_theirs['type'] == 'RUN_ERROR'
+    assert marcel.outbox == []
+    # Ann's own yes still works.
+    marcel.answer('ann', question, approve=True)
+    assert marcel.outbox == ['a']
+
+
 def test_someone_without_a_valid_token_is_refused(marcel: AppDriver) -> None:
     assert marcel.post_turn('Hello', token=None).status_code == 401
     assert marcel.post_turn('Hello', token='not-a-family-token').status_code == 401

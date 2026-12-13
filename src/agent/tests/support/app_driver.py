@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,9 +23,11 @@ from httpx2 import Response
 from pydantic_ai.conversation_store import InMemoryConversationStore
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
+from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import MarcelAgent, build_agent
+from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import create_app
 from marcel_agent.config import Settings
 from marcel_agent.family import FamilyFile, Member, hash_token
@@ -108,6 +111,8 @@ class AppDriver:
     model: ScriptedModel
     family: FamilyFile
     clock: Clock
+    # What Marcel has really sent with its one tool that needs the member's say-so.
+    outbox: list[str]
 
     def add_member(self, name: str) -> str:
         """What the owner does: add someone to the family. Returns the pairing link the command shows."""
@@ -124,6 +129,28 @@ class AppDriver:
         address, _, code = link.partition('/pair#')
         assert address == ADDRESS, link
         return self.client.post('/pair', json={'code': code})
+
+    def ask_marcel_to_send_a_mail(self, member: str) -> str:
+        """Have Marcel want to send a mail, which it may not do unasked. Returns what the app is
+        handed to answer with: the id of the question."""
+        with self.agent.override(model=TestModel(call_tools=['send_mail'])):
+            response = self.post_turn('Mail the plumber', token=f'{member}-app-token')
+        outcome = events_in(response.text)[-1]['outcome']
+        assert outcome['type'] == 'interrupt', outcome
+        [question] = outcome['interrupts']
+        assert question['message'].startswith('Approve send_mail('), question
+        return question['id']
+
+    def answer(self, member: str, question: str, *, approve: bool) -> dict[str, Any]:
+        """Send the member's yes or no to a question, as the app does. Returns the last event of the reply."""
+        body = turn_body('')
+        body['messages'] = []
+        body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': approve}}]
+        headers = {'Authorization': f'Bearer {member}-app-token'}
+        with self.agent.override(model=TestModel(call_tools=['send_mail'])):
+            response = self.client.post('/agent', json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        return events_in(response.text)[-1]
 
     def say_with(self, app_token: str, text: str) -> str:
         """Send one message from a phone holding this app token and return Marcel's full reply."""
@@ -194,7 +221,16 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 @contextmanager
 def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
     settings = settings or Settings()
-    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
+    outbox: list[str] = []
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain(requires_approval=True)
+    def send_mail(to: str) -> str:
+        """Send a mail. The one thing this Marcel can do that changes something outside."""
+        outbox.append(to)
+        return 'sent'
+
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools])
     conversations = InMemoryConversationStore()
     clock = Clock()
     family = FamilyFile(family_file(FAMILY), clock=clock)
@@ -210,7 +246,13 @@ def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
     # stops the app the way the server does.
     with agent.override(model=FunctionModel(stream_function=model.reply)), TestClient(impatient(app)) as client:
         yield AppDriver(
-            client=client, agent=agent, conversations=conversations, model=model, family=family, clock=clock
+            client=client,
+            agent=agent,
+            conversations=conversations,
+            model=model,
+            family=family,
+            clock=clock,
+            outbox=outbox,
         )
 
 
@@ -253,7 +295,7 @@ def impatient(app: FastAPI) -> _App:
     return within_five_seconds
 
 
-def events_in(event_stream: str) -> list[dict[str, str]]:
+def events_in(event_stream: str) -> list[dict[str, Any]]:
     """The AG-UI events of a reply, in the order they were sent."""
     return [json.loads(line.removeprefix('data: ')) for line in event_stream.splitlines() if line.startswith('data: ')]
 

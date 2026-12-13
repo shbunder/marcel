@@ -54,7 +54,9 @@ What the tests prove today, through the same endpoint the app will use:
 - A member gets a streamed answer. Someone without a valid token is refused.
 - The conversation continues from one message to the next, past 50 turns, and across a restart.
 - Each member has their own conversation; the app cannot pick or fork one.
-- A tool that needs approval pauses the turn instead of running.
+- A tool that needs approval pauses the turn instead of running. It runs once the member
+  says yes and not when they say no. A yes for something Marcel never asked, a yes after a
+  no, and one member's yes for another member's question are all refused.
 - A connection cut in the middle of a reply does not lose the turn: Marcel finishes and saves
   it, and the app gets the whole reply when it asks again. A second message while Marcel is
   still answering is refused.
