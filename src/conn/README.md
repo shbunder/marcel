@@ -58,8 +58,10 @@ Harry's own project tooling stayed in Harry's repository:
 
 ## Different from Harry on purpose
 
-- **The clock is off** unless `MARCEL_CONN_SCHEDULER_ENABLED=true` is in the top-level `.env`.
-  The Harry this replaces still runs on the owner's server and keeps the clock there.
+- **Under Docker the clock is off** unless `MARCEL_CONN_SCHEDULER_ENABLED=true` is in the
+  top-level `.env`. The Harry this replaces still runs on the owner's server and keeps the
+  clock there. Started on your own machine with `make run`, the clock follows `src/conn/.env`,
+  where it is on.
 - **Published on the server itself only**, at `127.0.0.1:7432`. Harry was published on every
   address at 7430.
 - **One test's scenario changed.** The test of a day too long for its column

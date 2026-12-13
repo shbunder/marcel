@@ -97,6 +97,47 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   settings template) is missing. They should fail instead: without that file the whole
   `docker compose up` fails.
 
+**From the architecture review of 2026-12-13**
+
+The review itself is kept on the laptop, not in git: it lists weak spots of a server that is
+running. Its proposed order: the phone first (APP-1 to APP-3), then the "before a second
+person joins" list, then the "before connections for the family" list. The owner sets the order.
+
+Before a second person joins:
+- BE-15 Marcel knows today's date and the member's time zone. It must not change the fixed
+  instructions; the model library has a part for it.
+- BE-16 A model the price list does not know counts as free against the daily dollar limit.
+  Make it stop the turn instead. Today's models are priced.
+- BE-6 (above) is close to one line: the library's request handler takes a time limit.
+- BE-11 (above) moves here: cut a lost phone off and pair again, by command.
+- DOC-1 Say plainly in `design/product.md` what "private" means: the owner can read every
+  conversation on the server and in the backups, and the tunnel's operator sees the traffic.
+- EVAL-1 (above) moves here: 20 to 50 real tasks against the real Claude model. Everything
+  today is proven against a scripted stand-in.
+- BE-17 A kept database file from an older version is opened by a test on every upgrade of
+  the model library, which owns the format of conversations and memory.
+
+Before connections for the family (M3), and partly before M2:
+- ARCH-1 A decision record, the owner's: how marcel-conn becomes a service for each member.
+  Today every connection is built once at start-up with one set of sign-ins, so it is a
+  rewire of all 6 connections and 9 tools, not a second token. It must also say what M2 does:
+  a member cannot be added without a connections token, and only one exists.
+- SAFE-1 A defence against instructions hidden in fetched text (mail, invites, news, web).
+  Today the only defence is asking first, and read-only fetches and memory writes do not ask.
+  The research on the sandbox and connectors (`research/sandbox-files-connectors-research.md`)
+  proposes one.
+- BE-14 The approval flow is half tested: a turn pauses, but no test approves, refuses, or
+  sends an approval for a call the model never made. Three acceptance tests. Fits with CONN-1.
+- ARCH-2 A decision, the owner's: children. From what age, with which safeguards (Anthropic
+  has rules for products used by under-18s), and whether the fallback model should answer
+  after the main model's safety filter stopped a reply.
+- ARCH-3 A decision before M2: "Create your Marcel" (own name and tone) against the fixed
+  instructions, which say "You are Marcel".
+- CONN-HARDEN Harden marcel-conn before it takes over from Harry: ten points in the review
+  (how it runs, what answers without a token, what it will fetch or upload, pinned images).
+- GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and
+  the CI job that flags changed protected files runs on pull requests only and has never run.
+
 **M2 A family**
 - Invites and joining; the first person to join becomes the owner.
 - "Create your Marcel": name, avatar, tone.

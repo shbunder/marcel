@@ -30,7 +30,12 @@ runs them, in about 8 minutes on a laptop (most of it is drawing test pages whil
 | **Lint and format** (Ruff) | No findings. Complexity per function at most 12 |
 | **Types** (Pyright) | No errors |
 | **Two guards on the capabilities** | Every capability folder is well formed, and every committed settings template matches its declaration |
-| **Tests with coverage** (pytest) | All pass. At least 85% |
+| **Tests with coverage** (pytest) | All pass. At least 85%, measured over its core (`marcel_conn/`) and `scripts/` only |
+
+The connections themselves, in `src/conn/.harry/`, are **not** in that coverage number,
+although that is where everything touches the outside world: their tests run a copy of each
+folder, which the measurement does not follow. They are tested, about 700 tests' worth, but
+no number says how fully.
 
 No CRAP score, layering rules or mutation testing there yet. The bar is raised story by
 story. `make check` runs both services' fast gates.

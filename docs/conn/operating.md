@@ -5,8 +5,9 @@ goes by that name: its settings start with `HARRY_`, its capabilities live in `.
 its messages say "Harry". Read "Harry" on this page as "marcel-conn".
 
 It runs in Docker next to marcel-agent. Inside its container it listens on port 7430. On the
-server it is published on `127.0.0.1:7432` only; marcel-agent reaches it by name on the
-compose network. Run these from the top of the repository:
+server it is published on `127.0.0.1:7432` only. **marcel-agent does not use it yet**: until
+the two are proven together (story CONN-1) the agent still talks to the older Harry. Run
+these from the top of the repository:
 
 ```bash
 docker compose up -d --build marcel-conn     # build and start it (and its browser container)
@@ -33,8 +34,8 @@ crashes, but **not** after you stopped it on purpose.
   runs the old Harry, check nothing else holds 7432 (`ss -ltn | grep 7432`): Harry's own
   `make worktree` hands out 7431, 7432 and up.
 - **It is published on the server itself only** (`127.0.0.1`). marcel-agent therefore cannot
-  reach it through the server's address; it reaches it by name, at
-  `http://marcel-conn:7430/mcp` (`MARCEL_CONNECTIONS_URL`).
+  reach it through the server's address. When the agent is switched over to it (story
+  CONN-1), it will reach it by name, at `http://marcel-conn:7430/mcp` (`MARCEL_CONNECTIONS_URL`).
 
 **Not brought over from Harry:** named versions with `make deploy` and `make rollback`.
 Updating is `git pull` and `docker compose up -d --build`, as for marcel-agent.
@@ -147,8 +148,12 @@ editing that line is how the sandbox would silently come off. What proves it is 
 that opens a page and reads the browser container's own `/proc`:
 
 ```bash
-make -C src/conn test-live         # the live suite; one test stands the container up and checks this
+cd src/conn
+make test-live ARGS="tests/test_tijd_connector.py -k sandboxed_browser"
 ```
+
+**Name the test, as above.** A plain `make test-live` runs every live test. On a machine that
+holds the credentials, those push a page to the real tablet and post to the real Slack channel.
 
 To check it by hand, look while a page is actually open — Chromium only runs when Harry is
 reading something, and a container with no browser in it reports no `--no-sandbox` for the
