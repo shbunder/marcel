@@ -120,6 +120,14 @@ Before connections for the family (M3), and partly before M2:
 - Connections screen with status and plain-word permissions.
 - Approval cards: do it, change it, don't; "don't ask again for this kind".
 - "Needs you" list.
+- MEDIA-1 A connection to the family's media server on the home server: Plex, and Overseerr
+  for requests (owner's wish, 2026-12-13). A member asks Marcel for a series or a film and
+  Marcel requests it ("ask first", like any change); Marcel can say what is requested,
+  downloading or available. Basic help when something goes wrong: a request stuck or failed,
+  Plex not reachable, a title that does not play; Marcel reports what it sees and offers the
+  safe fixes (retry a request, ask for a rescan of a library). Before building: which other
+  services are behind Overseerr (Sonarr, Radarr, a download client), what each member may do
+  (children: per ADR-014 a parent's permission), and which fixes are safe to offer at all.
 
 **M4 Trust and finding things**
 - Search and jump to a date. "Catch me up".
