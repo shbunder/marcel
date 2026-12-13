@@ -157,6 +157,10 @@ conversation to ask something on the side)
   conversation, it is never stored. Open for the owner: how much of the main conversation it
   sees, whether a side chat can hand something back to the main one ("add this to the
   conversation"), and whether it counts against the same daily limit (it should).
+  Drawn by the app design session (not yet reviewed): a sheet "On the side" over the dimmed
+  conversation, opened by pulling up past the last message; a "Remembered: …" marker when it
+  saved a memory; on closing, "Side question closed · Reopen" for a few seconds, so the
+  backend must keep a closed side chat alive briefly.
 
 **M4 Trust and finding things**
 - Search and jump to a date. "Catch me up".
