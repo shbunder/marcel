@@ -135,9 +135,11 @@ Before connections for the family (M3), and partly before M2:
   proposes one.
 - BE-14 The approval flow is half tested: a turn pauses, but no test approves, refuses, or
   sends an approval for a call the model never made. Three acceptance tests. Fits with CONN-1.
-- ARCH-2 A decision, the owner's: children. From what age, with which safeguards (Anthropic
-  has rules for products used by under-18s), and whether the fallback model should answer
-  after the main model's safety filter stopped a reply.
+- ARCH-2 Children. **Direction decided on 2026-12-13 (ADR-014):** a child may have a Marcel;
+  not every connection is offered to a child, and some need a parent's permission. Still the
+  owner's to decide before a child is added: from what age, which safeguards Anthropic's
+  rules for under-18s ask of us, and whether the fallback model should answer after the main
+  model's safety filter stopped a reply. Until then the family holds adults only.
 - ARCH-3 A decision before M2: "Create your Marcel" (own name and tone) against the fixed
   instructions, which say "You are Marcel".
 - CONN-HARDEN Harden marcel-conn before it takes over from Harry: ten points in the review
