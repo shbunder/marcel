@@ -30,6 +30,12 @@ The list of side chats exists only behind the swipe.
   question, a date, and their messages; with create, continue, list and delete. Each is stored
   like the main conversation, under the member's own scope.
 - ADR-002 and `design/product.md` say "no side chats"; they now point here.
-- Open for the owner: how much of the main conversation a side chat sees (recommended: memory
-  plus the last few messages); whether an answer can be added to the main conversation; whether
-  old side chats are cleaned up by themselves; that side chats count against the daily limit.
+- Settled by the owner on 2026-12-13 (with the app design session):
+  - A side chat sees the member's memory, the latest summary of the main conversation if there
+    is one, and the last two messages of the main conversation. Not the rest.
+  - A side chat can send something to the main conversation, the way Claude does: a button
+    under an answer, "Send this to the conversation". It arrives as its own kind of entry (from
+    a side chat, with its id and name), with a short sentence the side chat writes, and the
+    main Marcel sees it as context from then on. Tapping it opens the side chat.
+  - Old side chats stay until the member deletes them.
+  - Side chats count against the member's daily limit.

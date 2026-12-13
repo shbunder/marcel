@@ -150,13 +150,11 @@ Before connections for the family (M3), and partly before M2:
 **Side chat** (owner's idea, 2026-12-13, like the Claude app: swipe up past the end of the
 conversation to ask something on the side)
 - SIDE-1 Side chats behind a swipe (ADR-017, decided by the owner): pull up past the end of
-  the conversation to ask something on the side. Kept: pulling up again continues the last
-  one; start a new one, switch between them, delete one. Same tools, files and memory as the
-  main chat, may write memories, a lighter model, nothing lands in the main conversation. The
-  backend keeps a list per member (title from the first question, date, messages) with create,
-  continue, list and delete. Wireframes by the app design session (five screens, not yet
-  reviewed). Open: how much of the main conversation a side chat sees, adding an answer to the
-  main conversation, cleaning up old ones.
+  the conversation to ask something on the side. Kept, several, switch, delete; same tools,
+  files and memory, may write memories, a lighter model, counts against the daily limit. It
+  sees memory, the latest summary of the main conversation and its last two messages. "Send
+  this to the conversation" puts a note from the side chat into the main conversation, as its
+  own kind of entry. Kept until deleted. Wireframes by the app design session.
 
 **M4 Trust and finding things**
 - Search and jump to a date. "Catch me up".
