@@ -1,0 +1,50 @@
+# ADR-015: The app is one clean conversation, coloured by the member's own avatar
+
+Date: 2026-12-13 · Status: decided by the owner, on wireframes. Not built yet.
+
+This answers the two open points of [ADR-007](ADR-007-native-app-chat-first.md): navigation and colours.
+
+## Decision
+- **The avatar is the one button.** It sits centred at the top of the conversation, with no line
+  under it, no name beside it and nothing behind it. Tapping it slides up a sheet with "Needs
+  you" and the places (Today, Activity, Memory, Files, Connections, Family, Settings). There is
+  no tab bar. A small status word shows under the avatar only when Marcel is not simply there:
+  answering, out of reach, ran into a problem.
+- **Colours follow the avatar.** Buttons that are the member's own (send, "Try again", "Do it")
+  take the avatar's main colour, with dark text. The member's message bubble is a softer tint of
+  that colour: half way to the background in light mode with dark text, 70% of the way to the
+  background in dark mode with light text. Everything else stays neutral.
+- **Marcel's work is one small grey line at the foot of a reply** ("Worked 6 s · 2 steps"),
+  shown only when a tool was used. Tapping it lists the steps. It never sits between the
+  question and the answer.
+- **In dark mode the avatar's outline is lighter:** 30% of the way from its near-black outline
+  to its main colour.
+- **A message that failed is kept on the phone** until it is sent again or dismissed.
+
+## Why
+- The owner asked for a very clean screen and preferred the avatar on top, as in Meta's Muse.
+- An avatar can have 22 main colours. Dark text on the soft tint measures 9.3:1 or better on
+  all of them. White text on the full colour never passes (2.7:1 at best), and white text on
+  the brand rose is 3.9:1, under the 4.5:1 needed for text.
+- On a dark background the avatar's outline disappeared and the animal fell apart. The lighter
+  outline keeps it whole without a backdrop tile.
+- The research (`project/research/notes/assistant_ux_sota.md`) names "summary first, detail on
+  demand" as common practice, and both hiding the steps and flooding the chat with them as
+  mistakes. No published test compares the variants.
+- The backend keeps nothing of a failed turn, so "Try again" only works if the phone keeps the message.
+
+## What we gave up
+A tab bar with Chat, Today and Activity: one tap closer to those two places, but always on
+screen and taking room from the conversation. And one fixed brand colour for every member:
+simpler to build, but the owner wants the app to feel like each member's own Marcel.
+
+## What follows
+- The design kit needs one accent colour per member, and a soft tint derived from it. Until
+  "Create your Marcel" exists, everyone has the pink giraffe (main colour `#e57fab`).
+- The brand rose in `project/design/palette.json` stays for the app icon and for anything shown
+  before a member is known. The neutral colours come from that palette.
+- The Swift avatar needs a dark-mode drawing, and a test that its outline stays visible on the
+  dark background.
+- In version 1 the sheet holds only "This phone" and "Disconnect this phone". Places appear as
+  they are built.
+- The wireframes are a private page outside this repository; ask the owner for the link.

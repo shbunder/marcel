@@ -1,6 +1,7 @@
 # ADR-007: A native iPhone app, chat first, reusing the earlier design kit
 
-Date: 2026-12-12 · Status: proposed (needs the owner's answer on two points)
+Date: 2026-12-12 · Status: decided. The two open points below were answered on 2026-12-13 in
+[ADR-015](ADR-015-the-look-of-the-app.md): one button and a sheet, and colours that follow the avatar.
 
 ## Decision
 The app is native SwiftUI. Opening it opens the conversation. There is no tab bar: one button

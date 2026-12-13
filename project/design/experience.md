@@ -50,12 +50,18 @@ One endless thread **(works today in the backend: one conversation per member, k
 server, surviving restarts; the app can load the newest part of it with the time of each
 message)**.
 
-- **Your messages** in rose bubbles on the right. **Marcel's replies** as plain text on the
-  left, with the avatar. Text appears as it is written.
+- **Your messages** in bubbles on the right, in a soft tint of your avatar's main colour.
+  **Marcel's replies** as plain text on the left. Text appears as it is written.
+- **The avatar** sits centred at the top, with no line under it and nothing behind it. Older
+  messages run up under it. A small word shows under it only when something is going on:
+  answering, out of reach, ran into a problem.
 - **Day separators** and a small "new since you were here" marker.
-- **Marcel's work as one line:** "Worked 40 s · 4 steps". Tap to see each step: which tool,
-  on what, with what result. Raw reasoning is never shown. Duet's most common complaint is
-  that tool steps flood the chat; this avoids it.
+- **Marcel's work as one line:** "Worked 40 s · 4 steps". Small and grey, at the foot of the
+  reply, and only when Marcel used a tool; it never sits between your question and the answer.
+  Tap to see each step: which tool, on what, with what result. Raw reasoning is never shown.
+  Duet's most common complaint is that tool steps flood the chat; this avoids it.
+- **When an answer fails**, a plain sentence says so, with "Try again". Your message is kept on
+  the phone until you send it again or dismiss it, because the backend keeps nothing of a failed turn.
 - **Cards** for anything richer than text: an approval, a "connect this" prompt, a list of
   options, a calendar day, a draft mail. Cards come from a fixed catalogue drawn natively.
 - **Results that are things** (a document, a list, a file) get a small card in the thread and
@@ -73,8 +79,10 @@ message)**.
 
 ## Behind the one button
 
-A single button (your Marcel's avatar, top left) opens a sheet with six places. A badge on
-the button shows how many things need you.
+A single button (your Marcel's avatar, top centre) slides up a sheet: "Needs you" on top, then
+the places below, with Files added between Memory and Connections. A badge on the button shows
+how many things need you. There is no tab bar (decided, ADR-015). In version 1 the sheet holds
+only "This phone" and "Disconnect this phone"; places appear as they are built.
 
 ### Today
 One finite daily brief, written once in the morning: what is on, what changed, what Marcel
@@ -160,16 +168,22 @@ in the backend today)**, their Marcel says so plainly and offers to ask a parent
 
 ## Look
 
-- Reads like a calm messaging app. The pixel giraffe is the accent, not the theme.
-- Colours: the brand set in [`palette.json`](palette.json). The earlier app drifted into three
-  slightly different sets; ADR-007 proposes going back to this one.
+- Reads like a calm, very clean messaging app. The pixel avatar is the accent, not the theme.
+- Colours follow the member's avatar (decided, [ADR-015](../decisions/ADR-015-the-look-of-the-app.md)):
+  the send button and the main button of a card take the avatar's main colour with dark text;
+  your bubble is a softer tint of it. Everything else is neutral, from the brand set in
+  [`palette.json`](palette.json). The brand rose stays for the app icon and for screens shown
+  before a member is known.
+- In dark mode the avatar's outline is a shade lighter, so the animal stays whole without a backdrop.
+- Answers that are more than text (a day, a place on a map, a small chart, an approval that
+  slides up from the bottom) are cards. Wireframes exist; none of it is in version 1.
 - Fonts: the system font for everything you read; the pixel font (Silkscreen) only for small labels.
 - Spacing and tap targets from the existing kit (grid of 2, 44-point targets).
 - Light and dark from the start. Dynamic Type and VoiceOver labels on every control.
 
 ## Open questions for the owner
 
-1. **Navigation:** one button and a sheet, as proposed, or a tab bar with Chat, Today and Activity?
-2. **Colours:** go back to the brand palette, or keep the warmer chat tints from the October app?
+1. ~~Navigation~~ Answered on 2026-12-13: one button and a sheet (ADR-015).
+2. ~~Colours~~ Answered on 2026-12-13: colours follow the member's avatar (ADR-015).
 3. **Tone presets:** are three (plain, warm, playful) the right ones for your family?
 4. **Children:** from what age, and should a child's Marcel start with stricter asking rules?

@@ -11,7 +11,7 @@ new file; the old one is marked "replaced by".
 | [004](ADR-004-connections-live-in-harry.md) | Every connection lives in Harry; the agent knows none | decided |
 | [005](ADR-005-open-standards-first.md) | Open standards first: AG-UI, A2UI, MCP, OAuth, OpenTelemetry | decided |
 | [006](ADR-006-sandbox-then-connections.md) | Code runs in a sandbox; the home server is reached only through connections | decided |
-| [007](ADR-007-native-app-chat-first.md) | A native iPhone app, chat first, reusing the earlier design kit | proposed |
+| [007](ADR-007-native-app-chat-first.md) | A native iPhone app, chat first, reusing the earlier design kit | decided; its two open points are answered in ADR-015 |
 | [008](ADR-008-quality-gates.md) | Six quality gates decide whether work is done | decided |
 | [009](ADR-009-ask-first-unless-read-only.md) | Marcel asks first unless a tool is marked read-only | decided |
 | [010](ADR-010-reuse-the-existing-repository.md) | Reuse the existing GitHub repository; archive what is there | decided |
@@ -19,3 +19,4 @@ new file; the old one is marked "replaced by".
 | [012](ADR-012-claude-sessions-as-a-connection.md) | Claude sessions are a connection; marcel-conn relays and never thinks | direction and API key decided; mechanics proposed |
 | [013](ADR-013-marcel-conn-serves-each-user-separately.md) | marcel-conn serves each user separately, and the owner's own Claude is one of its users | direction decided; steps proposed |
 | [014](ADR-014-children-with-fewer-connections-and-a-parents-say.md) | Children may have a Marcel, with fewer connections and a parent's say over some | direction decided; how it works is open |
+| [015](ADR-015-the-look-of-the-app.md) | The app is one clean conversation, coloured by the member's own avatar | decided on wireframes; not built |
