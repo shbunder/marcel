@@ -83,6 +83,8 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    - If Marcel is still answering, this follows along to the end.
    - Before the member's first message it answers `204`, with nothing.
    - A new message while Marcel is still answering is refused with `409`.
+   - A turn that is still not finished after 15 minutes is ended. Its reply then ends with an
+     error event that says so, and nothing from that turn is kept.
    - Only the latest turn is kept, in memory; a restart of marcel-agent forgets it.
 
 ## Settings
@@ -96,6 +98,7 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
 | `MARCEL_DATA_DIR` | Where the family file, conversations and memory live [`data`] |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
+| `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
 | `MARCEL_CONNECTIONS_URL` | The gateway's address [`http://localhost:7430/mcp`] |

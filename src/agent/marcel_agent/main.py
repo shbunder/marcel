@@ -50,5 +50,6 @@ def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDep
         agent=agent,
         family=family,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
+        max_seconds_per_turn=settings.max_seconds_per_turn,
     )
     return Backend(app=app, agent=agent)

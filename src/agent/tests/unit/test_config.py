@@ -16,6 +16,8 @@ def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     assert settings.max_tokens_per_turn == 400_000
     assert settings.backup_dir == Path('backups')
     assert settings.backups_to_keep == 14
+    assert settings.public_url == ''
+    assert settings.max_seconds_per_turn == 900
 
 
 def test_settings_come_from_marcel_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -39,4 +41,12 @@ def test_at_least_one_day_of_backups_is_kept(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv('MARCEL_BACKUPS_TO_KEEP', '0')
 
     with pytest.raises(ValueError, match='backups_to_keep'):
+        Settings()
+
+
+@pytest.mark.parametrize('seconds', ['0', '-5'])
+def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds: str) -> None:
+    monkeypatch.setenv('MARCEL_MAX_SECONDS_PER_TURN', seconds)
+
+    with pytest.raises(ValueError, match='max_seconds_per_turn'):
         Settings()

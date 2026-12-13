@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from marcel_agent.config import Settings
 from marcel_agent.turns import Turn
 from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
 
@@ -149,6 +150,30 @@ def test_a_message_the_backend_cannot_read_neither_blocks_the_member_nor_hides_t
     assert unreadable.status_code == 422
     assert marcel.catch_up('ann') == 'Heard 1. Last: Hello'
     assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+
+
+def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> None:
+    """Without a limit, a model or a tool that never answers would keep the member from ever
+    sending another message: a second message is refused while a turn is still running."""
+    with start_marcel(Settings(max_seconds_per_turn=0.2)) as marcel:
+        marcel.say('ann', 'Hello')
+        marcel.model.hold()
+
+        stuck = marcel.post_turn('This one never finishes', token='ann-app-token')
+
+        assert reply_text(stuck.text) == 'Heard 2. '
+        # The app is told plainly. Without this the reply would end as if it had finished.
+        told = events_in(stuck.text)[-1]
+        assert told['type'] == 'RUN_ERROR'
+        assert told['message'] == 'Marcel took too long to answer and was stopped. Nothing from this turn was kept.'
+        assert marcel.model.stopped_mid_reply
+        # The turn that ran out of time is not kept, like any turn that failed.
+        assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+
+
+def test_a_turn_well_within_its_time_is_left_alone() -> None:
+    with start_marcel(Settings(max_seconds_per_turn=30)) as marcel:
+        assert marcel.say('ann', 'Hello') == 'Heard 1. Last: Hello'
 
 
 def test_stopping_the_backend_stops_a_turn_that_is_still_running(caplog: pytest.LogCaptureFixture) -> None:

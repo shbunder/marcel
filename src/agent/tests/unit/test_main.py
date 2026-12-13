@@ -1,10 +1,13 @@
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
@@ -14,7 +17,7 @@ from marcel_agent.config import Settings
 from marcel_agent.family import hash_token
 from marcel_agent.main import assemble, build
 from marcel_agent.members import main as add_member
-from tests.support.app_driver import turn_body
+from tests.support.app_driver import impatient, turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}
 
@@ -151,3 +154,17 @@ def test_starting_on_a_family_file_that_cannot_be_read_fails_at_once(
 
     with pytest.raises(ValueError):
         build()
+
+
+def test_the_assembled_backend_ends_a_turn_that_takes_longer_than_the_setting_allows(data_dir: Path) -> None:
+    async def never_answers(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        await asyncio.Event().wait()
+        yield 'never said'
+
+    backend = assemble(Settings(fallback_model='', data_dir=data_dir, max_seconds_per_turn=0.2), toolsets=[])
+    # `impatient`, so that a backend which does not end the turn fails this test instead of hanging it.
+    with backend.agent.override(model=FunctionModel(stream_function=never_answers)):
+        response = TestClient(impatient(backend.app)).post('/agent', json=turn_body('Hello'), headers=ANN)
+
+    assert '"type":"RUN_ERROR"' in response.text
+    assert 'Marcel took too long to answer' in response.text

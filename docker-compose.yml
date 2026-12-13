@@ -24,6 +24,8 @@ services:
       MARCEL_PUBLIC_URL: ${MARCEL_PUBLIC_URL:-}
       MARCEL_MODEL: ${MARCEL_MODEL:-anthropic:claude-opus-5-5}
       MARCEL_FALLBACK_MODEL: ${MARCEL_FALLBACK_MODEL:-anthropic:claude-opus-4-8}
+      # A turn still not finished after this many seconds is ended.
+      MARCEL_MAX_SECONDS_PER_TURN: ${MARCEL_MAX_SECONDS_PER_TURN:-900}
       # Where the connections are. Today still Harry, which runs next to Marcel on the owner's
       # server. marcel-conn takes over at http://marcel-conn:7430/mcp once the two are proven
       # together (story CONN-1).

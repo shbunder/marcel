@@ -5,7 +5,7 @@ The Anthropic API key is not here: the model library reads ANTHROPIC_API_KEY its
 
 from pathlib import Path
 
-from pydantic import PositiveInt
+from pydantic import PositiveFloat, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,3 +29,6 @@ class Settings(BaseSettings):
     compaction_token_threshold: int = 150_000
     # Stops one runaway turn, whatever the member's daily budget is.
     max_tokens_per_turn: int = 400_000
+    # Ends a turn that is still not finished after this long. Without it, a model or a tool
+    # that never answers would keep that member from sending another message.
+    max_seconds_per_turn: PositiveFloat = 900

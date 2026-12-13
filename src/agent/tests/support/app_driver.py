@@ -193,11 +193,17 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 @contextmanager
 def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
-    agent = build_agent(settings or Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    settings = settings or Settings()
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
     conversations = InMemoryConversationStore()
     clock = Clock()
     family = FamilyFile(family_file(FAMILY), clock=clock)
-    app = create_app(agent=agent, family=family, conversations=conversations)
+    app = create_app(
+        agent=agent,
+        family=family,
+        conversations=conversations,
+        max_seconds_per_turn=settings.max_seconds_per_turn,
+    )
     model = ScriptedModel()
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
     # turn that outlives its request is still there for the next request. It also starts and

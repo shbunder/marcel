@@ -58,6 +58,8 @@ What the tests prove today, through the same endpoint the app will use:
 - A connection cut in the middle of a reply does not lose the turn: Marcel finishes and saves
   it, and the app gets the whole reply when it asks again. A second message while Marcel is
   still answering is refused.
+- A turn that takes longer than its time limit (15 minutes unless set otherwise) is ended, and
+  the app is told so.
 - A member with no budget left is stopped before the model is called.
 - One member's memory is stored apart from another's.
 
@@ -172,8 +174,6 @@ Decided by the owner on 2026-12-12:
 
 - **A restart of marcel-agent ends a turn that is still running, and forgets the latest
   turn.** What was already saved is kept; a reply cut off by the restart is lost (BE-7).
-- **A turn has no time limit.** If the model or a tool never answers, that member cannot send
-  another message until the server is restarted (BE-6).
 - **The app cannot load the conversation so far.** It can get the latest turn again, but not
   the messages before it. Needed for the app to show yesterday's messages (BE-8).
 - **The link between the two services is proven by hand only.** On 2026-12-12, on the home

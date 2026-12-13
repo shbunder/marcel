@@ -61,8 +61,6 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 **M1 follow-ups**
 - BE-4 Daily spending counts survive a restart (they are kept in memory today).
 - BE-5 Marcel still answers when marcel-conn is down, and says connections are unavailable.
-- BE-6 A turn has a time limit. Today a model or tool that never answers keeps that member
-  from sending another message until the server is restarted.
 - BE-7 A turn survives a restart of marcel-agent, or at least the member is told it was cut off.
 - BE-8 The app can load the conversation so far. Today it can only get the latest turn again.
   Probably needed before M1 is accepted, so the app can show yesterday's messages; the owner decides.
@@ -112,7 +110,6 @@ Before a second person joins:
   instructions; the model library has a part for it.
 - BE-16 A model the price list does not know counts as free against the daily dollar limit.
   Make it stop the turn instead. Today's models are priced.
-- BE-6 (above) is close to one line: the library's request handler takes a time limit.
 - BE-11 (above) moves here: cut a lost phone off and pair again, by command.
 - DOC-1 Say plainly in `design/product.md` what "private" means: the owner can read every
   conversation on the server and in the backups, and the tunnel's operator sees the traffic.
@@ -186,3 +183,4 @@ Before connections for the family (M3), and partly before M2:
 | **GATE-1** | The slow gate no longer fails by accident | `make mutation` runs a "suspicious" result (the tool's own helper failed) once more on its own before judging; twice suspicious still fails. Approved by the owner. The name filter was tried on sample output, and a full run passed with 441 of 441 | 2026-12-12 |
 | **BE-2** | A turn survives a dropped connection | A test cuts the connection after Marcel's first words: Marcel finishes and saves the turn, the app gets the whole reply when it asks again (`GET /agent`), and the conversation carries on. A second message while Marcel is still answering is refused. Tried on a real running server too: hung up 2.5 seconds into a 6-second reply, reconnected, got all of it. 118 tests, 100% branch coverage, 492 of 492 planted bugs caught; two independent reviews, their findings fixed. Limits, on the board as BE-6 to BE-10: the latest turn is kept in memory only, a turn has no time limit and no stop button, and the app cannot yet load earlier messages | 2026-12-13 |
 | **BE-3** | The owner adds a member with one command | `python -m marcel_agent.members add "<name>"` adds the member and prints a pairing link that works once, for 24 hours. The app trades the code in the link for its app token (`POST /pair`); only hashes are kept. The first member is the owner. Tried in a real container: Marcel refused to start with nobody in the family, the command added the owner, the link paired once and a second try was refused, and a second member added while Marcel was running paired without a restart. 182 tests, 100% branch coverage, 759 of 759 planted bugs caught; two independent reviews, their findings fixed (a blank name could have broken the family file; two changes at the same moment could undo each other). Not built, on the board as BE-11 to BE-13: a new link for a member whose link ran out, changing or removing a member, the link as a QR code | 2026-12-13 |
+| **BE-6** | A turn has a time limit | A turn still not finished after 15 minutes (a setting) is ended; its reply ends with an error event that says so, nothing from it is kept, and the member can send the next message. Shown by a test with a stand-in model that never finishes and a limit of a fifth of a second. Found on the way: left alone, the model library ends a stopped turn exactly like a finished one, so the app could not have told. 186 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |

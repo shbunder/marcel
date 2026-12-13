@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from pydantic_ai import UsageLimits
 from pydantic_ai.conversation_store import ConversationStore
+from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.responses import Response, StreamingResponse
 
@@ -23,12 +24,23 @@ class _PairingRequest(BaseModel):
     code: str = Field(max_length=200)
 
 
-def create_app(*, agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore) -> FastAPI:
+def create_app(
+    *, agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore, max_seconds_per_turn: float
+) -> FastAPI:
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None)
     app.include_router(_without_a_token(family))
-    app.include_router(_conversation(agent, family, conversations))
+    app.include_router(_conversation(agent, family, conversations, max_seconds_per_turn))
     return app
+
+
+def _took_too_long(_: RunCancelled) -> None:
+    """What the app is told when a turn is ended for running out of time.
+
+    Raising is how the model library is asked to end the reply with an error. Left alone, it
+    ends a stopped turn exactly as it ends a finished one, and the app could not tell.
+    """
+    raise TimeoutError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
 
 
 def _without_a_token(family: FamilyFile) -> APIRouter:
@@ -51,7 +63,9 @@ def _without_a_token(family: FamilyFile) -> APIRouter:
     return door
 
 
-def _conversation(agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore) -> APIRouter:
+def _conversation(
+    agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore, max_seconds_per_turn: float
+) -> APIRouter:
     door = APIRouter()
     turns = Turns()
 
@@ -81,6 +95,10 @@ def _conversation(agent: MarcelAgent, family: FamilyFile, conversations: Convers
             # The library's default cap counts requests over the whole conversation, which would
             # end an endless conversation after 50. Spending is capped by the agent's budgets instead.
             usage_limits=UsageLimits(request_limit=None),
+            # A turn belongs to the server and outlives the connection, so nothing else ends one
+            # that is stuck. And while it runs, the member cannot send another message.
+            timeout=max_seconds_per_turn,
+            on_cancel=_took_too_long,
         )
         if not isinstance(response, StreamingResponse):
             # The request was refused before a turn began; the answer says why.
