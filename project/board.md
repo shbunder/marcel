@@ -121,6 +121,11 @@ Before connections for the family (M3), and partly before M2:
 - GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and
   the CI job that flags changed protected files runs on pull requests only and has never run.
 
+**App follow-ups (owner's decisions after APP-2 was built)**
+- APP-4 Older messages scroll up behind the avatar and go blurry there, as under the Claude
+  app's top bar: a band over the top 142 points blurs what is behind it and fades out over its
+  last 26 points; the avatar and its status word stay sharp (ADR-015).
+
 **M2 A family**
 - Invites and joining; the first person to join becomes the owner.
 - "Create your Marcel": name, avatar, tone.
