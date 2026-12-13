@@ -22,10 +22,13 @@ class Backend:
 
 
 def build() -> FastAPI:
+    return build_backend().app
+
+
+def build_backend() -> Backend:
+    """The backend as the server starts it, with the connections at the configured address."""
     settings = Settings()
-    # Proving that the gateway address and the member's token really arrive needs a stand-in gateway.
-    # Until that test exists (board: CONN-1) this line is exempt from mutation testing.
-    return assemble(settings, toolsets=[connections_toolset(settings.connections_url)]).app  # pragma: no mutate
+    return assemble(settings, toolsets=[connections_toolset(settings.connections_url)])
 
 
 def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]]) -> Backend:

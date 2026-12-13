@@ -44,7 +44,7 @@ one conversation per member. It knows no connection.
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
 | `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, give one a new link (cutting their old phone off), remove one. | built; no command yet to change a role or a daily limit |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. It is told the day and the hour in the family's time zone, without changing the fixed instructions. | built |
-| `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; not yet proven against marcel-conn (story CONN-1) |
+| `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; proven against a real marcel-conn by a test |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
 | `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables. | built |
 | `marcel_agent/backup.py` | A command that copies the data folder into a dated folder and keeps the newest 14. Run nightly on the server. | built |
@@ -54,6 +54,9 @@ What the tests prove today, through the same endpoint the app will use:
 - A member gets a streamed answer. Someone without a valid token is refused.
 - The conversation continues from one message to the next, past 50 turns, and across a restart.
 - Each member has their own conversation; the app cannot pick or fork one.
+- With a real marcel-conn started beside it: the member's own connections token arrives (a
+  member whose token marcel-conn does not know gets nothing), a tool marked read-only runs
+  without asking, and a tool that changes something pauses the turn.
 - A tool that needs approval pauses the turn instead of running. It runs once the member
   says yes and not when they say no. A yes for something Marcel never asked, a yes after a
   no, and one member's yes for another member's question are all refused.
@@ -180,9 +183,10 @@ Decided by the owner on 2026-12-12:
   turn.** What was already saved is kept; a reply cut off by the restart is lost (BE-7).
 - **The app can load the newest 200 messages at most.** Going further back, searching and
   jumping to a date are not built (milestone M4).
-- **The link between the two services is proven by hand only.** On 2026-12-12, on the home
-  server, marcel-agent opened Harry with the member's token, found the weather tool and ran it
-  without asking. An automated test of the pair, now that both are in this repository, is CONN-1.
+- **Two layers of finding tools.** marcel-conn lists only the tools marked "always load" and
+  keeps the rest behind its own `harry_find_tools`; marcel-agent then hides everything behind
+  its own search. So most of marcel-conn's tools take Marcel two searches to reach. Simplify
+  when marcel-conn becomes per-user (ADR-013).
 - **If marcel-conn is down, Marcel cannot answer at all.** It should still chat and say that
   connections are unavailable (BE-5).
 - **A member's role or daily limit cannot be changed by command.** That still means editing

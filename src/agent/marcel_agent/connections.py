@@ -23,9 +23,7 @@ def connections_toolset(url: str) -> AbstractToolset[MemberDeps]:
     gateway = MCPToolset[MemberDeps](
         url,
         id='connections',
-        # Proving the token really arrives needs a stand-in gateway. Until that test exists
-        # (board: CONN-1) this argument is exempt from mutation testing.
-        auth=member_token,  # pragma: no mutate
+        auth=member_token,
         tool_error_behavior='failed',
     )
     return gateway.approval_required(needs_approval).defer_loading()
