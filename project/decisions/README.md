@@ -20,4 +20,4 @@ new file; the old one is marked "replaced by".
 | [013](ADR-013-marcel-conn-serves-each-user-separately.md) | marcel-conn serves each user separately, and the owner's own Claude is one of its users | direction decided; steps proposed |
 | [014](ADR-014-children-with-fewer-connections-and-a-parents-say.md) | Children may have a Marcel, with fewer connections and a parent's say over some | direction decided; how it works is open |
 | [015](ADR-015-the-look-of-the-app.md) | The app is one clean conversation, coloured by the member's own avatar | decided on wireframes; not built |
-| [016](ADR-016-core-library-and-family-connections.md) | One core for every family; connections come from a library or the family's own folder | proposed |
+| [016](ADR-016-core-library-and-family-connections.md) | One core for every family; each family runs its own connection service, built with Marcel's kit | decided; kit details proposed |

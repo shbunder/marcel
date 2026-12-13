@@ -1,38 +1,46 @@
-# ADR-016: One core for every family; connections come from a library or the family's own folder
+# ADR-016: One core for every family; each family runs its own connection service, built with Marcel's kit
 
-Date: 2026-12-13 · Status: proposed (the direction is the owner's ask; the shape is for the owner to accept)
+Date: 2026-12-13 · Status: decided by the owner (the shape); the kit's details are proposed in `project/design/core-and-family.md`
 
 ## Decision
-Marcel has three layers. **The core** (the AI, conversation, memory, asking first, the family
-and phones, each member's files and code workspace, and the engine that runs connections) is
-the same in every home and lives in this repository. **The library** is a set of ready
-connections in this repository that any family can switch on. **The family's own folder** sits
-outside this repository, on the server: which connections are on and their settings, the
-family's own connections and jobs, and its own versions of library ones.
+**The core** (the AI, conversation, memory, asking first, the family and phones, each member's
+files and code workspace) is the same in every home and lives in this repository as
+marcel-agent.
 
-A connection depends only on the connection kit (`marcel_conn.sdk`) and on what it declares
-about itself, which gains a kit version, who may have it, which settings are per user, and how
-a member signs in. The full design is in `project/design/core-and-family.md`.
+**Connections run in the family's own connection service**: a separate program, built from the
+family's own private git repository, with whatever Python libraries the family needs.
+marcel-agent talks to it over MCP.
+
+**This repository defines the kit to build that service**, like Rasa's action server but on
+open standards: how a tool is declared (it reads, or it writes and carries the question the
+member is asked), its groups and who may have them, the caller's identity, each member's
+sign-ins, checks on every answer, a test kit and a template. **A library of ready connections
+ships with the kit**; a family switches them on in its own service and writes its own beside
+them. The kit's promise carries a version.
 
 ## Why
 - The owner, 2026-12-13: the agent, files and Python workspace are generic; the connectors are
-  what every family owner will want to adapt, and the design has to be clean for that.
-- Updating Marcel must never break a family's connections, and a family must never need to
-  change Marcel's code. One written promise between the two is how that holds.
-- marcel-conn already has most of it: connections are folders, they may import only the kit
-  (checked on load), and a later folder replaces an earlier one with the same name.
-- Files and code stay core because their safety rules are the point (research of 2026-12-12).
+  what every family owner will adapt; and "I would run the connections in a different service
+  on a different repo, but in the marcel repo the SDK is defined to create that connection
+  service and run it". Family connections in a private repository was the owner's choice.
+- A separate service lets a family use any library without touching Marcel, and keeps a
+  family's logins out of Marcel's public repository.
+- The tactical_euda project shows the declaration shape works: a tool that writes cannot be
+  declared without its question, groups load step by step, and checks run on every tool a
+  service lists.
 
 ## What we gave up
-- **Everything in one repository**, the family's own connections included. Simplest to start,
-  but every family would carry a fork, and the owner's newspaper login would sit in a public
-  repository's history.
-- **Connections as installable packages.** Cleaner versioning, but heavier for a family owner
-  than a folder; can be added later as another place to load from.
+- **Connections as folders inside one marcel-conn** (the first version of this decision, the
+  same day): simpler to run, but a family could only use the libraries Marcel ships, and its
+  code would live inside Marcel's service.
+- **Plain MCP servers with nothing on top**: any MCP server would work, but Marcel could not
+  rely on a server saying which tools change things or who may use them. A plain outside
+  server can still be added later, with a list written by the owner of which tools write.
 
 ## What follows
-- Stories EXT-1 to EXT-4 and WS-1 to WS-3, in the order the design lists.
-- Today's connections split: weather, news, iCloud, Slack, reMarkable and claude-code
-  (owner-only) to the library; the newspaper login, the morning page and its tools to the
-  owner's own folder.
-- The three open points in the design are the owner's to settle before EXT-1.
+- marcel-conn (Harry's engine) becomes the kit; its connections become the library or the
+  owner's own repository. Harry is switched off when the owner's service does what it does.
+- Stories WS-1, KIT-1 to KIT-6, WS-2 and WS-3, in the order the design lists.
+- ADR-013 (each user separately) holds; the sign-ins live in the service that needs them.
+- Open: Python declarations instead of Harry's Markdown files (recommended), and the library as
+  part of the kit (recommended).

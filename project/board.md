@@ -61,15 +61,17 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   settings template) is missing. They should fail instead: without that file the whole
   `docker compose up` fails.
 
-**One core, a library, and each family's own connections** (ADR-016, proposed; design in
-`design/core-and-family.md`)
-- EXT-1 A family folder outside the repository, mounted into marcel-conn; today's connections
-  split into the library and the owner's own folder.
-- EXT-2 A connection declares its kit version, who may have it, which settings are per user,
-  and how a member signs in; checked when loading.
-- EXT-3 Sign-ins per user and a token per user in marcel-conn (ADR-013 steps 1 to 3).
-- EXT-4 A template, a test kit and a page for owners: "Make a connection for your family".
-- WS-1 Each member's folder and file tools in marcel-agent.
+**One core for every family; each family runs its own connection service** (ADR-016, decided
+by the owner; design in `design/core-and-family.md`)
+- KIT-1 The kit's tool declarations (reads / writes with its question, groups, `_meta`, answer
+  shapes) and its checks, on a tiny example service; marcel-agent asks first from the
+  declared question.
+- KIT-2 Who is calling: a short-lived signed note from marcel-agent on every call.
+- KIT-3 Groups and step-by-step loading in marcel-agent.
+- KIT-4 Sign-ins per member in the kit (form first, OAuth later), and the app's form.
+- KIT-5 The template and the guide: "Make your family's connection service".
+- KIT-6 The library rebuilt with the kit; the owner's own repository with the newspaper and the
+  morning page; Harry switched off.
 - WS-2 The offline sandbox per member, with the document libraries.
 - WS-3 Files in and out through connections, with the asking card.
 

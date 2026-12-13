@@ -1,172 +1,181 @@
 # What every family gets, and what each family makes its own
 
-Written 2026-12-13. A proposal: the owner decides (ADR-016). Nothing here is built unless it
-says **(built)**.
+Written 2026-12-13, revised the same day with the owner's answers (ADR-016). Nothing here is
+built unless it says **(built)**.
 
 ## The idea in five lines
 
-- Marcel is two things. **The core** is the same in every home. **The connections** are what
-  makes it one family's Marcel.
-- The core is the AI, the conversation, memory, the asking-first rules, the family and its
-  phones, the member's files and the code workspace, and the engine that runs connections.
-- A connection is a folder: a short description and a small Python file. Marcel ships a
-  library of ready ones. A family switches on the ones it wants, and writes its own.
-- A family's own folder lives outside Marcel's code, in its own place. Updating Marcel never
-  touches it, and it never needs Marcel's code changed.
-- Between the two sits one small, written promise: what a connection may use, and what it
-  must say about itself. That promise changes rarely, and never without warning.
+- **The core is the same in every home**: the AI, the conversation, memory, asking first, the
+  family and its phones, each member's files and the code workspace. It lives in this
+  repository and runs as marcel-agent.
+- **Connections run in the family's own connection service**, a separate program built from
+  the family's own repository, with whatever Python libraries the family needs.
+- **This repository defines the kit for building that service**: how a tool is declared, what
+  it must say about itself, how it learns who is calling, how sign-ins are kept, how it is
+  tested and run. Like Rasa's action server, but with open standards: MCP between the two.
+- **A library of ready connections ships with the kit.** A family switches on the ones it
+  wants inside its own service, and writes its own next to them.
+- **The kit's promise is versioned.** A family's service says which version it was built for;
+  Marcel says plainly when it no longer speaks that version.
 
-## Three layers
+## The parts
 
-| Layer | What is in it | Who changes it | Where it lives |
+| Part | What it is | Whose | Where |
 |---|---|---|---|
-| **The core** | marcel-agent (the AI, conversation, memory, asking first, family and pairing, files and code workspace) and marcel-conn's engine (finding and loading connections, serving their tools, sign-ins per user, the clock for jobs, alerts) | Marcel's developers | This repository |
-| **The library** | Connections any family could use: weather, news feeds, web search and fetch, calendars (iCloud, Google), mail, Slack, reMarkable, Plex and Overseerr | Marcel's developers; families may offer theirs | This repository, `src/conn/library/` |
-| **The family's own** | Which library connections are on and their settings; connections written for this family alone (a newspaper login, a school portal); a family's own versions of library ones; jobs such as a morning page | The family's owner | A folder on the home server, best kept in the family's own private git repository |
+| **marcel-agent** | The core: the AI, conversation, memory, asking first, family and pairing, each member's files, the code workspace, and finding and loading the tools of the connection services | Marcel's | This repository, `src/agent` |
+| **The connection kit** | A Python package to build a connection service: tool declarations, groups, who may use what, the caller's identity, per-user sign-ins, checks on every answer, a test kit, a template | Marcel's | This repository, `src/kit` (grown from today's marcel-conn engine) |
+| **The library** | Ready connections built with the kit: weather, news feeds, web search and fetch, calendars, mail, Slack, reMarkable, Plex and Overseerr, the owner's Claude | Marcel's; families may offer theirs | This repository, part of the kit |
+| **The family's connection service** | A small program: the kit, the library connections the family switched on with its settings, and the family's own connections and jobs | The family's | The family's own private git repository, run as its own container on the home server |
 
-Each member's sign-ins are none of these. They are data, kept per user in marcel-conn's data
-volume, and backed up with the rest of Marcel's data.
+A family runs one connection service, or more if it wants (one per hobby, say). marcel-agent
+is told their addresses. Each member's sign-ins are kept by the service that needs them.
 
-## What stays the same in every home, and why
+## What stays the same in every home
 
-The core is everything where a mistake hurts the whole family, or where one design is
-plainly right. A family should not have to think about it, and should not be able to break it.
+- **The AI and its fixed instructions** (ADR-002). A family changes what Marcel can reach, not
+  how Marcel thinks.
+- **Asking first** (ADR-009). marcel-agent decides whether a tool call waits for the member,
+  from what the tool declares. A service cannot make a changing tool skip the question: a
+  "writes" tool always carries its question (below), and marcel-agent asks.
+- **Who may use what**: roles, children, owner-only, daily limits (ADR-014). marcel-agent
+  tells the service who is calling; the service's kit refuses what that member may not have,
+  and marcel-agent does not offer it in the first place.
+- **Files and code**: each member's folder and the offline sandbox (see below).
 
-- **The AI and its fixed instructions.** One agent; the text it is given never changes per
-  family (ADR-002, and the prompt cache depends on it).
-- **Asking first.** A tool that changes something waits for the member, unless it is marked
-  read-only (ADR-009). A family's connection cannot switch this off; it can only mark a tool
-  read-only, and a test checks the mark is there.
-- **Who may use what.** Roles, children, owner-only connections, daily limits (ADR-014).
-- **Files and code.** Each member's folder, and the offline sandbox that runs Python in it
-  (see below). The same for every family, because its safety rules are the point.
-- **The engine.** How connections are found, loaded, checked, served and given their sign-ins.
+## The kit: how a connection is declared
 
-## What a family makes its own
+Ideas taken from the tactical_euda project (an MCP gateway with labelled tools and step-by-step
+loading), adapted for services that families build and release on their own.
 
-- **Switching on.** A library connection is off until the family's folder switches it on and
-  gives it its settings (a place for the weather, the feeds for the news).
-- **Writing one.** A folder in the family's folder, made from a template. It may use only the
-  connection kit (below). Everything else is refused when it loads.
-- **Replacing one.** A family's folder may hold a connection with the same name as a library
-  one; the family's wins. This is how a family fixes or changes a library connection without
-  waiting for a new Marcel. **(built in marcel-conn: later folders win on name)**
-- **Jobs.** A job runs on a schedule (a morning page at 06:30). It belongs to one member, and
-  runs as that member: with their sign-ins and their limits.
+**Two ways to declare a tool, and only two.** A tool either reads or writes:
 
-What a family cannot change: the AI's instructions, the asking-first rule, the roles, the
-files and code rules, and anything in the core's code. If a family needs one of those changed,
-that is a change to Marcel for everyone.
+```python
+service = Service('our-family', kit=1)
+media = service.group('media', 'Films and series: ask for one, see what is coming',
+                      for_='everyone', main=True)
 
-## The promise between them: the connection kit
+@media.reads(summary='I look up what films and series are on Plex or on their way')
+def media_search(title: str) -> Found: ...
 
-A connection depends on two things, and on nothing else:
+@media.writes(summary='I ask Overseerr for a film or series',
+              asks='Request {title} for the family?', button='Request',
+              may_stand=False)
+def media_request(title: str, kind: Literal['film', 'series']) -> Requested: ...
+```
 
-1. **What it may import** — `marcel_conn.sdk`, and the Python libraries Marcel ships with.
-   Reaching past the kit is refused when the connection loads. **(built)**
-2. **What it must say about itself** — the description at the top of its `CONNECTOR.md`,
-   `TOOL.md` or `JOB.md`. **(built, in part)** Today it says: its name, what it provides, its
-   settings and which of them are secrets, whether its sign-in expires, and for each tool
-   whether it is read-only. The proposal adds:
-   - `kit: 1` — which version of the promise it was written for. A connection written for a
-     version Marcel no longer offers is skipped, and the reason is said plainly.
-   - `for:` — who may have it: `everyone`, `adults`, `owner`, or `children-with-permission`
-     (ADR-014). Missing means `adults`.
-   - for each setting, `per: user` or `per: family`. A calendar password is per user; the
-     feeds of a newspaper are per family. This is what lets one connection serve every member
-     with their own sign-in (ADR-013).
-   - `sign-in:` — how a member connects it: `none`, `form` (fields typed into the app), or
-     later `oauth`. The app draws the form from the declared fields; the AI never sees them.
+- A **reads** tool runs without asking. A **writes** tool must carry the question the member
+  sees, with `{argument}` blanks, and the words on the yes button. Leaving either out is an
+  error when the service starts, so a changing tool can never slip through unasked.
+- `may_stand` says whether "yes, and don't ask again" may be offered. Never for sending,
+  deleting, paying or reaching outside the family.
+- `summary` is one sentence for the member, in Marcel's voice, shown in the app's list of what
+  Marcel can do. The function's own text is for the AI: when to use it, what to call next.
+- Every tool says the shape of its answer (a typed result). The kit checks each answer against
+  that shape before it leaves, and names only the place that is wrong, never the value.
 
-**How the promise is kept:** the kit's version is written down; a breaking change means a new
-version, the old one keeps working for at least one release, and the load report says which
-connections still use the old one. A family's connections come with their own tests, which a
-test kit lets them write without a running Marcel.
+**Groups.** Tools belong to a group, at most ten per group. A group has a one-line description
+the AI sees before it is loaded, says who may have it (`everyone`, `adults`, `owner`,
+`children-with-permission`), and may be the service's `main` group or an `opt_in` one (a
+member switches it on: personal data, money). The AI sees one line per group and loads a
+group when it needs it. At most one reading tool per service is offered from the start.
 
-## Sign-ins per user
+**What travels in MCP.** Ordinary MCP tools, with the standard read-only hint, and the rest in
+the tool's `_meta` under a `marcel/` prefix: `summary`, `group`, `startsLoaded`, `asks`,
+`button`, `mayStand`, `for`. The service's own description (`serverInfo` and its `_meta`)
+carries `marcel/kit` (the version of this promise), its groups with their descriptions, and
+its sign-ins. marcel-agent reads all of it cautiously: anything missing or oddly written counts
+as "changes something, asks first".
 
-Today marcel-conn serves one person: each connection is built once, at start, with one set of
-sign-ins. The proposal (the steps of ADR-013):
+**Answers that suit the AI.** The kit's guide, and checks where they can be checked: a search
+returns enough to choose, and a second tool opens one; lists sit under a named key; a long
+list ends with a `more` handle; a big result is a file (see below); an error says, in a
+sentence, whether anything happened and whether trying again helps.
 
-- marcel-conn knows its users by token: each family member's Marcel, and the owner's own
-  Claude as a user of its own.
-- A tool is told who is calling. A connection is built for that user when first needed, from
-  that user's settings, and kept for a while. One user's connection is never handed to another.
-- Settings marked `per: user` come from that user's sign-ins; `per: family` from the family's
-  folder. A secret is never in the family's folder.
-- A member sees only the tools of connections they have connected and may have.
+## Who is calling, and their sign-ins
+
+- marcel-agent gives each service a short-lived signed note for every call: which member,
+  their role, child or not. The service checks the signature; nothing else lets a call in.
+  No shared password between marcel-agent and a service.
+- A connection declares the sign-in it needs: `none`, `form` (fields such as a username and an
+  app password, which the app shows and sends past the AI) or `oauth` (the phone's sign-in
+  sheet). Settings are marked per member or per family.
+- The kit keeps each member's sign-ins in the service's own data, encrypted, and hands a tool
+  the calling member's. One member's sign-in is never used for another.
+- The owner's own Claude is a user too (ADR-013), with its own note.
+
+## How marcel-agent finds and loads tools
+
+- At start, and every so often, marcel-agent asks each service for its tools and keeps a copy.
+  A service that is down keeps its last copy; the member is told that part is unavailable.
+- The AI's first view is one line per group the member may have, plus the few tools marked to
+  start loaded. Above about fifteen groups, only names, and a tool to search them.
+- When the AI loads a group, marcel-agent opens the service on first use and offers that
+  group's tools. The question and button for a writing tool come from the copy, so the app
+  can show them as a card.
+- What marcel-agent sends to Claude stays the same from turn to turn (one line per group, in a
+  fixed order), so the prompt cache holds.
 
 ## Files and the code workspace (core)
 
 The same in every home, as the research of 2026-12-12 recommends
 (`project/research/sandbox-files-connectors-research.md`):
 
-- **Each member has a folder** with `inbox/` (what arrived; read-only to code), `work/` and
-  `outputs/` (what may leave, after asking).
-- **marcel-agent gives the AI file tools** on that folder only, chosen by sign-in. Big tool
-  results become files; the AI sees a preview.
-- **Python runs in a sandbox**, one per member: no network, that member's folder only, limits
-  on time and memory, a fresh process per run. marcel-agent sends it code and gets results;
-  it starts no process itself.
-- **Connections and files meet only through marcel-agent.** A connection that produces a file
-  (a downloaded page, a mail attachment) returns it; marcel-agent puts it in the member's
-  `inbox/`. To send a file out, the AI names a path; marcel-agent passes the bytes and asks
-  the member first. marcel-conn never sees a member's folder; the sandbox never sees a
-  connection.
+- Each member has a folder: `inbox/` (what arrived; read-only to code), `work/` and `outputs/`.
+- The AI has file tools on that folder only, chosen by sign-in. **(being built: WS-1)**
+- Python runs in an offline sandbox, one per member, that member's folder only.
+- **Connections and files meet only through marcel-agent.** A tool that produces a file returns
+  it; marcel-agent puts it in the member's `inbox/`. To send a file out, the AI names a path;
+  marcel-agent passes the bytes to the tool, after asking. A connection service never sees a
+  member's folder, and the sandbox never sees a connection.
 
-This is why the workspace is core and not a connection: its rules are what keep a family's
-files safe, whatever connections a family adds.
-
-## The folders, on the server
+## The family's repository
 
 ```
-marcel/                       this repository, updated with git pull
-  src/agent/                  core
-  src/conn/marcel_conn/       core: the engine and the connection kit
-  src/conn/library/           the library of connections
-~/marcel-family/              the family's own, best kept as a private git repository
-  family.toml                 which library connections are on, and their family settings
-  connections/<name>/         the family's own connections, and replacements of library ones
-  jobs/<name>/                the family's jobs
-  tests/                      tests of the family's own connections
-docker volumes                data: conversations, memory, sign-ins per user, members' files
+our-family/                   the family's own private git repository
+  service.py                  the service: which library connections are on, and the family's own
+  connections/                the family's own connections, written with the kit
+  jobs/                       the family's jobs (a morning page at 06:30)
+  tests/                      the kit's checks run on every tool, plus the family's own tests
+  pyproject.toml              the kit, the library, and any other libraries the family needs
+  Dockerfile                  from the kit's template
+  compose.yml                 joins Marcel's network on the home server
 ```
 
-`docker compose` mounts `~/marcel-family` into marcel-conn, read-only. Starting Marcel on a
-folder with a connection that does not load says which one and why, and everything else runs.
+The kit's template makes this in one command. Its checks list the service's own tools and test
+every rule above, so a new tool is checked without anyone writing a test for it.
 
 ## What moves where, from today
 
-Today all of marcel-conn's connections sit in `src/conn/.harry/`, the owner's own among them.
-Proposed:
+marcel-conn today is Harry's engine: one service with every connection inside it, built once
+at start with one person's sign-ins. It becomes the kit; its connections become the library or
+the owner's own.
 
 | Today | Goes to |
 |---|---|
-| weather, news, icloud, slack, remarkable | the library |
-| tijd (one newspaper's login) | the owner's family folder |
-| claude-code (runs the owner's Claude on the server) | the library, owner-only |
-| morning-page job, digest tools | the owner's family folder (the morning page is the owner's) |
+| The loader, the MCP server, the scheduler, alerts, the import guard | The kit |
+| weather, news, iCloud, Slack, reMarkable | The library |
+| claude-code (runs the owner's Claude on the server) | The library, owner-only |
+| tijd (one newspaper's login), the morning page and its tools | The owner's own repository |
 
 ## Steps, smallest first
 
-Each is a story for the board once the owner agrees.
+1. **WS-1** Each member's folder and file tools in marcel-agent. **(being built)**
+2. **KIT-1** The kit's tool declarations (`reads`, `writes`, groups, `_meta`, answer shapes) and
+   its checks, on a tiny example service; marcel-agent reads the copy of a service's tools and
+   asks first from the declared question.
+3. **KIT-2** Who is calling: marcel-agent's signed note per call; the kit checks it.
+4. **KIT-3** Groups and step-by-step loading in marcel-agent.
+5. **KIT-4** Sign-ins per member in the kit (form first, OAuth later), and the app's form.
+6. **KIT-5** The template and the guide: "Make your family's connection service".
+7. **KIT-6** The library rebuilt with the kit; the owner's own repository made from the
+   template with the newspaper and the morning page; Harry switched off.
+8. **WS-2, WS-3** The offline sandbox, and files in and out through connections.
 
-1. **EXT-1** A family folder outside the repository, mounted into marcel-conn, and the split of
-   today's connections into library and the owner's folder. Nothing else changes.
-2. **EXT-2** The description gains `kit:`, `for:`, `per:` and `sign-in:`, checked when loading.
-3. **EXT-3** Sign-ins per user and a token per user in marcel-conn (ADR-013 steps 1 to 3).
-4. **EXT-4** A template and a test kit for a family's own connection, and a page for owners:
-   "Make a connection for your family".
-5. **WS-1** The member's folder and file tools in marcel-agent.
-6. **WS-2** The offline sandbox per member, with the document libraries.
-7. **WS-3** Files in and out through connections, with the asking card.
+## Open points
 
-## Open points for the owner
-
-1. **Where the owner's own folder lives.** A private git repository of its own is the
-   recommendation; the alternative is a folder on the server that is only backed up.
-2. **The library's bar.** Library connections get the core's tests and gates; a family's own
-   get only what the family wants. Agreed?
-3. **Python libraries for connections.** A family connection may only use libraries Marcel's
-   image ships. Adding one means a request to Marcel, not a change in the family folder. The
-   alternative (a family adds its own) makes updates fragile.
+1. **Folders or code.** Harry declared a connection in a Markdown file beside its Python;
+   the kit proposed here declares it in Python (`@group.reads(...)`). One place is easier to
+   keep right, and the tactical_euda project shows it works. The library would be rewritten
+   once. Recommended: Python.
+2. **The library's place.** Part of the kit package (one install), or a package of its own
+   (released separately). Recommended: part of the kit until it grows.
