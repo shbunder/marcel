@@ -21,6 +21,12 @@ docker compose ps            # marcel-agent, marcel-conn and marcel-conn-browser
 
 The first build takes several minutes: marcel-conn's image carries a browser.
 
+**marcel-conn needs Claude Code installed on the server**, at `~/.local/bin/claude` for the
+user who runs `docker compose`. Its `claude-code` connection runs that program to build the
+morning page, and Docker refuses to start marcel-conn (and with it `docker compose up`) when
+the file is missing. It has to be the Linux program: on a Mac the file is there but cannot run
+inside the container.
+
 ## Adding a family member
 
 ```sh

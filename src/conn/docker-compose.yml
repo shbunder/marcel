@@ -59,8 +59,19 @@ services:
         source: ./.harry
         target: /settings
         read_only: true
-      # Nothing else of yours is mounted here. Harry never calls a model, so it needs no
-      # provider credential — see .claude/rules/no-model-calls.md.
+      # The Claude Code CLI a job's brief is run with — the host's own binary, read-only, and
+      # nothing else of Claude's: no `~/.claude`, no login. The connector's token comes from its
+      # own `.env.local` through the mount above. `~/.local/bin/claude` is a link to the current
+      # version, and Docker follows it again on every start, so an update on the host arrives
+      # with the next restart. `create_host_path: false` because the alternative is Docker
+      # making a root-owned directory where the CLI installs itself; without Claude Code on
+      # the host, `make up` refuses and names the path. See .claude/rules/no-model-calls.md.
+      - type: bind
+        source: ${HOME}/.local/bin/claude
+        target: /usr/local/bin/claude
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       # Europe/Brussels matters: the 06:30 job is a local time, not a UTC one.
       TZ: Europe/Brussels

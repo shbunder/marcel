@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -32,15 +33,20 @@ from .capability_copy import copy_capability
 REPO = Path(__file__).parent.parent
 HARRY = REPO / '.harry'
 
-CONFIGURED_BY_THIS_MACHINE = re.compile(r'^HARRY_(WEATHER|NEWS|ICLOUD|REMARKABLE|SLACK|TIJD)_')
+CONFIGURED_BY_THIS_MACHINE = re.compile(r'^HARRY_(WEATHER|NEWS|ICLOUD|REMARKABLE|SLACK|TIJD|CLAUDE_CODE)_')
 """Anything a developer exported that would configure a connector this test wants bare.
 
 Matched by prefix rather than listed key by key, so a setting added to a declaration
 tomorrow is cleared without anyone remembering to come back here.
 """
 
-LOADS_WITH_NOTHING_SET = {'weather', 'news'}
-"""The two connectors whose every setting carries a default."""
+LOADS_WITH_NOTHING_SET = {'weather', 'news', 'claude-code'}
+"""The three connectors whose every setting carries a default.
+
+`claude-code` needs one thing a setting cannot give it: the Claude Code CLI on the machine. The
+fixture below points its `BINARY` at this Python, so the answer does not depend on whether the
+machine running the suite has Claude Code installed; the test after the roster takes it away.
+"""
 
 SKIPPED_WITH_ITS_SETTING = {
     'icloud': ('username', 'app_password'),
@@ -66,7 +72,7 @@ DIGEST_TOOLS = {'digest_list_candidates', 'digest_build'}
 
 
 @pytest.fixture
-def bare(tmp_path, monkeypatch):
+def bare(tmp_path, monkeypatch, request):
     """Harry started from a copy of the real `.harry/`, with nothing configured anywhere."""
     import marcel_conn.config
 
@@ -74,6 +80,7 @@ def bare(tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     # A mounted settings directory is this machine's credentials by another route.
     monkeypatch.delenv('HARRY_CAPABILITY_SETTINGS_DIR', raising=False)
+    monkeypatch.setenv('HARRY_CLAUDE_CODE_BINARY', getattr(request, 'param', sys.executable))
 
     marcel_conn.config.get_settings.cache_clear()
     monkeypatch.setattr(marcel_conn.config, 'BUNDLED_CAPABILITIES', tmp_path / 'no-bundled')
@@ -176,3 +183,16 @@ def test_every_capability_in_the_tree_is_accounted_for(bare):
         assert row['status'] in {'loaded', 'skipped'}
         if row['status'] == 'skipped':
             assert row.get('reason'), f'{row["name"]} was skipped without saying why'
+
+
+@pytest.mark.parametrize('bare', ['/nowhere/claude'], indirect=True)
+def test_a_machine_without_claude_code_skips_the_runner_and_the_morning_page_says_why(bare):
+    """The runner needs the CLI, and the morning page needs the runner. Both are skipped
+    saying so, and nothing else changes."""
+    found = rows(bare)
+
+    assert found['claude-code']['status'] == 'skipped'
+    assert 'the Claude Code CLI was not found at /nowhere/claude' in found['claude-code']['reason']
+    assert found['morning-page']['status'] == 'skipped'
+    assert found['morning-page']['reason'] == 'it runs through claude-code, which did not load'
+    assert found['weather']['status'] == 'loaded'

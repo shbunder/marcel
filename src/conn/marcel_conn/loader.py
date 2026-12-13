@@ -183,6 +183,7 @@ def _load_one(capability: Capability, catalogue: Catalogue, alerts: Any = None) 
         fields, body = _declaration(capability, kind)
         config = _settings(capability, fields)
         connectors = _connectors_for(fields, catalogue)
+        _check_runner(capability, fields, catalogue)
         # Built before anything that could fail with a credential in its message, because
         # the Context is what knows which values are secret and scrubs them.
         capability.context = Context(
@@ -302,6 +303,28 @@ def _connectors_for(fields: dict[str, Any], catalogue: Catalogue) -> Connectors:
             reached[name] = found.target
 
     return Connectors(reached)
+
+
+def _check_runner(capability: Capability, fields: dict[str, Any], catalogue: Catalogue) -> None:
+    """A job naming a runner loads only when that runner is there to run it.
+
+    The same answer `requires:` gives, and for the same reason: a job that loaded without its
+    runner would look installed in /health and fail at 06:30 instead of at start-up, where the
+    start-up alert names it.
+
+    A job with both a `job.py` and a runner has two things to run and no way to choose, so it
+    is refused rather than having one of them quietly ignored.
+    """
+    named = fields.get('runner')
+    if not named:
+        return
+    if (capability.folder / BY_NAME['job'].module).is_file():
+        raise Skip(f'it has a runner ({named}) and a {BY_NAME["job"].module} — one thing to run, not two')
+    found = catalogue.get('connector', str(named))
+    if found is None or found.status != LOADED:
+        raise Skip(f'it runs through {named}, which did not load')
+    if found.runner is None:
+        raise Skip(f'it runs through {named}, which cannot run a brief')
 
 
 def _register(capability: Capability, kind: Kind) -> None:

@@ -12,44 +12,13 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
-| **CONN-0** | Harry moves in as `src/conn` (second half: the server's newer copy) | See the note under "Waiting on something outside". |
-
-## Waiting on something outside
-
-A story here is built as far as it can be, and waits for one named thing. It is not done.
-
-| Id | Story | Done when |
-|---|---|---|
-| **CONN-0** | Harry moves in as `src/conn` | Harry's newest code (the copy on the home server, not the September one on the laptop) is in `src/conn` as `marcel-conn`, its own tests pass here, and `docker compose up` starts both services (ADR-011). |
-
-Where CONN-0 stands (2026-12-13):
-
-- **Done:** Harry's code from GitHub (commit `7967e54`, 2026-09-19) is in `src/conn` as
-  `marcel-conn`. Its own gate passes here (`make check-conn`: 967 tests pass, coverage 94%
-  against a floor of 85%), and the same 967 pass in a clean Linux container. On the laptop `docker compose up` started
-  marcel-agent, marcel-conn and its browser container, all healthy; marcel-conn refused calls
-  without its token, and marcel-agent could reach it by name. What changed, what kept the
-  Harry name and what stayed behind is in `src/conn/README.md`.
-- **Found on 2026-12-13:** the Harry on the home server is newer. Its copy is 41 finished
-  changes ahead (commit `3c1cc0a`, 2026-09-28) and none of them is on GitHub. A read-only scan
-  there found no secret, address or home path in what they add.
-- **The biggest of those changes** adds a connection called `claude-code`. It starts a Claude
-  Code session from inside the connection service, signed in with the owner's Claude
-  subscription, to build the morning page on the server's own clock. ADR-011 says marcel-conn
-  makes no model calls of its own, and ADR-012 says Claude sessions are paid for with an API
-  key. The owner decides whether it comes along as it is.
-- **Decided by the owner on 2026-12-13 (ADR-013):** Harry is redone here. The 41 changes come
-  straight into this repository, the `claude-code` connection with them, as it is.
-- **Under way:** the home server sends the changes as one patch on a temporary branch of this
-  repository; then the move is redone from `3c1cc0a`.
-- CONN-1 (the two services proven together) follows, so that it is not built on the older code.
+| **CONN-1** | The two services proven together | A test starts marcel-agent and marcel-conn and proves: each member's own token arrives, a read-only tool runs without asking, any other tool pauses the turn. The two `# pragma: no mutate` lines in `marcel_agent/connections.py` and `marcel_agent/main.py` are removed. |
+| **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. Built in the owner's new look (ADR-015). |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
 | Id | Story | Done when |
 |---|---|---|
-| **CONN-1** | The two services proven together | A test starts marcel-agent and marcel-conn and proves: each member's own token arrives, a read-only tool runs without asking, any other tool pauses the turn. The two `# pragma: no mutate` lines in `marcel_agent/connections.py` and `marcel_agent/main.py` are removed. |
-| **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. |
 | **APP-3** | Pairing | A fresh install asks for the backend link (QR or paste), stores its token in the Keychain, and reaches the conversation. |
 | **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. Needs an Apple signing team. |
 
@@ -78,6 +47,10 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 - IOS-GATES The same quality gates for the Swift code (lint, tests, coverage, CRAP, mutation).
 
 **marcel-conn, after the move**
+- CONN-CLI marcel-conn refuses to start without Claude Code installed on the server (it mounts
+  the program for its `claude-code` connection), so a family without Claude Code cannot run
+  Marcel at all. Make that connection optional. The owner's to decide with ADR-013's open
+  point on how it pays (subscription or API key).
 - CONN-SWITCH The home server switches from the old Harry to marcel-conn: credentials copied
   over, clock turned on, the owner's Claude pointed at it, the old one turned off. After CONN-1.
 - CONN-GATES Raise marcel-conn's bar towards marcel-agent's: CRAP score, layering rules,
@@ -185,3 +158,4 @@ Before connections for the family (M3), and partly before M2:
 | **BE-14** | The approval flow is proven end to end | Four acceptance tests through the app's own endpoint: Marcel asks first and acts once the member agrees; it does not act on a no, and a no cannot be turned into a yes afterwards; a yes for something it never asked is refused; one member cannot say yes for another. No product code changed: this was behaviour the model library already gave, now pinned. 206 tests | 2026-12-13 |
 | **BE-11** (first part) | A lost phone, a link that ran out, someone leaving | `members relink <id>` cuts that member's phone off at once and prints a new pairing link; `members remove <id>` takes them out of the family (the only owner cannot be removed; their conversation and memory stay); `members list` shows who is in the family and whose phone is paired. 228 tests, 100% branch coverage, 918 of 918 planted bugs caught. Changing a role or a daily limit by command is not built | 2026-12-13 |
 | **APP-1** | The iPhone app shell is in `src/ios/` | The design kit, the giraffe, a welcome screen and a conversation screen from the October 2026 app build and run in the simulator from this repo (`make -C src/ios check`): 106 tests in five packages pass, and screenshots of both screens were looked at. The old backend link was left behind; replies and pairing are stand-ins until APP-2 and APP-3. Quests, map, items and buddies are not brought over. It still has the old look; the owner's new look (ADR-015) is built in APP-2 and after. Not tried: opening the project in Xcode and pressing Run, and tapping through by hand (this Mac's Xcode has no Simulator window) | 2026-12-13 |
+| **CONN-0** | Harry moves in as `src/conn` | Harry's newest code, the copy on the owner's server (`3c1cc0a`, 41 changes newer than GitHub, brought over as one privacy-checked patch), is in `src/conn` as `marcel-conn`. Its own gate passes here: 1,036 tests on the laptop and the same 1,036 in a clean Linux container. On the laptop `docker compose up` started marcel-agent, marcel-conn and its browser container, all healthy, with 9 capabilities loaded including `claude-code`, and the clock off. The page tests now draw with the server's own fonts, so they no longer depend on the machine. Not proven: the `claude-code` connection actually running a session (the laptop's Claude Code is a Mac program and cannot run in the container; it can on the server) | 2026-12-13 |

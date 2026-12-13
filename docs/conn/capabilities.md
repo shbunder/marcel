@@ -113,9 +113,21 @@ than failing on its first call.
 *go*, and this is how a capability raises one. **`log` is for whoever is reading the log;
 `alert` is for whoever is not.** See [alerting.md](alerting.md).
 
-A capability may also take on a **role** alongside its kind. There is one today:
-`registry.alerts(fn)` offers this capability as somewhere Harry can report a fault, and it
-does not use up the folder's one implementation — see [alerting.md](alerting.md).
+A capability may also take on a **role** alongside its kind: something it can additionally
+do, registered beside its client. A role does not use up the folder's one implementation.
+There are two today. A folder registers each at most once, and only a connector may
+register a runner:
+
+| Role | Registered with | Called with | What it promises |
+|---|---|---|---|
+| `alerts` | `registry.alerts(fn)` | One string, the message | Raises if it could not deliver — see [alerting.md](alerting.md) |
+| `runner` | `registry.runner(fn)` | Keywords only: `job`, `prompt` (the brief, verbatim), `model` (or `None`), `mcp_url`, `mcp_token` | Returns the session's last words when it has ended. Raises a sentence a person can act on when it could not run it, and that sentence is what reaches Slack |
+
+A runner starts a Claude session for a job's brief. `mcp_url` and `mcp_token` are how that
+session reaches Harry's tools: a connector cannot read core's settings, so core hands over
+exactly those two. A clean return does not mean the work was done — only the brief's
+`harry_mark_done` says that. When a session returns without it, the scheduler quotes the last
+words to Slack at once, and the watchdog still reports the miss at the deadline. `claude-code` is the one runner today; see [jobs.md](jobs.md).
 
 `context` is what the capability is told about itself:
 
@@ -138,7 +150,10 @@ relative imports between them are fine: a capability is a folder, and its client
 lives in a second file.
 
 A folder with **no Python at all** is a whole capability for a connector or a job. That is
-how a `trigger: claude` job is one markdown file: Claude runs the half that needs a mind.
+how a job with a brief is one markdown file: a Claude session runs the half that needs a
+mind. Two kinds of job have one. A `trigger: claude` job is fired from outside Harry. A job
+with `runner: <connector>` is fired by Harry's scheduler, which hands the brief to that
+connector — see [jobs.md](jobs.md).
 
 **A tool is the exception.** A tool with nothing behind it is one Claude will pick and then
 fail on, and that failure reads as a broken tool rather than an unfinished folder — so the
@@ -162,6 +177,9 @@ Each of these costs exactly that one capability, and each one's reason appears i
 | An import that reaches past the SDK | `reaches past marcel_conn.sdk — connector.py:9 imports marcel_conn.scheduler` |
 | `register` missing from the module | `connector.py has no register(registry, context)` |
 | A **tool** with no `tool.py` beside it | `no tool.py, so there is nothing for this tool to call` |
+| A job whose `runner:` did not load | `it runs through claude-code, which did not load` |
+| A job whose `runner:` names a connector that registered no runner | `it runs through slack, which cannot run a brief` |
+| A job with both a `runner:` and a `job.py` | `it has a runner (claude-code) and a job.py — one thing to run, not two` |
 | Anything the code raises | `ModuleNotFoundError: No module named 'caldav'` |
 
 Any value the capability declared `secret: true` is replaced with `[redacted]` in every

@@ -191,6 +191,55 @@ def headline_sizes(html: str) -> dict[bool, set[float]]:
     return sizes
 
 
+def laid_out(html: str, inside: str, wanted: str) -> list[tuple[float, float]]:
+    """Every `wanted` box laid out inside an `inside` box: its font size and its width, in points.
+
+    Rendered from the page's own markup and stylesheet, so it answers what the reader gets
+    rather than what the setting said. The index's row is sized in `em` against one base, and
+    only a render shows where that cascade landed — `em` on a `flex` basis resolves against the
+    element's own size, which is how the number's gutter once grew by a third unnoticed.
+    """
+    from weasyprint import HTML
+
+    found: list[tuple[float, float]] = []
+    # One box per element: WeasyPrint gives an element a block box and then a line box inside it
+    # for its text, and the line is only as wide as the words. The outermost is the one laid out.
+    seen: set[int] = set()
+
+    def walk(box, within: bool) -> None:
+        element = getattr(box, 'element', None)
+        classes = (element.get('class') or '').split() if element is not None else []
+        if inside in classes:
+            within = True
+        if within and wanted in classes and id(element) not in seen:
+            seen.add(id(element))
+            # WeasyPrint keeps both in CSS pixels; the stylesheet is in points.
+            found.append((round(float(box.style['font_size']) * 72 / 96, 2), round(box.width * 72 / 96, 2)))
+        for child in getattr(box, 'children', ()):
+            walk(child, within)
+
+    for page in HTML(string=html).render().pages:
+        walk(page._page_box, False)  # pyright: ignore[reportPrivateUsage]
+    return found
+
+
+def the_front(html: str) -> str:
+    """The page's stylesheet and its front sheet, without the sheets and articles behind it."""
+    ends = min(html.index(mark) for mark in ('<div class="sheet two"', '<article') if mark in html)
+    return html[:ends]
+
+
+def an_article(html: str) -> str:
+    """The page's stylesheet and the first article page."""
+    at = html.index('<article')
+    return html[: html.index('<div class="masthead"')] + html[at : html.index('</article>', at) + len('</article>')]
+
+
+def index_sizes(html: str) -> set[float]:
+    """The font size every headline in the front page's index is laid out at, in points."""
+    return {size for size, _ in laid_out(the_front(html), 'list', 'head')}
+
+
 def links(path: str) -> list[list[tuple[str, float, float]]]:
     """Every internal link on every page of the PDF, as `(destination, left, top)` in points.
 
@@ -566,9 +615,13 @@ def test_a_weather_source_that_says_it_failed_leaves_a_trace(digest, caplog):
 def test_a_front_sheet_that_will_not_fit_says_so(digest):
     """`crowded` is the only thing that reports the day column falling off the front sheet.
     A flex box does not split, so it lands wholly on page two the moment it is a point too
-    tall — and nothing about the answer would otherwise show it."""
+    tall — and nothing about the answer would otherwise show it.
+
+    Twenty-four of these sentences used to do it; the front sheet now fits itself, and that
+    page comes back with a smaller intro instead. It takes forty to leave no setting that
+    fits."""
     answer = built(digest(news={'many': 20}))(
-        intro='An intro so long that it pushes the day column off the front sheet. ' * 24,
+        intro='An intro so long that it pushes the day column off the front sheet. ' * 40,
         picks=[pick(n) for n in range(6)],
     )
 
@@ -1628,3 +1681,142 @@ def test_with_the_most_room_a_page_leaves_no_hour_is_taller_than_34pt(digest, mo
         assert grid / len(hours) <= 34.0, f'{grid / len(hours):.1f}pt an hour with {len(events)} event(s)'
         assert max(hours) <= 23, hours
         assert abs(grid - answer['fits']['timetable']) < 0.5
+
+
+# ---- the front page fits itself ---------------------------------------------------------------
+
+
+def heavy(digest, monkeypatch):
+    """A front page like 2026-09-20's: six full-length headlines, companions under two of them,
+    thumbnails, and an intro that runs to five lines. That morning the six came to 440pt of a
+    400pt column, so the day column — a flex row, which cannot split — went whole to page two
+    and the front page printed the masthead, the weather and the intro over two thirds of white."""
+    catalogue = digest(news={'many': 14, 'image': 'https://pictures.test/0.jpg', 'real_titles': True})
+    caught = drawn(catalogue, monkeypatch)
+    picks = [pick(n, topic=t) for n, t in enumerate(['belgium', 'world', 'world', 'tech', 'culture', 'oddity'])]
+    picks[1]['also'] = ['vrt-2026-09-15-story-7-and-what-came-of-it', 'vrt-2026-09-15-story-8-and-what-came-of-it']
+    picks[4]['also'] = ['vrt-2026-09-15-story-9-and-what-came-of-it', 'vrt-2026-09-15-story-10-and-what-came-of-it']
+    return built(catalogue)(intro=INTRO, picks=picks), caught
+
+
+@respx.mock
+def test_a_heavy_front_page_still_prints_its_day_column_on_page_one(digest, monkeypatch):
+    respx.get('https://pictures.test/0.jpg').mock(
+        return_value=httpx.Response(200, content=A_PIXEL, headers={'content-type': 'image/png'})
+    )
+    answer, _ = heavy(digest, monkeypatch)
+
+    assert answer['page']['crowded'] == [], answer['page']['crowded']
+    assert answer['fits']['news'] <= answer['fits']['column'], answer['fits']
+    at = starts(answer['page']['path'])
+    assert min(page for name, page in at.items() if name.startswith('story')) == 1, 'the day column is not on page one'
+
+
+def test_a_front_page_that_fits_is_left_at_full_size(digest, monkeypatch):
+    """Nothing about an ordinary morning changes: the intro is set at 11.5pt and the index at
+    10pt, which is the page as it printed before any of this."""
+    catalogue = digest(news={'many': 6})
+    caught = drawn(catalogue, monkeypatch)
+    answer = built(catalogue)(intro=INTRO, picks=[pick(0), pick(1)])
+
+    assert answer['fits']['front'] == {'intro': 11.5, 'index': 10.0}
+    assert answer['page']['crowded'] == []
+
+    # The row as it is laid out, not the size that was asked for. Its measurements are the ones
+    # this page had before it was sized in `em`: a 9.6pt headline and a 14pt number gutter. A
+    # basis in `em` reads the element's own size, so the gutter grew to 18.2pt the first time
+    # this was written, and nothing said anything.
+    front = the_front(caught['html'])
+    assert {size for size, _ in laid_out(front, 'list', 'head')} == {9.6}
+    assert {width for _, width in laid_out(front, 'list', 'n')} == {14.0}
+    assert {size for size, _ in laid_out(front, 'list', 'src')} == {7.0}
+
+
+def test_the_intro_gives_way_before_the_index(digest, monkeypatch):
+    """The intro is one paragraph about the day and the index is the news, so the intro is spent
+    first. This page fits once the intro is smaller, and the stories keep their size."""
+    catalogue = digest(news={'many': 20})
+    caught = drawn(catalogue, monkeypatch)
+    answer = built(catalogue)(
+        intro='An intro so long that it pushes the day column off the front sheet. ' * 24,
+        picks=[pick(n) for n in range(6)],
+    )
+
+    assert answer['fits']['front'] == {'intro': 9.8, 'index': 10.0}, answer['fits']
+    assert answer['page']['crowded'] == []
+    assert index_sizes(caught['html']) == {9.6}, 'the stories were made smaller before the intro was'
+
+
+@respx.mock
+def test_a_heavy_front_page_is_printed_smaller_than_a_light_one(digest, monkeypatch):
+    """Read off the laid-out page, not off the setting: the index's row is sized in `em` against
+    one base, and a base that reached nothing would leave every headline at 9.6pt."""
+    respx.get('https://pictures.test/0.jpg').mock(
+        return_value=httpx.Response(200, content=A_PIXEL, headers={'content-type': 'image/png'})
+    )
+    answer, caught = heavy(digest, monkeypatch)
+    # The same picture on both, so the thumbnail is one of the things being compared.
+    light = digest(news={'many': 6, 'image': 'https://pictures.test/0.jpg'})
+    light_caught = drawn(light, monkeypatch)
+    built(light)(intro=INTRO, picks=[pick(0), pick(1)])
+
+    assert answer['fits']['front']['index'] < 10.0, answer['fits']['front']
+
+    # The whole row comes down together, not the headline alone: one base, and everything in
+    # the row `em` against it.
+    def row(html: str) -> dict[str, float]:
+        front = the_front(html)
+        return {
+            'head': max(size for size, _ in laid_out(front, 'list', 'head')),
+            'src': max(size for size, _ in laid_out(front, 'list', 'src')),
+            'number': max(width for _, width in laid_out(front, 'list', 'n')),
+            'thumb': max(width for _, width in laid_out(front, 'list', 'thumb')),
+        }
+
+    crowded, roomy = row(caught['html']), row(light_caught['html'])
+    assert all(crowded[part] < roomy[part] for part in roomy), (crowded, roomy)
+
+
+@respx.mock
+def test_a_front_page_that_fits_at_no_setting_still_renders_and_says_so(digest, monkeypatch):
+    """The ladder cut to its most generous setting, so the heavy page has nowhere to go. The
+    page is still built and pushed — it is one page longer, not missing — and `crowded` is the
+    only thing that reports it."""
+    respx.get('https://pictures.test/0.jpg').mock(
+        return_value=httpx.Response(200, content=A_PIXEL, headers={'content-type': 'image/png'})
+    )
+    catalogue = digest(news={'many': 14, 'image': 'https://pictures.test/0.jpg', 'real_titles': True})
+    page = built(catalogue).__globals__['fit'].__globals__
+    monkeypatch.setitem(page, 'FRONT', ((11.5, 10.0),))
+
+    picks = [pick(n, topic=t) for n, t in enumerate(['belgium', 'world', 'world', 'tech', 'culture', 'oddity'])]
+    picks[1]['also'] = ['vrt-2026-09-15-story-7-and-what-came-of-it', 'vrt-2026-09-15-story-8-and-what-came-of-it']
+    answer = built(catalogue)(intro=INTRO, picks=picks)
+
+    assert answer['page']['crowded'] == ['the day column did not fit on the front sheet']
+    assert Path(answer['page']['path']).is_file()
+
+
+def test_the_article_pages_companion_rows_are_unchanged_by_the_index_scaling(digest, monkeypatch):
+    """The same row is drawn twice: in the front page's index, where `fit` scales it, and at the
+    foot of an article, where nothing does. The article's copy keeps its own base — delete that
+    one line from the stylesheet and every companion row on every article page shifts, which no
+    test could see until this one."""
+    catalogue = digest(news={'many': 6})
+    caught = drawn(catalogue, monkeypatch)
+    built(catalogue)(
+        intro=INTRO,
+        picks=[
+            {
+                'id': 'vrt-2026-09-15-story-0-and-what-came-of-it',
+                'note': 'The lead.',
+                'topic': 'world',
+                'also': ['vrt-2026-09-15-story-1-and-what-came-of-it'],
+            }
+        ],
+    )
+
+    rows = an_article(caught['html'])
+    assert {size for size, _ in laid_out(rows, 'alsoread', 'head')} == {10.5}, 'the companion headline moved'
+    assert {size for size, _ in laid_out(rows, 'alsoread', 'src')} == {7.0}, 'the companion source moved'
+    assert {width for _, width in laid_out(rows, 'alsoread', 'n')} == {14.0}, 'the companion number gutter moved'

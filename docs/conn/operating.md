@@ -42,8 +42,12 @@ Updating is `git pull` and `docker compose up -d --build`, as for marcel-agent.
 
 ## What the NUC needs installed
 
-Docker, and — **to run the gate on this machine** — three system libraries that WeasyPrint
-renders the page through:
+Docker, and **Claude Code at `~/.local/bin/claude`** — the morning page runs through it. The
+real stack mounts that file into the container, and `make up` refuses to start without it,
+naming the path. See [Running a brief through Claude Code](#running-a-brief-through-claude-code).
+
+**To run the gate on this machine**, three system libraries that WeasyPrint renders the page
+through:
 
 ```bash
 sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libcairo2
@@ -62,16 +66,17 @@ Mac: `brew install pango`.
 
 **A bare Harry is not an empty Harry**, and this is the state every credential arrives into
 one at a time. Start it on a machine with no `.env.local` anywhere and `/health`
-answers **8 loaded, 8 skipped**:
+answers **9 loaded, 8 skipped** (measured 2026-09-27):
 
 | | |
 |---|---|
 | **loaded** | `weather`, `news`, and the tools over them — `weather_forecast`, `news_search`, `news_article`, plus `digest_list_candidates` and `digest_build` |
+| | `claude-code` — it needs only the CLI the real stack mounts. Its token is not checked until the first run |
 | | `morning-page` — the job, and with it the watchdog. **It loads on a bare machine**, so a missed 07:00 is noticed from the first boot, before any source is configured |
 | **skipped** | `icloud` — *required settings app_password and username are not set* |
 | | `remarkable` — *required setting device_token is not set* |
 | | `slack` — *required settings bot_token and channel are not set* |
-| | `tijd` — its email and password are not set |
+| | `tijd` — *required settings email and password are not set* |
 | | `icloud_list_events`, `remarkable_push_document`, `remarkable_list_documents`, `slack_post` — each *needs <connector>, which did not load* |
 
 Weather and news declare no required setting, so both work with nothing configured at all.
@@ -94,6 +99,10 @@ docker compose --profile dev up -d marcel-conn-dev      # the dev one
 docker compose --profile dev stop marcel-conn-dev       # stop dev, leaving the real one running
 curl -s localhost:7432/health    curl -s localhost:7433/health    # what loaded, and whether the clock is on
 ```
+
+**Dev runs no briefs.** It has no Claude Code mounted and its clock is off, so it starts
+without `claude-code` and `morning-page`, and says so once at start-up. That is on purpose: a
+second stack must never build a second page.
 
 **Three containers, two stacks.** `marcel-conn` and `marcel-conn-dev` are the stacks; `marcel-conn-browser` is the
 browser the real stack reads De Tijd through, and it belongs to neither — see
@@ -384,6 +393,8 @@ They fail in different ways:
 | The iCloud app-specific password | The day you change your Apple ID password, which revokes every one at once | `Agenda unavailable`, and `Calendar: the password was refused` in Slack | Yes — generate a new one | [sources.md § The calendar](sources.md) |
 | A published calendar link | When the calendar is republished, or the sharer withdraws it | `Agenda unavailable`, and the link's name in Slack | **Only if the calendar is yours.** Otherwise it is theirs to reissue | [sources.md § A calendar your work publishes](sources.md) |
 | The reMarkable device token | Only if you revoke the device at my.remarkable.com | A failed push, and `reMarkable: the tablet refused the token` in Slack | Yes — remove the device and pair again | [sources.md § The tablet](sources.md) |
+| The Claude Code token | One year after `claude setup-token` made it, or when you revoke it | No page, `morning-page failed: … 401 OAuth access token is invalid. — run claude setup-token …` at 06:30, and `morning-page has not run today` at 07:00 | Yes — make a new one | [Running a brief through Claude Code](#running-a-brief-through-claude-code) |
+| Harry's own bearer token | Never on its own — only when you rotate it, or it leaks | If the claude.ai connector is not changed with it: claude.ai and Claude Desktop chats get 401. The morning page is unaffected | Yes — `.env.local`, restart, then the claude.ai connector's header, in one sitting | [mcp.md § Rotating the token](mcp.md) |
 
 Two of these are worth knowing before you need them.
 
@@ -430,23 +441,141 @@ up in `docker compose logs marcel-conn`.
 This is personal use of a subscription you pay for, on your own device. The password and the
 saved session are never shared and never committed.
 
+## Running a brief through Claude Code
+
+**At 06:30 Harry starts Claude Code on the NUC and hands it the morning page's brief.** The
+`claude-code` connector runs the CLI headless: Harry's MCP server is its only server, it has
+no shell and no file access, and it reads no settings and no `CLAUDE.md`. The session does
+the choosing and Harry does the rest. What that job looks like is in
+[jobs.md](jobs.md#a-job-harry-runs-through-a-runner); how the session is locked down is in
+[the connector's page](../.harry/connectors/claude-code/CONNECTOR.md).
+
+It needs two things on the NUC: Claude Code installed for your user, and a token.
+
+**The CLI is the host's own.** The real stack mounts `~/.local/bin/claude` read-only at
+`/usr/local/bin/claude`. Nothing else of Claude's is mounted — no `~/.claude`, no login.
+`~/.local/bin/claude` is a link to the current version, and Docker follows it again on every
+container start (measured 2026-09-27). So a Claude Code update on the host reaches Harry at
+its next restart, and nothing needs rebuilding.
+
+**The token** comes from `claude setup-token`. It spends your Claude subscription, lasts one
+year, and can be revoked on its own without touching your login.
+
+### Setting it up
+
+1. On any machine where you can open a browser:
+
+   ```bash
+   claude setup-token
+   ```
+
+   It prints a token starting `sk-ant-oat01-`.
+
+2. On the NUC, put it beside the connector. A heredoc keeps it out of a file git tracks:
+
+   ```bash
+   install -m 600 /dev/null .harry/connectors/claude-code/.env.local
+   cat > .harry/connectors/claude-code/.env.local <<'EOF'
+   OAUTH_TOKEN=paste-the-sk-ant-oat01-token-here
+   EOF
+   ```
+
+3. Restart Harry, so it reads the file:
+
+   ```bash
+   docker compose restart harry
+   ```
+
+4. Run the morning page now, rather than waiting for 06:30:
+
+   ```bash
+   make job-run JOB=morning-page
+   # morning-page: the session ended. harry_mark_done is what says the work was done — see /health.
+   ```
+
+   A page on the tablet and a fresh `last_finished` for `morning-page` in `make health` is
+   the pass. The line above only says the session ended.
+
+When Harry runs natively (`make serve`) on a machine where you are logged in to Claude Code,
+steps 1 to 3 are optional: with no token, the CLI uses that login.
+
+**The other two settings** rarely change. `BINARY` is the CLI to run, `claude` by default,
+which the mount puts on the container's `PATH`. `TIMEOUT_MINUTES` stops a hung session, 20 by
+default — far longer than a page takes.
+
+### Renewing it, once a year
+
+The token lapses one year after you made it, and nothing counts down to that day. The first
+06:30 after it lapses fails, and Slack says so. Renewing is steps 1 to 4 again: a new token
+replaces the old one in `.env.local`. Put a reminder in your calendar for a week before the
+year is up.
+
+### What Slack says
+
+Every failure is one line naming the job, once per job per day. The same failure the next
+morning is a second message.
+
+| Slack says | What it means | What to do |
+|---|---|---|
+| `morning-page failed: RuntimeError: Claude Code could not run morning-page: Not logged in · Please run /login — run claude setup-token, …` | No token in the connector's `.env.local` | Setting it up, steps 1 to 4 |
+| `morning-page failed: RuntimeError: Claude Code could not run morning-page: Failed to authenticate. API Error: 401 OAuth access token is invalid. — run claude setup-token, …` | The token expired, was revoked, or was pasted wrong | Steps 1 to 4 |
+| `morning-page failed: RuntimeError: Claude Code was stopped after 20 minutes running morning-page` | The session hung | `make job-run JOB=morning-page` to watch it. Raise `TIMEOUT_MINUTES` only if it keeps finishing just late |
+| `morning-page failed: RuntimeError: HARRY_API_TOKEN is not set, so a Claude session could not reach any of Harry's tools` | The root `.env.local` has no `HARRY_API_TOKEN`, so Harry would refuse its own session | Set one — [mcp.md § Settings](mcp.md#settings) |
+| `Harry started without the claude-code connector: …` | The CLI is not at `BINARY`, or is not executable | `ls -l ~/.local/bin/claude` on the host |
+| `Harry started without the morning-page job: it runs through claude-code, which did not load` | Follows the line above. The job was skipped, so nothing runs at 06:30 | Fix `claude-code` and restart |
+| `morning-page: the session ended without marking the job done. It said: …` | The session finished without calling `harry_mark_done`; the line quotes its reason | Fix what it names, then `make job-run JOB=morning-page` |
+| `morning-page has not run today. It was due by 07:00.` on its own | No session started: Harry was off at 06:30, or the job was skipped at start-up | `make health` |
+
+### Switching off the claude.ai routine
+
+Once this is deployed and one morning page has arrived by it, **switch off the claude.ai
+routine set up for the morning page**, in claude.ai's routine settings. Its scheduled
+runs cannot reach Harry, so it does nothing useful. The claude.ai connector itself stays: it
+is how claude.ai and Claude Desktop chats reach Harry, through the tunnel.
+
+### Removing Claude Code from the host
+
+**Remove the mount from `docker-compose.yml` in the same sitting.** The mount is declared with
+`create_host_path: false`, so a missing `~/.local/bin/claude` stops the real stack from
+starting at all, the next time the container starts — `make up`, `make deploy`, or a reboot
+nobody is watching. Removing the mount lets it
+start; `claude-code` and `morning-page` are then skipped, and Slack says so at start-up.
+
 ## When no page arrives at all
 
-**Symptom.** Nothing on the tablet, and Harry said nothing.
+**Symptom.** Nothing on the tablet at 07:00.
 
-**Why.** The 06:30 trigger is a Claude scheduled task, outside Harry. Harry cannot report
-the absence of something that never asked it for anything.
+**What tells you.** Slack, with one of two messages or both:
 
-**Fix.** This is what the watchdog is for. Every five minutes, and once when Harry starts,
-it asks of each `trigger: claude` job: has its deadline passed today, in that job's own
-timezone, and has nothing finished it since midnight? If so, one message in Slack.
+- `morning-page failed: …` at 06:30 means the session could not run. The line says why, and
+  [What Slack says](#what-slack-says) says what to do.
+- `morning-page has not run today. It was due by 07:00.` means no session called
+  `harry_mark_done("morning-page")` by 07:00. The watchdog checks every five minutes and once
+  when Harry starts. It compares a timestamp, so it cannot say why.
 
-If you got no page *and* no Slack message, **check it is up first** (`docker compose logs marcel-conn`) and
-only then look at the scheduled task — a watchdog inside Harry cannot report Harry being
-switched off. See [jobs.md](jobs.md).
+**Check in this order**, cheapest first:
 
-Harry runs no model and holds no provider credential, so there is no token here to renew.
-See [ADR-260912-bd36c2](https://github.com/shbunder/harry/blob/main/project/decisions/ADR-260912-bd36c2-harry-never-calls-a-model.md).
+```bash
+# 1. Is Harry up at all?
+docker compose ps                      # marcel-conn and marcel-conn-browser, both healthy
+make health                            # what loaded, what was skipped, and why
+
+# 2. Is the job scheduled, and did it finish?
+curl -s localhost:7430/health | jq .jobs     # morning-page in "scheduled" with a next_run, and its last_finished
+
+# 3. What did the session say?
+docker logs --since 12h harry 2>&1 | grep morning-page
+
+# 4. Run it now, and watch.
+make job-run JOB=morning-page
+```
+
+If `morning-page` is missing from `scheduled`, it was skipped at start-up and `/health`
+says why. If the log shows the session ending without a `digest_build`, read its last words:
+the brief's steps are in [`.harry/jobs/morning-page/JOB.md`](../../src/conn/.harry/jobs/morning-page/JOB.md).
+
+If you got no page *and* no Slack message, **check it is up first** (`docker compose logs marcel-conn`) — a watchdog inside
+Harry cannot report Harry being switched off. See [jobs.md](jobs.md).
 
 ## When the tablet stops accepting writes
 

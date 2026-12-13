@@ -630,3 +630,32 @@ def test_redact_still_scrubs_a_plain_secret():
     )
 
     assert 'xoxb-not-for-anybody' not in context.redact('the service rejected xoxb-not-for-anybody')
+
+
+def test_a_connector_can_offer_a_runner_beside_its_client(tmp_path):
+    capability = Capability(name='claude_code', kind='connector', folder=tmp_path, root=tmp_path)
+    registry = Registry(capability)
+
+    client = object()
+    registry.connector(client)
+    registry.runner(lambda **brief: None)
+
+    assert capability.target is client
+    assert capability.runner is not None
+
+
+def test_a_second_runner_from_one_folder_is_refused(tmp_path):
+    capability = Capability(name='claude_code', kind='connector', folder=tmp_path, root=tmp_path)
+    registry = Registry(capability)
+    registry.runner(lambda **brief: None)
+
+    with pytest.raises(ContractError, match='second runner'):
+        registry.runner(lambda **brief: None)
+
+
+def test_only_a_connector_may_offer_a_runner(tmp_path):
+    """Running a brief means holding a credential and starting a client."""
+    capability = Capability(name='morning-page', kind='job', folder=tmp_path, root=tmp_path)
+
+    with pytest.raises(ContractError, match='runner from a job folder'):
+        Registry(capability).runner(lambda **brief: None)

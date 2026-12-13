@@ -57,6 +57,22 @@ MARGIN_LEFT, MARGIN_OTHER = 34.0 + TOOLBAR, 34.0
 CONTENT = PAGE[0] - MARGIN_LEFT - MARGIN_OTHER  # 417.3pt
 GUTTER = 17.0
 LEFT_COLUMN = 186.0
+FRONT = ((11.5, 10.0), (10.6, 10.0), (9.8, 10.0), (9.8, 9.4), (9.8, 8.8), (9.8, 8.2))
+"""The ways the front sheet can be set, most generous first: the intro's type size, and the
+base the index's row is built from — its headline, source, number, mark, thumbnail and
+companion lines all scale with it.
+
+**The intro is spent first.** It is one paragraph about the day; the index is the news. But it
+cannot rescue a heavy morning on its own: measured against 2026-09-20's six longest headlines
+with four companions, 511pt of news against a 400pt column, the intro from 11.5pt to 9.8pt
+gives 25pt of column — it goes from five lines to four — while the index from 10pt to 9.4pt
+takes 90pt off the news, and 8.8pt takes 123pt.
+
+It stops at 9.8pt because below that the intro no longer reads as the editor's voice above the
+body type, and at 8.2pt because an 7.9pt headline is not a headline at arm's length. A page
+that does not fit even there still prints, and `crowded` says so."""
+
+
 LADDER = ((2, 86.0), (2, 70.0), (3, 80.0), (3, 66.0), (4, 66.0), (4, 54.0), (5, 54.0), (6, 48.0), (8, 44.0))
 """The ways the second sheet can be set, most generous first: a picture on every *k*-th story,
 and how tall, in points.
@@ -137,6 +153,10 @@ h1, h2, .display { font-family: Didot, 'Bodoni 72', Georgia, serif; font-weight:
    inside a flex item sent WeasyPrint's layout into minutes of work for one page. */
 .day .left { flex: 0 0 {{LEFT_COLUMN}}pt; min-width: 0; }
 .day .right { flex: 0 0 {{RIGHT_COLUMN}}pt; min-width: 0; }
+/* The index's one dial: `fit` sets a size on this element and every row below is `em` against
+   it, so the type, the mark and the thumbnail come down together. The size itself arrives
+   inline from `fit`, so there is none here to read. */
+.day .right .list { min-width: 0; }
 .colhead { display: flex; justify-content: space-between; align-items: baseline;
            border-bottom: 0.6pt solid {{RULE}}; padding-bottom: 4pt; margin-bottom: 7pt; }
 /* The way to the second sheet, in the head of the column it follows. It was a button pinned
@@ -170,26 +190,29 @@ h1, h2, .display { font-family: Didot, 'Bodoni 72', Georgia, serif; font-weight:
 
 /* ---- index ---- */
 a { color: inherit; text-decoration: none; }
-.item { display: flex; gap: 7pt; padding-bottom: 2pt; margin-bottom: 2pt;
+.item { display: flex; gap: 0.7em; padding-bottom: 0.2em; margin-bottom: 0.2em;
         border-bottom: 0.4pt solid {{RULE}}; }
 .item:last-child { border-bottom: none; }
 .item .lead { display: block; }
-.item .more { display: block; font-size: 6.4pt; color: {{MUTED}}; margin-top: 1pt;
+.item .more { display: block; font-size: 0.64em; color: {{MUTED}}; margin-top: 0.1em;
               font-family: 'Avenir Next Condensed', sans-serif; letter-spacing: 0.06em; }
-.item .n { font-family: Didot, serif; font-size: 13pt; color: {{MUTED}}; flex: 0 0 14pt;
-           line-height: 1; text-align: center; }
-.item .n .mark { display: block; margin-top: 2pt; height: 11pt; }
+/* The cell keeps the row's own size, so its 1.4em basis is 1.4 of the row — a `font-size` here
+   would make `em` mean something different in the same rule, and the gutter grew by a third
+   the first time this was written that way. The number's type is on the figure inside it. */
+.item .n { color: {{MUTED}}; flex: 0 0 1.4em; line-height: 1; text-align: center; }
+.item .n .fig { font-family: Didot, serif; font-size: 1.3em; }
+.item .n .mark { display: block; margin-top: 0.15em; height: 1.1em; }
 .item .txt { flex: 1; min-width: 0; }
-.item .head { font-family: Didot, serif; font-size: 9.6pt; line-height: 1.16; }
-.item .src { font-size: 7pt; color: {{MUTED}}; letter-spacing: 0.1em; text-transform: uppercase;
-             font-family: 'Avenir Next Condensed', sans-serif; margin-top: 1.5pt; }
-.item .thumb { flex: 0 0 40pt; }
-.item .thumb img { width: 40pt; height: 30pt; object-fit: cover; }
-.item .also { min-width: 0; margin-top: 2pt; padding-left: 5pt; border-left: 0.8pt solid {{RULE}}; }
-.item .also .one { display: block; font-size: 6.9pt; line-height: 1.24; color: {{MUTED}};
+.item .head { font-family: Didot, serif; font-size: 0.96em; line-height: 1.16; }
+.item .src { font-size: 0.7em; color: {{MUTED}}; letter-spacing: 0.1em; text-transform: uppercase;
+             font-family: 'Avenir Next Condensed', sans-serif; margin-top: 0.15em; }
+.item .thumb { flex: 0 0 4em; }
+.item .thumb img { width: 4em; height: 3em; object-fit: cover; }
+.item .also { min-width: 0; margin-top: 0.2em; padding-left: 0.5em; border-left: 0.8pt solid {{RULE}}; }
+.item .also .one { display: block; font-size: 0.69em; line-height: 1.24; color: {{MUTED}};
                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .also .one b { font-family: 'Avenir Next Condensed', sans-serif; font-weight: normal;
-                     letter-spacing: 0.06em; text-transform: uppercase; font-size: 6.2pt; }
+                     letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.9em; }
 
 /* ---- the second sheet: a broadsheet ---- */
 /* Three ruled columns, no section headings: the topic is the mark beside each source, and the
@@ -257,7 +280,9 @@ article .lede { font-size: 11pt; line-height: 1.45; text-align: left; }
 article .alsoread .label { break-after: avoid; }
 article .alsoread .item { break-inside: avoid; }
 article .ways { break-inside: avoid; }
-article .alsoread { clear: both; margin-top: 15pt; padding-top: 9pt;
+/* The same rows as the index, so they need the same base: the front page's list sets one and
+   these have none of their own. */
+article .alsoread { clear: both; margin-top: 15pt; padding-top: 9pt; font-size: 10pt;
                    border-top: 0.6pt solid {{RULE}}; }
 article .alsoread .label { font-family: 'Avenir Next Condensed', sans-serif; font-size: 7pt;
                            letter-spacing: 0.16em; text-transform: uppercase; color: {{MUTED}};

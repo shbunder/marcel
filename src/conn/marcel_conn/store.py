@@ -73,6 +73,14 @@ class Store:
     def last_finished(self, job: str) -> dt.datetime | None:
         return _as_datetime(self._jobs.get(job, {}).get(FINISHED))
 
+    def reload(self) -> None:
+        """Read the file again, for a question that must be answered from what is on disk.
+
+        A job run by hand is a second process, and `harry_mark_done` lands in the serving
+        Harry's copy of this file, not in this one's memory.
+        """
+        self._jobs = self._read()
+
     # -- what has already been said -----------------------------------------
 
     def mark_reported(self, job: str, day: dt.date) -> None:

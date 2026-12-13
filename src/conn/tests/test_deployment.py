@@ -126,9 +126,11 @@ def test_the_real_stack_reads_connector_settings_through_one_read_only_mount_and
     compose = yaml.safe_load(COMPOSE.read_text(encoding='utf-8'))
     real, dev = compose['services']['marcel-conn'], compose['services']['marcel-conn-dev']
 
-    mounts = binds(real)
-    assert len(mounts) == 1, f'the real stack mounts {mounts}; only ./.harry belongs here'
-    (settings,) = mounts
+    mounts = {mount['target']: mount for mount in binds(real)}
+    assert set(mounts) == {'/settings', CLI}, (
+        f'the real stack mounts {list(mounts)}; only ./.harry and the CLI belong here'
+    )
+    settings = mounts['/settings']
     assert settings['source'] == './.harry', settings
     assert settings.get('read_only') is True, 'the checkout holding every credential is mounted writable'
     assert real['environment'].get('HARRY_CAPABILITY_SETTINGS_DIR') == settings['target'], (
@@ -137,6 +139,32 @@ def test_the_real_stack_reads_connector_settings_through_one_read_only_mount_and
 
     assert binds(dev) == [], f'the dev stack mounts {binds(dev)} — it would read the real credentials'
     assert 'HARRY_CAPABILITY_SETTINGS_DIR' not in (dev.get('environment') or {})
+
+
+CLI = '/usr/local/bin/claude'
+
+
+def test_the_real_stack_is_handed_the_claude_binary_and_nothing_else_of_claude_s():
+    """The one thing of the operator's Claude setup that reaches a container, and only one.
+
+    - **The binary, not the folder.** `~/.claude` carries the login, every project's memory
+      and the history; the connector's own token is what signs the session in.
+    - **Read-only.** The CLI would otherwise update itself into the mount.
+    - **Never created.** A missing source must refuse to start rather than leave a root-owned
+      directory where the CLI installs itself.
+    - **Not on dev**, which schedules nothing and so runs no brief.
+    """
+    compose = yaml.safe_load(COMPOSE.read_text(encoding='utf-8'))
+    real, dev = compose['services']['marcel-conn'], compose['services']['marcel-conn-dev']
+
+    (cli,) = [mount for mount in binds(real) if mount['target'] == CLI]
+    assert cli['source'] == '${HOME}/.local/bin/claude'
+    assert cli.get('read_only') is True
+    assert cli.get('bind', {}).get('create_host_path') is False
+    for service in compose['services'].values():
+        for mount in binds(service):
+            assert '.claude' not in Path(mount['source']).parts, f'{mount} mounts a Claude folder'
+    assert CLI not in {mount['target'] for mount in binds(dev)}
 
 
 def test_the_two_stacks_cannot_collide_on_a_port_a_name_or_a_volume():

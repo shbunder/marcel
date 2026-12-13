@@ -12,12 +12,14 @@ that calls the function proves the capability works and nothing about the schedu
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import time
 from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
 import pytest
+from pydantic import SecretStr
 
 from marcel_conn.alerts import Alerts
 from marcel_conn.loader import load
@@ -27,6 +29,7 @@ from marcel_conn.store import Store
 from .test_loader import root_with
 
 BRUSSELS = ZoneInfo('Europe/Brussels')
+TOKEN = 'the-bearer-token-a-session-reaches-harry-with'
 
 
 class Somewhere:
@@ -62,12 +65,15 @@ def harry(tmp_path, monkeypatch):
             *capabilities: str,
             now: dt.datetime | Callable[[], dt.datetime] | None = None,
             scheduler: bool = True,
+            token: str = TOKEN,
         ) -> Jobs:
             # `scheduler=False` is the second stack on one machine. Set before `Jobs` is
             # built, because the settings object is read at construction as well as at
             # start, and a test that flipped it afterwards would be testing neither state.
             nonlocal current
-            current = marcel_conn.config.Settings(data_dir=tmp_path / 'data', scheduler_enabled=scheduler)
+            current = marcel_conn.config.Settings(
+                data_dir=tmp_path / 'data', scheduler_enabled=scheduler, api_token=SecretStr(token)
+            )
             # Only what is not there yet, so a test can build a second Jobs over the same
             # tree — which is what a restart looks like from here.
             root_with(self.root, *(name for name in capabilities if not (self.root / name).exists()))
@@ -180,7 +186,7 @@ def test_a_scheduled_job_with_no_code_is_said_out_loud(harry):
     jobs.start()
 
     assert jobs.scheduler.get_job('job:nocode') is None
-    assert harry.heard == ['nocode is scheduled but has no job.py, so nothing will run']
+    assert harry.heard == ['nocode is scheduled but has no job.py and no runner, so nothing will run']
 
 
 def test_nothing_to_run_is_a_working_harry(harry, caplog):
@@ -202,6 +208,227 @@ def test_the_watchdog_is_on_the_clock_too(harry):
     watchdog = jobs.scheduler.get_job(WATCHDOG_ID)
     assert watchdog is not None
     assert watchdog.trigger.interval == dt.timedelta(minutes=5)
+
+
+# ---------------------------------------------------------------------------
+# A brief Harry fires through a runner
+# ---------------------------------------------------------------------------
+
+
+def before_the_deadline() -> dt.datetime:
+    """06:00 in Brussels, so starting the clock does not also report the 07:00 deadline."""
+    return dt.datetime(2026, 9, 13, 6, 0, tzinfo=BRUSSELS)
+
+
+def calls(harry) -> list[dict]:
+    """What the stand-in runner was handed, one entry per call."""
+    written = harry.root / 'connectors' / 'scribe' / 'calls.jsonl'
+    if not written.is_file():
+        return []
+    return [json.loads(line) for line in written.read_text(encoding='utf-8').splitlines()]
+
+
+def test_a_runner_job_is_scheduled_for_its_cron_time(harry):
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+    jobs.start()
+
+    scheduled = jobs.scheduler.get_job('job:briefed')
+    assert scheduled is not None
+    assert (scheduled.next_run_time.astimezone(BRUSSELS).hour, scheduled.next_run_time.minute) == (6, 30)
+    assert [row['name'] for row in jobs.as_health()['scheduled']] == ['briefed']
+
+
+def the_session_marks_it_done(harry) -> None:
+    """Make the stand-in runner do what a session's `harry_mark_done` does: write the store."""
+    (harry.root / 'connectors' / 'scribe' / 'marks.txt').write_text(str(harry.store().path))
+
+
+def test_firing_a_runner_job_hands_its_brief_to_the_runner(harry):
+    """Through the scheduler, and with everything the session needs to reach Harry."""
+    from marcel_conn.config import get_settings
+
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+    the_session_marks_it_done(harry)
+    jobs.start()
+
+    fire_now(jobs, 'briefed')
+
+    assert until(lambda: len(calls(harry)) == 1), 'the runner was never called'
+    body = (harry.root / 'jobs' / 'briefed' / 'JOB.md').read_text(encoding='utf-8').partition('\n---')[2].strip()
+    assert calls(harry) == [
+        {
+            'job': 'briefed',
+            'prompt': body,
+            'model': 'sonnet',
+            'mcp_url': get_settings().mcp_url,
+            'mcp_token': TOKEN,
+        }
+    ]
+    assert harry.heard == []
+
+
+def test_a_runner_job_with_no_model_leaves_the_choice_to_the_runner(harry):
+    jobs = harry('connectors/scribe', 'jobs/unmodelled', now=before_the_deadline)
+    jobs.start()
+
+    fire_now(jobs, 'unmodelled')
+
+    assert until(lambda: len(calls(harry)) == 1), 'the runner was never called'
+    assert calls(harry)[0]['model'] is None
+
+
+def test_a_runner_that_could_not_run_the_brief_is_said_out_loud(harry):
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+    (harry.root / 'connectors' / 'scribe' / 'fail.txt').write_text('Claude Code could not run briefed: Not logged in')
+    jobs.start()
+
+    fire_now(jobs, 'briefed')
+
+    assert until(lambda: bool(harry.heard)), 'nobody was told the run failed'
+    assert harry.heard == ['briefed failed: RuntimeError: Claude Code could not run briefed: Not logged in']
+
+
+def test_a_job_failing_two_mornings_running_is_heard_both_mornings(harry):
+    """A daily job fails again a few seconds inside the alert layer's 24-hour quiet window, so
+    a key without the day in it would keep the second morning's reason from anybody."""
+    today = [at(6, 30, day=13)]
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=lambda: today[0])
+    (harry.root / 'connectors' / 'scribe' / 'fail.txt').write_text('Not logged in')
+    jobs.start()
+
+    fire_now(jobs, 'briefed')
+    assert until(lambda: len(harry.heard) == 1)
+    today[0] = at(6, 30, day=14)
+    fire_now(jobs, 'briefed')
+
+    assert until(lambda: len(harry.heard) == 2), 'the second morning reached nobody'
+    assert harry.heard == ['briefed failed: RuntimeError: Not logged in'] * 2
+
+
+def test_a_brief_is_not_handed_to_a_session_that_could_reach_no_tool(harry):
+    jobs = harry('connectors/scribe', 'jobs/briefed', token='', now=before_the_deadline)
+    jobs.start()
+
+    fire_now(jobs, 'briefed')
+
+    assert until(lambda: bool(harry.heard))
+    assert calls(harry) == []
+    assert harry.heard == [
+        "briefed failed: RuntimeError: HARRY_API_TOKEN is not set, so a Claude session could not reach any of Harry's tools"
+    ]
+
+
+def test_a_session_that_ended_cleanly_without_marking_it_done_did_not_do_the_job(harry):
+    """A clean exit has only said the session ended. Measured 2026-09-27: a real session exited
+    0 after `digest_build` failed and it chose, rightly, not to call `harry_mark_done`. Harry
+    must not count that run as done, must say why at once, and must still report the miss at
+    the deadline."""
+    today = [at(6, 30)]
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=lambda: today[0])
+    (harry.root / 'connectors' / 'scribe' / 'says.txt').write_text(
+        "The paper was not built.\n`digest_build` failed twice: [Errno 13] Permission denied: '/data'"
+    )
+    jobs.start()
+
+    fire_now(jobs, 'briefed')
+
+    assert until(lambda: bool(harry.heard)), 'the session gave up and nobody was told'
+    assert harry.heard == [
+        'briefed: the session ended without marking the job done. It said: The paper was not built. '
+        "`digest_build` failed twice: [Errno 13] Permission denied: '/data'"
+    ]
+    assert harry.store().last_finished('briefed') is None, 'a clean exit was counted as the work being done'
+
+    today[0] = at(7, 5)
+    jobs.check_deadlines()
+    assert harry.heard[-1] == 'briefed has not run today. It was due by 07:00.'
+
+
+def test_a_session_that_marked_it_done_says_nothing_more(harry):
+    """The mark lands in the store file from outside this process — the serving Harry's, when
+    the job was run by hand — so it is read from disk, not from memory."""
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+    the_session_marks_it_done(harry)
+    jobs.start()
+
+    fire_now(jobs, 'briefed')
+
+    assert until(lambda: len(calls(harry)) == 1)
+    time.sleep(0.2)
+    assert harry.heard == []
+    assert harry.store().last_finished('briefed') is not None
+
+
+def test_last_words_are_quoted_short_enough_to_read_on_a_phone(harry):
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+    (harry.root / 'connectors' / 'scribe' / 'says.txt').write_text('word ' * 200)
+
+    jobs.run_now('briefed')
+
+    (said,) = harry.heard
+    quoted = said.partition('It said: ')[2]
+    assert len(quoted) == 300
+    assert quoted.endswith('…')
+
+
+def test_a_runner_job_is_watched_for_its_deadline(harry):
+    """A session that ended cleanly has only said it ended. The brief's harry_mark_done is
+    what says the work was done, and without it the deadline reports the miss."""
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=at(7, 5))
+
+    jobs.check_deadlines()
+
+    assert harry.heard == ['briefed has not run today. It was due by 07:00.']
+
+
+def test_a_runner_job_marked_done_says_nothing_at_its_deadline(harry):
+    harry.store().mark_finished('briefed', at(6, 40))
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=at(7, 5))
+
+    jobs.check_deadlines()
+
+    assert harry.heard == []
+
+
+def test_run_now_makes_the_call_the_schedule_makes(harry):
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+
+    jobs.run_now('briefed')
+
+    assert [call['job'] for call in calls(harry)] == ['briefed']
+    assert calls(harry)[0]['model'] == 'sonnet'
+
+
+def test_run_now_raises_what_the_run_raised(harry):
+    jobs = harry('connectors/scribe', 'jobs/briefed', now=before_the_deadline)
+    (harry.root / 'connectors' / 'scribe' / 'fail.txt').write_text('Not logged in')
+
+    with pytest.raises(RuntimeError, match='Not logged in'):
+        jobs.run_now('briefed')
+
+
+@pytest.mark.parametrize(
+    'capabilities, name, says',
+    [
+        (('jobs/ticker',), 'nonesuch', "'nonesuch' is not a job Harry has loaded. Jobs it has: ticker."),
+        (('jobs/nocode',), 'nocode', 'nocode has nothing Harry runs — no job.py and no runner'),
+    ],
+)
+def test_run_now_names_a_job_it_cannot_run(harry, capabilities, name, says):
+    jobs = harry(*capabilities)
+
+    with pytest.raises(LookupError) as refused:
+        jobs.run_now(name)
+
+    assert str(refused.value) == says
+
+
+def test_run_now_runs_a_python_job_too(harry):
+    jobs = harry('jobs/ticker')
+
+    jobs.run_now('ticker')
+
+    assert (harry.root / 'jobs' / 'ticker' / 'ran.txt').is_file()
 
 
 # ---------------------------------------------------------------------------

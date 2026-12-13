@@ -690,3 +690,49 @@ def test_the_pages_say_how_to_choose_between_the_two_lists():
     for name, prose in pages.items():
         assert 'optional:' in prose, f'{name} does not mention the second list'
     assert 'is there still something worth doing?' in pages['docs/conn/capabilities.md']
+
+
+# ---------------------------------------------------------------------------
+# A job that names a runner
+# ---------------------------------------------------------------------------
+
+
+def test_a_job_with_a_runner_loads_with_no_python_of_its_own(tmp_path):
+    root = root_with(tmp_path / 'root', 'connectors/scribe', 'jobs/briefed')
+
+    catalogue = load([root])
+
+    job = catalogue.get('job', 'briefed')
+    assert job is not None and job.status == 'loaded', job.reason if job else 'not found'
+    runner = catalogue.get('connector', 'scribe')
+    assert runner is not None and runner.runner is not None
+
+
+@pytest.mark.parametrize(
+    'capabilities, job, reason',
+    [
+        (('jobs/stranded',), 'stranded', 'it runs through nowhere, which did not load'),
+        (('connectors/mute', 'jobs/misrouted'), 'misrouted', 'it runs through mute, which cannot run a brief'),
+        (
+            ('connectors/scribe', 'jobs/twofold'),
+            'twofold',
+            'it has a runner (scribe) and a job.py — one thing to run, not two',
+        ),
+    ],
+)
+def test_a_job_whose_runner_cannot_run_it_is_skipped_in_words(tmp_path, capabilities, job, reason):
+    """At start-up, where the start-up alert names it, rather than at 06:30."""
+    root = root_with(tmp_path / 'root', *capabilities)
+
+    catalogue = load([root])
+
+    assert reasons(catalogue) == {job: reason}
+
+
+def test_a_runner_whose_connector_broke_skips_its_job(tmp_path):
+    root = root_with(tmp_path / 'root', 'connectors/scribe', 'jobs/briefed')
+    (root / 'connectors' / 'scribe' / 'connector.py').write_text('raise ImportError("no claude here")\n')
+
+    catalogue = load([root])
+
+    assert reasons(catalogue)['briefed'] == 'it runs through scribe, which did not load'

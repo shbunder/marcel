@@ -25,7 +25,7 @@ from typing import Any
 import httpx
 
 from .marks import TOPICS, badge, face, in_reading_order
-from .sheet import LADDER, PAGE, STYLE
+from .sheet import FRONT, LADDER, PAGE, STYLE
 from .timetable import timetable
 
 _SHOTS: dict[str, str] = {}
@@ -117,7 +117,7 @@ def index_entry(a: dict, *, also: bool = True) -> str:
     shot = picture(a['shot'])
     companions = a.get('also') or []
     return (
-        f'<div class="item"><div class="n">{a["number"]}'
+        f'<div class="item"><div class="n"><span class="fig">{a["number"]}</span>'
         f'<span class="mark">{badge(a.get("topic"))}</span></div>'
         f'<div class="txt">'
         f'<a class="lead" href="#{a["anchor"]}">'
@@ -344,43 +344,17 @@ def second_page(articles: list[dict], every: int, tall: float) -> str:
     )
 
 
-def compose(intro: str, data: dict, room: float, sheet: tuple[int, float] = LADDER[0]) -> str:
-    """The whole document, with `room` points of column for the timetable and the second sheet
-    set at `sheet` — a picture every so many stories, and how tall."""
+def front_sheet(intro: str, data: dict, room: float, front: tuple[float, float], onward: str, index: str) -> str:
+    """The first page: masthead, weather, Claude's intro, and the day beside the six stories.
+
+    `room` is the points of column the timetable gets, and `front` is how the sheet is set —
+    the intro's type size, and the base the index's row is sized from. Apart from the whole
+    document, so `fit` can lay this page out on its own at each setting on `FRONT` without
+    rendering the article pages behind it.
+    """
     today, forecast = data['today'], data['forecast']
-    day_events, articles = data['day_events'], data['articles']
-
-    front = in_reading_order([a for a in articles if a['front']])
-    # Numbered in the order they are read, not the order they were handed over: the paper
-    # sorts itself by topic, so 1 is the first Belgian story whatever position it arrived in.
-    for place, a in enumerate(front, start=1):
-        a['number'] = place
-    rest = in_reading_order([a for a in articles if not a['front']])
-    index = ''.join(index_entry(a) for a in front)
-    inside = second_page(rest, *sheet)
-    # The way to the rest, in the head of the column. Without it the second sheet is reachable
-    # only by swiping, and a reader who reads the front page and stops never learns there was
-    # more. A `span` around the link because WeasyPrint writes no link for an `<a>` that is
-    # itself a flex item, and the head is a flex row.
-    onward = '<span class="onward"><a href="#more">Other news →</a></span>' if rest else ''
-
-    # The article pages run in the paper's order too, front-page stories and second-page ones
-    # together: the reader who taps a story on page two lands in the same sequence they would
-    # have reached by turning pages.
-    # One flat sequence: every story and every companion, in the order the paper is read.
-    # Previous and Next walk this list, so they never point at a page that is not there.
-    sequence: list[tuple[dict, list[dict]]] = []
-    for a in in_reading_order([*front, *rest]):
-        sequence.append((a, a['also']))
-        for r in a['also']:
-            # A companion's own family is the lead piece first, then its siblings.
-            sequence.append((r, [a] + [s for s in a['also'] if s is not r]))
-
-    pages = ''
-    for place, (a, family) in enumerate(sequence):
-        before = sequence[place - 1][0] if place else None
-        after = sequence[place + 1][0] if place + 1 < len(sequence) else None
-        pages += article_page(a, family, before, after, more=bool(rest))
+    day_events = data['day_events']
+    intro_pt, index_pt = front
 
     word = forecast.get('summary') or ''
     place = escaped(forecast.get('place') or '')
@@ -391,7 +365,7 @@ def compose(intro: str, data: dict, room: float, sheet: tuple[int, float] = LADD
         if at
     )
     week = today.isocalendar().week
-    return f"""<title>Morning page</title><style>{STYLE}</style>
+    return f"""
 <div class="masthead" id="top">
   <div class="name">{escaped(data['name'])}</div>
   <div class="when"><div class="display">{today:%-d %B %Y}</div>
@@ -407,7 +381,7 @@ def compose(intro: str, data: dict, room: float, sheet: tuple[int, float] = LADD
   <div class="strip">{data['strip']}</div>
 </div>
 
-<div class="intro">{escaped(intro)}</div>
+<div class="intro" style="font-size:{intro_pt}pt">{escaped(intro)}</div>
 
 <div class="day">
   <div class="left">
@@ -418,12 +392,61 @@ def compose(intro: str, data: dict, room: float, sheet: tuple[int, float] = LADD
   </div>
   <div class="right">
     <div class="colhead"><span class="label">In this page</span>{onward}</div>
-    <div class="list">{index}</div>
+    <div class="list" style="font-size:{index_pt}pt">{index}</div>
   </div>
 </div>
-{inside}
-{pages}
 """
+
+
+def compose(
+    intro: str,
+    data: dict,
+    room: float,
+    sheet: tuple[int, float] = LADDER[0],
+    front: tuple[float, float] = FRONT[0],
+) -> str:
+    """The whole document: `room` points of column for the timetable, the second sheet set at
+    `sheet` — a picture every so many stories, and how tall — and the front sheet at `front`."""
+    articles = data['articles']
+
+    ordered = in_reading_order([a for a in articles if a['front']])
+    # Numbered in the order they are read, not the order they were handed over: the paper
+    # sorts itself by topic, so 1 is the first Belgian story whatever position it arrived in.
+    for place, a in enumerate(ordered, start=1):
+        a['number'] = place
+    rest = in_reading_order([a for a in articles if not a['front']])
+    index = ''.join(index_entry(a) for a in ordered)
+    inside = second_page(rest, *sheet)
+    # The way to the rest, in the head of the column. Without it the second sheet is reachable
+    # only by swiping, and a reader who reads the front page and stops never learns there was
+    # more. A `span` around the link because WeasyPrint writes no link for an `<a>` that is
+    # itself a flex item, and the head is a flex row.
+    onward = '<span class="onward"><a href="#more">Other news →</a></span>' if rest else ''
+
+    # The article pages run in the paper's order too, front-page stories and second-page ones
+    # together: the reader who taps a story on page two lands in the same sequence they would
+    # have reached by turning pages.
+    # One flat sequence: every story and every companion, in the order the paper is read.
+    # Previous and Next walk this list, so they never point at a page that is not there.
+    sequence: list[tuple[dict, list[dict]]] = []
+    for a in in_reading_order([*ordered, *rest]):
+        sequence.append((a, a['also']))
+        for r in a['also']:
+            # A companion's own family is the lead piece first, then its siblings.
+            sequence.append((r, [a] + [s for s in a['also'] if s is not r]))
+
+    pages = ''
+    for place, (a, family) in enumerate(sequence):
+        before = sequence[place - 1][0] if place else None
+        after = sequence[place + 1][0] if place + 1 < len(sequence) else None
+        pages += article_page(a, family, before, after, more=bool(rest))
+
+    return (
+        f'<title>Morning page</title><style>{STYLE}</style>'
+        + front_sheet(intro, data, room, front, onward, index)
+        + inside
+        + pages
+    )
 
 
 BOTTOM = PAGE[1] - 40.0  # the page's content stops here: 40pt of bottom margin
@@ -451,50 +474,101 @@ def _boxes(page) -> list[tuple[str, float, float]]:
     return found
 
 
-def fit(intro: str, data: dict, log: Any) -> tuple[str, dict]:
-    """Lay the front sheet out twice, so the timetable reaches the bottom of the page, and the
-    second sheet once per setting, so it fills the pages it takes.
+def measured(intro: str, data: dict, front: tuple[float, float]) -> dict:
+    """The front sheet at one setting, laid out on its own and read back in points.
 
-    The intro is Claude's, so nobody knows how deep it runs until it has been set, and the
-    all-day band is as tall as today happens to be. A guessed constant was wrong by 40pt in
-    both directions on consecutive days. So: set it once at a deliberately short scale, read
-    where the timetable actually begins, and give it every point between there and the
-    bottom margin.
+    `room=120` is a deliberately short timetable: what is being measured is everything the
+    timetable is not — where the intro ends, what stands above the grid, and how deep the six
+    stories run. The timetable is then given whatever is left.
     """
     from weasyprint import HTML
 
-    probe = HTML(string=compose(intro, data, room=120.0)).render()
-    first = _boxes(probe.pages[0])
-    intro_ends = max((low for name, _, low in first if name == 'intro'), default=210.0)
+    ordered = in_reading_order([a for a in data['articles'] if a['front']])
+    for place, a in enumerate(ordered, start=1):
+        a['number'] = place
+    index = ''.join(index_entry(a) for a in ordered)
+    page = f'<style>{STYLE}</style>' + front_sheet(intro, data, 120.0, front, '', index)
+    boxes = [box for one in HTML(string=page).render().pages for box in _boxes(one)]
+
+    intro_ends = max((low for name, _, low in boxes if name == 'intro'), default=210.0)
     day_top = intro_ends + INTRO_GAP
+    left_top = next(top for name, top, _ in boxes if name == 'left')
+    grid_top = next(top for name, top, _ in boxes if name == 'grid')
+    news_top = next(top for name, top, _ in boxes if name == 'right')
+    news_ends = max((low for name, _, low in boxes if name == 'item'), default=0.0)
+    return {
+        'intro': front[0],
+        'index': front[1],
+        'day_top': day_top,
+        # Above the timetable: the column head, the legend and the all-day band, all of which
+        # change with the day, so all of which are measured rather than assumed. The column's
+        # own bottom cannot be measured the same way — flex stretches it to whichever column is
+        # taller, so it reports the *other* column's height. Hence a small constant below.
+        'above': grid_top - left_top,
+        'column': BOTTOM - day_top,
+        'news': news_ends - news_top,
+    }
 
-    everywhere = [box for page in probe.pages for box in _boxes(page)]
-    left_top = next(top for name, top, _ in everywhere if name == 'left')
-    grid_top = next(top for name, top, _ in everywhere if name == 'grid')
-    # Above the timetable: the column head, the legend and the all-day band, all of which
-    # change with the day, so all of which are measured rather than assumed. The column's own
-    # bottom cannot be measured the same way — flex stretches it to whichever column is
-    # taller, so it reports the *other* column's height. Hence a small constant below.
-    above = grid_top - left_top
-    room = BOTTOM - day_top - above - SLACK
 
-    news_ends = max((low for name, _, low in everywhere if name == 'item'), default=0.0)
-    news_top = next(top for name, top, _ in everywhere if name == 'right')
-    have, fills = BOTTOM - day_top, news_ends - news_top
+def fit(intro: str, data: dict, log: Any) -> tuple[str, dict]:
+    """Lay both sheets out until they fit, then compose the page they fitted at.
+
+    Nothing here can be guessed. The intro is Claude's, so nobody knows how deep it runs until
+    it has been set; the all-day band is as tall as today happens to be; and how much room six
+    stories take depends on their headlines and their companions. A guessed constant was wrong
+    by 40pt in both directions on consecutive days.
+
+    **The front sheet is laid out until the six stories fit the room under the intro**, from
+    the most generous setting on `FRONT` down. On 2026-09-20 they did not: 440pt of news
+    against a 400pt column, and because a flex row cannot split, the whole day column went to
+    page two under a front page that was two thirds white. Whatever is left after the intro and
+    the column head goes to the timetable, so it reaches the bottom of the page.
+    """
+    # Rung by rung rather than all six at once: an ordinary morning fits at the first and pays
+    # for one layout, not six.
+    tried: list[dict] = []
+    for front in FRONT:
+        tried.append(measured(intro, data, front))
+        if tried[-1]['news'] <= tried[-1]['column']:
+            break
+    fitted = tried[-1]
+    if len(tried) > 1:
+        log.info(
+            'the %d stories fill %.0fpt of the %.0fpt under a %.1fpt intro, so the front sheet is '
+            'set with a %.1fpt intro and a %.1fpt index: %.0fpt of %.0fpt%s',
+            sum(1 for a in data['articles'] if a['front']),
+            tried[0]['news'],
+            tried[0]['column'],
+            tried[0]['intro'],
+            fitted['intro'],
+            fitted['index'],
+            fitted['news'],
+            fitted['column'],
+            '' if fitted['news'] <= fitted['column'] else ', which still does not fit',
+        )
+    room = fitted['column'] - fitted['above'] - SLACK
     log.info(
         'the day column starts at %.0fpt and has %.0fpt; the timetable gets %.0fpt, '
         'and the news fills %.0fpt (%+.0fpt against the page)',
-        day_top,
-        have,
+        fitted['day_top'],
+        fitted['column'],
         room,
-        fills,
-        fills - have,
+        fitted['news'],
+        fitted['news'] - fitted['column'],
     )
     sheet = settle(in_reading_order([a for a in data['articles'] if not a['front']]), log)
-    return compose(intro, data, room=room, sheet=(sheet['every'], sheet['picture'])), {
+    html = compose(
+        intro,
+        data,
+        room=room,
+        sheet=(sheet['every'], sheet['picture']),
+        front=(fitted['intro'], fitted['index']),
+    )
+    return html, {
         'timetable': round(room, 1),
-        'column': round(have, 1),
-        'news': round(fills, 1),
+        'column': round(fitted['column'], 1),
+        'news': round(fitted['news'], 1),
+        'front': {'intro': fitted['intro'], 'index': fitted['index']},
         'sheet': sheet,
     }
 

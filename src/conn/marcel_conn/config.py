@@ -133,8 +133,8 @@ class Settings(BaseSettings):
     def mcp_url(self) -> str:
         """The local address to register Harry at, for a session on this machine.
 
-        Off the machine, a session reaches `public_url` through the tunnel instead.
-        Harry never dials out to a model either way — it is called, it does not call.
+        A session the claude-code connector starts for a job's brief is handed this one. Off
+        the machine, a session reaches `public_url` through the tunnel instead.
         """
         return f'http://localhost:{self.port}/mcp'
 

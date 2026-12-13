@@ -146,7 +146,7 @@ def test_a_claude_triggered_job_may_not_also_carry_a_schedule(harry, capsys):
     harry('connectors', 'remarkable', CONNECTOR)
     harry('jobs', 'morning-page', CLAUDE_JOB.replace('trigger: claude', 'trigger: claude\nschedule: "30 6 * * *"'))
     assert cap.main([]) == 1
-    assert 'a second one that disagrees' in capsys.readouterr().err
+    assert 'a second clock that disagrees' in capsys.readouterr().err
 
 
 def test_a_claude_triggered_job_without_a_deadline_is_caught(harry, capsys):
@@ -594,3 +594,74 @@ def test_a_connector_naming_itself_is_caught(harry, capsys):
     harry('connectors', 'news', named('news', 'optional: [news]\n'))
     assert cap.main([]) == 1
     assert 'connector news names itself' in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# A brief Harry fires through a runner
+# ---------------------------------------------------------------------------
+
+RUNNER = """\
+---
+name: claude-code
+description: Runs a brief through the Claude Code CLI
+expires: manual
+enabled: true
+---
+
+How to renew the token.
+"""
+
+RUNNER_JOB = """\
+---
+name: morning-page
+description: The day's page, on the tablet by 07:00
+trigger: schedule
+schedule: "30 6 * * *"
+timezone: Europe/Brussels
+runner: claude-code
+model: sonnet
+deadline: "07:00"
+enabled: true
+---
+
+Pick the six that matter and call digest_build. Then call harry_mark_done("morning-page").
+"""
+
+
+def test_a_runner_job_passes(harry, capsys):
+    harry('connectors', 'claude-code', RUNNER)
+    harry('jobs', 'morning-page', RUNNER_JOB)
+
+    assert cap.main([]) == 0, capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    'change, says',
+    [
+        (
+            lambda job: job.replace('trigger: schedule', 'trigger: claude').replace('schedule: "30 6 * * *"\n', ''),
+            'needs `trigger: schedule`',
+        ),
+        (lambda job: job.replace('runner: claude-code', 'runner: codex'), "`runner` names 'codex'"),
+        (lambda job: job.replace('deadline: "07:00"\n', ''), 'a job run through a runner needs a `deadline:`'),
+        (lambda job: job.replace(' Then call harry_mark_done("morning-page").', ''), 'harry_mark_done'),
+        (lambda job: job.replace('runner: claude-code\n', ''), '`model:` only means something with a `runner:`'),
+        (lambda job: job.replace('model: sonnet', 'model: 4'), '`model` must be a model name'),
+    ],
+    ids=['claude-trigger', 'unknown-runner', 'no-deadline', 'no-mark-done', 'model-without-runner', 'model-not-a-name'],
+)
+def test_a_runner_job_that_could_not_work_is_refused(harry, capsys, change, says):
+    harry('connectors', 'claude-code', RUNNER)
+    harry('jobs', 'morning-page', change(RUNNER_JOB))
+
+    assert cap.main([]) == 1
+    assert says in capsys.readouterr().err
+
+
+def test_a_runner_job_with_python_beside_it_is_refused(harry, capsys):
+    harry('connectors', 'claude-code', RUNNER)
+    folder = harry('jobs', 'morning-page', RUNNER_JOB)
+    (folder / 'job.py').write_text('def register(registry, context):\n    pass\n', encoding='utf-8')
+
+    assert cap.main([]) == 1
+    assert 'a second thing to run' in capsys.readouterr().err

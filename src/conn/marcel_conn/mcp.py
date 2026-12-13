@@ -196,16 +196,19 @@ def _publish_tool(server: FastMCP, capability: Capability) -> None:
 
 
 def _publish_prompt(server: FastMCP, capability: Capability) -> None:
-    """A `trigger: claude` job's brief, as an MCP prompt named for the job.
+    """A job's brief, as an MCP prompt named for the job.
 
-    That is what prompts are for in the protocol: the scheduled task invokes it by name
+    That is what prompts are for in the protocol: a scheduled task invokes it by name
     rather than carrying a copy of the brief that drifts from the file, and the job shows
-    up in any client's prompt picker for nothing.
+    up in any client's prompt picker for nothing. Two kinds of job have a brief — one
+    fired from outside (`trigger: claude`) and one Harry fires through a `runner:` — and
+    both are served, so either can also be run by hand from a chat.
 
-    A `trigger: schedule` job's body is documentation. Nothing serves it.
+    A Python job's body is documentation. Nothing serves it.
     """
     declaration = _declaration(capability)
-    if declaration.get('trigger') != 'claude' or capability.context is None:
+    has_brief = declaration.get('trigger') == 'claude' or bool(declaration.get('runner'))
+    if not has_brief or capability.context is None:
         return
 
     brief = capability.context.body
@@ -290,12 +293,12 @@ def _find_tools_tool(server: FastMCP, deferred: dict[str, Capability]) -> Tool:
 
 
 def _mark_done_tool(catalogue: Catalogue, store: Store) -> Tool:
-    """Core's own tool, and the only way Harry can learn a Claude-triggered job happened.
+    """Core's own tool, and the only way Harry can learn a briefed job's work was done.
 
-    Harry does not own the clock for anything that needs judgement, and the cost of that is
-    that it cannot tell a morning page that was never built from one it simply did not
-    watch. This is the sentence that closes the gap, and every `trigger: claude` brief ends
-    by asking for it.
+    Whoever fires the brief — a task outside Harry, or Harry through a runner — Harry cannot
+    tell a morning page that was never built from one it simply did not see: a session that
+    ends cleanly has only said it ended. This is the sentence that closes the gap, and every
+    brief ends by asking for it.
 
     Always in the roster, because a brief cannot search for a tool it needs.
     """
@@ -316,8 +319,8 @@ def _mark_done_tool(catalogue: Catalogue, store: Store) -> Tool:
         name=MARK_DONE,
         description=(
             'Tell Harry you have finished a job it briefed you for.\n\n'
-            'Harry does not fire these jobs — a scheduled task does — so it has no way of '
-            'knowing the work happened unless you say so. Call this once, at the end, with '
+            'Harry has no way of knowing the work happened unless you say so — not even '
+            'when Harry started the session itself. Call this once, at the end, with '
             'the job name from the brief you were given.\n\n'
             'If you do not, Harry will report the job as missed at its deadline, about work '
             'you actually did. Calling it for something that is not a job is an error, so '

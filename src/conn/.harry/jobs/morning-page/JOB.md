@@ -1,9 +1,14 @@
 ---
 name: morning-page
 description: Build The Bundervoet Daily and put it on the tablet before 07:00
-trigger: claude
-deadline: "07:00"
+trigger: schedule
+schedule: "30 6 * * *"
 timezone: Europe/Brussels
+# Harry fires this at 06:30 and hands the body below, word for word, to the Claude Code CLI on
+# this machine. The session does the choosing; Harry does not read the brief.
+runner: claude-code
+model: opus
+deadline: "07:00"
 requires: []
 enabled: true
 ---

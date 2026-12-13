@@ -36,7 +36,7 @@ schedule, the deadline, the connectors required.
 **The body is what Claude is told.** Harry stores it and serves it verbatim. It never
 parses it, templates it, or branches on it — that would be reasoning, and Harry does not
 reason. A job with no mind in the loop has a body that is documentation and nothing serves
-it; `trigger:` says which kind it is.
+it; `trigger:` and `runner:` say which kind it is.
 
 Everything here is validated by `scripts/check_capabilities.py`, which `make lint` runs. A
 malformed header fails at the gate rather than at 06:30.
@@ -57,6 +57,10 @@ def register(registry: Registry, context: Context) -> None:
 a name**: the name, the description and the annotations are in the declaration Harry has
 already read. Each returns what you passed, so `@registry.tool` over the function works.
 
+Two more give a connector a **role** beside its client: `alerts()` makes it somewhere Harry
+reports a fault, and `runner()` makes it something that can run a job's brief in a Claude
+session. See [docs/capabilities.md](../docs/capabilities.md).
+
 `context` carries `name`, `kind`, `folder`, `declaration`, `body`, `config`,
 `config_for(principal)`, `log` — and `connectors`, which is what your `requires:` and
 `optional:` named, as
@@ -68,8 +72,8 @@ declare it and it is handed to you.** You never import one.
 beside the entry module are read by that check too, and relative imports between them are
 fine: a capability is a folder, and the client usually lives in a second file.
 
-**A folder with no Python is a whole capability.** That is how a `trigger: claude` job is
-one markdown file.
+**A folder with no Python is a whole capability.** That is how a job with a brief is one
+markdown file.
 
 Every capability loads inside its own try/except, so a half-written one is logged, skipped,
 and listed in `/health` with the reason. The rest come up. See
@@ -77,38 +81,57 @@ and listed in `/health` with the reason. The rest come up. See
 
 ## A job
 
-`.harry/jobs/morning-page/JOB.md`
+`.harry/jobs/morning-page/JOB.md`, shortened:
 
 ```markdown
 ---
 name: morning-page
-description: The day's weather, agenda and a few full articles, on the tablet by 07:00
-trigger: claude                 # claude | schedule
-deadline: "07:00"               # the watchdog alerts if it has not finished by then
+description: Build The Bundervoet Daily and put it on the tablet before 07:00
+trigger: schedule               # schedule | claude
+schedule: "30 6 * * *"          # Harry fires it at 06:30
 timezone: Europe/Brussels
-requires: [remarkable, icloud, news]
+runner: claude-code             # …by handing this body to the claude-code connector
+model: opus                     # optional — the model the runner starts
+deadline: "07:00"               # the watchdog alerts if it has not finished by then
+requires: []
 enabled: true
 ---
 
-Ask Harry for today's candidates. Read the headlines and summaries, and pick the six to
-eight that matter to me — I care about Belgian politics, monetary policy and anything
-about how people actually use these tools.
+You are the editor of a one-person newspaper. Call `digest_list_candidates(limit=60)`, read
+every headline, and choose the six that matter most to this reader. …
 
-Write a two-sentence intro in your own words, then call `build_digest` with your picks.
-Skip anything that is the same story from a second source.
+When the page is on the tablet, call `harry_mark_done("morning-page")`.
 ```
 
-`trigger: claude` means Harry does not fire this. A Claude scheduled task does, at a time
-it owns, and asks Harry for the brief above. Harry supplies the text and the facts; Claude
-supplies the judgement. That boundary is
-[ADR-260912-bd36c2](https://github.com/shbunder/harry/blob/main/project/decisions/ADR-260912-bd36c2-harry-never-calls-a-model.md).
+**`runner:` names a connector that can start a Claude session.** At the schedule, Harry's
+scheduler hands the body to it, word for word, and the session does the choosing through
+Harry's tools. There is no `job.py`; a job with both is refused. `claude-code` is the runner
+today: it runs the Claude Code CLI on the host, with Harry's MCP server and nothing else.
+Harry supplies the text, the tools and the clock; the session supplies the judgement. That
+boundary is
+[ADR-260927-de674b](https://github.com/shbunder/harry/blob/main/project/decisions/ADR-260927-de674b-harry-may-start-a-claude-code-session-to-run-a-job-s-brief-a.md).
 
-**A `trigger: claude` job's body is published as an MCP prompt** named for the job. The
-scheduled task invokes the prompt rather than calling a tool to fetch text, and the job
-shows up in any MCP client's prompt picker for free — that is what prompts are for in the
-protocol, so Harry does not build a second mechanism for it.
+**`model:`** is passed to the runner as the model to start, like `opus` or `sonnet`. Leave it
+out and the runner uses its own default. It only means something beside a `runner:`.
 
-A heuristic job looks like this instead — `trigger: schedule`, and nothing reads the body:
+**The brief ends by asking for `harry_mark_done`, and the job has a `deadline:`.** A session
+that exits cleanly has only said it ended. The call is what says the work was done, and the
+watchdog reports a job that did not get it by the deadline. `make lint` refuses a runner job
+missing either.
+
+**`trigger: claude`** is the other way to run a brief: Harry does not fire it. Something
+outside Harry does — a Claude scheduled task, a chat — and asks Harry for the brief. It
+takes a `deadline:`, read in its `timezone:` or Harry's, and never a `schedule:` or a
+`runner:`. Its brief ends the same way.
+
+**Every job with a brief is published as an MCP prompt** named for the job — a runner job and
+a `trigger: claude` job alike. A client with a prompt picker shows it for free, so the
+morning page can be run by hand from Claude Desktop with the same brief the 06:30 session
+gets. That is what prompts are for in the protocol, so Harry does not build a second
+mechanism for it.
+
+A heuristic job looks like this instead — `trigger: schedule` with a `job.py` beside it and
+no `runner:`, and nothing reads the body:
 
 ```markdown
 ---

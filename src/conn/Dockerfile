@@ -4,8 +4,8 @@
 # Two things go in that a plain Python image does not have: the Chromium that
 # tier-2 article fetching drives, and the system libraries WeasyPrint renders through.
 #
-# No `claude` CLI and no model tooling. A Claude scheduled task calls Harry from
-# outside; Harry is called, it does not call.
+# No model tooling is installed. A job's brief is run by the host's own Claude Code CLI,
+# which compose mounts read-only; the image carries no copy of it and no Node to run one.
 
 FROM python:3.12-slim
 
@@ -41,8 +41,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # implementations to keep working, and twice the surface holding a token that can rewrite
 # every document on the device. remarkapy is pinned exactly in pyproject.toml instead.
 
-# No model tooling goes in this image, and no Node to install it with. Harry performs
-# heuristic work only — see .claude/rules/no-model-calls.md and ADR-260912-bd36c2.
+# No model tooling goes in this image, and no Node to install it with. Harry's own code
+# performs heuristic work only; a brief runs in a Claude session that the host's CLI starts
+# — see .claude/rules/no-model-calls.md.
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 

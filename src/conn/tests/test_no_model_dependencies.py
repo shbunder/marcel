@@ -1,8 +1,12 @@
-"""Harry never calls a model, asserted rather than believed.
+"""Harry's own code never calls a model, asserted rather than believed.
 
 `.claude/rules/no-model-calls.md` is the rule; this file is what makes breaking it fail,
 because a boundary that only exists in prose is the control
 `.claude/rules/inert-controls.md` describes.
+
+One thing may start a model: the claude-code connector, which runs a job's brief through the
+Claude Code CLI on the host. Everything else — core, and every other capability — may not,
+and no model client library may reach the dependency tree at all.
 
 Each check is cheap and reads the real artifact — the dependency tree as resolved, the
 image as it will be built, the compose file as it will be run.
@@ -89,28 +93,61 @@ def test_config_declares_no_provider_credential():
 # How a process gets started. Naming the model is only a problem next to one of these.
 EXEC = ('subprocess', 'os.system', 'os.popen', 'os.exec', 'shutil.which', 'asyncio.create_subprocess')
 
+# What gives the CLI away when its name comes from a setting rather than the source: the
+# flags that only a headless Claude Code session is started with.
+CLI_FLAGS = ("'--print'", "'-p'", "'--mcp-config'", "'--strict-mcp-config'")
+
+ALLOWED = ('.harry/connectors/claude-code/connector.py',)
+"""The one file that may start a model: the runner a job's brief goes through."""
+
 
 def shells_out_to_a_model(text: str) -> bool:
-    """The model's name next to a way of starting a process, or the invocation itself.
+    """The model's name or its flags next to a way of starting a process, or the invocation.
 
     Matching the bare word would flag `declaration.get('trigger') != 'claude'` — a job
-    declaring that a Claude scheduled task owns its clock, which is the opposite of Harry
-    calling a model. So this asks for the behaviour and not the name.
+    declaring that something outside Harry fires it, which is the opposite of Harry calling
+    a model. So this asks for the behaviour and not the name.
     """
     if 'claude -p' in text:
         return True
-    named = "'claude'" in text or '"claude"' in text
+    named = "'claude'" in text or '"claude"' in text or any(flag in text for flag in CLI_FLAGS)
     return named and any(mechanism in text for mechanism in EXEC)
 
 
-def test_no_source_file_shells_out_to_a_model_cli():
-    """Shelling out to the CLI is how a model gets back inside Harry by the side door."""
-    offenders = [
-        str(path.relative_to(ROOT))
-        for path in (ROOT / 'marcel_conn').rglob('*.py')
+def shelling_out(root: Path) -> list[str]:
+    """Every Python file under `src/` and `.harry/` in this tree that starts a model."""
+    return sorted(
+        str(path.relative_to(root))
+        for folder in ('src', '.harry')
+        for path in (root / folder).rglob('*.py')
         if shells_out_to_a_model(path.read_text(encoding='utf-8'))
-    ]
-    assert not offenders, f'a source file invokes the Claude CLI: {offenders}'
+    )
+
+
+def test_only_the_claude_code_connector_starts_a_model():
+    """Shelling out to the CLI is how a model gets inside Harry by the side door. It has one
+    door now, and this is where it is counted."""
+    offenders = [path for path in shelling_out(ROOT) if path not in ALLOWED]
+    assert not offenders, f'these start a model, and only {ALLOWED} may: {offenders}'
+
+
+def test_the_one_allowed_file_is_actually_caught_by_the_guard():
+    """An allowance for a file the guard does not detect is a dead entry, and a dead entry
+    hides the day the detection stops working."""
+    assert shelling_out(ROOT) == list(ALLOWED)
+
+
+def test_a_second_capability_starting_a_model_would_fail(tmp_path):
+    """Delete the allowance's narrowness and which test goes red — this one."""
+    (tmp_path / 'src').mkdir()
+    second = tmp_path / '.harry' / 'jobs' / 'digest-helper' / 'job.py'
+    second.parent.mkdir(parents=True)
+    second.write_text("import subprocess\nsubprocess.run(['claude', '--print', 'rank these'])\n")
+
+    found = shelling_out(tmp_path)
+
+    assert found == ['.harry/jobs/digest-helper/job.py']
+    assert [path for path in found if path not in ALLOWED] == found
 
 
 def test_the_guard_catches_a_source_file_that_actually_shells_out():
@@ -119,6 +156,7 @@ def test_the_guard_catches_a_source_file_that_actually_shells_out():
     assert shells_out_to_a_model("subprocess.run(['claude', '--print', prompt])")
     assert shells_out_to_a_model('os.system("claude -p " + prompt)')
     assert shells_out_to_a_model("shutil.which('claude')")
+    assert shells_out_to_a_model("subprocess.run([binary, '--print', '--output-format', 'json'])")
     assert not shells_out_to_a_model("if declaration.get('trigger') != 'claude':")
     assert not shells_out_to_a_model('# A Claude scheduled task owns the clock.')
 

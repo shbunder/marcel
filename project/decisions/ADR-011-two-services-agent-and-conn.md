@@ -1,6 +1,6 @@
 # ADR-011: Two services, marcel-agent and marcel-conn; Harry moves here and becomes marcel-conn
 
-Date: 2026-12-12 · Status: decided by the owner; the rename is done; the move (story CONN-0) was made on 2026-12-13 from Harry's commit `7967e54`
+Date: 2026-12-12 · Status: decided by the owner; the rename is done; the move (story CONN-0) was made on 2026-12-13 from Harry's commit `3c1cc0a`, the copy on the owner's server
 
 ## Decision
 Marcel is two services with two clear names:
@@ -62,7 +62,8 @@ marcel-conn is not written from scratch. Harry's code moves into this repository
 - Different on purpose until the switch-over: the clock is off unless turned on, and the port
   on the server is 7432, because the older Harry still runs there on 7430.
 
-## Open point
-The move was made from commit `7967e54` of 2026-09-19, which is what GitHub and the laptop
-hold. The Harry running on the home server may be newer: it reports 17 capabilities, and this
-code has 16. That copy has to be compared before CONN-0 is called done.
+## How the newest copy came over
+The move was first made from commit `7967e54` (2026-09-19), what GitHub and the laptop held.
+The server's copy was 41 changes newer (`3c1cc0a`, 2026-09-28) and none of them was on GitHub.
+They came straight into this repository as one patch, checked on the server for secrets and
+addresses first, and were merged into the move. Harry's own GitHub was left as it was (ADR-013).

@@ -197,6 +197,12 @@ class Capability:
     Separate from `target` because it is a **role** and not a kind: a connector is still a
     connector, and being somewhere alerts go is something it can additionally do.
     """
+    runner: Any | None = None
+    """Something that can run a job's brief, when this connector offered to.
+
+    A role for the same reason `alert_sink` is one. A job names it in `runner:`, and the
+    scheduler hands it the brief at the job's time.
+    """
     context: Context | None = None
     """What the capability was handed, kept rather than dropped.
 
@@ -275,6 +281,33 @@ class Registry:
                 'a second somewhere needs a second folder.'
             )
         self._capability.alert_sink = target
+        return target
+
+    def runner(self, target: Any) -> Any:
+        """Something that can run a job's brief — a Claude session, started by this connector.
+
+        **A role, like `alerts`.** A job declaring `runner: <this connector>` needs no Python
+        of its own: at the job's time the scheduler calls this with keywords only —
+
+            runner(job='morning-page', prompt='<the brief, verbatim>', model='sonnet' or None,
+                   mcp_url='http://localhost:7430/mcp', mcp_token='<Harry's bearer token>')
+
+        `mcp_url` and `mcp_token` are how the session reaches Harry's tools. A connector cannot
+        read core's settings, so core hands over the two it needs, and nothing else.
+
+        It returns the session's last words when the session has ended, and **raises when it
+        could not run it**, with a sentence a person can act on. That sentence is what reaches
+        Slack. A clean return does not mean the work was done — the brief's `harry_mark_done`
+        call is what says that, and when it never came the last words are quoted to Slack.
+        """
+        if self._capability.kind != 'connector':
+            raise ContractError(
+                f'registered a runner from a {self._capability.kind} folder. Running a brief means '
+                'holding a credential and starting a client, which is what a connector is for.'
+            )
+        if self._capability.runner is not None:
+            raise ContractError('registered a second runner. One folder is one way to run a brief.')
+        self._capability.runner = target
         return target
 
     def _bind(self, kind: str, target: Any) -> Any:

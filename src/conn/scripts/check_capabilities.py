@@ -40,8 +40,9 @@ CONFIG_KEY_RE = re.compile(r'^[a-z][a-z0-9_]*$')
 ANNOTATIONS = ('readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint')
 # Five fields, any of which may be `*`, a number, a range, a step or a list.
 CRON_RE = re.compile(r'^\s*(\S+\s+){4}\S+\s*$')
-# The tool a `trigger: claude` brief has to ask for. Harry cannot infer that a job it
-# does not fire has finished, so the sentence in the brief is the whole mechanism.
+# The tool every brief has to ask for. Harry cannot infer that a session did the work — one
+# fired from outside, or one Harry started that ended cleanly — so the sentence in the brief
+# is the whole mechanism.
 MARK_DONE = 'harry_mark_done'
 
 
@@ -91,9 +92,12 @@ def check_job(path: Path, fields: dict[str, Any], connectors: set[str]) -> None:
             raise Problem('`timezone` is required with a schedule — 06:30 is a local time, not a UTC one')
     elif schedule:
         raise Problem(
-            '`trigger: claude` means a Claude scheduled task owns the clock, so `schedule:` here '
-            'would be a second one that disagrees. Remove it, or set `trigger: schedule`.'
+            '`trigger: claude` means something outside Harry fires this job, so `schedule:` here '
+            'would be a second clock that disagrees. Remove it, or set `trigger: schedule`.'
         )
+
+    runner = fields.get('runner')
+    check_runner(path, fields, trigger, connectors)
 
     deadline = fields.get('deadline')
     if deadline is not None and not TIME_RE.match(str(deadline)):
@@ -104,17 +108,49 @@ def check_job(path: Path, fields: dict[str, Any], connectors: set[str]) -> None:
             'A trigger that lives outside Harry cannot report its own absence, and silence '
             'looks exactly like a morning you did not check.'
         )
+    if runner and deadline is None:
+        raise Problem(
+            'a job run through a runner needs a `deadline:`. A Claude session can end cleanly '
+            'without doing the work, and the deadline is the only thing that notices.'
+        )
 
-    if trigger == 'claude' and MARK_DONE not in read_body(path):
+    if (trigger == 'claude' or runner) and MARK_DONE not in read_body(path):
         raise Problem(
             f'the brief must end by telling Claude to call `{MARK_DONE}("{fields["name"]}")`. '
-            'Harry does not fire this job, so that sentence is the only way it can ever learn '
-            'the work happened — without it the deadline above reports a miss every single day, '
-            'about work that was done.'
+            'That sentence is the only way Harry can ever learn the work happened — a session '
+            'that ends cleanly has only said it ended — and without it the deadline above '
+            'reports a miss every single day, about work that was done.'
         )
 
     check_connector_lists(fields, connectors)
     check_config(fields, str(fields['name']), path)
+
+
+def check_runner(path: Path, fields: dict[str, Any], trigger: str, connectors: set[str]) -> None:
+    """A job naming a runner is a brief Harry fires, and each rule here is a way it could not run.
+
+    Whether the named connector actually offers a runner is only known once its Python has
+    run, so that half is the loader's, at start-up, where the start-up alert names it.
+    """
+    runner = fields.get('runner')
+    if 'model' in fields and not runner:
+        raise Problem('`model:` only means something with a `runner:` — it is the model the runner starts')
+    if 'model' in fields and not isinstance(fields['model'], str):
+        raise Problem(f'`model` must be a model name, like sonnet or opus — got {fields["model"]!r}')
+    if not runner:
+        return
+    if trigger != 'schedule':
+        raise Problem(
+            '`runner:` means Harry fires this brief on its own clock, so it needs `trigger: schedule`. '
+            'A `trigger: claude` job is fired from outside, and a runner here would be a second trigger.'
+        )
+    if str(runner) not in connectors:
+        known = ', '.join(sorted(connectors)) or 'none'
+        raise Problem(f'`runner` names {runner!r}, which is not a connector under .harry/connectors/ ({known})')
+    if (path.parent / 'job.py').is_file():
+        raise Problem(
+            'a job with a `runner:` has its brief to run, so a job.py beside it is a second thing to run. Keep one.'
+        )
 
 
 def check_connector(path: Path, fields: dict[str, Any]) -> None:
@@ -133,7 +169,7 @@ def check_connector(path: Path, fields: dict[str, Any]) -> None:
     if expires is None:
         raise Problem(
             '`expires` is required — never, manual or session. A credential nobody declared as '
-            "expiring is one nobody watches, and two of Harry's three do expire."
+            "expiring is one nobody watches, and most of Harry's do expire."
         )
     if expires not in EXPIRIES:
         raise Problem(f'`expires` must be one of {", ".join(EXPIRIES)} — got {expires!r}')

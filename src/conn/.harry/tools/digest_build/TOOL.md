@@ -76,8 +76,12 @@ meant.
 **Up to 12 on the front page and 20 on the second.** Past that it is not a morning page.
 
 This blocks for a minute or two: it fetches every article and every picture. The answer says
-how many pages, whether either sheet ran over, how the second sheet was fitted, and what the
-tablet said.
+how many pages, whether either sheet ran over, how both sheets were fitted, and what the
+tablet said. **Both sheets fit themselves**: the front page sets the intro and the index small
+enough that the six stories and the day fit one page, and the second sheet chooses how often a
+story gets a picture. `fits.front` says the intro and index sizes it settled on, and
+`fits.sheet` how often a story got a picture. Neither is anything to pass or to plan around —
+a long intro costs the page nothing but its own type size.
 
 **A second build for the same day replaces the first on the tablet** rather than sitting
 beside it, so calling this twice leaves one document. The page is also on disk either way, at

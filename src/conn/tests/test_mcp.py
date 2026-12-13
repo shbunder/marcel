@@ -295,8 +295,9 @@ async def test_a_restart_puts_a_revealed_tool_back_out_of_the_roster(harry, tmp_
 
 
 async def test_a_claude_triggered_job_is_a_prompt_rendered_verbatim(harry):
-    """So the scheduled task invokes it by name instead of carrying a copy of the brief
-    that drifts from the file."""
+    """So a client with a prompt picker — Claude Desktop, Claude Code — can run the brief by
+    name. claude.ai cannot reach a prompt (measured 2026-09-18), so anything fired from there
+    has to carry its own copy of the brief."""
     server = harry('jobs/morning-page', 'connectors/weather', 'tools/weather_forecast')
 
     async with client(server) as connected:
@@ -323,6 +324,31 @@ async def test_a_scheduled_job_has_no_prompt(harry):
         names = [prompt.name for prompt in await connected.list_prompts()]
 
     assert names == ['morning-page']
+
+
+async def test_a_job_harry_runs_through_a_runner_is_a_prompt_too(harry, tmp_path):
+    """So the brief Harry hands its runner at 06:30 can also be run by hand from a chat,
+    word for word the same."""
+    server = harry('connectors/scribe', 'jobs/briefed', 'jobs/refresh')
+    body = (tmp_path / 'root' / 'jobs' / 'briefed' / 'JOB.md').read_text(encoding='utf-8').partition('\n---')[2].strip()
+
+    async with client(server) as connected:
+        names = [prompt.name for prompt in await connected.list_prompts()]
+        rendered = await connected.get_prompt('briefed')
+
+    assert names == ['briefed']
+    content = rendered.messages[0].content
+    assert isinstance(content, TextContent)
+    assert content.text == body
+
+
+async def test_a_job_harry_runs_can_be_marked_done(harry):
+    server = harry('connectors/scribe', 'jobs/briefed')
+
+    async with client(server) as connected:
+        answer = (await connected.call_tool(MARK_DONE, {'job': 'briefed'})).data
+
+    assert answer['job'] == 'briefed'
 
 
 async def test_a_job_the_loader_skipped_has_no_prompt(harry, tmp_path):

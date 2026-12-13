@@ -1,8 +1,15 @@
 # The morning page
 
-What all of it is for. At 06:30 a Claude scheduled task asks Harry what today could contain,
-decides what matters, writes a short intro, and asks for the page. Harry fetches the chosen
-articles, draws the paper and puts it on the tablet before anybody is up.
+What all of it is for. At 06:30 Harry starts a Claude Code session on the NUC and hands it
+the morning page's brief. The session asks Harry what today could contain, decides what
+matters, writes a short intro, and asks for the page. Harry fetches the chosen articles, draws
+the paper and puts it on the tablet before anybody is up.
+
+The brief is the body of [`.harry/jobs/morning-page/JOB.md`](../.harry/jobs/morning-page/JOB.md).
+The session runs through the `claude-code` connector, on the `opus` model, with Harry's tools
+and nothing else. How that job is declared, and what reaches Slack when it cannot run, is in
+[jobs.md](jobs.md#a-job-harry-runs-through-a-runner). Setting up its token is in
+[operating.md](operating.md#running-a-brief-through-claude-code).
 
 **Two calls, and the judgement happens between them.**
 
@@ -14,8 +21,9 @@ digest_build(intro, picks, more) → a PDF on the tablet
 
 That gap is the product. Harry hands over forty headlines and takes back six, and which six —
 and what to say about them, and which of them are the same story, and what subject each
-belongs to — never happens inside Harry. See
-[ADR-260912-bd36c2](https://github.com/shbunder/harry/blob/main/project/decisions/ADR-260912-bd36c2-harry-never-calls-a-model.md).
+belongs to — is decided in the Claude session, never in Harry's own code. Harry starts the
+session and does not read the brief. See
+[ADR-260927-de674b](https://github.com/shbunder/harry/blob/main/project/decisions/ADR-260927-de674b-harry-may-start-a-claude-code-session-to-run-a-job-s-brief-a.md).
 
 ## What the paper looks like
 
@@ -35,6 +43,16 @@ whatever fills the column. A quiet day shows later hours rather than stopping sh
 meeting at half past nine gives a timetable running into the afternoon. A day with nothing
 timed shows 07:00 to 21:00. A day too long to fit at 18 points an hour keeps its hours
 readable, and the answer's `crowded` says the day column did not fit on the front sheet.
+
+**The front page fits itself.** Six stories with long headlines and companions under them can
+run deeper than the room the intro leaves, and the day column cannot split — on 2026-09-20 all
+of it went to page two, under a front page that was two thirds white. So Harry measures the
+six against that room and, if they do not fit, **shrinks the intro first — it is one paragraph
+about the day — and then the index's type**, down to a 9.8pt intro and an 8.8pt index, and a
+last resort of 8.2pt. On an ordinary morning nothing moves: 11.5pt and 10pt, as before. The
+answer's `fits.front` says which was used, and `fits.news` against `fits.column` says by how
+much it fitted. A page that fits at no setting still prints, and `crowded` says the day column
+did not fit on the front sheet.
 
 **"Other news →"** sits in the head of the news column, beside "In this page", and takes you
 to the second sheet. On a day with no second sheet it is not there.
@@ -116,12 +134,13 @@ Every section fails on its own. **The page renders with any of them gone.**
 | A picture will not come | The story without it. Nothing is retried beyond the one browser User-Agent, and a failed address is not asked for again in the same build | Nothing — a feed with no pictures is a feed, not a fault |
 | A calendar has no colour assigned | Its events in grey, and the legend says so | Nothing |
 | No tablet, or `deliver=false` | The page on disk, and the answer says where | Nothing |
-| **The task never fired at all** | Yesterday's paper, and no error anywhere | **`morning-page has not run today`**, from the watchdog |
+| **The Claude session could not start** — no token, an expired one, a hung session | Yesterday's paper | **`morning-page failed: RuntimeError: Claude Code could not run morning-page: …`** at 06:30, then the watchdog at 07:00 |
+| **The session ended without finishing** | Yesterday's paper, and no error anywhere | **`morning-page has not run today`**, from the watchdog |
 
-That last row is the one that matters. An external trigger cannot report its own absence: a
-scheduled task that never fires produces silence, and silence looks exactly like a morning
-nobody checked. The watchdog is the only thing that tells the difference, which is why the
-brief ends by telling Claude to call `harry_mark_done`.
+Those last two rows are the ones that matter. The CLI exits cleanly when a session ends
+badly (measured 2026-09-27), so a clean exit does not prove the page was built. Only the
+brief's last step, `harry_mark_done("morning-page")`, says that. The watchdog notices when it
+never came, whatever the reason.
 
 **Nothing else here reaches Slack.** Each source owns its own alert, because each one knows
 what its own failure means — a lapsed De Tijd login is that connector's to report, a dead feed

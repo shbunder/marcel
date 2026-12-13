@@ -22,10 +22,15 @@ endif
 # which is where a Mac loses the line above.
 PY := $(PDF_LIBS) uv run python
 
+# The tests draw pages with the server's own fonts and no others (tests/fonts/fonts.conf), so a
+# layout that fits on the server fits in the tests on any machine. PANGOCAIRO_BACKEND=fc makes a
+# Mac look fonts up the way Linux does, through that file.
+TEST_PY := FONTCONFIG_FILE=$(CURDIR)/tests/fonts/fonts.conf PANGOCAIRO_BACKEND=fc $(PY)
+
 WARN := \033[33m⚠\033[0m
 
 .PHONY: help install browser env-template lock fmt lint types test test-cov test-live check \
-        run probe remarkable-pair digest-candidates digest-dry clean
+        run job-run probe remarkable-pair digest-candidates digest-dry clean
 
 help:  ## Show this help
 	@grep -hE '^[a-z][a-z0-9-]*:.*?## ' $(MAKEFILE_LIST) \
@@ -65,14 +70,14 @@ types:  ## Type check
 	uv run pyright
 
 test:  ## Run the tests, no coverage floor. Skips anything marked `live`.
-	$(PY) -m pytest -m "not live" $(ARGS)
+	$(TEST_PY) -m pytest -m "not live" $(ARGS)
 
 test-cov:  ## Run the tests under the coverage floor
-	$(PY) -m coverage run -m pytest -m "not live"
+	$(TEST_PY) -m coverage run -m pytest -m "not live"
 	uv run coverage report
 
 test-live:  ## Run the tests that reach a real external service. Never part of the gate.
-	$(PY) -m pytest -m live $(ARGS)
+	$(TEST_PY) -m pytest -m live $(ARGS)
 
 check: lint types test-cov  ## The gate: run before every commit
 	@echo "check: marcel-conn's gates passed"
@@ -105,6 +110,10 @@ digest-dry:  ## Build today's page from PICKS=a-file.json, to out/ and nowhere e
 	@command -v open >/dev/null && open out/*.pdf || true
 
 # ---------------------------------------------------------------------------
+job-run:  ## Run one job now, in the running container, the way its schedule would. Usage: make job-run JOB=morning-page
+	@if [ -z "$(JOB)" ]; then echo -e "$(WARN) Usage: make job-run JOB=morning-page"; exit 1; fi
+	docker compose exec marcel-conn /app/.venv/bin/python -m marcel_conn run $(JOB)
+
 # Housekeeping
 # ---------------------------------------------------------------------------
 

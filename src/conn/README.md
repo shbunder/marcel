@@ -5,7 +5,8 @@ does what the agent decides. It never thinks: it makes no model calls of its own
 `marcel-agent` reaches it over MCP.
 
 It arrived on 2026-12-13 as a separate project called **Harry** (ADR-011), from commit
-`7967e54` of <https://github.com/shbunder/harry>. How it works is in
+`3c1cc0a` (2026-09-28): the copy that runs on the owner's server, 41 changes newer than what
+is on Harry's GitHub. Those 41 came over as one patch and were merged into the move. How it works is in
 [docs/conn/](../../docs/conn/index.md).
 
 ## Commands
@@ -55,6 +56,8 @@ Harry's own project tooling stayed in Harry's repository:
 - the tests of those tools: `test_board.py`, `test_scripts.py`, `test_deploy.py`, one test in
   `test_config.py` (about `make worktree`), one in `test_scaffolding.py` (about board ids),
   and one page out of three in a `test_loader.py` test (a Claude skill).
+- with the server's newer copy (2026-12-13): four tests of the tunnel's systemd unit
+  (`deploy/cloudflared-harry.service`), which stayed in Harry's repository with the rest of `deploy/`.
 
 ## Different from Harry on purpose
 
@@ -62,6 +65,9 @@ Harry's own project tooling stayed in Harry's repository:
   top-level `.env`. The Harry this replaces still runs on the owner's server and keeps the
   clock there. Started on your own machine with `make run`, the clock follows `src/conn/.env`,
   where it is on.
+- **The page tests draw with the server's own fonts.** `tests/fonts/` holds the fonts of the
+  server's image and nothing else, and the Makefile points the tests at them, so a page layout
+  that fits on the server fits in the tests on a Mac too.
 - **Published on the server itself only**, at `127.0.0.1:7432`. Harry was published on every
   address at 7430.
 - **One test's scenario changed.** The test of a day too long for its column

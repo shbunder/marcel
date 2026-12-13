@@ -1,15 +1,24 @@
 """The job that owns the morning, and the watchdog that notices when it did not happen.
 
-**An external trigger cannot report its own absence.** A Claude scheduled task that never
-fires produces silence, and silence looks exactly like a morning nobody checked. The watchdog
-is the only thing that tells the difference — so the question this file answers is not "does
-the folder exist" but "does anything actually watch it".
+Harry fires the morning page at 06:30 and hands its brief to the Claude Code CLI. **A session
+that ends cleanly has only said it ended**, so the watchdog still decides whether the page
+happened — and the question this file answers is not "does the folder exist" but "does
+anything actually fire it, and watch it".
+
+The real `.harry/` is loaded here, so the claude-code connector's `BINARY` is pointed at this
+Python — an executable every machine running the suite has. Left to the machine, the job would
+load where Claude Code is installed and be skipped where it is not, and the suite would answer
+differently on each.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import sys
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from marcel_conn.loader import load
 from marcel_conn.mcp import MARK_DONE
@@ -18,6 +27,11 @@ from marcel_conn.store import Store
 
 REPO = Path(__file__).parent.parent
 JOB = REPO / '.harry' / 'jobs' / 'morning-page' / 'JOB.md'
+
+
+@pytest.fixture(autouse=True)
+def a_cli_on_every_machine(monkeypatch):
+    monkeypatch.setenv('HARRY_CLAUDE_CODE_BINARY', sys.executable)
 
 
 def declaration() -> str:
@@ -31,14 +45,35 @@ def test_the_job_is_one_markdown_file_with_no_python_beside_it():
     assert sorted(p.name for p in JOB.parent.iterdir()) == ['JOB.md']
 
 
-def test_the_clock_lives_outside_harry_and_the_deadline_lives_inside_it():
-    """`trigger: claude` means a Claude scheduled task owns the clock. A `schedule:` here
-    would be a second clock that can disagree with it — and `make lint` refuses one."""
+def test_harry_fires_it_at_half_past_six_and_watches_for_it_at_seven():
+    """Harry's clock, through the runner that starts Claude Code, and a deadline — because a
+    session that ended cleanly is not a page on the tablet."""
     front = declaration().split('---')[1]
 
-    assert 'trigger: claude' in front
-    assert 'schedule:' not in front, 'two clocks that can disagree'
+    assert 'trigger: schedule' in front
+    assert 'schedule: "30 6 * * *"' in front
+    assert 'timezone: Europe/Brussels' in front
+    assert 'runner: claude-code' in front
     assert 'deadline: "07:00"' in front, 'nothing can notice a miss without one'
+
+
+def test_the_scheduler_actually_puts_it_on_the_clock(tmp_path, monkeypatch):
+    """The declaration is right and the gate agrees — and none of that is the scheduler
+    having the job on its list, at 06:30 in Brussels."""
+    import marcel_conn.config
+    from marcel_conn.alerts import Alerts
+
+    settings = marcel_conn.config.Settings(data_dir=tmp_path / 'data')
+    monkeypatch.setattr(marcel_conn.config, 'get_settings', lambda: settings)
+    jobs = Jobs(load(), Alerts(), Store(tmp_path / 'jobs.json'))
+    jobs.start()
+    try:
+        scheduled = jobs.scheduler.get_job('job:morning-page')
+        assert scheduled is not None, 'the morning page is not on the clock'
+        when = scheduled.next_run_time.astimezone(ZoneInfo('Europe/Brussels'))
+        assert (when.hour, when.minute) == (6, 30)
+    finally:
+        jobs.stop()
 
 
 def test_the_watchdog_actually_watches_this_job(tmp_path):
