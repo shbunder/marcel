@@ -1,5 +1,7 @@
+from datetime import datetime
 from decimal import Decimal
 from typing import cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 from pydantic_ai import DeferredToolRequests, RunContext
@@ -164,6 +166,33 @@ async def test_a_tool_that_needs_approval_pauses_the_turn_instead_of_running() -
     assert isinstance(result.output, DeferredToolRequests)
     assert [call.tool_name for call in result.output.approvals] == ['send_mail']
     assert sent == []
+
+
+async def test_marcel_is_told_the_day_and_the_hour_where_the_family_lives() -> None:
+    """A model cannot work out today's date by itself, and "tomorrow" or "this evening" need it."""
+    seen: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions or '')
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = build_agent(Settings(timezone='Europe/Brussels'), memory_store=InMemoryMemoryStore(), toolsets=[])
+    before = datetime.now(ZoneInfo('Europe/Brussels'))
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('What day is it?', deps=ANN)
+    after = datetime.now(ZoneInfo('Europe/Brussels'))
+
+    [told] = [line for line in seen[0].splitlines() if 'Europe/Brussels' in line]
+    hours = {moment.strftime('%Y-%m-%dT%H:00') for moment in (before, after)}
+    assert any(hour in told for hour in hours), told
+    assert before.strftime('%A') in told or after.strftime('%A') in told, told
+    # The fixed text is still there, word for word, ahead of it.
+    assert INSTRUCTIONS.strip() in seen[0]
+
+
+def test_a_time_zone_that_does_not_exist_stops_the_start() -> None:
+    with pytest.raises(ZoneInfoNotFoundError):
+        build_agent(Settings(timezone='Europe/Atlantis'), memory_store=InMemoryMemoryStore(), toolsets=[])
 
 
 def test_the_instructions_are_fixed_text_and_name_no_connection() -> None:

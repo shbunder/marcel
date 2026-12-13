@@ -106,10 +106,10 @@ running. Its proposed order: the phone first (APP-1 to APP-3), then the "before 
 person joins" list, then the "before connections for the family" list. The owner sets the order.
 
 Before a second person joins:
-- BE-15 Marcel knows today's date and the member's time zone. It must not change the fixed
-  instructions; the model library has a part for it.
 - BE-16 A model the price list does not know counts as free against the daily dollar limit.
-  Make it stop the turn instead. Today's models are priced.
+  Today's models are priced. The owner's to weigh: the library's other setting stops every
+  turn of such a model, for everyone, until the price list is updated. A check at start that
+  the configured models have a price would say so at once instead.
 - BE-11 (above) moves here: cut a lost phone off and pair again, by command.
 - DOC-1 Say plainly in `design/product.md` what "private" means: the owner can read every
   conversation on the server and in the backups, and the tunnel's operator sees the traffic.
@@ -190,3 +190,4 @@ Before connections for the family (M3), and partly before M2:
 | **BE-2** | A turn survives a dropped connection | A test cuts the connection after Marcel's first words: Marcel finishes and saves the turn, the app gets the whole reply when it asks again (`GET /agent`), and the conversation carries on. A second message while Marcel is still answering is refused. Tried on a real running server too: hung up 2.5 seconds into a 6-second reply, reconnected, got all of it. 118 tests, 100% branch coverage, 492 of 492 planted bugs caught; two independent reviews, their findings fixed. Limits, on the board as BE-6 to BE-10: the latest turn is kept in memory only, a turn has no time limit and no stop button, and the app cannot yet load earlier messages | 2026-12-13 |
 | **BE-3** | The owner adds a member with one command | `python -m marcel_agent.members add "<name>"` adds the member and prints a pairing link that works once, for 24 hours. The app trades the code in the link for its app token (`POST /pair`); only hashes are kept. The first member is the owner. Tried in a real container: Marcel refused to start with nobody in the family, the command added the owner, the link paired once and a second try was refused, and a second member added while Marcel was running paired without a restart. 182 tests, 100% branch coverage, 759 of 759 planted bugs caught; two independent reviews, their findings fixed (a blank name could have broken the family file; two changes at the same moment could undo each other). Not built, on the board as BE-11 to BE-13: a new link for a member whose link ran out, changing or removing a member, the link as a QR code | 2026-12-13 |
 | **BE-6** | A turn has a time limit | A turn still not finished after 15 minutes (a setting) is ended; its reply ends with an error event that says so, nothing from it is kept, and the member can send the next message. Shown by a test with a stand-in model that never finishes and a limit of a fifth of a second. Found on the way: left alone, the model library ends a stopped turn exactly like a finished one, so the app could not have told. 186 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |
+| **BE-15** | Marcel knows the day and the hour | Marcel is told the weekday, the date and the hour in the family's time zone (`MARCEL_TIMEZONE`). The fixed instructions are unchanged; when the hour moves on, a line is added to the conversation. One family-wide zone, not one per member. A time zone that does not exist stops the start. 189 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |

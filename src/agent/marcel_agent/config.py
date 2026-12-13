@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     model: str = 'anthropic:claude-opus-5-5'
     # Used when the main model refuses or is unavailable. Empty string turns the fallback off.
     fallback_model: str = 'anthropic:claude-opus-4-8'
+    # Where the family lives, as a time zone name such as Europe/Brussels. Marcel is told the
+    # day and the hour in this zone.
+    timezone: str = 'UTC'
     # Where the family file, conversations and memory live.
     data_dir: Path = Path('data')
     # Where the nightly copies of the data folder go, one folder per day, and how many days are kept.

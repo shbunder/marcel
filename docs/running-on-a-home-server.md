@@ -11,7 +11,7 @@ marcel-conn itself (credentials, the morning page, alerts) is in
 Marcel does not start with nobody in the family, so the order is: build, add yourself, start.
 
 ```sh
-cp env.example .env          # then put ANTHROPIC_API_KEY and MARCEL_PUBLIC_URL in .env
+cp env.example .env          # then put ANTHROPIC_API_KEY, MARCEL_PUBLIC_URL and MARCEL_TIMEZONE in .env
 mkdir -p -m 700 ~/marcel-backups   # where the nightly copies go; see "Backups" below
 docker compose build
 docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"

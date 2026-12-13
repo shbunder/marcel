@@ -18,6 +18,7 @@ def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     assert settings.backups_to_keep == 14
     assert settings.public_url == ''
     assert settings.max_seconds_per_turn == 900
+    assert settings.timezone == 'UTC'
 
 
 def test_settings_come_from_marcel_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:

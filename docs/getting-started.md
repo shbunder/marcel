@@ -98,6 +98,7 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
 | `MARCEL_DATA_DIR` | Where the family file, conversations and memory live [`data`] |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
+| `MARCEL_TIMEZONE` | Where the family lives, as a time zone name such as `Europe/Brussels`. Marcel is told the day and the hour in this zone [`UTC`] |
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |

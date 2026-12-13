@@ -6,11 +6,13 @@ It knows nothing about any specific connection: everything outside arrives as to
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.toolsets import AbstractToolset
+from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
 
@@ -39,6 +41,9 @@ class MemberDeps:
 
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
 
+# Marcel is told the hour, not only the day: "this evening" and "is it still open?" need it.
+_announce_the_hour = partial(AnnounceCurrentTime[MemberDeps], precision='hour')
+
 
 def build_agent(
     settings: Settings,
@@ -56,6 +61,10 @@ def build_agent(
             ]
         ),
         AnthropicCompaction(token_threshold=settings.compaction_token_threshold),
+        # The fixed text above cannot say what day it is. This adds the day and the hour beside
+        # it, and when the hour moves on it adds a line to the conversation instead of changing
+        # what was already sent, so the prompt cache and the stored conversation stay valid.
+        _announce_the_hour(timezone=settings.timezone),
     ]
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))
