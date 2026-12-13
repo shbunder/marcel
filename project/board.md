@@ -109,8 +109,6 @@ Before a second person joins:
   turn of such a model, for everyone, until the price list is updated. A check at start that
   the configured models have a price would say so at once instead.
 - BE-11 (above) moves here: cut a lost phone off and pair again, by command.
-- DOC-1 Say plainly in `design/product.md` what "private" means: the owner can read every
-  conversation on the server and in the backups, and the tunnel's operator sees the traffic.
 - EVAL-1 (above) moves here: 20 to 50 real tasks against the real Claude model. Everything
   today is proven against a scripted stand-in.
 - BE-17 A kept database file from an older version is opened by a test on every upgrade of

@@ -23,6 +23,22 @@ One backend is one family. Every app that connects to it belongs to that family.
 Parents manage **limits, not content**. A parent can see that a child used €0.80 today and
 has a calendar connected. A parent cannot read the child's conversation or memory.
 
+**What "private" means, plainly.** Marcel offers no way for one member to read another's
+conversation or memory, and that includes parents. It is not secrecy from whoever runs the
+server:
+
+- **The owner can read everything.** Conversations, memory and the family file are ordinary
+  files on the home server, and in its nightly backups. Whoever can log in to that server can
+  open them. Nothing is encrypted against the owner.
+- **Claude sees every conversation**, because that is what answers. Anthropic's terms for
+  the API apply to it.
+- **Whoever runs the tunnel in front of the server** carries every message between the phone
+  and the server and could read them. A tunnel is needed because home internet connections
+  cannot be reached from outside.
+
+A family that needs more than that (a member whose conversation the owner must not be able to
+read) is not served by Marcel as it is built.
+
 ## What Marcel does, next to Muse, dots and Duet
 
 Muse is Meta's agent (September 2026), dots is OpenAI's (September 2026), Duet is Anthropic's
