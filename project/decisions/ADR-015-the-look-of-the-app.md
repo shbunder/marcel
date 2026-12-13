@@ -51,8 +51,11 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
 - Every animal must show its second colour, or a member's buttons have a colour that is nowhere
   on their avatar. The frog now shows it on its feet, the crocodile on its toes, and the bat
   only on the edge of its wings.
-- The brand rose in `project/design/palette.json` stays for the app icon and for anything shown
-  before a member is known. The neutral colours come from that palette.
+- Once a member has chosen an avatar, its colours are used throughout the app (the owner, on
+  2026-12-13). Before that, on the welcome and pairing screens, the default pink giraffe's
+  colours stand in. The brand rose in `project/design/palette.json` cannot carry a button (it
+  fails 4.5:1 with dark and with white text), so it stays for the app icon only. The neutral
+  colours come from that palette.
 - The Swift avatar needs a dark-mode drawing, and a test that its outline stays visible on the
   dark background.
 - In version 1 the sheet holds only "This phone" and "Disconnect this phone". Places appear as

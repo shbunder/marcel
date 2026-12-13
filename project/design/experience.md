@@ -173,8 +173,8 @@ in the backend today)**, their Marcel says so plainly and offers to ask a parent
   your bubble is a soft tint of the avatar's main colour; the send button and the main button
   of a card take the avatar's second colour with dark text, so one thing on the screen draws
   the eye. Everything else is neutral, from the brand set in
-  [`palette.json`](palette.json). The brand rose stays for the app icon and for screens shown
-  before a member is known.
+  [`palette.json`](palette.json). Before a member has chosen an avatar (welcome,
+  pairing), the default pink giraffe's colours stand in. The brand rose stays for the app icon.
 - In dark mode the avatar's outline is a shade lighter, so the animal stays whole without a backdrop.
 - Answers that are more than text (a day, a place on a map, a small chart, an approval that
   slides up from the bottom) are cards. Wireframes exist; none of it is in version 1.
