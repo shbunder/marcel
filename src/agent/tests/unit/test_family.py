@@ -582,3 +582,12 @@ def test_someone_who_is_not_in_the_family_cannot_be_changed(tmp_path: Path) -> N
 
     with pytest.raises(ValueError, match="there is no member with the id 'nobody'"):
         family.change('nobody', role='parent')
+
+
+def test_a_daily_limit_can_be_set_to_nothing_at_all(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x', daily_budget_usd=Decimal('3'))
+
+    family.change('ann', daily_budget_usd=Decimal('0'))
+
+    assert family.members()[0].daily_budget_usd == Decimal('0')

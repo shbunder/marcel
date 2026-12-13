@@ -175,7 +175,7 @@ class FamilyFile:
             changed = replace(
                 member,
                 role=role or member.role,
-                daily_budget_usd=None if no_daily_limit else (daily_budget_usd or member.daily_budget_usd),
+                daily_budget_usd=None if no_daily_limit else _given_or(daily_budget_usd, member.daily_budget_usd),
             )
             _keep_an_owner(member, changed, members)
             self._write(tuple(changed if other is member else other for other in members))
@@ -217,6 +217,11 @@ class FamilyFile:
             file.flush()
             os.fsync(file.fileno())
         fresh.replace(self._path)
+
+
+def _given_or(given: Decimal | None, before: Decimal | None) -> Decimal | None:
+    # Not `given or before`: a limit of zero is a limit.
+    return before if given is None else given
 
 
 def _keep_an_owner(member: Member, becomes: Member | None, members: Iterable[Member]) -> None:

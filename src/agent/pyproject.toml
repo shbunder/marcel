@@ -32,7 +32,11 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--strict-markers --strict-config -q"
 filterwarnings = [
-    # The scripted test model has no price list; it counts as free, which is what tests want.
+    # The model library warns when it is used in a way it will not honour. That is a mistake in
+    # Marcel's code, so it fails the test instead of scrolling by.
+    "error::UserWarning:pydantic_ai.*",
+    # Except this one, which comes later so that it wins: the scripted test model has no price
+    # list and counts as free, which is what tests want.
     "ignore::pydantic_ai_harness.spend_limits.UnpricedModelWarning",
 ]
 

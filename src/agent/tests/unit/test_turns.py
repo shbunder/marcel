@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from decimal import Decimal
 
 import pytest
 
@@ -67,7 +68,16 @@ def test_a_reply_that_fails_halfway_ends_with_an_error_and_does_not_block_the_me
 
     failed = marcel.post_turn('This one fails', token='ann-app-token')
 
-    assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
+    told = events_in(failed.text)[-1]
+    assert told['type'] == 'RUN_ERROR'
+    assert events_in(failed.text)[0]['threadId'] == 'from-the-app', 'the reply no longer says which request it answers'
+    # What went wrong inside stays in the server's log; the member is told it plainly.
+    assert told['code'] == 'failed'
+    assert (
+        told['message']
+        == "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment."
+    )
+    assert 'the model went away' not in failed.text
     assert reply_text(failed.text) == 'Heard 2. '
     assert events_in(marcel.get_turn(token='ann-app-token').text)[-1]['type'] == 'RUN_ERROR'
     # A turn that failed is not kept in the conversation, so the next message is the second one heard.
@@ -168,6 +178,7 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
         told = events_in(stuck.text)[-1]
         assert told['type'] == 'RUN_ERROR'
         assert told['message'] == 'Marcel took too long to answer and was stopped. Nothing from this turn was kept.'
+        assert told['code'] == 'took_too_long'
         assert marcel.model.stopped_mid_reply
         # The turn that ran out of time is not kept, like any turn that failed.
         assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
@@ -278,5 +289,41 @@ async def test_a_turn_that_ends_well_reports_nothing(caplog: pytest.LogCaptureFi
     with caplog.at_level(logging.DEBUG):
         turn = Turn(reply(), media_type=None)
         assert [piece async for piece in turn.follow()] == ['all of it']
+
+    assert caplog.records == []
+
+
+def test_a_member_at_their_daily_limit_is_told_so_plainly(marcel: AppDriver) -> None:
+    marcel.family.change('ben', daily_budget_usd=Decimal('0'))
+
+    stopped = marcel.post_turn('Hello', token='ben-app-token')
+
+    told = events_in(stopped.text)[-1]
+    assert told['type'] == 'RUN_ERROR'
+    assert told['code'] == 'daily_limit'
+    assert told['message'] == "You have reached today's spending limit. A parent can raise it."
+    # Others are not affected.
+    assert marcel.say('ann', 'Hello') == 'Heard 1. Last: Hello'
+
+
+def test_what_really_went_wrong_is_kept_in_the_servers_log(marcel: AppDriver, caplog: pytest.LogCaptureFixture) -> None:
+    marcel.model.break_next_reply()
+
+    with caplog.at_level(logging.ERROR, logger='marcel_agent.errors'):
+        marcel.post_turn('This one fails', token='ann-app-token')
+
+    (report,) = caplog.records
+    assert report.getMessage() == 'A turn ended with an error'
+    assert isinstance(report.exc_info, tuple)
+    assert str(report.exc_info[1]) == 'the model went away'
+
+
+def test_a_member_at_their_limit_or_out_of_time_is_not_reported_as_a_fault(
+    marcel: AppDriver, caplog: pytest.LogCaptureFixture
+) -> None:
+    marcel.family.change('ben', daily_budget_usd=Decimal('0'))
+
+    with caplog.at_level(logging.ERROR, logger='marcel_agent.errors'):
+        marcel.post_turn('Hello', token='ben-app-token')
 
     assert caplog.records == []

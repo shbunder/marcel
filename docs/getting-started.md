@@ -83,8 +83,11 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    - If Marcel is still answering, this follows along to the end.
    - Before the member's first message it answers `204`, with nothing.
    - A new message while Marcel is still answering is refused with `409`.
-   - A turn that is still not finished after 15 minutes is ended. Its reply then ends with an
-     error event that says so, and nothing from that turn is kept.
+   - A turn that is still not finished after 15 minutes is ended, and nothing from that turn
+     is kept.
+   - A turn that ends in an error ends with a `RUN_ERROR` event holding one plain sentence for
+     the member (`message`) and a code the app can act on (`code`): `took_too_long`,
+     `daily_limit` or `failed`. What really went wrong is in the server's log, never in the reply.
    - Only the latest turn is kept, in memory; a restart of marcel-agent forgets it.
 
 6. Load the conversation so far, as the app does when it starts.

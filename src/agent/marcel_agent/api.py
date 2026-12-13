@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 from pydantic_ai import UsageLimits
 from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.exceptions import RunCancelled
-from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.responses import Response, StreamingResponse
 
 from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.turns import Turns
 
@@ -41,7 +41,7 @@ def _took_too_long(_: RunCancelled) -> None:
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TimeoutError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
+    raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
 
 
 def _without_a_token(family: FamilyFile) -> APIRouter:
@@ -80,7 +80,7 @@ def _conversation(
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
-        response = await AGUIAdapter.dispatch_request(
+        response = await PlainAdapter.dispatch_request(
             request,
             agent=agent,
             deps=MemberDeps(
