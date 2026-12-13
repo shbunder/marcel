@@ -528,3 +528,57 @@ def test_someone_who_is_not_in_the_family_cannot_be_given_a_link_or_removed(tmp_
         getattr(family, change)('nobody')
 
     assert [member.id for member in family.members()] == ['ann']
+
+
+# ---- changing a member's role or daily limit ------------------------------------------------
+
+
+def test_a_members_role_and_daily_limit_can_be_changed(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    ben = family.pair(family.add(name='Ben', connections_token='y'))
+    assert ben is not None
+
+    changed = family.change('ben', role='parent', daily_budget_usd=Decimal('4.00'))
+
+    assert (changed.role, changed.daily_budget_usd) == ('parent', Decimal('4.00'))
+    assert family.authenticate(ben[1]) == changed, 'their phone is still let in'
+
+
+def test_a_daily_limit_can_be_taken_away(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x', daily_budget_usd=Decimal('2'))
+
+    family.change('ann', no_daily_limit=True)
+
+    assert family.members()[0].daily_budget_usd is None
+
+
+def test_what_is_not_mentioned_stays_as_it_was(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    family.add(name='Ben', role='parent', connections_token='y', daily_budget_usd=Decimal('3'))
+
+    family.change('ben', daily_budget_usd=Decimal('5'))
+    family.change('ben', role='member')
+
+    ann, ben = family.members()
+    assert (ben.role, ben.daily_budget_usd, ben.connections_token) == ('member', Decimal('5'), 'y')
+    assert (ann.id, ann.role, ann.daily_budget_usd) == ('ann', 'owner', None), 'another member was changed too'
+
+
+def test_the_only_owner_cannot_stop_being_one(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+
+    with pytest.raises(ValueError, match='Ann is the only owner, and a family needs one'):
+        family.change('ann', role='parent')
+
+    assert family.members()[0].role == 'owner'
+
+
+def test_someone_who_is_not_in_the_family_cannot_be_changed(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    with pytest.raises(ValueError, match="there is no member with the id 'nobody'"):
+        family.change('nobody', role='parent')

@@ -142,11 +142,11 @@ def test_a_daily_limit_that_is_not_an_amount_is_refused_before_anyone_is_added(
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
-def test_the_command_does_four_things_and_no_others(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_does_five_things_and_no_others(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         main(['rename', 'Cas'], ask=asked([]))
 
-    assert "cannot 'rename': use add, list, relink or remove" in capsys.readouterr().err
+    assert "cannot 'rename': use add, list, change, relink or remove" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
@@ -282,7 +282,7 @@ def test_the_only_owner_is_not_removed(data_dir: Path) -> None:
     assert str(stopped.value) == 'Not removed: Ann is the only owner, and a family needs one'
 
 
-@pytest.mark.parametrize('action', ['add', 'relink', 'remove'])
+@pytest.mark.parametrize('action', ['add', 'change', 'relink', 'remove'])
 def test_the_command_must_be_told_who(data_dir: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
     with pytest.raises(SystemExit):
         main([action], ask=asked([]))
@@ -317,3 +317,61 @@ def test_a_new_link_needs_the_public_address_and_cuts_nobody_off_without_it(
 
     assert str(stopped.value).startswith('Set MARCEL_PUBLIC_URL to the address phones reach Marcel at')
     assert family.authenticate(paired[1]) is not None, 'the phone was cut off although no link could be made'
+
+
+def test_changing_a_members_role_and_limit(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ben', '--daily-budget', '2'], ask=asked([]))
+    capsys.readouterr()
+
+    main(['change', 'ben', '--role', 'parent', '--daily-budget', '4.50'])
+
+    assert capsys.readouterr().out == 'Ben is now a parent, $4.50 a day.\n'
+    ben = FamilyFile(data_dir / 'family.json').members()[1]
+    assert (ben.role, str(ben.daily_budget_usd)) == ('parent', '4.50')
+
+
+def test_taking_a_limit_away(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Ann', '--daily-budget', '2'], ask=asked([]))
+    capsys.readouterr()
+
+    main(['change', 'ann', '--no-daily-limit'])
+
+    assert capsys.readouterr().out == 'Ann is now the owner, no daily limit.\n'
+
+
+def test_a_change_must_say_what_changes(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Ann'], ask=asked([]))
+
+    with pytest.raises(SystemExit):
+        main(['change', 'ann'])
+
+    assert capsys.readouterr().err.endswith(': error: say what changes: --role, --daily-budget or --no-daily-limit\n')
+
+
+def test_a_limit_and_no_limit_at_once_is_refused(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Ann'], ask=asked([]))
+
+    with pytest.raises(SystemExit):
+        main(['change', 'ann', '--daily-budget', '2', '--no-daily-limit'])
+
+    assert capsys.readouterr().err.endswith(': error: a daily limit, or no daily limit: not both\n')
+    assert FamilyFile(data_dir / 'family.json').members()[0].daily_budget_usd is None
+
+
+def test_a_change_that_cannot_be_made_is_explained_in_one_line(data_dir: Path) -> None:
+    main(['add', 'Ann'], ask=asked([]))
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['change', 'ann', '--role', 'member'])
+
+    assert str(stopped.value) == 'Not changed: Ann is the only owner, and a family needs one'
+
+
+def test_changing_needs_no_public_address(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    main(['add', 'Ann'], ask=asked([]))
+    monkeypatch.delenv('MARCEL_PUBLIC_URL')
+
+    main(['change', 'ann', '--daily-budget', '1'])
+
+    assert str(FamilyFile(data_dir / 'family.json').members()[0].daily_budget_usd) == '1'

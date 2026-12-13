@@ -51,18 +51,19 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 ```sh
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members list
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --role parent --daily-budget 4.50
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members remove ben
 ```
 
 - `list` shows every member: id, name, role, daily limit, and whether their phone is paired.
 - `relink` cuts that member's phone off at once and prints a new pairing link. Use it for a
   lost or replaced phone, and for a link that ran out before it was used.
+- `change` sets a member's role (`--role`), daily limit (`--daily-budget`), or takes the limit
+  away (`--no-daily-limit`). What is not given stays as it was. The only owner cannot stop
+  being one.
 - `remove` takes the member out of the family; their phone is let in no longer. Their
   conversation and what Marcel remembers about them stay on the server. The only owner
   cannot be removed.
-
-Not there yet: changing a member's role or daily limit. That still means editing
-`family.json` in the volume by hand, and then `docker compose restart marcel-agent`.
 
 - **Service and container name:** `marcel-agent`
 - **Port:** 7420, bound to the server itself only (`127.0.0.1`). Put your tunnel or reverse
@@ -203,7 +204,5 @@ If your install is from before backups existed (12 December 2026), run
 - The backups stay on the server's own disk, and nobody is told when one fails.
 - After a reboot the missed backup runs at once, possibly before Marcel is up. That run then
   fails and the next one is the following night.
-- A member's role or daily limit cannot be changed without editing `family.json` by hand
-  (BE-11 on the board).
 - Daily spending counts start again when the container restarts (story BE-4).
 - If the gateway is down, Marcel cannot answer (story BE-5).

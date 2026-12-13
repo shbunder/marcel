@@ -161,6 +161,26 @@ class FamilyFile:
             self._write(tuple(unpaired if other is member else other for other in members))
         return code
 
+    def change(
+        self,
+        member_id: str,
+        *,
+        role: Role | None = None,
+        daily_budget_usd: Decimal | None = None,
+        no_daily_limit: bool = False,
+    ) -> Member:
+        """Change a member's role or daily limit. What is not given stays as it was."""
+        with self._changing() as members:
+            member = _named(members, member_id)
+            changed = replace(
+                member,
+                role=role or member.role,
+                daily_budget_usd=None if no_daily_limit else (daily_budget_usd or member.daily_budget_usd),
+            )
+            _keep_an_owner(member, changed, members)
+            self._write(tuple(changed if other is member else other for other in members))
+        return changed
+
     def remove(self, member_id: str) -> Member:
         """Take this member out of the family. Their phone is let in no longer.
 
@@ -168,10 +188,8 @@ class FamilyFile:
         """
         with self._changing() as members:
             member = _named(members, member_id)
-            others = tuple(other for other in members if other is not member)
-            if member.role == 'owner' and not any(other.role == 'owner' for other in others):
-                raise ValueError(f'{member.name} is the only owner, and a family needs one')
-            self._write(others)
+            _keep_an_owner(member, None, members)
+            self._write(tuple(other for other in members if other is not member))
         return member
 
     @contextmanager
@@ -199,6 +217,14 @@ class FamilyFile:
             file.flush()
             os.fsync(file.fileno())
         fresh.replace(self._path)
+
+
+def _keep_an_owner(member: Member, becomes: Member | None, members: Iterable[Member]) -> None:
+    """Refuse a change that would leave the family without an owner."""
+    still_owner = becomes is not None and becomes.role == 'owner'
+    others = [other for other in members if other is not member and other.role == 'owner']
+    if member.role == 'owner' and not still_owner and not others:
+        raise ValueError(f'{member.name} is the only owner, and a family needs one')
 
 
 def _named(members: Iterable[Member], member_id: str) -> Member:
