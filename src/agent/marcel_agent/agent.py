@@ -17,6 +17,7 @@ from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
 
 from marcel_agent.config import Settings
+from marcel_agent.files import MEMBERS, MemberFiles
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation.
@@ -65,6 +66,8 @@ def build_agent(
         # it, and when the hour moves on it adds a line to the conversation instead of changing
         # what was already sent, so the prompt cache and the stored conversation stay valid.
         _announce_the_hour(timezone=settings.timezone),
+        # File tools on the member's own folder, which is picked by who the turn runs for.
+        MemberFiles[MemberDeps](members_dir=settings.data_dir / MEMBERS, member=member_id),
     ]
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))

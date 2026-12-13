@@ -45,9 +45,10 @@ one conversation per member. It knows no connection.
 | `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, change a role or daily limit, give one a new link (cutting their old phone off), remove one. | built |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. It is told the day and the hour in the family's time zone, without changing the fixed instructions. | built |
 | `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; proven against a real marcel-conn by a test |
+| `marcel_agent/files.py` | Each member's own folder (`members/<member id>/` in the data folder, with `inbox/`, `work/`, `outputs/`) and the AI's file tools on it: read, list, find, search everywhere in it; write, edit and make folders in `work/` and `outputs/` only. The folder is picked by who the turn runs for. The tools are the model library's own; they start no program on the server and none of them deletes. | built |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
 | `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables. | built |
-| `marcel_agent/backup.py` | A command that copies the data folder into a dated folder and keeps the newest 14. Run nightly on the server. | built |
+| `marcel_agent/backup.py` | A command that copies the data folder, members' files included, into a dated folder and keeps the newest 14. Run nightly on the server. | built |
 
 What the tests prove today, through the same endpoint the app will use:
 
@@ -69,6 +70,12 @@ What the tests prove today, through the same endpoint the app will use:
   the app is told so.
 - A member with no budget left is stopped before the model is called.
 - One member's memory is stored apart from another's.
+- Each member's file tools work in their own folder only, picked by who signed in. A path with
+  `..`, an absolute path, a link inside the folder, or another member's id all fail to reach
+  another member's files, for reading and for writing. `inbox/` can be read and not changed.
+  Writing a file does not ask first. The file tools add nothing to what the model is told
+  before each turn, and start no program on the server. A conversation carries on if the data
+  folder is moved.
 
 ### marcel-conn, the connection service (in `src/conn/`; arrived as Harry on 2026-12-13)
 The plan: it holds every connection and every sign-in, for every member. It never thinks: it
@@ -126,6 +133,8 @@ Everything lives in one data folder on the home server (a Docker volume):
 - `conversations.sqlite`: every member's conversation, in full. When a conversation grows
   large, Claude sees a summary of the older part; the full text stays here for search.
 - `memory.sqlite`: each member's notes, in separate spaces.
+- `members/<member id>/`: each member's own files, in `inbox/`, `work/` and `outputs/`.
+  Readable by the service user only.
 
 Back up this folder and Marcel is backed up. A backup command does that every night into a
 folder on the same server (see `docs/running-on-a-home-server.md`). A copy on another machine
@@ -168,7 +177,9 @@ Decided by the owner on 2026-12-12:
 
 ## Limits and safety
 
-- **Ask first** unless a tool is marked read-only (ADR-009) **(built)**.
+- **Ask first** unless a tool is marked read-only (ADR-009) **(built)**. The file tools are the
+  exception: working on files inside the member's own folder never asks, because no file leaves
+  the folder. Sending a file out will ask (WS-3).
 - **A daily spending limit per member** and a cap on any single turn **(built)**. The daily
   count is kept in memory only, so it starts again after a restart (story BE-4).
 - **Approval is checked on the server.** The history is kept on the server, so an app cannot
@@ -189,6 +200,13 @@ Decided by the owner on 2026-12-12:
   when marcel-conn becomes per-user (ADR-013).
 - **If marcel-conn is down, Marcel cannot answer at all.** It should still chat and say that
   connections are unavailable (BE-5).
+- **The file tools check paths; they are not a wall.** Each path is checked, links included,
+  before the file is touched. A link swapped in between the check and the use is not caught.
+  The wall around a member's files comes with the sandbox (WS-2).
+- **Big tool results do not become files yet.** A long result still goes to the model whole.
+- **Two refused file paths in a row end the turn.** The model library allows one retry per tool
+  by default, so a model that asks for a forbidden path twice in a row ends the turn with
+  "failed".
 - **One phone per member.** Pairing a new one cuts the old one off.
 - **No real-model checks yet.** All tests use a scripted stand-in; a small set of checks
   against Claude itself comes with EVAL-1.

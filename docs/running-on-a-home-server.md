@@ -82,6 +82,7 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite` | Every member's conversation |
 | `memory.sqlite` | Each member's notes |
+| `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here). Made the first time Marcel uses its file tools for that member, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 
 marcel-agent will not start without `family.json`; adding the first member creates it.
 
@@ -91,7 +92,7 @@ One command copies everything in the data volume into a folder named after the d
 
 ```sh
 docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
-# Backed up to /backup/2026-12-12, files: 3
+# Backed up to /backup/2026-12-12, files: 3   (plus one for each file in the members' folders)
 ```
 
 - **Where the copies go:** the folder `marcel-backups` in your home folder on the server (set
@@ -101,7 +102,8 @@ docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
   If Docker has to create it, it belongs to root and the backup fails with "permission
   denied". It must be writable by user id 1000, which is the first user on most Linux servers.
 - **What a copy is:** the two databases, each copied whole even while Marcel is answering and
-  checked for damage, plus `family.json`.
+  checked for damage, plus `family.json` and every member's folder of files (`members/`). A
+  link inside a member's folder is copied as a link, never followed.
 - **When something is wrong the command fails,** and the earlier copies stay as they were. A
   day's folder only appears once every file in it is good.
 - **How many are kept:** the newest 14 days (`MARCEL_BACKUPS_TO_KEEP`). Running it twice on one
@@ -162,7 +164,7 @@ This replaces what Marcel has now with the copy of one day.
 ```sh
 docker compose stop marcel-agent
 docker compose run --rm --no-deps -u root marcel-agent sh -c \
-  'rm -f /data/*.sqlite-wal /data/*.sqlite-shm && cp /backup/2026-12-12/* /data/ && chown marcel:marcel /data/*'
+  'test -d /backup/2026-12-12 && rm -rf /data/members /data/*.sqlite-wal /data/*.sqlite-shm && cp -a /backup/2026-12-12/. /data/ && chown -R marcel:marcel /data'
 docker compose start marcel-agent
 ```
 

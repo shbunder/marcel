@@ -120,7 +120,7 @@ All settings are environment variables. Defaults in brackets.
 | `ANTHROPIC_API_KEY` | Your key for the Claude API |
 | `MARCEL_MODEL` | The model [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
-| `MARCEL_DATA_DIR` | Where the family file, conversations and memory live [`data`] |
+| `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`] |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
 | `MARCEL_TIMEZONE` | Where the family lives, as a time zone name such as `Europe/Brussels`. Marcel is told the day and the hour in this zone [`UTC`] |
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
@@ -142,8 +142,9 @@ src/agent/
     members.py       the owner's command for adding a member
     agent.py         the one agent
     connections.py   the only place that knows a gateway exists
+    files.py         each member's own folder, and Marcel's file tools on it
     main.py          puts the pieces together
-    backup.py        copies the data folder into a dated folder; run nightly
+    backup.py        copies the data folder, members' files included, into a dated folder; run nightly
     config.py        settings
   factory/         tools that guard quality (CRAP score, mutation gate); not part of the product
   tests/

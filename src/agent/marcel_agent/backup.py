@@ -1,5 +1,7 @@
 """Copies everything Marcel keeps into a dated folder. Run it nightly:  python -m marcel_agent.backup
 
+That is the databases, the family file, and each member's folder of files.
+
 Databases are copied with SQLite's own backup, so a copy taken while Marcel is answering is
 still whole, and each copy is checked before it counts. A run that fails leaves the earlier
 copies as they were.
@@ -13,6 +15,7 @@ from datetime import date
 from pathlib import Path
 
 from marcel_agent.config import Settings
+from marcel_agent.files import MEMBERS
 
 _DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 _CHECK_FOR_DAMAGE = 'PRAGMA integrity_check'
@@ -34,12 +37,13 @@ def back_up(data_dir: Path, backup_dir: Path, *, day: date, keep: int) -> list[P
     unfinished.mkdir(mode=0o700, parents=True)
     copies = [_copy_database(database, unfinished / database.name) for database in sorted(data_dir.glob('*.sqlite'))]
     copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.json'))]
+    copies += _copy_members_files(data_dir / MEMBERS, unfinished / MEMBERS)
     if not copies:
         raise BackupError(f'nothing to back up in {data_dir}')
     shutil.rmtree(target, ignore_errors=True)
     unfinished.rename(target)
     _drop_old_days(backup_dir, keep)
-    return [target / copy.name for copy in copies]
+    return [target / copy.relative_to(unfinished) for copy in copies]
 
 
 def _copy_database(source: Path, copy: Path) -> Path:
@@ -49,6 +53,22 @@ def _copy_database(source: Path, copy: Path) -> Path:
     if verdict != 'ok':
         raise BackupError(f'the copy of {source.name} failed its integrity check')
     return copy
+
+
+def _copy_members_files(source: Path, copy: Path) -> list[Path]:
+    """Copy every member's folder as it is, folder modes included. Returns the files copied.
+
+    A link is copied as a link: followed, it could pull a place outside the data folder into the backup.
+    """
+    if not source.is_dir():
+        return []
+    copied: list[Path] = []
+
+    def copy_file(original: str, duplicate: str) -> None:
+        copied.append(Path(shutil.copy2(original, duplicate)))
+
+    shutil.copytree(source, copy, symlinks=True, copy_function=copy_file)
+    return copied
 
 
 def _drop_old_days(backup_dir: Path, keep: int) -> None:

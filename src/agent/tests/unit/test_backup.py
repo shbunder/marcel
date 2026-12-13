@@ -1,4 +1,5 @@
 import os
+import shutil
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing
@@ -64,6 +65,40 @@ def test_a_backup_holds_every_database_and_the_family_file(data_dir: Path, tmp_p
     assert (target / 'family.json').read_text() == '[{"id": "ann"}]'
     assert notes_in(target / 'conversations.sqlite') == 3
     assert notes_in(target / 'memory.sqlite') == 5
+
+
+def test_each_members_files_are_in_the_backup(data_dir: Path, tmp_path: Path) -> None:
+    (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
+    (data_dir / 'members' / 'ann' / 'work' / 'plan.txt').write_text('buy bread')
+    (data_dir / 'members' / 'ben' / 'outputs' / 'list').mkdir(parents=True)
+    (data_dir / 'members' / 'ben' / 'outputs' / 'list' / 'shopping.txt').write_text('milk')
+
+    copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    target = tmp_path / 'backups' / '2026-12-12'
+    assert sorted(copies) == [
+        target / 'conversations.sqlite',
+        target / 'family.json',
+        target / 'members' / 'ann' / 'work' / 'plan.txt',
+        target / 'members' / 'ben' / 'outputs' / 'list' / 'shopping.txt',
+        target / 'memory.sqlite',
+    ]
+    assert (target / 'members' / 'ann' / 'work' / 'plan.txt').read_text() == 'buy bread'
+    assert (target / 'members' / 'ben' / 'outputs' / 'list' / 'shopping.txt').read_text() == 'milk'
+
+
+def test_a_link_in_a_members_folder_is_kept_as_a_link_not_followed(data_dir: Path, tmp_path: Path) -> None:
+    """A link to somewhere outside the data folder must not pull that place into the backup."""
+    elsewhere = tmp_path / 'elsewhere.txt'
+    elsewhere.write_text("not Marcel's to copy")
+    (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
+    (data_dir / 'members' / 'ann' / 'work' / 'shortcut').symlink_to(elsewhere)
+
+    back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    copied = tmp_path / 'backups' / '2026-12-12' / 'members' / 'ann' / 'work' / 'shortcut'
+    assert copied.is_symlink()
+    assert copied.readlink() == elsewhere
 
 
 def test_a_database_marcel_is_writing_to_is_copied_whole(data_dir: Path, tmp_path: Path) -> None:
@@ -160,6 +195,35 @@ def test_a_day_folder_that_was_open_to_everyone_is_closed(data_dir: Path, tmp_pa
     back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
 
     assert target.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.usefixtures('ordinary_permissions')
+def test_the_copies_of_members_folders_are_readable_by_the_owner_only(data_dir: Path, tmp_path: Path) -> None:
+    for part in ('members', 'members/ann', 'members/ann/work'):
+        (data_dir / part).mkdir(mode=0o700)
+    (data_dir / 'members' / 'ann' / 'work' / 'plan.txt').write_text('buy bread')
+
+    back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    target = tmp_path / 'backups' / '2026-12-12'
+    modes = {part: (target / part).stat().st_mode & 0o777 for part in ('members', 'members/ann', 'members/ann/work')}
+    assert modes == {'members': 0o700, 'members/ann': 0o700, 'members/ann/work': 0o700}
+
+
+def test_a_member_file_that_cannot_be_read_fails_the_backup_and_leaves_no_day(data_dir: Path, tmp_path: Path) -> None:
+    backups = tmp_path / 'backups'
+    (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
+    unreadable = data_dir / 'members' / 'ann' / 'work' / 'plan.txt'
+    unreadable.write_text('buy bread')
+    unreadable.chmod(0o000)
+
+    try:
+        with pytest.raises(shutil.Error):
+            back_up(data_dir, backups, day=TODAY, keep=14)
+    finally:
+        unreadable.chmod(0o600)
+
+    assert [path.name for path in backups.iterdir() if path.name[0] != '.'] == []
 
 
 def test_a_second_backup_on_the_same_day_replaces_the_first(data_dir: Path, tmp_path: Path) -> None:
