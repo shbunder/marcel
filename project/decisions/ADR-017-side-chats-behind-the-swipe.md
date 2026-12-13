@@ -6,8 +6,10 @@ Date: 2026-12-13 · Status: decided by the owner (the shape); details open · Am
 Next to the one continuous conversation, a member can open **side chats**: pull up past the end
 of the conversation. A side chat is kept: pulling up again continues the last one; the member
 can start a new one, switch between them, and delete one. Side chats have the same tools, files
-and memory as the main conversation and may write memories; they run on a lighter model; nothing
-in them lands in the main conversation.
+and memory as the main conversation and may write memories; nothing in them lands in the main
+conversation. Their model is a setting the owner controls on the server (`MARCEL_SIDE_CHAT_MODEL`):
+by default the same model as the main conversation; the owner's own family uses a lighter one
+(Sonnet or Haiku, owner, 2026-12-13).
 
 The main conversation stays as ADR-002 says: one per member, never ending, chosen by the server.
 The list of side chats exists only behind the swipe.

@@ -151,7 +151,8 @@ Before connections for the family (M3), and partly before M2:
 conversation to ask something on the side)
 - SIDE-1 Side chats behind a swipe (ADR-017, decided by the owner): pull up past the end of
   the conversation to ask something on the side. Kept, several, switch, delete; same tools,
-  files and memory, may write memories, a lighter model, counts against the daily limit. It
+  files and memory, may write memories; its model is a server setting (default: the same as the
+  main conversation; the owner's family will use Sonnet or Haiku); counts against the daily limit. It
   sees memory, the latest summary of the main conversation and its last two messages. "Send
   this to the conversation" puts a note from the side chat into the main conversation, as its
   own kind of entry. Kept until deleted. Wireframes by the app design session.
