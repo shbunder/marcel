@@ -46,7 +46,7 @@ Muse is Meta's agent (September 2026), dots is OpenAI's (September 2026), Duet i
 
 | Capability | Muse | dots | Duet | Marcel |
 |---|---|---|---|---|
-| One continuous conversation | Yes, plus side chats | No, one chat per task | Yes, plus topic channels | **M1.** One thread, no side chats |
+| One continuous conversation | Yes, plus side chats | No, one chat per task | Yes, plus topic channels | **M1.** One thread. Side chats behind a swipe later (ADR-017) |
 | Search and "catch me up" in that thread | Partly | Search was missing at launch | Yes | **M4** |
 | Memory the user can read and correct | Yes, as text files | Hidden notes | Reset and delete only | Stored per member from **M1**; a screen to read and edit it in **M4** |
 | Connections to mail, calendar, files | Dozens | 10,000+ | 15,000+ | **M3**, through Harry. Few, but signed in by each member and kept at home |
@@ -86,7 +86,7 @@ Each one ends with something a family member can do that they could not do befor
 
 ## What we are not building
 
-Stated so it stays out: side chats or a chat list; a browser Marcel drives; purchases; a
+Stated so it stays out: a chat list on the main screen (side chats live only behind a swipe, ADR-017); a browser Marcel drives; purchases; a
 public service or accounts for strangers; Android or web apps; a plugin system; Marcel
 rewriting its own code. Any of these can be reopened after M3 with a decision record.
 

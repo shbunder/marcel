@@ -1,6 +1,6 @@
 # ADR-002: One agent, one continuous conversation per member, kept on the server
 
-Date: 2026-12-12 · Status: decided
+Date: 2026-12-12 · Status: decided; amended by ADR-017 (side chats behind a swipe)
 
 ## Decision
 There is one agent and, per member, one conversation that never ends. The backend names and
