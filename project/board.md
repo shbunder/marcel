@@ -61,6 +61,18 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   settings template) is missing. They should fail instead: without that file the whole
   `docker compose up` fails.
 
+**One core, a library, and each family's own connections** (ADR-016, proposed; design in
+`design/core-and-family.md`)
+- EXT-1 A family folder outside the repository, mounted into marcel-conn; today's connections
+  split into the library and the owner's own folder.
+- EXT-2 A connection declares its kit version, who may have it, which settings are per user,
+  and how a member signs in; checked when loading.
+- EXT-3 Sign-ins per user and a token per user in marcel-conn (ADR-013 steps 1 to 3).
+- EXT-4 A template, a test kit and a page for owners: "Make a connection for your family".
+- WS-1 Each member's folder and file tools in marcel-agent.
+- WS-2 The offline sandbox per member, with the document libraries.
+- WS-3 Files in and out through connections, with the asking card.
+
 **From the architecture review of 2026-12-13**
 
 The review itself is kept on the laptop, not in git: it lists weak spots of a server that is
