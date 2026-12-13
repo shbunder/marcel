@@ -52,8 +52,9 @@ message)**.
 
 - **Your messages** in bubbles on the right, in a soft tint of your avatar's main colour.
   **Marcel's replies** as plain text on the left. Text appears as it is written.
-- **The avatar** sits centred at the top, with no line under it and nothing behind it. Older
-  messages run up under it. A small word shows under it only when something is going on:
+- **The avatar** sits centred at the top, with no line under it and no backdrop. Older
+  messages scroll up behind it and go blurry there, soft at the top and sharp again just below
+  the avatar; they do not fade away. A small word shows under it only when something is going on:
   answering, out of reach, ran into a problem.
 - **Day separators** and a small "new since you were here" marker.
 - **Marcel's work as one line:** "Worked 40 s · 4 steps". Small and grey, at the foot of the

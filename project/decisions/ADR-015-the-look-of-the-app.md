@@ -7,7 +7,8 @@ This answers the two open points of [ADR-007](ADR-007-native-app-chat-first.md):
 
 ## Decision
 - **The avatar is the one button.** It sits centred at the top of the conversation, with no line
-  under it, no name beside it and nothing behind it. Tapping it slides up a sheet with "Needs
+  under it, no name beside it and no backdrop. Older messages scroll up behind it and go blurry
+  there, as under the top bar of the Claude app; they do not fade away. Tapping it slides up a sheet with "Needs
   you" and the places (Today, Activity, Memory, Files, Connections, Family, Settings). There is
   no tab bar. A small status word shows under the avatar only when Marcel is not simply there:
   answering, out of reach, ran into a problem.
