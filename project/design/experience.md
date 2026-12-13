@@ -47,7 +47,8 @@ The app token is kept in the iPhone's Keychain. Face ID to open the app is a set
 ## The conversation
 
 One endless thread **(works today in the backend: one conversation per member, kept on the
-server, surviving restarts)**.
+server, surviving restarts; the app can load the newest part of it with the time of each
+message)**.
 
 - **Your messages** in rose bubbles on the right. **Marcel's replies** as plain text on the
   left, with the avatar. Text appears as it is written.

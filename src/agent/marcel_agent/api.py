@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from pydantic_ai import UsageLimits
@@ -11,6 +11,7 @@ from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.responses import Response, StreamingResponse
 
+from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.turns import Turns
@@ -122,5 +123,17 @@ def _conversation(
         if turn is None:
             return Response(status_code=204)
         return StreamingResponse(turn.follow(), media_type=turn.media_type)
+
+    @door.get('/conversation')
+    async def conversation_so_far(
+        credentials: _Credentials, limit: Annotated[int, Query(ge=1, le=200)] = 50
+    ) -> history.SoFar:
+        """The newest part of the member's conversation, for an app that is starting or has been away.
+
+        Nothing is asked of the model. `limit` counts stored messages, newest last.
+        """
+        member = member_for(credentials)
+        entries = await conversations.load_entries(member.id, scope=member.id, limit=limit)
+        return history.for_the_app(entries or [])
 
     return door

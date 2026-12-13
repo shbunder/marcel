@@ -87,6 +87,23 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
      error event that says so, and nothing from that turn is kept.
    - Only the latest turn is kept, in memory; a restart of marcel-agent forgets it.
 
+6. Load the conversation so far, as the app does when it starts.
+
+   ```sh
+   curl -s "http://127.0.0.1:7420/conversation?limit=50" -H "Authorization: Bearer <the app token>"
+   ```
+
+   - The answer is `{"messages": [...], "times": {...}}`. `messages` are AG-UI messages, oldest
+     first: what the member typed, Marcel's replies, and its tool steps. `times` gives the time
+     each was said, by message id.
+   - `limit` is how many stored messages, newest last: 1 to 200, 50 if left out. Going further
+     back is not built.
+   - What the member typed keeps the id the app sent. Every other message keeps the same id
+     from one load to the next. Those ids are not the ones used while a reply was streaming,
+     so after a reconnect the app replaces what it shows with what it loads.
+   - Nothing is asked of the model. Marcel's instructions and its notes about the member are
+     never in the answer.
+
 ## Settings
 
 All settings are environment variables. Defaults in brackets.
@@ -113,6 +130,7 @@ src/agent/
   marcel_agent/    the product
     api.py           the door the app talks to
     turns.py         keeps a turn going when the app's connection drops, and keeps the latest one
+    history.py       the conversation so far, in the form the app is handed it
     family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
     members.py       the owner's command for adding a member
     agent.py         the one agent
