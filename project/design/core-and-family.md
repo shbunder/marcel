@@ -124,6 +124,23 @@ sentence, whether anything happened and whether trying again helps.
   the calling member's. One member's sign-in is never used for another.
 - The owner's own Claude is a user too (ADR-013), with its own note.
 
+### What the app's connection screens need from the kit (for KIT-4)
+
+From the app design session's wireframes of 2026-12-13 (not yet reviewed by the owner):
+
+- Per connection: a name, one line of what it is for, its group's audience, and its state:
+  on, can be switched on, needs you (a sign-in that stopped), or only for the owner.
+- What Marcel will be able to do, in plain words, split into what it sees without asking and
+  what it changes after asking. The kit has this already: the `summary` of each reading and
+  each writing tool. A member may switch on the reading part and leave the writing part off.
+- The sign-in kind and, for a form, its fields with a short help line and a "how do I make
+  one" link. The form goes from the app to marcel-agent to the service, past the AI.
+- A refused sign-in comes back with a reason the app can show ("iCloud did not accept that
+  password"); a sign-in that stopped later with the date and, if known, why.
+- Switching off removes the sign-in, and can also forget what Marcel learned from it.
+- For a child (ADR-014): on, ask a parent first (with the request's state), and not for
+  children (shown, greyed, with the reason).
+
 ## How marcel-agent finds and loads tools
 
 - At start, and every so often, marcel-agent asks each service for its tools and keeps a copy.
