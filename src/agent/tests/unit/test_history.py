@@ -39,7 +39,7 @@ def test_before_the_first_message_there_is_nothing_to_show(marcel: AppDriver) ->
     response = marcel.client.get('/conversation', headers=ANN)
 
     assert response.status_code == 200
-    assert response.json() == {'messages': [], 'times': {}}
+    assert response.json() == {'messages': [], 'times': {}, 'running': False}
 
 
 def test_each_member_is_given_their_own_conversation_only(marcel: AppDriver) -> None:
@@ -170,3 +170,16 @@ def test_a_stored_message_without_a_time_is_given_without_one() -> None:
         ('user', 'No time'),
     ]
     assert given['times'] == {'entry-1.0': '2026-12-13T12:00:00+00:00'}
+    assert given['running'] is False
+
+
+def test_the_app_is_told_whether_marcel_is_still_answering(marcel: AppDriver) -> None:
+    """An app started while a reply is still being written knows to follow it (GET /agent)."""
+    marcel.say_and_lose_the_connection('ann', 'Hello', marcel_finishes=False)
+
+    assert marcel.client.get('/conversation', headers=ANN).json()['running'] is True
+    assert marcel.client.get('/conversation', headers=BEN).json()['running'] is False
+
+    marcel.let_marcel_finish()
+    marcel.catch_up('ann')
+    assert marcel.client.get('/conversation', headers=ANN).json()['running'] is False

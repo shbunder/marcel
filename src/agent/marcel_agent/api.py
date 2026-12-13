@@ -134,6 +134,6 @@ def _conversation(
         """
         member = member_for(credentials)
         entries = await conversations.load_entries(member.id, scope=member.id, limit=limit)
-        return history.for_the_app(entries or [])
+        return history.for_the_app(entries or [], running=turns.running(member.id))
 
     return door

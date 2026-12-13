@@ -80,7 +80,9 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    curl -N http://127.0.0.1:7420/agent -H "Authorization: Bearer <the app token>"
    ```
 
-   - If Marcel is still answering, this follows along to the end.
+   - If Marcel is still answering, this follows along to the end. During a long silence (a slow
+     tool) a comment line `: still working` is sent every 15 seconds, so the connection is not
+     taken for dead; readers of server-sent events skip it.
    - Before the member's first message it answers `204`, with nothing.
    - A new message while Marcel is still answering is refused with `409`.
    - A turn that is still not finished after 15 minutes is ended, and nothing from that turn
@@ -96,9 +98,11 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    curl -s "http://127.0.0.1:7420/conversation?limit=50" -H "Authorization: Bearer <the app token>"
    ```
 
-   - The answer is `{"messages": [...], "times": {...}}`. `messages` are AG-UI messages, oldest
-     first: what the member typed, Marcel's replies, and its tool steps. `times` gives the time
-     each was said, by message id.
+   - The answer is `{"messages": [...], "times": {...}, "running": false}`. `messages` are AG-UI
+     messages, oldest first: what the member typed, Marcel's replies, and its tool steps. `times`
+     gives the time each was said, by message id. `running` says whether Marcel is still
+     answering; if so, follow the reply with `GET /agent`. A reply still being written is not
+     in `messages` yet.
    - `limit` is how many stored messages, newest last: 1 to 200, 50 if left out. Going further
      back is not built.
    - What the member typed keeps the id the app sent. Every other message keeps the same id

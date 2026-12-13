@@ -15,12 +15,21 @@ type Piece = str | bytes | memoryview
 
 _log = logging.getLogger(__name__)
 
+# A tool can take minutes and say nothing meanwhile. A phone, or something between it and the
+# server, takes a long silence for a dead connection. So a listener is sent a comment line,
+# which every reader of server-sent events skips, after this many quiet seconds.
+_SIGN_OF_LIFE_AFTER = 15.0
+_SIGN_OF_LIFE = ': still working\n\n'
+
 
 class Turn:
     """One turn's reply, kept piece by piece as it is produced, for whoever listens now or later."""
 
-    def __init__(self, reply: AsyncIterable[Piece], *, media_type: str | None) -> None:
+    def __init__(
+        self, reply: AsyncIterable[Piece], *, media_type: str | None, sign_of_life_after: float = _SIGN_OF_LIFE_AFTER
+    ) -> None:
         self.media_type = media_type
+        self._sign_of_life_after = sign_of_life_after
         self._pieces: list[Piece] = []
         self._news = asyncio.Event()
         # A task of its own, so that the turn carries on when the request that asked for it is
@@ -62,7 +71,11 @@ class Turn:
             heard += len(pieces)
             if not running:
                 return
-            await news.wait()
+            try:
+                await asyncio.wait_for(news.wait(), self._sign_of_life_after)
+            except TimeoutError:
+                # Sent to this listener only, never kept: a replay has no use for it.
+                yield _SIGN_OF_LIFE
 
 
 class Turns:

@@ -12,9 +12,11 @@ class SoFar(TypedDict):
     messages: list[dict[str, object]]
     # When each message was said, by message id.
     times: dict[str, str]
+    # Whether Marcel is still answering. The app then follows the reply with GET /agent.
+    running: bool
 
 
-def for_the_app(entries: Sequence[ConversationEntry]) -> SoFar:
+def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) -> SoFar:
     """Stored messages as AG-UI messages, plus the time each was said, by message id.
 
     The model library decides what a client may see: what the member typed, Marcel's replies
@@ -34,4 +36,4 @@ def for_the_app(entries: Sequence[ConversationEntry]) -> SoFar:
             # allows a stored message without one; such a message is given without a time.
             if said_at is not None:
                 times[message.id] = said_at.isoformat()
-    return {'messages': messages, 'times': times}
+    return {'messages': messages, 'times': times, 'running': running}

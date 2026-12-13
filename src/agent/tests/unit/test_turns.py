@@ -327,3 +327,44 @@ def test_a_member_at_their_limit_or_out_of_time_is_not_reported_as_a_fault(
         marcel.post_turn('Hello', token='ben-app-token')
 
     assert caplog.records == []
+
+
+@pytest.mark.anyio
+async def test_a_listener_hears_a_sign_of_life_while_marcel_is_quiet_for_long() -> None:
+    """A tool can take minutes and say nothing meanwhile. Without a sign of life the phone, or
+    something in between, takes the silence for a dead connection and hangs up."""
+    going_on = asyncio.Event()
+
+    async def reply() -> AsyncIterator[str]:
+        yield 'data: first\n\n'
+        await going_on.wait()
+        yield 'data: last\n\n'
+
+    turn = Turn(reply(), media_type=None, sign_of_life_after=0.05)
+    listener = turn.follow()
+    assert await next_piece(listener) == 'data: first\n\n'
+
+    # A comment line: every reader of server-sent events skips it.
+    assert await next_piece(listener) == ': still working\n\n'
+    assert await next_piece(listener) == ': still working\n\n'
+    going_on.set()
+    assert await next_piece(listener) == 'data: last\n\n'
+    assert [piece async for piece in listener] == []
+
+
+@pytest.mark.anyio
+async def test_a_turn_replayed_later_holds_no_signs_of_life() -> None:
+    going_on = asyncio.Event()
+
+    async def reply() -> AsyncIterator[str]:
+        yield 'data: first\n\n'
+        await going_on.wait()
+        yield 'data: last\n\n'
+
+    turn = Turn(reply(), media_type=None, sign_of_life_after=0.01)
+    await asyncio.sleep(0.05)
+    going_on.set()
+    while turn.running:
+        await asyncio.sleep(0)
+
+    assert [piece async for piece in turn.follow()] == ['data: first\n\n', 'data: last\n\n']
