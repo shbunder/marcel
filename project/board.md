@@ -7,8 +7,13 @@ Milestones are described in [design/product.md](design/product.md).
 
 ## In progress
 
-Nothing. The stories left for M1 are the app (APP-1 to APP-3), and CONN-0 and CONN-1, which
-wait for the owner's decisions below.
+On 2026-12-13 the owner allowed more than one story at a time, and building what is clear
+without asking first. In progress:
+
+| Id | Story | Done when |
+|---|---|---|
+| **CONN-0** | Harry moves in as `src/conn` (second half: the server's newer copy) | See the note under "Waiting on something outside". |
+| **APP-1** | Bring the iPhone app shell into `src/ios/` | The design kit, avatar, and the Chat and Welcome screens from `refs/marcel-src/ios` build and run in the simulator from this repo; the Quests, Map and Items screens are not brought over. |
 
 ## Waiting on something outside
 
@@ -34,18 +39,17 @@ Where CONN-0 stands (2026-12-13):
   subscription, to build the morning page on the server's own clock. ADR-011 says marcel-conn
   makes no model calls of its own, and ADR-012 says Claude sessions are paid for with an API
   key. The owner decides whether it comes along as it is.
-- **Waits for the owner:** how the 41 changes travel to the laptop (pushing Harry's `main` to
-  GitHub from the server is the simple way), and the decision above. Then the move is redone
-  from `3c1cc0a`.
-- CONN-1 (the two services proven together) waits with it, so that it is not built on the
-  older code.
+- **Decided by the owner on 2026-12-13 (ADR-013):** Harry is redone here. The 41 changes come
+  straight into this repository, the `claude-code` connection with them, as it is.
+- **Under way:** the home server sends the changes as one patch on a temporary branch of this
+  repository; then the move is redone from `3c1cc0a`.
+- CONN-1 (the two services proven together) follows, so that it is not built on the older code.
 
 ## Next: milestone M1, one real chat on a real iPhone
 
 | Id | Story | Done when |
 |---|---|---|
 | **CONN-1** | The two services proven together | A test starts marcel-agent and marcel-conn and proves: each member's own token arrives, a read-only tool runs without asking, any other tool pauses the turn. The two `# pragma: no mutate` lines in `marcel_agent/connections.py` and `marcel_agent/main.py` are removed. |
-| **APP-1** | Bring the iPhone app shell into `src/ios/` | The design kit, avatar, and the Chat and Welcome screens from `refs/marcel-src/ios` build and run in the simulator from this repo; the Quests, Map and Items screens are not brought over. |
 | **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. |
 | **APP-3** | Pairing | A fresh install asks for the backend link (QR or paste), stores its token in the Keychain, and reaches the conversation. |
 | **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. Needs an Apple signing team. |
@@ -118,10 +122,13 @@ Before a second person joins:
   the model library, which owns the format of conversations and memory.
 
 Before connections for the family (M3), and partly before M2:
-- ARCH-1 A decision record, the owner's: how marcel-conn becomes a service for each member.
-  Today every connection is built once at start-up with one set of sign-ins, so it is a
-  rewire of all 6 connections and 9 tools, not a second token. It must also say what M2 does:
-  a member cannot be added without a connections token, and only one exists.
+- ARCH-1 How marcel-conn becomes a service for each user. **Direction decided on 2026-12-13
+  (ADR-013):** every user signs in to every connection themselves, and the owner's own Claude
+  is one of the users, separate from Marcel. Today every connection is built once at start-up
+  with one set of sign-ins, so it is a rewire of all connections and tools, in the six steps
+  the decision lists. Still the owner's to decide: what M2 does while a second member cannot
+  have connections of their own, and whether the `claude-code` connection pays with the
+  subscription or an API key.
 - SAFE-1 A defence against instructions hidden in fetched text (mail, invites, news, web).
   Today the only defence is asking first, and read-only fetches and memory writes do not ask.
   The research on the sandbox and connectors (`research/sandbox-files-connectors-research.md`)

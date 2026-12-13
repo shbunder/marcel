@@ -17,3 +17,4 @@ new file; the old one is marked "replaced by".
 | [010](ADR-010-reuse-the-existing-repository.md) | Reuse the existing GitHub repository; archive what is there | decided |
 | [011](ADR-011-two-services-agent-and-conn.md) | Two services, marcel-agent and marcel-conn; Harry moves here and becomes marcel-conn | decided; rename done, move is story CONN-0 |
 | [012](ADR-012-claude-sessions-as-a-connection.md) | Claude sessions are a connection; marcel-conn relays and never thinks | direction and API key decided; mechanics proposed |
+| [013](ADR-013-marcel-conn-serves-each-user-separately.md) | marcel-conn serves each user separately, and the owner's own Claude is one of its users | direction decided; steps proposed |

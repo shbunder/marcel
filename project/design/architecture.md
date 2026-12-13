@@ -125,7 +125,9 @@ is not arranged yet.
 ## What marcel-conn must grow
 
 marcel-conn today serves one person behind one token, and connections are set up by editing
-files on the server. For families it needs, smallest first:
+files on the server. The owner decided on 2026-12-13 that it serves each user separately, and
+that the owner's own Claude is one of those users, apart from Marcel (ADR-013). For that it
+needs, smallest first:
 
 1. **One token per member**, each tied to an identity.
 2. **Connections built per member** at the time of a call, not once for the whole server.
