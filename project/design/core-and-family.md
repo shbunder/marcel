@@ -42,6 +42,27 @@ is told their addresses. Each member's sign-ins are kept by the service that nee
   and marcel-agent does not offer it in the first place.
 - **Files and code**: each member's folder and the offline sandbox (see below).
 
+## Open to Claude too: standard first
+
+The owner wants the family's connections usable from Claude as well (claude.ai, Claude Desktop,
+Claude Code), not only from Marcel. So the family's service is an ordinary MCP server first,
+and Marcel's own needs are additions that other clients ignore.
+
+- **Plain MCP over streamable HTTP**, which Claude's apps and Claude Code all speak.
+- **The standard wherever it exists**: a tool's `title`; the read-only, destructive, idempotent
+  and open-world hints; a typed answer (`outputSchema`, structured content); big results and
+  files as resource links; sign-in by the MCP authorization standard (OAuth 2.1).
+- **Marcel's additions in `_meta`** under `marcel/`: the question and button for a writing
+  tool, the group, the one-line summary, who may have it. Claude ignores them; Marcel needs them.
+- **One service, one MCP address per group, and one for everything.** `…/mcp/media`,
+  `…/mcp/calendar`, and `…/mcp`. In Claude a member adds only the groups they want, so Claude
+  sees a small set of tools; Marcel loads groups one by one either way.
+- **Who is calling, from Claude.** Claude Code and Claude Desktop send a personal token per
+  member as a header (how the owner's Claude reaches Harry today). claude.ai's custom
+  connectors need the full OAuth sign-in; that is a later step (KIT-7).
+- **Asking first, from Claude.** Claude applies its own approval rules to the standard hints.
+  Marcel uses the declared question. The same declaration serves both.
+
 ## The kit: how a connection is declared
 
 Ideas taken from the tactical_euda project (an MCP gateway with labelled tools and step-by-step
@@ -167,9 +188,12 @@ the owner's own.
 4. **KIT-3** Groups and step-by-step loading in marcel-agent.
 5. **KIT-4** Sign-ins per member in the kit (form first, OAuth later), and the app's form.
 6. **KIT-5** The template and the guide: "Make your family's connection service".
+   Includes a personal token per member, for Claude Code and Claude Desktop.
 7. **KIT-6** The library rebuilt with the kit; the owner's own repository made from the
    template with the newspaper and the morning page; Harry switched off.
 8. **WS-2, WS-3** The offline sandbox, and files in and out through connections.
+9. **KIT-7** Sign-in by the MCP authorization standard (OAuth 2.1), so a member can add the
+   family's service to claude.ai as a custom connector.
 
 ## Open points
 

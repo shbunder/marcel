@@ -74,6 +74,9 @@ by the owner; design in `design/core-and-family.md`)
   morning page; Harry switched off.
 - WS-2 The offline sandbox per member, with the document libraries.
 - WS-3 Files in and out through connections, with the asking card.
+- KIT-7 Sign-in to the family's service by the MCP authorization standard (OAuth 2.1), so a
+  member can add it to claude.ai as a custom connector. (Claude Code and Desktop use a personal
+  token per member from KIT-5.)
 
 **From the architecture review of 2026-12-13**
 

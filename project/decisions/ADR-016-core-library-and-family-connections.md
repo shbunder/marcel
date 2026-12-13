@@ -18,6 +18,11 @@ sign-ins, checks on every answer, a test kit and a template. **A library of read
 ships with the kit**; a family switches them on in its own service and writes its own beside
 them. The kit's promise carries a version.
 
+**The family's service is an ordinary MCP server first**, usable from Claude as well as from
+Marcel (owner, 2026-12-13): standard MCP features wherever they exist, Marcel's own needs in
+`_meta`, and one MCP address per group plus one for all, so a Claude user adds only the groups
+they want.
+
 ## Why
 - The owner, 2026-12-13: the agent, files and Python workspace are generic; the connectors are
   what every family owner will adapt; and "I would run the connections in a different service
