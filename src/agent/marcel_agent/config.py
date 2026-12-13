@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     # Where the nightly copies of the data folder go, one folder per day, and how many days are kept.
     backup_dir: Path = Path('backups')
     backups_to_keep: PositiveInt = 14
+    # The address phones reach this backend at, for example https://marcel.example.org.
+    # Needed to make a pairing link when a member is added.
+    public_url: str = ''
     # The connections gateway (Harry). Marcel knows this address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'
     # Older history is summarised once a conversation grows past this many tokens.

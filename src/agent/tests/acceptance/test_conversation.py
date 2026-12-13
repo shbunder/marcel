@@ -37,6 +37,23 @@ def test_a_dropped_connection_does_not_lose_the_turn(marcel: AppDriver) -> None:
     assert marcel.say('ann', 'Thanks') == 'Heard 2. Last: Thanks'
 
 
+def test_the_owner_adds_a_member_and_their_phone_pairs_with_the_link(marcel: AppDriver) -> None:
+    link = marcel.add_member('Cas')
+
+    cas = marcel.pair(link)
+
+    assert marcel.say_with(cas, 'Hello, I am new here') == 'Heard 1. Last: Hello, I am new here'
+    assert marcel.say_with(cas, 'Do you know me now?') == 'Heard 2. Last: Do you know me now?'
+    assert marcel.say('ann', 'And I am not new') == 'Heard 1. Last: And I am not new'
+
+
+def test_a_pairing_link_works_once(marcel: AppDriver) -> None:
+    link = marcel.add_member('Cas')
+    marcel.pair(link)
+
+    assert marcel.try_to_pair(link).status_code == 404
+
+
 def test_someone_without_a_valid_token_is_refused(marcel: AppDriver) -> None:
     assert marcel.post_turn('Hello', token=None).status_code == 401
     assert marcel.post_turn('Hello', token='not-a-family-token').status_code == 401

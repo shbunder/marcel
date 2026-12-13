@@ -20,6 +20,8 @@ services:
       - "127.0.0.1:7420:7420"
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?put ANTHROPIC_API_KEY in .env}
+      # The address phones reach Marcel at. A pairing link is built from it when a member is added.
+      MARCEL_PUBLIC_URL: ${MARCEL_PUBLIC_URL:-}
       MARCEL_MODEL: ${MARCEL_MODEL:-anthropic:claude-opus-5-5}
       MARCEL_FALLBACK_MODEL: ${MARCEL_FALLBACK_MODEL:-anthropic:claude-opus-4-8}
       # Where the connections are. Today still Harry, which runs next to Marcel on the owner's

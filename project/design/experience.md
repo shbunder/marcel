@@ -37,6 +37,11 @@ have only ever run in the simulator. It is linked at `refs/marcel-src/ios`.
    useful thing right away: "Connect your calendar and I'll tell you what tomorrow looks like."
    No tour, no feature list.
 
+**Works today in the backend:** the owner adds a member with a command, which prints a
+pairing link that works once and for 24 hours; the app trades the code in the link for its app
+token. The first member added is the owner. Invites from inside the app, and "Create your
+Marcel", are not built.
+
 The app token is kept in the iPhone's Keychain. Face ID to open the app is a setting, on by default.
 
 ## The conversation

@@ -48,3 +48,51 @@ def test_the_bearer_scheme_is_accepted_in_any_letter_case(marcel: AppDriver) -> 
     response = marcel.client.post('/agent', json=body, headers={'Authorization': 'bearer nobody'})
 
     assert response.json() == {'detail': 'unknown or missing app token'}
+
+
+def test_a_phone_that_pairs_is_told_who_it_belongs_to(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Something of my own')
+    marcel.say('ben', 'And something of mine')
+    link = marcel.add_member('Cas')
+
+    response = marcel.try_to_pair(link)
+
+    assert response.status_code == 200
+    answer = response.json()
+    assert answer == {'token': answer['token'], 'member': {'id': 'cas', 'name': 'Cas', 'role': 'member'}}
+    # A conversation of its own: Ann and Ben have each been heard once already.
+    assert marcel.say_with(answer['token'], 'Hello') == 'Heard 1. Last: Hello'
+    assert marcel.say_with(answer['token'], 'Again') == 'Heard 2. Last: Again'
+    assert marcel.say('ann', 'Me again') == 'Heard 2. Last: Me again'
+
+
+def test_a_wrong_used_or_late_pairing_code_gets_the_same_plain_answer(marcel: AppDriver) -> None:
+    used = marcel.add_member('Cas')
+    marcel.pair(used)
+    late = marcel.add_member('Dee')
+    marcel.clock.passes(hours=24, seconds=1)
+
+    for link in (used, late, 'https://marcel.test/pair#never-given-out'):
+        response = marcel.try_to_pair(link)
+        assert response.status_code == 404
+        assert response.json() == {'detail': 'unknown, used or expired pairing code'}
+
+
+def test_pairing_needs_a_code(marcel: AppDriver) -> None:
+    assert marcel.client.post('/pair', json={}).status_code == 422
+    assert marcel.client.post('/pair', json={'code': 7}).status_code == 422
+
+
+def test_a_pairing_code_far_longer_than_any_real_one_is_refused_unread(marcel: AppDriver) -> None:
+    # Anyone on the internet can call this address, so it does not take in whatever it is sent.
+    assert marcel.client.post('/pair', json={'code': 'x' * 200}).status_code == 404
+    assert marcel.client.post('/pair', json={'code': 'x' * 201}).status_code == 422
+
+
+def test_a_member_added_while_the_backend_runs_does_not_disturb_the_others(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Before')
+
+    marcel.pair(marcel.add_member('Cas'))
+
+    assert marcel.say('ann', 'After') == 'Heard 2. Last: After'
+    assert marcel.say('ben', 'Hello') == 'Heard 1. Last: Hello'

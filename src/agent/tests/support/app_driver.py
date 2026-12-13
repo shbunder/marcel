@@ -7,11 +7,14 @@ conversation a turn ran in and whether the conversation continued.
 
 import asyncio
 import json
+import tempfile
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, MutableMapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -24,7 +27,8 @@ from pydantic_ai_harness.memory import InMemoryMemoryStore
 from marcel_agent.agent import MarcelAgent, build_agent
 from marcel_agent.api import create_app
 from marcel_agent.config import Settings
-from marcel_agent.family import Family, Member, hash_token
+from marcel_agent.family import FamilyFile, Member, hash_token
+from marcel_agent.members import pairing_link
 
 FAMILY = (
     Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), 'ann-gateway-token', None),
@@ -79,12 +83,53 @@ class ScriptedModel:
         yield f'Last: {heard[-1]}'
 
 
+ADDRESS = 'https://marcel.test'
+"""Where phones reach this Marcel, as the owner would set it."""
+
+
+class Clock:
+    """The time, as the backend sees it. A test can let time pass."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def passes(self, **how_long: float) -> None:
+        self.now += timedelta(**how_long)
+
+
 @dataclass
 class AppDriver:
     client: TestClient
     agent: MarcelAgent
     conversations: InMemoryConversationStore
     model: ScriptedModel
+    family: FamilyFile
+    clock: Clock
+
+    def add_member(self, name: str) -> str:
+        """What the owner does: add someone to the family. Returns the pairing link the command shows."""
+        code = self.family.add(name=name, connections_token=f'{name.lower()}-gateway-token')
+        return pairing_link(ADDRESS, code)
+
+    def pair(self, link: str) -> str:
+        """What a new phone does with the link. Returns its app token."""
+        response = self.try_to_pair(link)
+        assert response.status_code == 200, response.text
+        return response.json()['token']
+
+    def try_to_pair(self, link: str) -> Response:
+        address, _, code = link.partition('/pair#')
+        assert address == ADDRESS, link
+        return self.client.post('/pair', json={'code': code})
+
+    def say_with(self, app_token: str, text: str) -> str:
+        """Send one message from a phone holding this app token and return Marcel's full reply."""
+        response = self.post_turn(text, token=app_token)
+        assert response.status_code == 200, response.text
+        return reply_text(response.text)
 
     def say(self, member: str, text: str) -> str:
         """Send one message as a family member and return Marcel's full reply."""
@@ -150,13 +195,31 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
     agent = build_agent(settings or Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
     conversations = InMemoryConversationStore()
-    app = create_app(agent=agent, family=Family(FAMILY), conversations=conversations)
+    clock = Clock()
+    family = FamilyFile(family_file(FAMILY), clock=clock)
+    app = create_app(agent=agent, family=family, conversations=conversations)
     model = ScriptedModel()
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
     # turn that outlives its request is still there for the next request. It also starts and
     # stops the app the way the server does.
     with agent.override(model=FunctionModel(stream_function=model.reply)), TestClient(impatient(app)) as client:
-        yield AppDriver(client=client, agent=agent, conversations=conversations, model=model)
+        yield AppDriver(
+            client=client, agent=agent, conversations=conversations, model=model, family=family, clock=clock
+        )
+
+
+def family_file(members: tuple[Member, ...]) -> Path:
+    """A family file as the backend keeps it, holding these members."""
+    path = Path(tempfile.mkdtemp()) / 'family.json'
+    records = [
+        {
+            **asdict(member),
+            'daily_budget_usd': None if member.daily_budget_usd is None else str(member.daily_budget_usd),
+        }
+        for member in members
+    ]
+    path.write_text(json.dumps(records))
+    return path
 
 
 type _Message = MutableMapping[str, object]

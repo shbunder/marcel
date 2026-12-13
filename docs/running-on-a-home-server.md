@@ -8,36 +8,49 @@ marcel-conn itself (credentials, the morning page, alerts) is in
 
 ## Start it
 
-The family file must be in place before the first start, so the order is: build, create,
-copy the family file in, start. The format of `family.json` is shown in
-[Getting started](getting-started.md).
+Marcel does not start with nobody in the family, so the order is: build, add yourself, start.
 
 ```sh
-cp env.example .env          # then put your ANTHROPIC_API_KEY in .env
+cp env.example .env          # then put ANTHROPIC_API_KEY and MARCEL_PUBLIC_URL in .env
 mkdir -p -m 700 ~/marcel-backups   # where the nightly copies go; see "Backups" below
 docker compose build
-docker compose create
-docker compose cp family.json marcel-agent:/data/family.json
+docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"
 docker compose up -d
 docker compose ps            # marcel-agent, marcel-conn and marcel-conn-browser should say "healthy"
 ```
 
 The first build takes several minutes: marcel-conn's image carries a browser.
 
-`family.json` holds each member's gateway token, so treat it as a secret:
+## Adding a family member
 
-- Before copying it in, run `chmod 644 family.json`. The copy inside the container belongs to
-  root and keeps your file's permissions, and the service runs as its own user, `marcel`. A
-  file only you can read stops marcel-agent from starting.
-- After the first start, hand it to the service user and close it again:
-  `docker compose exec -u root marcel-agent sh -c 'chown marcel:marcel /data/family.json && chmod 600 /data/family.json'`
-- Delete your own copy.
+```sh
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ben"
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Dee" --role parent --daily-budget 3.50
+```
+
+- The command asks for that member's token for the connection service. What you type stays hidden.
+- It prints a **pairing link**. Give it to the member: they open the Marcel app and scan or
+  paste it. The link works once, and for 24 hours.
+- The first member added is the owner. After that a new member is a plain member unless you
+  say `--role parent` or `--role owner`.
+- `--daily-budget` is what they may spend per day, in US dollars. Leave it out for no limit.
+- No restart is needed; the running backend knows the new member at once.
+- `MARCEL_PUBLIC_URL` in `.env` must hold the address phones reach Marcel at, starting with
+  `https://`, for example `https://marcel.example.org`. The link is built from it. After you
+  put it in `.env` on a Marcel that is already running, run `docker compose up -d` once: the
+  running container only sees the new value after that.
+
+Not there yet: a new link for a member whose link ran out (24 hours) or whose phone was
+replaced, changing a limit or a role, and removing a member. Until then those mean editing
+`family.json` in the volume by hand, and then `docker compose restart marcel-agent`.
+A member whose link ran out can also be added again under another `--id`.
 
 - **Service and container name:** `marcel-agent`
 - **Port:** 7420, bound to the server itself only (`127.0.0.1`). Put your tunnel or reverse
   proxy in front of it; do not open the port to the internet directly.
-- **Health check:** `GET /health` answers `{"status":"ok"}`. It is the only address that
-  answers without a token.
+- **Health check:** `GET /health` answers `{"status":"ok"}`.
+- **Without an app token** only two addresses answer: `/health`, and `/pair`, which needs a
+  pairing code that has not been used.
 
 ## The data volume
 
@@ -45,16 +58,12 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 
 | File | What |
 |---|---|
-| `family.json` | Members, roles, daily limits |
+| `family.json` | Members, roles, daily limits. Written by the add-member command and by pairing |
+| `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite` | Every member's conversation |
 | `memory.sqlite` | Each member's notes |
 
-marcel-agent will not start without `family.json`. To change it later:
-
-```sh
-docker compose cp family.json marcel-agent:/data/family.json
-docker compose restart marcel-agent
-```
+marcel-agent will not start without `family.json`; adding the first member creates it.
 
 ## Backups
 
@@ -175,6 +184,7 @@ If your install is from before backups existed (12 December 2026), run
 - The backups stay on the server's own disk, and nobody is told when one fails.
 - After a reboot the missed backup runs at once, possibly before Marcel is up. That run then
   fails and the next one is the following night.
-- Adding a member means editing `family.json` by hand (story BE-3).
+- A member whose pairing link ran out, or whose phone was replaced, cannot get a new link, and
+  a member cannot be changed or removed, without editing `family.json` by hand (BE-11 on the board).
 - Daily spending counts start again when the container restarts (story BE-4).
 - If the gateway is down, Marcel cannot answer (story BE-5).

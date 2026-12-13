@@ -41,7 +41,8 @@ one conversation per member. It knows no connection.
 |---|---|---|
 | `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /health`. | built |
 | `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time. | built; kept in memory only |
-| `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. App tokens are stored only as a hash. | built; members are still added by editing a file |
+| `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
+| `marcel_agent/members.py` | The owner's command for adding a member. Prints the pairing link. | built; no command yet to change or remove a member |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. | built |
 | `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; not yet proven against marcel-conn (story CONN-1) |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
@@ -99,6 +100,9 @@ server's files, one work folder per member. Anything outside goes through a conn
 
 - One home server is one family (ADR-001). Roles: owner, parent, member.
 - Each app holds one **app token**. marcel-agent stores only its hash **(built)**.
+- A phone gets its app token by **pairing (built)**: the owner adds the member with a command,
+  which prints a link holding a one-time code, good for 24 hours. The app sends the code to
+  `POST /pair` and gets the token back, once.
 - For each member marcel-agent holds that member's **connections token** and passes it on. The model
   never sees either token.
 - Planned for M2: joining with a one-time invite, creating your Marcel (name, avatar, tone),
@@ -158,8 +162,8 @@ Decided by the owner on 2026-12-12:
   count is kept in memory only, so it starts again after a restart (story BE-4).
 - **Approval is checked on the server.** The history is kept on the server, so an app cannot
   approve a call the model never made.
-- **marcel-agent publishes no description of itself** and answers nothing without a token
-  except `/health` **(built)**.
+- **marcel-agent publishes no description of itself** and answers nothing without an app
+  token, except `/health` and `/pair`, which needs a pairing code that has not been used **(built)**.
 - **If Claude refuses or is down,** an older Claude model answers instead **(built, configurable)**.
 
 ## Known gaps
@@ -175,7 +179,9 @@ Decided by the owner on 2026-12-12:
   without asking. An automated test of the pair, now that both are in this repository, is CONN-1.
 - **If marcel-conn is down, Marcel cannot answer at all.** It should still chat and say that
   connections are unavailable (BE-5).
-- **Members are added by editing `family.json`.** A command for the owner comes with BE-3.
+- **A member cannot be changed or removed, or given a new pairing link, by command.** Adding
+  one can; the rest still means editing `family.json` (BE-11). A member who does not pair
+  within 24 hours is stuck until then.
 - **No real-model checks yet.** All tests use a scripted stand-in; a small set of checks
   against Claude itself comes with EVAL-1.
 - **Push notifications** need a relay to Apple's service; the October 2026 attempt has one to bring over.

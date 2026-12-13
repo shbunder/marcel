@@ -1,5 +1,11 @@
+import fcntl
 import json
+import os
+import stat
 import tempfile
+import threading
+from collections.abc import Generator, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -7,7 +13,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from marcel_agent.family import Family, Member, hash_token
+from marcel_agent.family import Family, FamilyFile, Member, hash_token
 
 ANN = Member('ann', 'Ann', 'owner', hash_token('ann-token'), 'ann-gateway', None)
 BEN = Member('ben', 'Ben', 'member', hash_token('ben-token'), 'ben-gateway', Decimal('2.50'))
@@ -60,7 +66,7 @@ def test_a_missing_budget_means_no_limit() -> None:
     assert member.daily_budget_usd is None
 
 
-@pytest.mark.parametrize('key', ['id', 'name', 'role', 'token_sha256', 'connections_token'])
+@pytest.mark.parametrize('key', ['id', 'name', 'role', 'connections_token'])
 def test_a_record_without_a_required_field_is_rejected_by_name(key: str) -> None:
     record = _record()
     del record[key]
@@ -89,15 +95,324 @@ def _record() -> dict[str, str | None]:
     }
 
 
-def _load(records: list[dict[str, str | None]]) -> list[Member]:
+def _load(records: Sequence[Mapping[str, object]]) -> list[Member]:
     return _members(Family.from_file(_file(records)))
 
 
-def _file(records: list[dict[str, str | None]]) -> Path:
+def _file(records: Sequence[Mapping[str, object]]) -> Path:
     path = Path(tempfile.mkdtemp()) / 'family.json'
-    path.write_text(json.dumps(records))
+    path.write_text(json.dumps(list(records)))
     return path
 
 
 def _members(family: Family) -> list[Member]:
     return list(family.members)
+
+
+# ---- a member who has no phone yet ----------------------------------------------------------
+
+
+def test_a_member_whose_phone_has_not_paired_yet_is_let_in_by_no_token() -> None:
+    record = _record()
+    del record['token_sha256']
+    family = Family.from_file(_file([record]))
+
+    assert family.authenticate('') is None
+    assert family.authenticate('ann-token') is None
+    assert [member.token_sha256 for member in family.members] == ['']
+
+
+def test_a_member_just_added_has_no_app_token_on_file(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+
+    FamilyFile(path).add(name='Cas', connections_token='x')
+
+    [record] = json.loads(path.read_text())
+    assert record['token_sha256'] == ''
+
+
+# ---- the family file: adding a member, pairing a phone --------------------------------------
+
+NOON = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = NOON
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def test_a_backend_with_no_family_file_yet_has_no_members(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    assert family.authenticate('anything') is None
+    assert not (tmp_path / 'family.json').exists()
+
+
+def test_the_first_member_added_is_the_owner_and_the_next_ones_are_members(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    family.add(name='Ann', connections_token='ann-gateway')
+    family.add(name='Ben', connections_token='ben-gateway')
+
+    assert [(m.id, m.name, m.role) for m in family.members()] == [('ann', 'Ann', 'owner'), ('ben', 'Ben', 'member')]
+
+
+def test_a_member_can_be_added_as_a_parent_with_a_daily_limit_and_a_chosen_id(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='ann-gateway')
+
+    family.add(name='Dé Vos', role='parent', daily_budget_usd=Decimal('3.50'), member_id='dee', connections_token='x')
+
+    [_, dee] = family.members()
+    assert (dee.id, dee.name, dee.role, dee.daily_budget_usd) == ('dee', 'Dé Vos', 'parent', Decimal('3.50'))
+    assert dee.can_manage_family
+
+
+@pytest.mark.parametrize(
+    ('name', 'member_id'), [('Cas', 'cas'), ('Jan-Willem de Vos', 'jan-willem-de-vos'), (' Zoë ', 'zoë')]
+)
+def test_a_members_id_is_made_from_their_name(tmp_path: Path, name: str, member_id: str) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    family.add(name=name, connections_token='x')
+
+    assert [m.id for m in family.members()] == [member_id]
+
+
+def test_two_members_cannot_share_an_id(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Cas', connections_token='x')
+
+    with pytest.raises(ValueError, match="there is already a member with the id 'cas'; choose another id"):
+        family.add(name='cas', connections_token='y')
+
+    assert len(family.members()) == 1
+
+
+def test_a_name_with_nothing_to_make_an_id_from_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="cannot make an id from the name '!!!'; choose an id"):
+        FamilyFile(tmp_path / 'family.json').add(name='!!!', connections_token='x')
+
+
+def test_the_phone_that_brings_the_pairing_code_gets_an_app_token_that_lets_it_in(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    code = family.add(name='Cas', connections_token='cas-gateway')
+
+    paired = family.pair(code)
+
+    assert paired is not None
+    member, app_token = paired
+    assert member.id == 'cas'
+    assert family.authenticate(app_token) == member
+    assert member.connections_token == 'cas-gateway'
+
+
+def test_a_pairing_code_works_once(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    code = family.add(name='Cas', connections_token='x')
+    first = family.pair(code)
+
+    assert family.pair(code) is None
+    # And the phone that did pair is still let in.
+    assert first is not None
+    assert family.authenticate(first[1]) is not None
+
+
+def test_a_code_nobody_was_given_pairs_nothing(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Cas', connections_token='x')
+
+    assert family.pair('not-the-code') is None
+    assert family.pair('') is None
+
+
+def test_what_is_kept_on_file_for_a_code_does_not_pair_a_phone(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    code = family.add(name='Cas', connections_token='x')
+
+    assert family.pair(hash_token(code)) is None
+    assert family.pair(code) is not None
+
+
+def test_a_member_waiting_for_their_phone_is_kept_on_file_like_this(tmp_path: Path) -> None:
+    """Written out in full, so that a change to how it is kept is a decision and not an accident:
+    a family file with someone waiting has to keep working after an update."""
+    path = tmp_path / 'family.json'
+    code = FamilyFile(path, clock=Clock()).add(name='Cas', connections_token='cas-gateway')
+
+    assert json.loads(path.read_text()) == [
+        {
+            'id': 'cas',
+            'name': 'Cas',
+            'role': 'owner',
+            'token_sha256': '',
+            'connections_token': 'cas-gateway',
+            'daily_budget_usd': None,
+            'pairing': {'code_sha256': hash_token(code), 'expires': '2026-12-14T12:00:00+00:00'},
+        }
+    ]
+
+
+def test_a_member_kept_on_file_like_that_can_pair(tmp_path: Path) -> None:
+    waiting = {'code_sha256': hash_token('the-code'), 'expires': '2026-12-14T12:00:00+00:00'}
+    record = {**_record(), 'token_sha256': '', 'pairing': waiting}
+    family = FamilyFile(_file([record]), clock=Clock())
+
+    paired = family.pair('the-code')
+
+    assert paired is not None
+    assert paired[0].id == 'ann'
+
+
+@pytest.mark.parametrize('name', ['', '   '])
+def test_a_member_needs_a_name_even_when_an_id_is_given(tmp_path: Path, name: str) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+
+    with pytest.raises(ValueError, match='a member needs a name'):
+        family.add(name=name, member_id='nameless', connections_token='y')
+
+    # The file is as it was, and still readable.
+    assert [member.id for member in family.members()] == ['ann']
+
+
+def test_a_pairing_code_is_good_for_a_day_and_not_a_moment_longer(tmp_path: Path) -> None:
+    clock = Clock()
+    family = FamilyFile(tmp_path / 'family.json', clock=clock)
+    late = family.add(name='Late', connections_token='x')
+    in_time = family.add(name='In Time', connections_token='y')
+
+    clock.now = NOON + timedelta(hours=24)
+    assert family.pair(in_time) is not None
+
+    clock.now = NOON + timedelta(hours=24, seconds=1)
+    assert family.pair(late) is None
+
+
+def test_each_phone_gets_its_own_code_and_its_own_token(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    cas_code = family.add(name='Cas', connections_token='x')
+    dee_code = family.add(name='Dee', connections_token='y')
+
+    dee = family.pair(dee_code)
+    cas = family.pair(cas_code)
+
+    assert cas is not None and dee is not None
+    # Each token lets in the member it was made for, and nobody else.
+    assert family.authenticate(cas[1]) == cas[0]
+    assert family.authenticate(dee[1]) == dee[0]
+    assert cas_code != dee_code
+    assert cas[1] != dee[1]
+    assert (cas[0].id, dee[0].id) == ('cas', 'dee')
+    assert len(cas_code) >= 40 and len(cas[1]) >= 40, 'too short to be safe from guessing'
+
+
+def test_the_file_never_holds_a_pairing_code_or_an_app_token_as_given(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+    family = FamilyFile(path)
+    code = family.add(name='Cas', connections_token='x')
+    assert code not in path.read_text()
+
+    paired = family.pair(code)
+
+    assert paired is not None
+    assert paired[1] not in path.read_text()
+    assert hash_token(paired[1]) in path.read_text()
+    assert hash_token(code) not in path.read_text(), 'a used code is forgotten'
+
+
+@pytest.fixture
+def ordinary_permissions() -> Generator[None]:
+    """New files open to everyone to read, as on most machines, whatever this machine is set to."""
+    before = os.umask(0o022)
+    yield
+    os.umask(before)
+
+
+@pytest.mark.usefixtures('ordinary_permissions')
+def test_the_file_is_readable_by_its_owner_only(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+
+    FamilyFile(path).add(name='Cas', connections_token='x')
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_member_added_by_another_program_is_known_at_once(tmp_path: Path) -> None:
+    """The backend keeps running while the owner's command adds someone."""
+    path = tmp_path / 'family.json'
+    backend = FamilyFile(path)
+    assert backend.authenticate('anything') is None
+
+    code = FamilyFile(path).add(name='Cas', connections_token='x')
+    paired = backend.pair(code)
+
+    assert paired is not None
+    assert FamilyFile(path).authenticate(paired[1]) == paired[0]
+
+
+def test_adding_a_member_keeps_everything_about_the_others(tmp_path: Path) -> None:
+    path = _file([{**_record(), 'daily_budget_usd': '2.50'}])
+    family = FamilyFile(path)
+
+    family.add(name='Cas', connections_token='x')
+
+    ann = family.authenticate('ann-token')
+    assert ann == Member('ann', 'Ann', 'owner', hash_token('ann-token'), 'ann-gateway', Decimal('2.50'))
+    assert [m.role for m in family.members()] == ['owner', 'member']
+
+
+def test_the_family_file_is_made_in_a_data_folder_that_does_not_exist_yet(tmp_path: Path) -> None:
+    path = tmp_path / 'not' / 'there' / 'yet' / 'family.json'
+
+    FamilyFile(path).add(name='Cas', connections_token='x')
+
+    assert [m.id for m in FamilyFile(path).members()] == ['cas']
+
+
+def test_what_an_interrupted_write_left_behind_does_not_stop_the_next_one(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+    (tmp_path / 'family.json.new').write_text('half a fam')
+
+    FamilyFile(path).add(name='Cas', connections_token='x')
+
+    assert [m.id for m in FamilyFile(path).members()] == ['cas']
+    assert not (tmp_path / 'family.json.new').exists()
+
+
+# ---- two changes at the same moment ---------------------------------------------------------
+
+
+def _while_someone_else_is_changing_the_file(folder: Path, change: threading.Thread) -> bool:
+    """Start a change while another program holds the family file. True if the change waited."""
+    with open(folder / 'family.json.lock', 'w') as someone_else:
+        fcntl.flock(someone_else, fcntl.LOCK_EX)
+        change.start()
+        change.join(timeout=0.3)
+        waited = change.is_alive()
+    change.join(timeout=5)
+    assert not change.is_alive(), 'the change never went through'
+    return waited
+
+
+def test_adding_a_member_waits_for_a_change_that_is_under_way(tmp_path: Path) -> None:
+    """The owner's command and a phone pairing can come at the same moment. One of them
+    writing over what the other just wrote would bring a used code back to life."""
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    adding = threading.Thread(target=lambda: family.add(name='Cas', connections_token='y'))
+
+    assert _while_someone_else_is_changing_the_file(tmp_path, adding)
+    assert [member.id for member in family.members()] == ['ann', 'cas']
+
+
+def test_pairing_waits_for_a_change_that_is_under_way(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    code = family.add(name='Ann', connections_token='x')
+    pairing = threading.Thread(target=lambda: family.pair(code))
+
+    assert _while_someone_else_is_changing_the_file(tmp_path, pairing)
+    assert family.pair(code) is None, 'the phone had paired'

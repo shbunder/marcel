@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.family import hash_token
 from marcel_agent.main import assemble, build
+from marcel_agent.members import main as add_member
 from tests.support.app_driver import turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}
@@ -97,5 +99,55 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
 def test_starting_without_a_family_file_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
 
-    with pytest.raises(FileNotFoundError, match=r'family\.json'):
+    with pytest.raises(FileNotFoundError) as stopped:
+        build()
+
+    assert str(stopped.value) == (
+        f'{tmp_path / "family.json"} is missing. '
+        'Add the first family member: python -m marcel_agent.members add "<name>"'
+    )
+
+
+def test_the_owners_command_and_the_running_backend_work_on_the_same_family(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """From the command, by the link it prints, to a phone that is let in. Nothing stands in."""
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
+    add_member(['add', 'Ann'], ask=lambda _: 'ann-gateway')
+    backend = TestClient(build())
+    capsys.readouterr()
+
+    add_member(['add', 'Cas'], ask=lambda _: 'cas-gateway')
+    [link] = [line.strip() for line in capsys.readouterr().out.splitlines() if '/pair#' in line]
+    paired = backend.post('/pair', json={'code': link.removeprefix('https://marcel.example.org/pair#')})
+
+    assert paired.status_code == 200
+    assert paired.json()['member'] == {'id': 'cas', 'name': 'Cas', 'role': 'member'}
+    let_in = backend.get('/agent', headers={'Authorization': f'Bearer {paired.json()["token"]}'})
+    assert let_in.status_code == 204
+
+
+def test_a_pairing_link_made_now_runs_out_a_day_from_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
+    before = datetime.now(UTC)
+
+    add_member(['add', 'Ann'], ask=lambda _: 'ann-gateway')
+
+    [record] = json.loads((tmp_path / 'family.json').read_text())
+    runs_out = datetime.fromisoformat(record['pairing']['expires'])
+    assert runs_out.utcoffset() == timedelta(0), 'kept without saying which time zone'
+    assert before + timedelta(hours=24) <= runs_out <= datetime.now(UTC) + timedelta(hours=24)
+
+
+@pytest.mark.parametrize('content', ['', 'not json', '[{"id": "ann"}]'])
+def test_starting_on_a_family_file_that_cannot_be_read_fails_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+) -> None:
+    """Otherwise the backend would report itself healthy and then fail every member's request."""
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
+    (tmp_path / 'family.json').write_text(content)
+
+    with pytest.raises(ValueError):
         build()

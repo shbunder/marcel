@@ -25,30 +25,17 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
 
 ## Start marcel-agent on your machine
 
-1. Make a data folder with one family member in it.
+1. Add yourself as the first family member.
 
    ```sh
-   mkdir -p src/agent/data
-   python3 -c "import secrets, hashlib; t = secrets.token_urlsafe(32); print('app token:  ', t); print('token_sha256:', hashlib.sha256(t.encode()).hexdigest())"
+   cd src/agent
+   MARCEL_PUBLIC_URL=http://127.0.0.1:7420 uv run python -m marcel_agent.members add "Ann"
    ```
 
-   Keep the app token; it is shown once. Put the hash in `src/agent/data/family.json`:
-
-   ```json
-   [
-     {
-       "id": "ann",
-       "name": "Ann",
-       "role": "owner",
-       "token_sha256": "<the hash you just printed>",
-       "connections_token": "<this member's token for the gateway>",
-       "daily_budget_usd": "5.00"
-     }
-   ]
-   ```
-
-   `role` is `owner`, `parent` or `member`. Leave `daily_budget_usd` out for no limit.
-   The `data/` folder is never committed.
+   It asks for this member's token for the connection service (what you type stays hidden)
+   and prints a pairing link. The first member is the owner. The member is kept in
+   `src/agent/data/family.json`, which the command writes; nobody edits it by hand. The
+   `data/` folder is never committed.
 
 2. Start it.
 
@@ -63,7 +50,16 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    port 7430 and refuses every call until `HARRY_API_TOKEN` is set in `src/conn/.env.local`;
    see [docs/conn/](conn/index.md).
 
-3. Send a message, as the app would.
+3. Pair, as a new phone would. The code is the part of the link after the `#`.
+
+   ```sh
+   curl -s http://127.0.0.1:7420/pair -H "Content-Type: application/json" -d '{"code":"<the code>"}'
+   ```
+
+   The answer holds the app token. It is shown this once; the backend keeps only its hash.
+   The link works once, and for 24 hours.
+
+4. Send a message, as the app would.
 
    ```sh
    curl -N http://127.0.0.1:7420/agent \
@@ -75,7 +71,7 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    The reply arrives as a stream of events (the AG-UI format). Send another message with a new
    `runId` and message `id` and Marcel remembers the first.
 
-4. Lose the connection, as a phone does.
+5. Lose the connection, as a phone does.
 
    Press Ctrl-C while a reply is arriving. Marcel finishes the turn on the server anyway. Ask
    for it again, and the whole reply comes back from its first event:
@@ -99,6 +95,7 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_MODEL` | The model [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
 | `MARCEL_DATA_DIR` | Where the family file, conversations and memory live [`data`] |
+| `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
 | `MARCEL_CONNECTIONS_URL` | The gateway's address [`http://localhost:7430/mcp`] |
@@ -112,7 +109,8 @@ src/agent/
   marcel_agent/    the product
     api.py           the door the app talks to
     turns.py         keeps a turn going when the app's connection drops, and keeps the latest one
-    family.py        members, roles, limits, app tokens
+    family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
+    members.py       the owner's command for adding a member
     agent.py         the one agent
     connections.py   the only place that knows a gateway exists
     main.py          puts the pieces together

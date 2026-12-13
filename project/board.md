@@ -7,7 +7,8 @@ Milestones are described in [design/product.md](design/product.md).
 
 ## In progress
 
-Nothing. The top story under "Next" that does not wait for CONN-0 is BE-3.
+Nothing. The stories left for M1 are the app (APP-1 to APP-3), and CONN-0 and CONN-1, which
+wait for the owner's decisions below.
 
 ## Waiting on something outside
 
@@ -44,7 +45,6 @@ Where CONN-0 stands (2026-12-13):
 | Id | Story | Done when |
 |---|---|---|
 | **CONN-1** | The two services proven together | A test starts marcel-agent and marcel-conn and proves: each member's own token arrives, a read-only tool runs without asking, any other tool pauses the turn. The two `# pragma: no mutate` lines in `marcel_agent/connections.py` and `marcel_agent/main.py` are removed. |
-| **BE-3** | The owner adds a member with one command | A command creates a member, prints a one-time pairing link, and no one edits `family.json` by hand. |
 | **APP-1** | Bring the iPhone app shell into `src/ios/` | The design kit, avatar, and the Chat and Welcome screens from `refs/marcel-src/ios` build and run in the simulator from this repo; the Quests, Map and Items screens are not brought over. |
 | **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. |
 | **APP-3** | Pairing | A fresh install asks for the backend link (QR or paste), stores its token in the Keychain, and reaches the conversation. |
@@ -66,6 +66,14 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   stops it, so it keeps spending until it ends.
 - BE-10 What the app is told when a turn fails. Today it gets the raw error text from inside
   the server, and the message that failed is not kept in the conversation.
+- BE-11 The rest of managing members by command: a new pairing link for a member whose link
+  ran out or whose phone was replaced, changing a role or a daily limit, removing a member.
+  Until then those mean editing `family.json` by hand. Also: say which entry is wrong when the
+  family file cannot be read.
+- BE-12 The pairing link as a QR code the owner can show, so a phone can scan it (asked for by
+  the app design: APP-3 says "QR or paste").
+- BE-13 A plain page at the pairing link, for a member who taps it in Messages and lands in
+  the browser: "Open the Marcel app and paste this link".
 - EVAL-1 A small set of checks against the real Claude model, run on demand.
 - OPS-2 Tracing with OpenTelemetry, kept on the home server.
 - OPS-3 A copy of the backups on another machine. Needs the owner to name the place.
@@ -127,3 +135,4 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 | **OPS-1** | Marcel runs on the home server | `marcel-agent` runs in Docker on the home server behind the tunnel. From the laptop, sent the way the app will send it: Marcel answered, remembered the conversation across a rebuild, and ran a tool from Harry. A backup runs every night at 03:40 into a folder on the server; the first copy was checked there (both databases whole, the conversation in it), and putting a copy back was drilled in Docker on the laptop. 99 tests, 100% branch coverage, mutation testing passed in CI. `marcel-conn` joins with CONN-0. | 2026-12-12 |
 | **GATE-1** | The slow gate no longer fails by accident | `make mutation` runs a "suspicious" result (the tool's own helper failed) once more on its own before judging; twice suspicious still fails. Approved by the owner. The name filter was tried on sample output, and a full run passed with 441 of 441 | 2026-12-12 |
 | **BE-2** | A turn survives a dropped connection | A test cuts the connection after Marcel's first words: Marcel finishes and saves the turn, the app gets the whole reply when it asks again (`GET /agent`), and the conversation carries on. A second message while Marcel is still answering is refused. Tried on a real running server too: hung up 2.5 seconds into a 6-second reply, reconnected, got all of it. 118 tests, 100% branch coverage, 492 of 492 planted bugs caught; two independent reviews, their findings fixed. Limits, on the board as BE-6 to BE-10: the latest turn is kept in memory only, a turn has no time limit and no stop button, and the app cannot yet load earlier messages | 2026-12-13 |
+| **BE-3** | The owner adds a member with one command | `python -m marcel_agent.members add "<name>"` adds the member and prints a pairing link that works once, for 24 hours. The app trades the code in the link for its app token (`POST /pair`); only hashes are kept. The first member is the owner. Tried in a real container: Marcel refused to start with nobody in the family, the command added the owner, the link paired once and a second try was refused, and a second member added while Marcel was running paired without a restart. 182 tests, 100% branch coverage, 759 of 759 planted bugs caught; two independent reviews, their findings fixed (a blank name could have broken the family file; two changes at the same moment could undo each other). Not built, on the board as BE-11 to BE-13: a new link for a member whose link ran out, changing or removing a member, the link as a QR code | 2026-12-13 |

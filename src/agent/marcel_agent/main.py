@@ -12,7 +12,7 @@ from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import connections_toolset
-from marcel_agent.family import Family
+from marcel_agent.family import FamilyFile
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,16 @@ def build() -> FastAPI:
 def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]]) -> Backend:
     """Everything kept on disk lives in the data folder: the family, conversations and memory."""
     data = settings.data_dir
+    family_file = data / 'family.json'
+    if not family_file.exists():
+        # Started on the wrong folder, a backend would otherwise look like a family with nobody in it.
+        raise FileNotFoundError(
+            f'{family_file} is missing. Add the first family member: python -m marcel_agent.members add "<name>"'
+        )
+    family = FamilyFile(family_file)
+    # Read once now, so that a family file that cannot be read stops the start. Otherwise the
+    # backend would report itself healthy and then fail every member's request.
+    family.members()
     agent = build_agent(
         settings,
         memory_store=SqliteMemoryStore(database=data / 'memory.sqlite'),
@@ -38,7 +48,7 @@ def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDep
     )
     app = create_app(
         agent=agent,
-        family=Family.from_file(data / 'family.json'),
+        family=family,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
     )
     return Backend(app=app, agent=agent)

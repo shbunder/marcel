@@ -4,18 +4,27 @@ One backend is one family. Every member has their own Marcel: own conversation, 
 own connections. The owner installed the backend; parents help manage the family.
 """
 
+import fcntl
 import hashlib
 import hmac
 import json
-from collections.abc import Iterable
-from dataclasses import dataclass
+import os
+import re
+import secrets
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 Role = Literal['owner', 'parent', 'member']
 
 _MANAGING_ROLES: frozenset[Role] = frozenset({'owner', 'parent'})
+
+# How long after a member is added their phone can still pair.
+_PAIRING_LASTS = timedelta(hours=24)
 
 
 def hash_token(token: str) -> str:
@@ -24,16 +33,27 @@ def hash_token(token: str) -> str:
 
 
 @dataclass(frozen=True)
+class Pairing:
+    """A code that lets a member's phone collect its app token, once and for a limited time."""
+
+    # SHA-256 of the code, like the app token: the code itself is never kept.
+    code_sha256: str
+    expires: datetime
+
+
+@dataclass(frozen=True)
 class Member:
     id: str
     name: str
     role: Role
-    # SHA-256 of the token this member's app sends.
+    # SHA-256 of the token this member's app sends. Empty until their phone has paired.
     token_sha256: str
     # This member's own token for the connections gateway.
     connections_token: str
     # What this member may spend per day, in US dollars. None means no limit.
     daily_budget_usd: Decimal | None = None
+    # Waiting for this member's phone. None once it has paired.
+    pairing: Pairing | None = None
 
     @property
     def can_manage_family(self) -> bool:
@@ -58,19 +78,143 @@ class Family:
         return None
 
 
-def _member_from_record(record: dict[str, str | None]) -> Member:
+class FamilyFile:
+    """The family as kept in `family.json`. Nobody edits that file by hand: this class writes it.
+
+    The file is read again for every question, so a member the owner adds with the command
+    (another program) is known to the running backend at once.
+    """
+
+    def __init__(self, path: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+        self._path = path
+        self._clock = clock
+
+    def members(self) -> tuple[Member, ...]:
+        # A backend that has just been installed has no family file yet, and so no members.
+        return Family.from_file(self._path).members if self._path.exists() else ()
+
+    def authenticate(self, token: str) -> Member | None:
+        """The member this app token belongs to, or None."""
+        return Family(self.members()).authenticate(token)
+
+    def add(
+        self,
+        *,
+        name: str,
+        connections_token: str,
+        role: Role | None = None,
+        daily_budget_usd: Decimal | None = None,
+        member_id: str | None = None,
+    ) -> str:
+        """Add a member and return the code that pairs their phone. The code is shown this once.
+
+        The first member of a family is its owner; after that a new member is a plain member
+        unless a role is given.
+        """
+        name = name.strip()
+        if not name:
+            raise ValueError('a member needs a name')
+        new_id = member_id or _id_from(name)
+        code = secrets.token_urlsafe()
+        waiting = Pairing(hash_token(code), self._clock() + _PAIRING_LASTS)
+        with self._changing() as members:
+            if any(member.id == new_id for member in members):
+                raise ValueError(f'there is already a member with the id {new_id!r}; choose another id')
+            member = Member(
+                id=new_id,
+                name=name,
+                role=role or ('member' if members else 'owner'),
+                token_sha256='',
+                connections_token=connections_token,
+                daily_budget_usd=daily_budget_usd,
+                pairing=waiting,
+            )
+            self._write((*members, member))
+        return code
+
+    def pair(self, code: str) -> tuple[Member, str] | None:
+        """Trade a pairing code for the member it was made for and a new app token, shown this once.
+
+        None for a code that was never given out, was used before, or is too old.
+        """
+        digest, now = hash_token(code), self._clock()
+        with self._changing() as members:
+            for member in members:
+                waiting = member.pairing
+                if waiting and hmac.compare_digest(waiting.code_sha256, digest) and now <= waiting.expires:
+                    app_token = secrets.token_urlsafe()
+                    paired = replace(member, token_sha256=hash_token(app_token), pairing=None)
+                    self._write(tuple(paired if other is member else other for other in members))
+                    return paired, app_token
+        return None
+
+    @contextmanager
+    def _changing(self) -> Generator[tuple[Member, ...]]:
+        """The members, read while no other program can change the file.
+
+        The owner's command and a phone pairing can come at the same moment. Without this, one
+        would write over what the other had just written: a new member gone, or a used code
+        working again.
+        """
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self._path.with_name(f'{self._path.name}.lock'), 'w') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            yield self.members()
+
+    def _write(self, members: Iterable[Member]) -> None:
+        # Written beside the real file and then swapped in, so a crash never leaves half a family.
+        fresh = self._path.with_name(f'{self._path.name}.new')
+        fresh.unlink(missing_ok=True)
+        # Closed to everyone but its owner from the moment it exists: it holds every member's
+        # connections token.
+        with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as file:
+            json.dump([_record_from_member(member) for member in members], file)
+            # On the disk before the swap, so a power cut cannot leave an empty file in its place.
+            file.flush()
+            os.fsync(file.fileno())
+        fresh.replace(self._path)
+
+
+def _id_from(name: str) -> str:
+    """A member id made from a name: lower case, with a dash for whatever is not a letter or digit."""
+    made = '-'.join(re.findall(r'[^\W_]+', name.lower()))
+    if not made:
+        raise ValueError(f'cannot make an id from the name {name!r}; choose an id')
+    return made
+
+
+def _member_from_record(record: dict[str, Any]) -> Member:
     budget = record.get('daily_budget_usd')
+    waiting = record.get('pairing')
     return Member(
         id=_required(record, 'id'),
         name=_required(record, 'name'),
         role=_role(_required(record, 'role')),
-        token_sha256=_required(record, 'token_sha256'),
+        token_sha256=record.get('token_sha256') or '',
         connections_token=_required(record, 'connections_token'),
         daily_budget_usd=None if budget is None else Decimal(budget),
+        pairing=None
+        if waiting is None
+        else Pairing(waiting['code_sha256'], datetime.fromisoformat(waiting['expires'])),
     )
 
 
-def _required(record: dict[str, str | None], key: str) -> str:
+def _record_from_member(member: Member) -> dict[str, Any]:
+    budget, waiting = member.daily_budget_usd, member.pairing
+    return {
+        'id': member.id,
+        'name': member.name,
+        'role': member.role,
+        'token_sha256': member.token_sha256,
+        'connections_token': member.connections_token,
+        'daily_budget_usd': None if budget is None else str(budget),
+        'pairing': None
+        if waiting is None
+        else {'code_sha256': waiting.code_sha256, 'expires': waiting.expires.isoformat()},
+    }
+
+
+def _required(record: dict[str, Any], key: str) -> str:
     value = record.get(key)
     if not value:
         raise ValueError(f'family member is missing {key!r}')

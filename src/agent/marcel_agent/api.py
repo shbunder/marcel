@@ -2,24 +2,57 @@
 
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 from pydantic_ai import UsageLimits
 from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.responses import Response, StreamingResponse
 
 from marcel_agent.agent import MarcelAgent, MemberDeps
-from marcel_agent.family import Family, Member
+from marcel_agent.family import FamilyFile, Member
 from marcel_agent.turns import Turns
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
 
 
-def create_app(*, agent: MarcelAgent, family: Family, conversations: ConversationStore) -> FastAPI:
+class _PairingRequest(BaseModel):
+    # Anyone on the internet can send this. A real code is 43 characters.
+    code: str = Field(max_length=200)
+
+
+def create_app(*, agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore) -> FastAPI:
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None)
+    app.include_router(_without_a_token(family))
+    app.include_router(_conversation(agent, family, conversations))
+    return app
+
+
+def _without_a_token(family: FamilyFile) -> APIRouter:
+    """The two things that answer a caller with no app token: the health check, and pairing."""
+    door = APIRouter()
+
+    @door.get('/health')
+    async def health() -> dict[str, str]:
+        return {'status': 'ok'}
+
+    @door.post('/pair')
+    async def pair(request: _PairingRequest) -> dict[str, object]:
+        """A new phone hands in its one-time code and gets the app token it will use from then on."""
+        paired = family.pair(request.code)
+        if paired is None:
+            raise HTTPException(status_code=404, detail='unknown, used or expired pairing code')
+        member, app_token = paired
+        return {'token': app_token, 'member': {'id': member.id, 'name': member.name, 'role': member.role}}
+
+    return door
+
+
+def _conversation(agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore) -> APIRouter:
+    door = APIRouter()
     turns = Turns()
 
     def member_for(credentials: HTTPAuthorizationCredentials | None) -> Member:
@@ -28,11 +61,7 @@ def create_app(*, agent: MarcelAgent, family: Family, conversations: Conversatio
             raise HTTPException(status_code=401, detail='unknown or missing app token')
         return member
 
-    @app.get('/health')
-    async def health() -> dict[str, str]:
-        return {'status': 'ok'}
-
-    @app.post('/agent')
+    @door.post('/agent')
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
@@ -65,7 +94,7 @@ def create_app(*, agent: MarcelAgent, family: Family, conversations: Conversatio
         response.body_iterator = turn.follow()
         return response
 
-    @app.get('/agent')
+    @door.get('/agent')
     async def latest_turn(credentials: _Credentials) -> Response:
         """The member's latest turn again, from its first event to its last.
 
@@ -76,4 +105,4 @@ def create_app(*, agent: MarcelAgent, family: Family, conversations: Conversatio
             return Response(status_code=204)
         return StreamingResponse(turn.follow(), media_type=turn.media_type)
 
-    return app
+    return door
