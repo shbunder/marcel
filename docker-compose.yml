@@ -1,5 +1,14 @@
-# Marcel on the NUC.   docker compose up -d --build
+# Marcel on the home server.   docker compose up -d --build
 # One backend is one family. The iPhone app is given this backend's address when it first starts.
+#
+# Two services: marcel-agent (the AI, below) and marcel-conn (the connections, in its own file).
+
+# Pinned, so the volumes carry the same name whatever folder this is started from.
+name: marcel
+
+include:
+  # marcel-conn and the locked-down browser it reads one newspaper with.
+  - src/conn/docker-compose.yml
 
 services:
   marcel-agent:
@@ -13,7 +22,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?put ANTHROPIC_API_KEY in .env}
       MARCEL_MODEL: ${MARCEL_MODEL:-anthropic:claude-opus-5-5}
       MARCEL_FALLBACK_MODEL: ${MARCEL_FALLBACK_MODEL:-anthropic:claude-opus-4-8}
-      # Harry, the connections gateway, runs next to Marcel on the NUC.
+      # Where the connections are. Today still Harry, which runs next to Marcel on the owner's
+      # server. marcel-conn takes over at http://marcel-conn:7430/mcp once the two are proven
+      # together (story CONN-1).
       MARCEL_CONNECTIONS_URL: ${MARCEL_CONNECTIONS_URL:-http://host.docker.internal:7430/mcp}
     extra_hosts:
       - "host.docker.internal:host-gateway"

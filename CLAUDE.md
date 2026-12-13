@@ -13,8 +13,8 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 
 - **One Marcel per person.** One agent, one continuous conversation. No chat list.
 - **The agent knows no connection.** Mail, calendar, files, Claude sessions: all of it arrives
-  as tools from `marcel-conn` (today Harry, which is moving into this repository). `marcel-agent`
-  never imports a service library.
+  as tools from `marcel-conn` (which arrived as "Harry" and still uses that name inside).
+  `marcel-agent` never imports a service library.
 - **Sandbox, then connections.** Marcel runs code only in a sandbox. Anything outside it,
   including files on the home server, is reached through a named connection.
 - **Open standards first.** AG-UI to the app, A2UI for cards, MCP for connections, OAuth for
@@ -27,8 +27,8 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 ## Where things go
 
 - `src/` — all code. `src/agent/` is the AI service (Python package `marcel_agent`, Docker
-  service `marcel-agent`). `src/conn/` will hold the connection service, `marcel-conn`.
-  `src/ios/` will hold the iPhone app.
+  service `marcel-agent`). `src/conn/` is the connection service (Python package `marcel_conn`,
+  Docker service `marcel-conn`). `src/ios/` will hold the iPhone app.
 - `docs/` — for a developer who wants to install, run or change Marcel.
 - `project/` — working material: research, design, decisions, the board.
 - `refs/` — read-only links to other projects. Look things up there; never edit.
@@ -41,12 +41,15 @@ Run from the repo root.
 
 | Command | What it does |
 |---|---|
-| `make check` | Fast gate, about 20 seconds: lint, types, tests with coverage, CRAP score, layering rules |
+| `make check` | Fast gates of both services |
+| `make check-agent` | marcel-agent only, about 20 seconds: lint, types, tests with coverage, CRAP score, layering rules |
+| `make check-conn` | marcel-conn only, about 8 minutes: lint, types, tests with coverage |
 | `make check-all` | Everything, including mutation testing. Required before a story is done |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
 | `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |
 | `cd src/agent && uv add <library>` | Add a library (do not edit `pyproject.toml` by hand) |
+| `cd src/conn && make test ARGS=tests/test_store.py` | One test file of marcel-conn |
 
 ## How work is done here
 
@@ -55,13 +58,14 @@ Run from the repo root.
 3. `make check-all` must pass. `/finish-story` walks through the end.
 4. Docs and the board change in the same commit as the code.
 
-The gates decide whether work is done, not this file: a hook runs `make check` whenever you
-try to finish with changed code, and blocks edits to protected files.
+The gates decide whether work is done, not this file: whenever you try to finish with changed
+code, a hook runs the fast gate of each service you changed, and blocks edits to protected files.
 
 ## Protected files
 
 The acceptance tests in `src/agent/tests/acceptance/`, the gate numbers in
-`src/agent/pyproject.toml`, both Makefiles, `.claude/hooks/`, `.claude/settings.json`,
+`src/agent/pyproject.toml` and `src/conn/pyproject.toml`, the three Makefiles (top level,
+`src/agent`, `src/conn`), `.claude/hooks/`, `.claude/settings.json`,
 `.githooks/` and `.github/workflows/` belong to the owner. A hook blocks edits to them.
 If one needs to change, stop and say what and why. Never work around the block.
 

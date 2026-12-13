@@ -1,7 +1,7 @@
 # Marcel: how it fits together
 
-Written 2026-12-12. Parts marked **(built)** exist in `src/agent/` and are covered by tests.
-Everything else is the plan.
+Written 2026-12-12, updated 2026-12-13. Parts marked **(built)** exist in `src/agent/` or
+`src/conn/` and are covered by tests. Everything else is the plan.
 
 ## The picture
 
@@ -56,15 +56,26 @@ What the tests prove today, through the same endpoint the app will use:
 - A member with no budget left is stopped before the model is called.
 - One member's memory is stored apart from another's.
 
-### marcel-conn, the connection service (exists as Harry; moves here with story CONN-0)
-Holds every connection and every sign-in, for every member. It never thinks: it makes no
-model calls of its own. marcel-agent reaches it over MCP (the open standard for giving an AI
-tools) and sends the member's own connections token with every turn, so marcel-conn decides
-what that member may see and do.
+### marcel-conn, the connection service (in `src/conn/`; arrived as Harry on 2026-12-13)
+The plan: it holds every connection and every sign-in, for every member. It never thinks: it
+makes no model calls of its own. marcel-agent reaches it over MCP (the open standard for
+giving an AI tools) and sends the member's own connections token with every turn, so
+marcel-conn decides what that member may see and do.
 
-Today this is Harry, a separate project that serves one person. Its code moves into this
-repository as `src/conn` and is grown into a service for the whole family there (ADR-011).
-The Harry running on the home server stays until marcel-conn does everything it does.
+**Built today:** the service for one person behind one token, with its connections, its
+tools, its morning-page job and its alerts. Serving each member with their own token is not
+built; see "What marcel-conn must grow" below.
+
+It began as Harry, a separate project that serves one person. Its code is now in `src/conn`
+(Python package `marcel_conn`, Docker service `marcel-conn`), with its own tests and its own,
+lighter gates, and is grown into a service for the whole family there (ADR-011). Inside it
+still goes by Harry: its settings start with `HARRY_` and its capabilities live in `.harry/`.
+
+`docker compose up` starts it next to marcel-agent, together with a locked-down browser
+container it reads one newspaper with. As it arrives it holds no credentials, its clock is
+off, and marcel-agent does not use it yet: on the home server the agent still talks to the
+older Harry, which stays until marcel-conn does everything it does. How it works inside is in
+`docs/conn/`.
 
 ### The sandbox (planned)
 Where Marcel runs code it writes: a sealed container with no network and no view of the home
@@ -105,8 +116,8 @@ is not arranged yet.
 
 ## What marcel-conn must grow
 
-Harry today serves one person behind one token, and connections are set up by editing files
-on the server. As marcel-conn, for families, it needs, smallest first:
+marcel-conn today serves one person behind one token, and connections are set up by editing
+files on the server. For families it needs, smallest first:
 
 1. **One token per member**, each tied to an identity.
 2. **Connections built per member** at the time of a call, not once for the whole server.
@@ -153,7 +164,7 @@ Decided by the owner on 2026-12-12:
   the request so the app can reconnect (BE-2). Needed before M1 is accepted.
 - **The link between the two services is proven by hand only.** On 2026-12-12, on the home
   server, marcel-agent opened Harry with the member's token, found the weather tool and ran it
-  without asking. An automated test of the pair comes with CONN-1, after Harry has moved in (CONN-0).
+  without asking. An automated test of the pair, now that both are in this repository, is CONN-1.
 - **If marcel-conn is down, Marcel cannot answer at all.** It should still chat and say that
   connections are unavailable (BE-5).
 - **Members are added by editing `family.json`.** A command for the owner comes with BE-3.

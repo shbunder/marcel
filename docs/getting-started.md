@@ -6,14 +6,20 @@
 - [uv](https://docs.astral.sh/uv/) (it installs the right Python, 3.12, by itself)
 - `make`, `git` and `jq`
 - An Anthropic API key, only for talking to the real model. The checks need none.
+- For marcel-conn's tests, the library its pages are drawn with: `brew install pango` on a
+  Mac, `sudo apt-get install libpango-1.0-0 libpangoft2-1.0-0 libcairo2` on Linux.
 
 ## Install and check
 
 ```sh
 make install     # installs the pinned libraries and turns on the git hook
-make check       # lint, types, tests with coverage, CRAP score, layering rules (about 20 s)
-make check-all   # the above plus mutation testing (about a minute)
+make check       # the fast gates of both services
+make check-all   # the above plus mutation testing of marcel-agent
 ```
+
+`make check` is two parts you can run on their own: `make check-agent` (lint, types, tests
+with coverage, CRAP score, layering rules; about 20 seconds) and `make check-conn` (format,
+lint, types, tests with coverage; about 8 minutes, most of it drawing test pages).
 
 If `make check` passes, your setup works. Nothing in the checks calls a real model or costs money.
 
@@ -51,8 +57,11 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    make run                       # http://127.0.0.1:7420
    ```
 
-   The gateway (Harry) is expected at `http://localhost:7430/mcp`. Today marcel-agent needs it
-   to be reachable to answer a message; set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
+   The connection service is expected at `http://localhost:7430/mcp`. Today marcel-agent needs
+   it to be reachable to answer a message; set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
+   To start marcel-conn on your machine: `make run-conn` in a second terminal. It answers on
+   port 7430 and refuses every call until `HARRY_API_TOKEN` is set in `src/conn/.env.local`;
+   see [docs/conn/](conn/index.md).
 
 3. Send a message, as the app would.
 
@@ -106,6 +115,9 @@ src/agent/
 - Write the failing test first. Run one file with
   `cd src/agent && uv run pytest tests/unit/test_family.py -q`.
 - Add a library with `cd src/agent && uv add <name>`, never by editing `pyproject.toml`.
-- Before you commit, `make check` must pass; the git hook runs it for you.
+- Before you commit, `make check` must pass; the git hook runs the gate of each service you
+  changed.
+- marcel-conn has its own commands and its own, lighter bar: see
+  [src/conn/README.md](../src/conn/README.md).
 - The model library is pinned to an exact version and changes fast. Upgrade it on purpose,
   both packages together, and run `make check-all` afterwards.

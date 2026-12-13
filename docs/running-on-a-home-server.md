@@ -2,8 +2,9 @@
 
 One home server is one family. The family's technical member installs Marcel once; everyone
 else only needs the app and the server's address. This page covers `marcel-agent`, the AI
-service. The connection service, `marcel-conn`, is not in this repository yet; until it is,
-Harry does that job.
+service, and what starting it does to `marcel-conn`, the connection service. Operating
+marcel-conn itself (credentials, the morning page, alerts) is in
+[conn/operating.md](conn/operating.md).
 
 ## Start it
 
@@ -18,8 +19,10 @@ docker compose build
 docker compose create
 docker compose cp family.json marcel-agent:/data/family.json
 docker compose up -d
-docker compose ps            # the service is called marcel-agent, and should say "healthy"
+docker compose ps            # marcel-agent, marcel-conn and marcel-conn-browser should say "healthy"
 ```
+
+The first build takes several minutes: marcel-conn's image carries a browser.
 
 `family.json` holds each member's gateway token, so treat it as a secret:
 
@@ -134,11 +137,25 @@ docker compose run --rm --no-deps -u root marcel-agent sh -c \
 docker compose start marcel-agent
 ```
 
-## The gateway
+## The connection service
 
-Marcel reaches every outside service through the gateway, Harry, which runs next to it. The
-compose file expects it on the server at port 7430; change `MARCEL_CONNECTIONS_URL` in `.env`
-if yours is elsewhere. Each member's own gateway token goes in `family.json`.
+Marcel reaches every outside service through a connection service. Each member's own token
+for it goes in `family.json`.
+
+`docker compose up` starts **marcel-conn** next to marcel-agent, with a locked-down browser
+container it reads one newspaper with. As it arrives:
+
+- It holds no credentials, so only the sources that need none (weather, news) work.
+- Its clock is off: it builds no morning page and reports no missed one. Turn it on with
+  `MARCEL_CONN_SCHEDULER_ENABLED=true` in `.env`.
+- It is published on the server itself only, at `127.0.0.1:7432`
+  (`MARCEL_CONN_HOST_PORT` in `.env` changes that).
+
+**marcel-agent does not use it yet.** By default the agent still looks for the connection
+service on the server at port 7430 (`MARCEL_CONNECTIONS_URL`), which on the owner's server is
+the older Harry. Pointing the agent at marcel-conn, `http://marcel-conn:7430/mcp`, comes when
+the two are proven together (story CONN-1 on the board). To start or update only the agent:
+`docker compose up -d --build marcel-agent`.
 
 ## Updating
 

@@ -7,13 +7,28 @@ Milestones are described in [design/product.md](design/product.md).
 
 ## In progress
 
-Nothing. Pick the top story under "Next".
+| Id | Story | Done when |
+|---|---|---|
+| **CONN-0** | Harry moves in as `src/conn` | Harry's newest code (the copy on the home server, not the September one on the laptop) is in `src/conn` as `marcel-conn`, its own tests pass here, and `docker compose up` starts both services (ADR-011). |
+
+Where CONN-0 stands (2026-12-13):
+
+- **Done:** Harry's code from GitHub (commit `7967e54`, 2026-09-19) is in `src/conn` as
+  `marcel-conn`. Its own gate passes here (`make check-conn`: 967 tests pass, coverage 94%
+  against a floor of 85%), and the same 967 pass in a clean Linux container. On the laptop `docker compose up` started
+  marcel-agent, marcel-conn and its browser container, all healthy; marcel-conn refused calls
+  without its token, and marcel-agent could reach it by name. What changed, what kept the
+  Harry name and what stayed behind is in `src/conn/README.md`.
+- **Still open:** comparing with the copy on the home server. That Harry reports 17
+  capabilities and this code has 16, so it is probably newer. The session on the home server
+  was offline. The story is not done until that copy is compared and any difference brought in.
+- **Not seen yet:** the new CI job for marcel-conn (`conn-fast`) has not run, because nothing
+  is pushed.
 
 ## Next: milestone M1, one real chat on a real iPhone
 
 | Id | Story | Done when |
 |---|---|---|
-| **CONN-0** | Harry moves in as `src/conn` | Harry's newest code (the copy on the home server, not the September one on the laptop) is in `src/conn` as `marcel-conn`, its own tests pass here, and `docker compose up` starts both services (ADR-011). |
 | **CONN-1** | The two services proven together | A test starts marcel-agent and marcel-conn and proves: each member's own token arrives, a read-only tool runs without asking, any other tool pauses the turn. The two `# pragma: no mutate` lines in `marcel_agent/connections.py` and `marcel_agent/main.py` are removed. |
 | **BE-2** | A turn survives a dropped connection | The app's connection is cut mid-reply in a test; the turn finishes on the server; reconnecting shows the full reply. |
 | **BE-3** | The owner adds a member with one command | A command creates a member, prints a one-time pairing link, and no one edits `family.json` by hand. |
@@ -34,6 +49,23 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 - OPS-3 A copy of the backups on another machine. Needs the owner to name the place.
 - OPS-4 The owner is told when a night's backup fails (fits with M5, Marcel speaks first).
 - IOS-GATES The same quality gates for the Swift code (lint, tests, coverage, CRAP, mutation).
+
+**marcel-conn, after the move**
+- CONN-SWITCH The home server switches from the old Harry to marcel-conn: credentials copied
+  over, clock turned on, the owner's Claude pointed at it, the old one turned off. After CONN-1.
+- CONN-GATES Raise marcel-conn's bar towards marcel-agent's: CRAP score, layering rules,
+  mutation testing, coverage of the capabilities in `.harry/`. And make its gate faster: it
+  takes about 8 minutes on a laptop, against 20 seconds for marcel-agent.
+- NAME-2 The names that still say Harry inside marcel-conn: `HARRY_` settings, the `.harry/`
+  folder, the MCP server and its two built-in tools, its messages. Changes what the server's
+  settings files and the owner's scheduled Claude task must say, so it goes with or after CONN-SWITCH.
+- CONN-DOCS Rewrite `docs/conn/` in this repository's plain style, and bring over or rewrite
+  the decisions and rules of Harry's that its comments still cite.
+- OPS-5 Named versions and going back one (`make deploy`, `make rollback` in Harry) for the
+  whole of Marcel. Left behind in the move.
+- CONN-ENV Five of marcel-conn's tests skip themselves when `src/conn/.env` (the committed
+  settings template) is missing. They should fail instead: without that file the whole
+  `docker compose up` fails.
 
 **M2 A family**
 - Invites and joining; the first person to join becomes the owner.

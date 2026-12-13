@@ -1,0 +1,181 @@
+# marcel-conn, the connection service. Two stacks, two volumes, two ports.
+#
+# The repository's own `docker-compose.yml` includes this file, so `docker compose up` at the
+# top starts marcel-agent and marcel-conn together. It arrived as Harry's compose file
+# (ADR-011), and much inside the container still carries that name: `HARRY_*` settings, the
+# `.harry/` folder of capabilities.
+#
+# marcel-agent owns 7420. Inside its container marcel-conn listens on 7430, its dev stack on 7431.
+
+# Pinned, and to the same name as the file that includes this one, because compose otherwise
+# names the project after the directory it is run from — and that name prefixes the volumes.
+# Run from this folder the store would be `conn_marcel-conn-data` instead of
+# `marcel_marcel-conn-data`: it would come up healthy on an empty volume, with yesterday's
+# page and the watchdog's memory still sitting in the other one, and nothing would say so.
+name: marcel
+
+services:
+  marcel-conn:
+    build: .
+    # The real stack names a tag. Set MARCEL_CONN_TAG to run a build somebody chose rather
+    # than whatever `latest` last pointed at. The fallback is what makes a first
+    # `docker compose up` work on a machine that has never set one.
+    image: marcel-conn:${MARCEL_CONN_TAG:-latest}
+    container_name: marcel-conn
+    restart: unless-stopped
+    depends_on:
+      # Healthy, not merely started: the browser server takes a moment to listen, and Harry
+      # reaching it before then costs the first article after every restart.
+      marcel-conn-browser:
+        condition: service_healthy
+    # A small init as PID 1, which reaps what a crashed Chromium leaves behind — `uv` does not,
+    # and a container running for months would collect them — and passes `docker stop` on.
+    init: true
+    # Both files, in the same order and with the same meaning as everywhere else:
+    # `.env` is committed and carries the defaults, `.env.local` is this NUC's and wins.
+    # `required: false` because a machine with nothing to override needs no second file.
+    env_file:
+      - path: .env
+        required: true
+      - path: .env.local
+        required: false
+    # Only reachable from the server itself. marcel-agent does not come this way: it reaches
+    # marcel-conn by name on the compose network, at http://marcel-conn:7430.
+    #
+    # The host side is 7432 unless MARCEL_CONN_HOST_PORT says otherwise, because on the owner's
+    # server the Harry this replaces still holds 7430 until the switch-over (ADR-011).
+    ports:
+      - "127.0.0.1:${MARCEL_CONN_HOST_PORT:-7432}:7430"
+    volumes:
+      # SQLite, rendered pages, cached articles, and the De Tijd session.
+      - marcel-conn-data:/data
+      # Each capability's own `.env.local`, where the operator keeps its credentials —
+      # `.harry/connectors/icloud/.env.local` and so on. The image carries none, so the real
+      # stack reads them from the checkout, read-only, and nothing but `.env.local` is read
+      # from here: the code that runs is still the image's. A mount rather than a second copy
+      # of every credential under its prefixed name in the root `.env.local`, because two
+      # copies of a password disagree the first time only one of them is changed.
+      - type: bind
+        source: ./.harry
+        target: /settings
+        read_only: true
+      # Nothing else of yours is mounted here. Harry never calls a model, so it needs no
+      # provider credential — see .claude/rules/no-model-calls.md.
+    environment:
+      # Europe/Brussels matters: the 06:30 job is a local time, not a UTC one.
+      TZ: Europe/Brussels
+      # These two are set here, not left to the env files, because `environment:` outranks
+      # `env_file:` — which is what stops a stray key in someone's .env.local moving the
+      # port Harry listens on away from the port published above. That failure reports
+      # itself as healthy, because the image's healthcheck reads the same HARRY_PORT and
+      # follows it to the wrong place, so there is nothing to notice from outside.
+      HARRY_PORT: 7430
+      HARRY_DATA_DIR: /data
+      # The real stack is the only one that may keep the clock, and it does so only when the
+      # operator says so. Off unless MARCEL_CONN_SCHEDULER_ENABLED=true is in the top-level
+      # `.env`, because the Harry this replaces still runs on the owner's server and keeps
+      # the clock there: two clocks would build the morning page twice and report misses
+      # for each other. Turn it on at the switch-over, on the day Harry is turned off.
+      HARRY_SCHEDULER_ENABLED: "${MARCEL_CONN_SCHEDULER_ENABLED:-false}"
+      # Where the browser lives. Set here rather than in the connector's file because it is
+      # deployment, not a credential: on a laptop it is empty and the connector starts a browser
+      # of its own. A wrong value reads as a browser that could not start, and says so.
+      HARRY_TIJD_BROWSER_ENDPOINT: ws://marcel-conn-browser:3000/
+      # Where the mount above lands. Set here rather than in a file for the same reason as
+      # the port: a stray value in `.env.local` must not be able to point it elsewhere.
+      HARRY_CAPABILITY_SETTINGS_DIR: /settings
+
+  # The browser De Tijd is read with, and nothing else. It renders a commercial news site, ads
+  # and all, so it is the one container here that meets hostile input — and it is given nothing:
+  # no `.harry/` mount, no root `.env.local`, no data volume, no published port. An exploited
+  # renderer lands somewhere empty. Decided in project/decisions/, the day De Tijd shipped.
+  marcel-conn-browser:
+    image: marcel-conn:${MARCEL_CONN_TAG:-latest}
+    container_name: marcel-conn-browser
+    restart: unless-stopped
+    init: true
+    # Unprivileged, and with Chromium's own sandbox on — which needs Docker's syscall filtering
+    # relaxed, measured. That relaxation is safe to make HERE and nowhere else: this container
+    # holds nothing. Anything added to it has to revisit that.
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt:
+      - seccomp:unconfined
+      # The sandbox needs the syscall filtering above relaxed, which widens what an escape from
+      # this container could try next. These three are the cheap half of that back: no process
+      # here may gain privileges, the filesystem is a tmpfs it cannot keep anything in, and a
+      # fork bomb in a renderer stops at 512.
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      # Sized, because read_only and pids_limit cap the disk and the forks but not the RAM a
+      # renderer can write into a tmpfs. Half a gigabyte is far beyond a browser profile.
+      - /tmp:size=512m
+    pids_limit: 512
+    # Its own, because the image's asks Harry's port for /health and nothing here answers that —
+    # a container that is permanently unhealthy is one nobody reads the health of.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3000), 2).close()"]
+      interval: 60s
+      timeout: 5s
+      start_period: 20s
+    # No env_file and no volumes, on purpose. Both are checked by the suite.
+    environment:
+      TZ: Europe/Brussels
+      # Its filesystem is read-only, so what it scratches goes to the tmpfs that dies with it.
+      # Not configuration Harry reads — it keeps the browser off disk.
+      HOME: /tmp
+    # Reachable on the compose network by name, never published.
+    # The installed binary, not `uv run`: uv rewrites the editable install on start, and this
+    # container's filesystem is read-only. Nothing here needs a resolver.
+    #
+    # `--unsafe` is what makes the sandbox real. Measured on 2026-09-17: without it the server
+    # discards the sandbox the connect URL asks for, and Chromium's renderers run with
+    # --no-sandbox; with it, no process does. What it opens is that a client may also name the
+    # binary and the arguments this container runs — acceptable only because of what this container
+    # is: no credential, no volume, a read-only filesystem, no published port, and reachable on
+    # the compose network alone, where the only peer is Harry.
+    command:
+      ["/app/.venv/bin/playwright", "run-server", "--port", "3000", "--host", "0.0.0.0", "--unsafe"]
+
+  # The stack a change is tried on. Same image, same code, different everything else.
+  # `profiles:` is what keeps it out of a plain `docker compose up` — compose ignores a profiled
+  # service unless it is asked for by name, so starting dev is always deliberate.
+  # Decided in project/decisions/: one image, two compose profiles, not two images.
+  marcel-conn-dev:
+    profiles: [dev]
+    build: .
+    # Dev tracks `latest` on purpose: it is where the newest build is tried, and pinning it
+    # would mean two things to move for every change instead of one.
+    image: marcel-conn:latest
+    container_name: marcel-conn-dev
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: .env
+        required: true
+      # NOT .env.local. The dev stack has its own credentials, so that a token pasted here
+      # to try something cannot be the one the morning page is using. For the same reason it
+      # does not mount `.harry/` the way the real stack does: every connector's `.env.local`
+      # there is the real one. Dev's go in this file, under their prefixed names.
+      - path: .env.dev.local
+        required: false
+    ports:
+      - "127.0.0.1:${MARCEL_CONN_DEV_HOST_PORT:-7433}:7431"
+    volumes:
+      # Its own volume. `docker compose down -v` on dev cannot take the real store with it.
+      - marcel-conn-dev-data:/data
+    environment:
+      TZ: Europe/Brussels
+      HARRY_PORT: 7431
+      HARRY_DATA_DIR: /data
+      # The one real asymmetry between the two stacks, and the reason there are two.
+      # Two schedulers would both watch morning-page's 07:00 deadline, and this one would
+      # report a miss for a page the real stack delivered — which is how the channel that
+      # carries actual failures stops being read. A stack with this off schedules nothing,
+      # registers no watchdog, and says `"enabled": false` under `jobs` in /health.
+      HARRY_SCHEDULER_ENABLED: "false"
+
+volumes:
+  marcel-conn-data:
+  marcel-conn-dev-data:

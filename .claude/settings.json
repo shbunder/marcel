@@ -7,6 +7,14 @@
       "Bash(make fmt)",
       "Bash(make install)",
       "Bash(make -C src/agent *)",
+      "Bash(make -C src/conn check)",
+      "Bash(make -C src/conn install)",
+      "Bash(make -C src/conn fmt)",
+      "Bash(make -C src/conn lint)",
+      "Bash(make -C src/conn types)",
+      "Bash(make -C src/conn test *)",
+      "Bash(make check-agent)",
+      "Bash(make check-conn)",
       "Bash(uv run pytest *)",
       "Bash(uv run ruff *)",
       "Bash(uv run pyrefly *)",
@@ -24,6 +32,10 @@
       "Read(./.env.local)",
       "Read(./data/**)",
       "Read(./src/agent/data/**)",
+      "Read(./src/conn/.env.local)",
+      "Read(./src/conn/.env.*.local)",
+      "Read(./src/conn/.harry/**/.env.local)",
+      "Read(./src/conn/data/**)",
       "Edit(./refs/**)"
     ]
   },
@@ -67,7 +79,7 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/definition-of-done.sh",
-            "timeout": 300,
+            "timeout": 900,
             "statusMessage": "Checking the quality gates"
           }
         ]

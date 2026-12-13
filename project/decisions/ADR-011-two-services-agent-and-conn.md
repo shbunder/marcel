@@ -1,6 +1,6 @@
 # ADR-011: Two services, marcel-agent and marcel-conn; Harry moves here and becomes marcel-conn
 
-Date: 2026-12-12 · Status: decided by the owner; the rename is done, the move is story CONN-0
+Date: 2026-12-12 · Status: decided by the owner; the rename is done; the move (story CONN-0) was made on 2026-12-13 from Harry's commit `7967e54`
 
 ## Decision
 Marcel is two services with two clear names:
@@ -51,6 +51,18 @@ marcel-conn is not written from scratch. Harry's code moves into this repository
 - The work marcel-conn needs for families is listed in `project/design/architecture.md` under
   "What marcel-conn must grow". Smallest first: one token per member.
 
+## What the move changed and what it left (2026-12-13)
+- Changed: the folder, the Python package (`marcel_conn`), the Docker service, container and
+  image (`marcel-conn`). Its compose file is included by the top-level one.
+- Not changed: the names the running service shows to the outside. Settings still start with
+  `HARRY_`, capabilities live in `.harry/`, the MCP server and its two built-in tools carry
+  the name. The home server's settings files and the owner's scheduled Claude task depend on them.
+- Left in Harry's repository: its board, decision records, Claude rules and skills, and its
+  `make deploy` / `make rollback` tooling, with the tests of those.
+- Different on purpose until the switch-over: the clock is off unless turned on, and the port
+  on the server is 7432, because the older Harry still runs there on 7430.
+
 ## Open point
-The local copy of Harry is from September 2026. The one running on the home server may be
-newer; the move must start from the newest.
+The move was made from commit `7967e54` of 2026-09-19, which is what GitHub and the laptop
+hold. The Harry running on the home server may be newer: it reports 17 capabilities, and this
+code has 16. That copy has to be compared before CONN-0 is called done.
