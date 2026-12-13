@@ -147,6 +147,17 @@ Before connections for the family (M3), and partly before M2:
   services are behind Overseerr (Sonarr, Radarr, a download client), what each member may do
   (children: per ADR-014 a parent's permission), and which fixes are safe to offer at all.
 
+**Side chat** (owner's idea, 2026-12-13, like the Claude app: swipe up past the end of the
+conversation to ask something on the side)
+- SIDE-1 A side question that does not land in the main conversation. It has the same tools,
+  files and memory as the main chat, and may write memories; it runs on a smaller, cheaper
+  model; when it is closed it is gone. It sees the member's memory and the last few messages of
+  the main conversation (not all of it), so it knows what "this" refers to without the cost.
+  Needs a small change to ADR-002 (one continuous conversation): a side chat is not a second
+  conversation, it is never stored. Open for the owner: how much of the main conversation it
+  sees, whether a side chat can hand something back to the main one ("add this to the
+  conversation"), and whether it counts against the same daily limit (it should).
+
 **M4 Trust and finding things**
 - Search and jump to a date. "Catch me up".
 - Activity log with undo where the service allows it.
