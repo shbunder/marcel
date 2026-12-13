@@ -147,6 +147,12 @@ Before connections for the family (M3), and partly before M2:
 **M2 A family**
 - Invites and joining; the first person to join becomes the owner.
 - "Create your Marcel": name, avatar, tone.
+- Avatar generator: each member's Marcel is one of nine animals drawn by code on the phone
+  (giraffe, crocodile, frog, rabbit, narwhal, axolotl, octopus, bat, duck), in two opposing
+  colours, chosen by shuffling. One fixed design per animal. Two rules, each with a test:
+  nothing is ever cut off when it moves, and every movement lands on one 120 ms beat. A working
+  web prototype exists outside the repository; the Swift version is not started. (Approved by
+  the owner on 2026-12-13, from the app design session.)
 - Family management tools for parents: members, daily limits, cost report.
 - A member who hits their limit can ask a parent for more.
 
