@@ -75,6 +75,20 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    The reply arrives as a stream of events (the AG-UI format). Send another message with a new
    `runId` and message `id` and Marcel remembers the first.
 
+4. Lose the connection, as a phone does.
+
+   Press Ctrl-C while a reply is arriving. Marcel finishes the turn on the server anyway. Ask
+   for it again, and the whole reply comes back from its first event:
+
+   ```sh
+   curl -N http://127.0.0.1:7420/agent -H "Authorization: Bearer <the app token>"
+   ```
+
+   - If Marcel is still answering, this follows along to the end.
+   - Before the member's first message it answers `204`, with nothing.
+   - A new message while Marcel is still answering is refused with `409`.
+   - Only the latest turn is kept, in memory; a restart of marcel-agent forgets it.
+
 ## Settings
 
 All settings are environment variables. Defaults in brackets.
@@ -97,6 +111,7 @@ All settings are environment variables. Defaults in brackets.
 src/agent/
   marcel_agent/    the product
     api.py           the door the app talks to
+    turns.py         keeps a turn going when the app's connection drops, and keeps the latest one
     family.py        members, roles, limits, app tokens
     agent.py         the one agent
     connections.py   the only place that knows a gateway exists

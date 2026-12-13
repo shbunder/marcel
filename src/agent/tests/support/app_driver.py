@@ -5,13 +5,15 @@ has heard in this conversation and what the last one was, which is enough to sho
 conversation a turn ran in and whether the conversation continued.
 """
 
+import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic_ai.conversation_store import InMemoryConversationStore
@@ -30,11 +32,59 @@ FAMILY = (
 )
 
 
+class ScriptedModel:
+    """Marcel's stand-in brain. A test can keep it waiting between its first and its last words."""
+
+    def __init__(self) -> None:
+        self._held: asyncio.Event | None = None
+        self._holds_next_reply: asyncio.Event | None = None
+        self.stopped_mid_reply = False
+        self._breaks_next_reply = False
+
+    def break_next_reply(self) -> None:
+        """Make the next reply fail after its first words, as when the model's service goes down."""
+        self._breaks_next_reply = True
+
+    def hold(self) -> None:
+        """Keep the next reply waiting after its first words. Replies after that one are not held."""
+        self._held = self._holds_next_reply = asyncio.Event()
+
+    def release(self) -> None:
+        if self._held is not None:
+            self._held.set()
+            self._held = None
+
+    async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        heard = [
+            part.content
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+            # Only what the member typed. Marcel's own memory excerpt also arrives as user text, marked <system>.
+            if type(part) is UserPromptPart
+            and isinstance(part.content, str)
+            and not part.content.startswith('<system>')
+        ]
+        held, self._holds_next_reply = self._holds_next_reply, None
+        breaks, self._breaks_next_reply = self._breaks_next_reply, False
+        yield f'Heard {len(heard)}. '
+        if breaks:
+            raise RuntimeError('the model went away')
+        if held is not None:
+            try:
+                await held.wait()
+            except asyncio.CancelledError:
+                self.stopped_mid_reply = True
+                raise
+        yield f'Last: {heard[-1]}'
+
+
 @dataclass
 class AppDriver:
     client: TestClient
     agent: MarcelAgent
     conversations: InMemoryConversationStore
+    model: ScriptedModel
 
     def say(self, member: str, text: str) -> str:
         """Send one message as a family member and return Marcel's full reply."""
@@ -46,6 +96,41 @@ class AppDriver:
         headers = {} if token is None else {'Authorization': f'Bearer {token}'}
         body = turn_body(text, thread=thread)
         return self.client.post('/agent', json=body, headers=headers)
+
+    def say_and_lose_the_connection(self, member: str, text: str, *, marcel_finishes: bool = True) -> str:
+        """Send a message and hang up as soon as Marcel's first words arrive. Returns those words.
+
+        Marcel is kept mid-sentence until the connection is gone, so the cut is always mid-reply.
+        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`.
+        """
+        self.model.hold()
+        headers = {'Authorization': f'Bearer {member}-app-token'}
+        arrived = ''
+        with self.client.stream('POST', '/agent', json=turn_body(text), headers=headers) as response:
+            assert response.status_code == 200, response.read()
+            for piece in response.iter_text():
+                arrived += piece
+                if 'TEXT_MESSAGE_CONTENT' in arrived:
+                    break
+        if marcel_finishes:
+            self.let_marcel_finish()
+        return reply_text(arrived)
+
+    def let_marcel_finish(self) -> None:
+        # Marcel waits inside the app's own event loop, so that is where it has to be told.
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(self.model.release)
+
+    def catch_up(self, member: str) -> str:
+        """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete."""
+        response = self.get_turn(token=f'{member}-app-token')
+        assert response.status_code == 200, response.text
+        return reply_text(response.text)
+
+    def get_turn(self, *, token: str | None) -> Response:
+        headers = {} if token is None else {'Authorization': f'Bearer {token}'}
+        return self.client.get('/agent', headers=headers)
 
 
 def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
@@ -66,26 +151,44 @@ def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
     agent = build_agent(settings or Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
     conversations = InMemoryConversationStore()
     app = create_app(agent=agent, family=Family(FAMILY), conversations=conversations)
-    with agent.override(model=FunctionModel(stream_function=_scripted_reply)):
-        yield AppDriver(client=TestClient(app), agent=agent, conversations=conversations)
+    model = ScriptedModel()
+    # Entering the client keeps one event loop for the whole test, as the real server has, so a
+    # turn that outlives its request is still there for the next request. It also starts and
+    # stops the app the way the server does.
+    with agent.override(model=FunctionModel(stream_function=model.reply)), TestClient(impatient(app)) as client:
+        yield AppDriver(client=client, agent=agent, conversations=conversations, model=model)
+
+
+type _Message = MutableMapping[str, object]
+type _App = Callable[
+    [_Message, Callable[[], Awaitable[_Message]], Callable[[_Message], Awaitable[None]]], Awaitable[None]
+]
+
+
+def impatient(app: FastAPI) -> _App:
+    """The app, except that a request still unanswered after five seconds fails.
+
+    A mistake in the code that keeps a turn going shows up as a reply that never ends. Without
+    this, such a mistake would hang the test run instead of failing a test.
+    """
+
+    async def within_five_seconds(
+        scope: _Message, receive: Callable[[], Awaitable[_Message]], send: Callable[[_Message], Awaitable[None]]
+    ) -> None:
+        if scope['type'] != 'http':
+            await app(scope, receive, send)
+            return
+        async with asyncio.timeout(5):
+            await app(scope, receive, send)
+
+    return within_five_seconds
+
+
+def events_in(event_stream: str) -> list[dict[str, str]]:
+    """The AG-UI events of a reply, in the order they were sent."""
+    return [json.loads(line.removeprefix('data: ')) for line in event_stream.splitlines() if line.startswith('data: ')]
 
 
 def reply_text(event_stream: str) -> str:
     """Join the text pieces of an AG-UI event stream into the reply the member reads."""
-    events = [
-        json.loads(line.removeprefix('data: ')) for line in event_stream.splitlines() if line.startswith('data: ')
-    ]
-    return ''.join(event['delta'] for event in events if event['type'] == 'TEXT_MESSAGE_CONTENT')
-
-
-async def _scripted_reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
-    heard = [
-        part.content
-        for message in messages
-        if isinstance(message, ModelRequest)
-        for part in message.parts
-        # Only what the member typed. Marcel's own memory excerpt also arrives as user text, marked <system>.
-        if type(part) is UserPromptPart and isinstance(part.content, str) and not part.content.startswith('<system>')
-    ]
-    yield f'Heard {len(heard)}. '
-    yield f'Last: {heard[-1]}'
+    return ''.join(event['delta'] for event in events_in(event_stream) if event['type'] == 'TEXT_MESSAGE_CONTENT')

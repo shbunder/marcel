@@ -61,7 +61,9 @@ server, surviving restarts)**.
 - **Input:** text, the system keyboard's dictation, photos and files from the share sheet.
   A hold-to-talk button comes later.
 - **A dropped connection does not lose the turn.** Marcel keeps working on the server; the app
-  reconnects and shows what happened. (Not built yet; story BE-2.)
+  reconnects and shows what happened. **(works today in the backend: the app asks for the
+  latest turn again and gets the whole reply; while Marcel is still answering, a second
+  message is refused)**
 
 ## Behind the one button
 

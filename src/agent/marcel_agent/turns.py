@@ -1,0 +1,83 @@
+"""Turns that outlive the connection they were asked over.
+
+The app's connection can drop while Marcel is answering. The turn belongs to the server: it runs
+to its end, and is saved, whoever is still listening, and the app can ask for it again.
+
+Only each member's latest turn is kept, and only in memory: a restart of the server forgets it,
+and ends a turn that is still running.
+"""
+
+import asyncio
+import logging
+from collections.abc import AsyncIterable, AsyncIterator
+
+type Piece = str | bytes | memoryview
+
+_log = logging.getLogger(__name__)
+
+
+class Turn:
+    """One turn's reply, kept piece by piece as it is produced, for whoever listens now or later."""
+
+    def __init__(self, reply: AsyncIterable[Piece], *, media_type: str | None) -> None:
+        self.media_type = media_type
+        self._pieces: list[Piece] = []
+        self._news = asyncio.Event()
+        # A task of its own, so that the turn carries on when the request that asked for it is
+        # gone. Kept here because asyncio itself does not hold on to a running task.
+        self._recording = asyncio.create_task(self._record(reply))
+        self._recording.add_done_callback(self._ended)
+
+    @property
+    def running(self) -> bool:
+        return not self._recording.done()
+
+    async def _record(self, reply: AsyncIterable[Piece]) -> None:
+        """Take the reply to its end. Reaching the end is also what saves the conversation."""
+        async for piece in reply:
+            self._pieces.append(piece)
+            self._tell_listeners()
+
+    def _ended(self, recording: asyncio.Task[None]) -> None:
+        # Nobody waits for this task, so an error has to be reported here or it is seen by no one.
+        # Being stopped, as when the server shuts down, is not an error.
+        if not recording.cancelled() and (error := recording.exception()) is not None:
+            _log.error('A turn ended with an error; its reply is cut short', exc_info=error)
+        # The last piece of news is that there is no more to come.
+        self._tell_listeners()
+
+    def _tell_listeners(self) -> None:
+        self._news.set()
+        self._news = asyncio.Event()
+
+    async def follow(self) -> AsyncIterator[Piece]:
+        """The whole reply from its first piece, waiting for whatever is still to come."""
+        heard = 0
+        while True:
+            # Taken before looking, so that news arriving while the pieces are handed on is not missed.
+            news = self._news
+            pieces, running = self._pieces[heard:], self.running
+            for piece in pieces:
+                yield piece
+            heard += len(pieces)
+            if not running:
+                return
+            await news.wait()
+
+
+class Turns:
+    """Every member's latest turn."""
+
+    def __init__(self) -> None:
+        self._latest: dict[str, Turn] = {}
+
+    def latest(self, member_id: str) -> Turn | None:
+        return self._latest.get(member_id)
+
+    def running(self, member_id: str) -> bool:
+        turn = self.latest(member_id)
+        return turn is not None and turn.running
+
+    def start(self, member_id: str, reply: AsyncIterable[Piece], *, media_type: str | None) -> Turn:
+        turn = self._latest[member_id] = Turn(reply, media_type=media_type)
+        return turn

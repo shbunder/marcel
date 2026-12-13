@@ -39,7 +39,8 @@ one conversation per member. It knows no connection.
 
 | File | What it does | State |
 |---|---|---|
-| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /health`. | built |
+| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /health`. | built |
+| `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time. | built; kept in memory only |
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. App tokens are stored only as a hash. | built; members are still added by editing a file |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. | built |
 | `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; not yet proven against marcel-conn (story CONN-1) |
@@ -53,6 +54,9 @@ What the tests prove today, through the same endpoint the app will use:
 - The conversation continues from one message to the next, past 50 turns, and across a restart.
 - Each member has their own conversation; the app cannot pick or fork one.
 - A tool that needs approval pauses the turn instead of running.
+- A connection cut in the middle of a reply does not lose the turn: Marcel finishes and saves
+  it, and the app gets the whole reply when it asks again. A second message while Marcel is
+  still answering is refused.
 - A member with no budget left is stopped before the model is called.
 - One member's memory is stored apart from another's.
 
@@ -160,8 +164,12 @@ Decided by the owner on 2026-12-12:
 
 ## Known gaps
 
-- **A dropped phone connection loses the turn in progress.** The run must be detached from
-  the request so the app can reconnect (BE-2). Needed before M1 is accepted.
+- **A restart of marcel-agent ends a turn that is still running, and forgets the latest
+  turn.** What was already saved is kept; a reply cut off by the restart is lost (BE-7).
+- **A turn has no time limit.** If the model or a tool never answers, that member cannot send
+  another message until the server is restarted (BE-6).
+- **The app cannot load the conversation so far.** It can get the latest turn again, but not
+  the messages before it. Needed for the app to show yesterday's messages (BE-8).
 - **The link between the two services is proven by hand only.** On 2026-12-12, on the home
   server, marcel-agent opened Harry with the member's token, found the weather tool and ran it
   without asking. An automated test of the pair, now that both are in this repository, is CONN-1.

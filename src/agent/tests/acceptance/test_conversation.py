@@ -30,6 +30,13 @@ def test_the_app_cannot_pick_or_fork_a_conversation(marcel: AppDriver) -> None:
     assert 'Heard 2. ' in second.text
 
 
+def test_a_dropped_connection_does_not_lose_the_turn(marcel: AppDriver) -> None:
+    assert marcel.say_and_lose_the_connection('ann', 'Book the plumber') == 'Heard 1. '
+
+    assert marcel.catch_up('ann') == 'Heard 1. Last: Book the plumber'
+    assert marcel.say('ann', 'Thanks') == 'Heard 2. Last: Thanks'
+
+
 def test_someone_without_a_valid_token_is_refused(marcel: AppDriver) -> None:
     assert marcel.post_turn('Hello', token=None).status_code == 401
     assert marcel.post_turn('Hello', token='not-a-family-token').status_code == 401

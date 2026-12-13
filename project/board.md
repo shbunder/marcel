@@ -7,6 +7,12 @@ Milestones are described in [design/product.md](design/product.md).
 
 ## In progress
 
+Nothing. The top story under "Next" that does not wait for CONN-0 is BE-3.
+
+## Waiting on something outside
+
+A story here is built as far as it can be, and waits for one named thing. It is not done.
+
 | Id | Story | Done when |
 |---|---|---|
 | **CONN-0** | Harry moves in as `src/conn` | Harry's newest code (the copy on the home server, not the September one on the laptop) is in `src/conn` as `marcel-conn`, its own tests pass here, and `docker compose up` starts both services (ADR-011). |
@@ -19,18 +25,25 @@ Where CONN-0 stands (2026-12-13):
   marcel-agent, marcel-conn and its browser container, all healthy; marcel-conn refused calls
   without its token, and marcel-agent could reach it by name. What changed, what kept the
   Harry name and what stayed behind is in `src/conn/README.md`.
-- **Still open:** comparing with the copy on the home server. That Harry reports 17
-  capabilities and this code has 16, so it is probably newer. The session on the home server
-  was offline. The story is not done until that copy is compared and any difference brought in.
-- **Not seen yet:** the new CI job for marcel-conn (`conn-fast`) has not run, because nothing
-  is pushed.
+- **Found on 2026-12-13:** the Harry on the home server is newer. Its copy is 41 finished
+  changes ahead (commit `3c1cc0a`, 2026-09-28) and none of them is on GitHub. A read-only scan
+  there found no secret, address or home path in what they add.
+- **The biggest of those changes** adds a connection called `claude-code`. It starts a Claude
+  Code session from inside the connection service, signed in with the owner's Claude
+  subscription, to build the morning page on the server's own clock. ADR-011 says marcel-conn
+  makes no model calls of its own, and ADR-012 says Claude sessions are paid for with an API
+  key. The owner decides whether it comes along as it is.
+- **Waits for the owner:** how the 41 changes travel to the laptop (pushing Harry's `main` to
+  GitHub from the server is the simple way), and the decision above. Then the move is redone
+  from `3c1cc0a`.
+- CONN-1 (the two services proven together) waits with it, so that it is not built on the
+  older code.
 
 ## Next: milestone M1, one real chat on a real iPhone
 
 | Id | Story | Done when |
 |---|---|---|
 | **CONN-1** | The two services proven together | A test starts marcel-agent and marcel-conn and proves: each member's own token arrives, a read-only tool runs without asking, any other tool pauses the turn. The two `# pragma: no mutate` lines in `marcel_agent/connections.py` and `marcel_agent/main.py` are removed. |
-| **BE-2** | A turn survives a dropped connection | The app's connection is cut mid-reply in a test; the turn finishes on the server; reconnecting shows the full reply. |
 | **BE-3** | The owner adds a member with one command | A command creates a member, prints a one-time pairing link, and no one edits `family.json` by hand. |
 | **APP-1** | Bring the iPhone app shell into `src/ios/` | The design kit, avatar, and the Chat and Welcome screens from `refs/marcel-src/ios` build and run in the simulator from this repo; the Quests, Map and Items screens are not brought over. |
 | **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. |
@@ -44,6 +57,15 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 **M1 follow-ups**
 - BE-4 Daily spending counts survive a restart (they are kept in memory today).
 - BE-5 Marcel still answers when marcel-conn is down, and says connections are unavailable.
+- BE-6 A turn has a time limit. Today a model or tool that never answers keeps that member
+  from sending another message until the server is restarted.
+- BE-7 A turn survives a restart of marcel-agent, or at least the member is told it was cut off.
+- BE-8 The app can load the conversation so far. Today it can only get the latest turn again.
+  Probably needed before M1 is accepted, so the app can show yesterday's messages; the owner decides.
+- BE-9 The member can stop a turn that is still running. Since BE-2, hanging up no longer
+  stops it, so it keeps spending until it ends.
+- BE-10 What the app is told when a turn fails. Today it gets the raw error text from inside
+  the server, and the message that failed is not kept in the conversation.
 - EVAL-1 A small set of checks against the real Claude model, run on demand.
 - OPS-2 Tracing with OpenTelemetry, kept on the home server.
 - OPS-3 A copy of the backups on another machine. Needs the owner to name the place.
@@ -104,3 +126,4 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 | **NAME-1** | Two clear names: marcel-agent and marcel-conn | The AI service is `src/agent`, Python package `marcel_agent`, Docker service `marcel-agent`. Same 84 tests pass, 100% branch coverage, 361 of 361 planted bugs caught or exempt; the Docker image builds under the new name and answers its health check; the file-protection hook guards the new paths | 2026-12-12 |
 | **OPS-1** | Marcel runs on the home server | `marcel-agent` runs in Docker on the home server behind the tunnel. From the laptop, sent the way the app will send it: Marcel answered, remembered the conversation across a rebuild, and ran a tool from Harry. A backup runs every night at 03:40 into a folder on the server; the first copy was checked there (both databases whole, the conversation in it), and putting a copy back was drilled in Docker on the laptop. 99 tests, 100% branch coverage, mutation testing passed in CI. `marcel-conn` joins with CONN-0. | 2026-12-12 |
 | **GATE-1** | The slow gate no longer fails by accident | `make mutation` runs a "suspicious" result (the tool's own helper failed) once more on its own before judging; twice suspicious still fails. Approved by the owner. The name filter was tried on sample output, and a full run passed with 441 of 441 | 2026-12-12 |
+| **BE-2** | A turn survives a dropped connection | A test cuts the connection after Marcel's first words: Marcel finishes and saves the turn, the app gets the whole reply when it asks again (`GET /agent`), and the conversation carries on. A second message while Marcel is still answering is refused. Tried on a real running server too: hung up 2.5 seconds into a 6-second reply, reconnected, got all of it. 118 tests, 100% branch coverage, 492 of 492 planted bugs caught; two independent reviews, their findings fixed. Limits, on the board as BE-6 to BE-10: the latest turn is kept in memory only, a turn has no time limit and no stop button, and the app cannot yet load earlier messages | 2026-12-13 |

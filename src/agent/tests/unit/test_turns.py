@@ -1,0 +1,255 @@
+"""A turn belongs to the server, not to the connection it was asked over."""
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+
+import pytest
+
+from marcel_agent.turns import Turn
+from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
+
+ANN = {'Authorization': 'Bearer ann-app-token'}
+
+
+def test_marcel_keeps_answering_after_the_connection_is_gone(marcel: AppDriver) -> None:
+    marcel.say_and_lose_the_connection('ann', 'Hello', marcel_finishes=False)
+    marcel.let_marcel_finish()
+
+    assert marcel.catch_up('ann') == 'Heard 1. Last: Hello'
+    assert not marcel.model.stopped_mid_reply
+
+
+def test_catching_up_replays_the_turn_exactly_as_it_was_first_sent(marcel: AppDriver) -> None:
+    first = marcel.post_turn('Hello', token='ann-app-token')
+
+    again = marcel.get_turn(token='ann-app-token')
+
+    assert again.status_code == 200
+    assert again.text == first.text
+    assert again.headers['content-type'] == first.headers['content-type']
+
+
+def test_every_event_of_a_reply_is_passed_on_in_order_the_first_time_and_again(marcel: AppDriver) -> None:
+    first = marcel.post_turn('Hello', token='ann-app-token')
+    again = marcel.get_turn(token='ann-app-token')
+
+    for reply in (first, again):
+        assert [event['type'] for event in events_in(reply.text)] == [
+            'RUN_STARTED',
+            'TEXT_MESSAGE_START',
+            'TEXT_MESSAGE_CONTENT',
+            'TEXT_MESSAGE_CONTENT',
+            'TEXT_MESSAGE_END',
+            'CUSTOM',  # the library's note that the conversation was saved
+            'RUN_FINISHED',
+        ]
+
+
+def test_the_connection_that_asked_and_one_that_reconnected_both_hear_the_whole_reply(marcel: AppDriver) -> None:
+    """A phone that drops out of range is often not noticed for a while, so the app's new
+    connection arrives while the old one is still attached."""
+    marcel.model.hold()
+    asked = marcel.client.stream('POST', '/agent', json=turn_body('Hello'), headers=ANN)
+    reconnected = marcel.client.stream('GET', '/agent', headers=ANN)
+
+    with asked as first, reconnected as second:
+        marcel.let_marcel_finish()
+        heard = [reply_text(first.read().decode()), reply_text(second.read().decode())]
+
+    assert heard == ['Heard 1. Last: Hello', 'Heard 1. Last: Hello']
+
+
+def test_a_reply_that_fails_halfway_ends_with_an_error_and_does_not_block_the_member(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    marcel.model.break_next_reply()
+
+    failed = marcel.post_turn('This one fails', token='ann-app-token')
+
+    assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
+    assert reply_text(failed.text) == 'Heard 2. '
+    assert events_in(marcel.get_turn(token='ann-app-token').text)[-1]['type'] == 'RUN_ERROR'
+    # A turn that failed is not kept in the conversation, so the next message is the second one heard.
+    assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+
+
+def test_catching_up_while_marcel_is_still_answering_waits_for_the_rest(marcel: AppDriver) -> None:
+    marcel.say_and_lose_the_connection('ann', 'Hello', marcel_finishes=False)
+
+    with marcel.client.stream('GET', '/agent', headers=ANN) as response:
+        pieces = response.iter_text()
+        so_far = ''
+        while 'TEXT_MESSAGE_CONTENT' not in so_far:
+            so_far += next(pieces)
+        marcel.let_marcel_finish()
+        rest = ''.join(pieces)
+
+    assert reply_text(so_far) == 'Heard 1. '
+    assert reply_text(so_far + rest) == 'Heard 1. Last: Hello'
+    assert '"type":"RUN_FINISHED"' in rest
+
+
+def test_catching_up_shows_the_latest_turn_only(marcel: AppDriver) -> None:
+    marcel.say('ann', 'One')
+    marcel.say('ann', 'Two')
+
+    assert marcel.catch_up('ann') == 'Heard 2. Last: Two'
+
+
+def test_each_member_catches_up_on_their_own_turn(marcel: AppDriver) -> None:
+    marcel.say('ann', 'For Ann')
+    marcel.say('ben', 'For Ben')
+
+    assert marcel.catch_up('ann') == 'Heard 1. Last: For Ann'
+    assert marcel.catch_up('ben') == 'Heard 1. Last: For Ben'
+
+
+def test_there_is_nothing_to_catch_up_on_before_the_first_message(marcel: AppDriver) -> None:
+    marcel.say('ben', 'Only Ben has spoken')
+
+    response = marcel.get_turn(token='ann-app-token')
+
+    assert response.status_code == 204
+    assert response.text == ''
+
+
+def test_catching_up_needs_a_valid_token(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+
+    assert marcel.get_turn(token=None).status_code == 401
+    assert marcel.get_turn(token='not-a-family-token').status_code == 401
+
+
+def test_a_second_message_is_refused_while_marcel_is_still_answering(marcel: AppDriver) -> None:
+    marcel.say_and_lose_the_connection('ann', 'First', marcel_finishes=False)
+
+    refused = marcel.post_turn('Second', token='ann-app-token')
+
+    assert refused.status_code == 409
+    assert refused.json() == {'detail': 'Marcel is still answering your last message'}
+
+    marcel.let_marcel_finish()
+    assert marcel.catch_up('ann') == 'Heard 1. Last: First'
+    assert marcel.say('ann', 'Second') == 'Heard 2. Last: Second'
+
+
+def test_one_member_still_being_answered_does_not_hold_up_another(marcel: AppDriver) -> None:
+    marcel.say_and_lose_the_connection('ann', 'First', marcel_finishes=False)
+
+    assert marcel.say('ben', 'Hello') == 'Heard 1. Last: Hello'
+
+
+def test_a_message_the_backend_cannot_read_neither_blocks_the_member_nor_hides_the_last_reply(
+    marcel: AppDriver,
+) -> None:
+    marcel.say('ann', 'Hello')
+
+    unreadable = marcel.client.post('/agent', json={'nonsense': True}, headers=ANN)
+
+    assert unreadable.status_code == 422
+    assert marcel.catch_up('ann') == 'Heard 1. Last: Hello'
+    assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+
+
+def test_stopping_the_backend_stops_a_turn_that_is_still_running(caplog: pytest.LogCaptureFixture) -> None:
+    """A turn that is stuck must not keep the server from stopping. It is ended, not waited for.
+
+    Nothing in Marcel's own code does the ending: the server's event loop ends whatever is still
+    running when it closes. This test is here so that a later change which shields a turn from
+    that, or reports it as a fault, is noticed.
+    """
+    with caplog.at_level(logging.ERROR), start_marcel() as marcel:
+        marcel.say_and_lose_the_connection('ann', 'Hello', marcel_finishes=False)
+        assert not marcel.model.stopped_mid_reply
+
+    assert marcel.model.stopped_mid_reply
+    # Being stopped is not a fault of the turn, so nothing is reported.
+    assert caplog.records == []
+
+
+async def next_piece(listener: AsyncIterator[object]) -> object:
+    """The listener's next piece. A listener that never gets one fails the test instead of hanging it."""
+    async with asyncio.timeout(1):
+        return await anext(listener)
+
+
+@pytest.mark.anyio
+async def test_a_listener_is_let_go_when_the_reply_ends_some_time_after_its_last_piece() -> None:
+    """Between Marcel's last event and the end of the turn the conversation is saved, which takes
+    a moment. A listener that has every piece must still hear that there is no more to come."""
+    ending = asyncio.Event()
+
+    async def reply() -> AsyncIterator[str]:
+        yield 'the only piece'
+        await ending.wait()
+
+    turn = Turn(reply(), media_type=None)
+    listener = turn.follow()
+    assert await next_piece(listener) == 'the only piece'
+    the_rest = asyncio.ensure_future(anext(listener, 'no more to come'))
+    await asyncio.sleep(0.01)
+    assert not the_rest.done(), 'the listener stopped before the turn had ended'
+
+    ending.set()
+
+    async with asyncio.timeout(1):
+        assert await the_rest == 'no more to come'
+    assert not turn.running
+
+
+@pytest.mark.anyio
+async def test_a_listener_busy_with_the_last_piece_still_hears_that_the_turn_ended() -> None:
+    """The end can come while a listener is still handing on the last piece. It must not then
+    wait for news that has already been given."""
+    ending = asyncio.Event()
+
+    async def reply() -> AsyncIterator[str]:
+        yield 'the only piece'
+        await ending.wait()
+
+    turn = Turn(reply(), media_type=None)
+    listener = turn.follow()
+    assert await next_piece(listener) == 'the only piece'
+
+    ending.set()
+    while turn.running:
+        await asyncio.sleep(0)
+    # One step more, so that the news of the end has been given before the listener carries on.
+    await asyncio.sleep(0)
+
+    async with asyncio.timeout(1):
+        assert [piece async for piece in listener] == []
+
+
+@pytest.mark.anyio
+async def test_a_turn_that_breaks_is_reported_at_once_and_lets_its_listeners_go(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def reply() -> AsyncIterator[str]:
+        yield 'as far as it got'
+        raise RuntimeError('the reply broke')
+
+    with caplog.at_level(logging.ERROR, logger='marcel_agent.turns'):
+        turn = Turn(reply(), media_type=None)
+        async with asyncio.timeout(1):
+            heard = [piece async for piece in turn.follow()]
+        # The report is made as soon as the server gets round to it, which is its very next step.
+        await asyncio.sleep(0)
+
+    assert heard == ['as far as it got']
+    (report,) = caplog.records
+    assert report.getMessage() == 'A turn ended with an error; its reply is cut short'
+    assert isinstance(report.exc_info, tuple)
+    assert str(report.exc_info[1]) == 'the reply broke'
+
+
+@pytest.mark.anyio
+async def test_a_turn_that_ends_well_reports_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    async def reply() -> AsyncIterator[str]:
+        yield 'all of it'
+
+    with caplog.at_level(logging.DEBUG):
+        turn = Turn(reply(), media_type=None)
+        assert [piece async for piece in turn.follow()] == ['all of it']
+
+    assert caplog.records == []
