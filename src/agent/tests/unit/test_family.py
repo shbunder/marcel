@@ -416,3 +416,115 @@ def test_pairing_waits_for_a_change_that_is_under_way(tmp_path: Path) -> None:
 
     assert _while_someone_else_is_changing_the_file(tmp_path, pairing)
     assert family.pair(code) is None, 'the phone had paired'
+
+
+# ---- a lost phone, and leaving the family ----------------------------------------------------
+
+
+def test_a_new_link_cuts_the_old_phone_off_and_pairs_the_next_one(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='ann-gateway')
+    lost = family.pair(family.add(name='Cas', connections_token='cas-gateway'))
+    assert lost is not None
+
+    code = family.relink('cas')
+
+    assert family.authenticate(lost[1]) is None, 'the lost phone is still let in'
+    found = family.pair(code)
+    assert found is not None
+    assert found[0].id == 'cas'
+    assert found[0].connections_token == 'cas-gateway'
+    assert found[1] != lost[1]
+    assert family.authenticate(found[1]) == found[0]
+    assert [member.id for member in family.members()] == ['ann', 'cas']
+
+
+def test_a_member_given_a_new_link_has_no_app_token_on_file(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+    family = FamilyFile(path)
+    paired = family.pair(family.add(name='Cas', connections_token='x'))
+    assert paired is not None
+
+    family.relink('cas')
+
+    [record] = json.loads(path.read_text())
+    assert record['token_sha256'] == ''
+    assert hash_token(paired[1]) not in path.read_text()
+
+
+def test_a_new_link_replaces_one_that_was_never_used(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    first = family.add(name='Cas', connections_token='x')
+
+    second = family.relink('cas')
+
+    assert family.pair(first) is None
+    assert family.pair(second) is not None
+
+
+def test_a_new_link_is_good_for_a_day_from_when_it_was_made(tmp_path: Path) -> None:
+    clock = Clock()
+    family = FamilyFile(tmp_path / 'family.json', clock=clock)
+    family.add(name='Cas', connections_token='x')
+    clock.now = NOON + timedelta(days=3)
+
+    code = family.relink('cas')
+
+    clock.now = NOON + timedelta(days=4)
+    assert family.pair(code) is not None
+
+
+def test_a_member_who_is_removed_is_let_in_no_longer_and_the_others_still_are(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    ann = family.pair(family.add(name='Ann', connections_token='x'))
+    cas = family.pair(family.add(name='Cas', connections_token='y'))
+    assert ann is not None and cas is not None
+
+    removed = family.remove('cas')
+
+    assert removed.name == 'Cas'
+    assert family.authenticate(cas[1]) is None
+    assert family.authenticate(ann[1]) == ann[0]
+    assert [member.id for member in family.members()] == ['ann']
+
+
+def test_a_member_who_was_removed_cannot_pair_with_a_link_they_still_had(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    code = family.add(name='Cas', connections_token='y')
+
+    family.remove('cas')
+
+    assert family.pair(code) is None
+
+
+def test_the_only_owner_cannot_be_removed(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    family.add(name='Ben', connections_token='y')
+
+    with pytest.raises(ValueError, match='Ann is the only owner, and a family needs one'):
+        family.remove('ann')
+
+    assert [member.id for member in family.members()] == ['ann', 'ben']
+
+
+def test_one_of_two_owners_can_be_removed(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    family.add(name='Ben', role='owner', connections_token='y')
+
+    family.remove('ann')
+
+    assert [(member.id, member.role) for member in family.members()] == [('ben', 'owner')]
+
+
+@pytest.mark.parametrize('change', ['relink', 'remove'])
+def test_someone_who_is_not_in_the_family_cannot_be_given_a_link_or_removed(tmp_path: Path, change: str) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+
+    with pytest.raises(ValueError, match="there is no member with the id 'nobody'"):
+        getattr(family, change)('nobody')
+
+    assert [member.id for member in family.members()] == ['ann']

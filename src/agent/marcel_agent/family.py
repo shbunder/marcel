@@ -148,6 +148,32 @@ class FamilyFile:
                     return paired, app_token
         return None
 
+    def relink(self, member_id: str) -> str:
+        """Cut this member's phone off and return a new code to pair their next one.
+
+        For a phone that was lost or replaced, and for a pairing link that ran out unused.
+        """
+        code = secrets.token_urlsafe()
+        waiting = Pairing(hash_token(code), self._clock() + _PAIRING_LASTS)
+        with self._changing() as members:
+            member = _named(members, member_id)
+            unpaired = replace(member, token_sha256='', pairing=waiting)
+            self._write(tuple(unpaired if other is member else other for other in members))
+        return code
+
+    def remove(self, member_id: str) -> Member:
+        """Take this member out of the family. Their phone is let in no longer.
+
+        Their conversation and memory are kept elsewhere and are not touched.
+        """
+        with self._changing() as members:
+            member = _named(members, member_id)
+            others = tuple(other for other in members if other is not member)
+            if member.role == 'owner' and not any(other.role == 'owner' for other in others):
+                raise ValueError(f'{member.name} is the only owner, and a family needs one')
+            self._write(others)
+        return member
+
     @contextmanager
     def _changing(self) -> Generator[tuple[Member, ...]]:
         """The members, read while no other program can change the file.
@@ -173,6 +199,13 @@ class FamilyFile:
             file.flush()
             os.fsync(file.fileno())
         fresh.replace(self._path)
+
+
+def _named(members: Iterable[Member], member_id: str) -> Member:
+    for member in members:
+        if member.id == member_id:
+            return member
+    raise ValueError(f'there is no member with the id {member_id!r}')
 
 
 def _id_from(name: str) -> str:

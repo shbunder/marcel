@@ -40,10 +40,23 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
   put it in `.env` on a Marcel that is already running, run `docker compose up -d` once: the
   running container only sees the new value after that.
 
-Not there yet: a new link for a member whose link ran out (24 hours) or whose phone was
-replaced, changing a limit or a role, and removing a member. Until then those mean editing
+## A lost phone, a link that ran out, someone leaving
+
+```sh
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members list
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members remove ben
+```
+
+- `list` shows every member: id, name, role, daily limit, and whether their phone is paired.
+- `relink` cuts that member's phone off at once and prints a new pairing link. Use it for a
+  lost or replaced phone, and for a link that ran out before it was used.
+- `remove` takes the member out of the family; their phone is let in no longer. Their
+  conversation and what Marcel remembers about them stay on the server. The only owner
+  cannot be removed.
+
+Not there yet: changing a member's role or daily limit. That still means editing
 `family.json` in the volume by hand, and then `docker compose restart marcel-agent`.
-A member whose link ran out can also be added again under another `--id`.
 
 - **Service and container name:** `marcel-agent`
 - **Port:** 7420, bound to the server itself only (`127.0.0.1`). Put your tunnel or reverse
@@ -184,7 +197,7 @@ If your install is from before backups existed (12 December 2026), run
 - The backups stay on the server's own disk, and nobody is told when one fails.
 - After a reboot the missed backup runs at once, possibly before Marcel is up. That run then
   fails and the next one is the following night.
-- A member whose pairing link ran out, or whose phone was replaced, cannot get a new link, and
-  a member cannot be changed or removed, without editing `family.json` by hand (BE-11 on the board).
+- A member's role or daily limit cannot be changed without editing `family.json` by hand
+  (BE-11 on the board).
 - Daily spending counts start again when the container restarts (story BE-4).
 - If the gateway is down, Marcel cannot answer (story BE-5).

@@ -66,10 +66,8 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   stops it, so it keeps spending until it ends.
 - BE-10 What the app is told when a turn fails. Today it gets the raw error text from inside
   the server, and the message that failed is not kept in the conversation.
-- BE-11 The rest of managing members by command: a new pairing link for a member whose link
-  ran out or whose phone was replaced, changing a role or a daily limit, removing a member.
-  Until then those mean editing `family.json` by hand. Also: say which entry is wrong when the
-  family file cannot be read.
+- BE-11 Changing a member's role or daily limit by command (the rest of BE-11 is done, see
+  below). Also: say which entry is wrong when the family file cannot be read.
 - BE-12 The pairing link as a QR code the owner can show, so a phone can scan it (asked for by
   the app design: APP-3 says "QR or paste").
 - BE-13 A plain page at the pairing link, for a member who taps it in Messages and lands in
@@ -108,7 +106,6 @@ Before a second person joins:
   Today's models are priced. The owner's to weigh: the library's other setting stops every
   turn of such a model, for everyone, until the price list is updated. A check at start that
   the configured models have a price would say so at once instead.
-- BE-11 (above) moves here: cut a lost phone off and pair again, by command.
 - EVAL-1 (above) moves here: 20 to 50 real tasks against the real Claude model. Everything
   today is proven against a scripted stand-in.
 - BE-17 A kept database file from an older version is opened by a test on every upgrade of
@@ -187,3 +184,4 @@ Before connections for the family (M3), and partly before M2:
 | **BE-15** | Marcel knows the day and the hour | Marcel is told the weekday, the date and the hour in the family's time zone (`MARCEL_TIMEZONE`). The fixed instructions are unchanged; when the hour moves on, a line is added to the conversation. One family-wide zone, not one per member. A time zone that does not exist stops the start. 189 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |
 | **BE-8** | The app can load the conversation so far | `GET /conversation` gives the newest messages (50 unless asked otherwise, 200 at most) as AG-UI messages, with the time each was said. What the member typed keeps the app's own id; every message keeps its id from one load to the next. Tool steps are included; Marcel's instructions and its notes about the member are not. Nothing is asked of the model. Shape agreed with the app design session. Going further back is not built. 202 tests, 100% branch coverage, mutation testing passed | 2026-12-13 |
 | **BE-14** | The approval flow is proven end to end | Four acceptance tests through the app's own endpoint: Marcel asks first and acts once the member agrees; it does not act on a no, and a no cannot be turned into a yes afterwards; a yes for something it never asked is refused; one member cannot say yes for another. No product code changed: this was behaviour the model library already gave, now pinned. 206 tests | 2026-12-13 |
+| **BE-11** (first part) | A lost phone, a link that ran out, someone leaving | `members relink <id>` cuts that member's phone off at once and prints a new pairing link; `members remove <id>` takes them out of the family (the only owner cannot be removed; their conversation and memory stay); `members list` shows who is in the family and whose phone is paired. 228 tests, 100% branch coverage, 918 of 918 planted bugs caught. Changing a role or a daily limit by command is not built | 2026-12-13 |

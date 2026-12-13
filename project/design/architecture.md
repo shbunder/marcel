@@ -42,7 +42,7 @@ one conversation per member. It knows no connection.
 | `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far. `POST /pair` pairs a new phone. `GET /health`. | built |
 | `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time. | built; kept in memory only |
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
-| `marcel_agent/members.py` | The owner's command for adding a member. Prints the pairing link. | built; no command yet to change or remove a member |
+| `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, give one a new link (cutting their old phone off), remove one. | built; no command yet to change a role or a daily limit |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. It is told the day and the hour in the family's time zone, without changing the fixed instructions. | built |
 | `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; not yet proven against marcel-conn (story CONN-1) |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
@@ -185,9 +185,8 @@ Decided by the owner on 2026-12-12:
   without asking. An automated test of the pair, now that both are in this repository, is CONN-1.
 - **If marcel-conn is down, Marcel cannot answer at all.** It should still chat and say that
   connections are unavailable (BE-5).
-- **A member cannot be changed or removed, or given a new pairing link, by command.** Adding
-  one can; the rest still means editing `family.json` (BE-11). A member who does not pair
-  within 24 hours is stuck until then.
+- **A member's role or daily limit cannot be changed by command.** That still means editing
+  `family.json` (BE-11). One phone per member: pairing a new one cuts the old one off.
 - **No real-model checks yet.** All tests use a scripted stand-in; a small set of checks
   against Claude itself comes with EVAL-1.
 - **Push notifications** need a relay to Apple's service; the October 2026 attempt has one to bring over.

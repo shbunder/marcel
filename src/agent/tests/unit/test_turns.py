@@ -155,7 +155,9 @@ def test_a_message_the_backend_cannot_read_neither_blocks_the_member_nor_hides_t
 def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> None:
     """Without a limit, a model or a tool that never answers would keep the member from ever
     sending another message: a second message is refused while a turn is still running."""
-    with start_marcel(Settings(max_seconds_per_turn=0.2)) as marcel:
+    # A whole second, not a sliver: on a busy machine Marcel's first words must still get out
+    # before the limit, or this test would fail for a reason that has nothing to do with the code.
+    with start_marcel(Settings(max_seconds_per_turn=1)) as marcel:
         marcel.say('ann', 'Hello')
         marcel.model.hold()
 

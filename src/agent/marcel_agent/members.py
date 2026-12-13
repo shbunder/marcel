@@ -1,10 +1,13 @@
-"""The owner's command for adding a family member.
+"""The owner's command for the family: add a member, list them, give one a new link, remove one.
 
     python -m marcel_agent.members add "Cas"
     python -m marcel_agent.members add "Dee de Vos" --role parent --daily-budget 3.50 --id dee
+    python -m marcel_agent.members list
+    python -m marcel_agent.members relink cas      a new pairing link; their old phone is cut off
+    python -m marcel_agent.members remove cas
 
-It asks for the member's connections token without showing it, and prints a link that pairs
-their phone. The link works once and for 24 hours. Nobody edits `family.json` by hand.
+Adding asks for the member's connections token without showing it, and prints a link that
+pairs their phone. A link works once and for 24 hours. Nobody edits `family.json` by hand.
 """
 
 import argparse
@@ -39,28 +42,48 @@ def _amount(text: str) -> Decimal:
     return amount
 
 
+_NEEDS_THE_ADDRESS = (
+    'Set MARCEL_PUBLIC_URL to the address phones reach Marcel at, for example https://marcel.example.org'
+)
+
+
 def main(argv: Sequence[str] | None = None, *, ask: Callable[[str], str] = getpass.getpass) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('action')
-    parser.add_argument('name')
+    parser.add_argument('who', nargs='?')
     parser.add_argument('--role', choices=['owner', 'parent', 'member'])
     parser.add_argument('--daily-budget', type=_amount)
     parser.add_argument('--id')
     wanted = parser.parse_args(argv)
-    if wanted.action != 'add':
-        parser.error(f"cannot {wanted.action!r}: the one thing this command does is 'add'")
 
     settings = Settings()
+    family = FamilyFile(settings.data_dir / 'family.json')
+    if wanted.action == 'list':
+        _list(family)
+        return
+    if wanted.action not in ('add', 'relink', 'remove'):
+        parser.error(f'cannot {wanted.action!r}: use add, list, relink or remove')
+    if wanted.who is None:
+        parser.error(f'say who: {wanted.action} <name or id>')
+    if wanted.action == 'remove':
+        _remove(family, wanted.who)
+        return
+    # The two that make a pairing link need to know where phones reach Marcel.
     if not settings.public_url.startswith(('https://', 'http://')):
-        sys.exit('Set MARCEL_PUBLIC_URL to the address phones reach Marcel at, for example https://marcel.example.org')
-    connections_token = ask(f'Connections token for {wanted.name} (what you type stays hidden): ').strip()
+        sys.exit(_NEEDS_THE_ADDRESS)
+    if wanted.action == 'relink':
+        _relink(family, wanted.who, settings.public_url)
+        return
+    _add(family, wanted, settings.public_url, ask)
+
+
+def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str, ask: Callable[[str], str]) -> None:
+    connections_token = ask(f'Connections token for {wanted.who} (what you type stays hidden): ').strip()
     if not connections_token:
         sys.exit('Not added: a member needs a connections token')
-
-    family = FamilyFile(settings.data_dir / 'family.json')
     try:
         code = family.add(
-            name=wanted.name,
+            name=wanted.who,
             role=wanted.role,
             daily_budget_usd=wanted.daily_budget,
             member_id=wanted.id,
@@ -70,11 +93,44 @@ def main(argv: Sequence[str] | None = None, *, ask: Callable[[str], str] = getpa
         sys.exit(f'Not added: {problem}')
     added = family.members()[-1]
 
-    # Printing is the point here: this is what the owner reads and passes on.
+    # Printing is the point in this file: it is what the owner reads and passes on.
     print(f'Added {added.name} as {_AS[added.role]}.')  # noqa: T201
     print('Pairing link for their phone. It works once, and for 24 hours:')  # noqa: T201
-    print(f'  {pairing_link(settings.public_url, code)}')  # noqa: T201
+    print(f'  {pairing_link(public_url, code)}')  # noqa: T201
     print('Open the Marcel app on that phone and scan or paste it.')  # noqa: T201
+
+
+def _relink(family: FamilyFile, member_id: str, public_url: str) -> None:
+    try:
+        code = family.relink(member_id)
+    except ValueError as problem:
+        sys.exit(f'No new link: {problem}')
+    [member] = [member for member in family.members() if member.id == member_id]
+
+    print(f"{member.name}'s phone is cut off.")  # noqa: T201
+    print('Pairing link for their next phone. It works once, and for 24 hours:')  # noqa: T201
+    print(f'  {pairing_link(public_url, code)}')  # noqa: T201
+    print('Open the Marcel app on that phone and scan or paste it.')  # noqa: T201
+
+
+def _remove(family: FamilyFile, member_id: str) -> None:
+    try:
+        removed = family.remove(member_id)
+    except ValueError as problem:
+        sys.exit(f'Not removed: {problem}')
+
+    print(f'Removed {removed.name}. Their phone is cut off.')  # noqa: T201
+    print('Their conversation and what Marcel remembers about them are still on the server.')  # noqa: T201
+
+
+def _list(family: FamilyFile) -> None:
+    members = family.members()
+    if not members:
+        print('Nobody yet. Add the first member: python -m marcel_agent.members add "<name>"')  # noqa: T201
+    for member in members:
+        limit = 'no daily limit' if member.daily_budget_usd is None else f'${member.daily_budget_usd} a day'
+        phone = 'phone paired' if member.token_sha256 else 'waiting for their phone'
+        print(f'{member.id}: {member.name}, {member.role}, {limit}, {phone}')  # noqa: T201
 
 
 # Not covered: this line only runs when the file is started as a program, and the tests call main().
