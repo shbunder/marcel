@@ -10,3 +10,6 @@ fi
 if git diff --cached --name-only | grep -q -E '^(src/conn|docs/conn)/'; then
     make check-conn
 fi
+if git diff --cached --name-only | grep -q '^src/kit/'; then
+    make check-kit
+fi

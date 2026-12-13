@@ -4,6 +4,7 @@
 #   src/agent  ->  make check-agent   lint, types, tests with coverage, CRAP score, layering rules
 #   src/conn   ->  make check-conn    lint, types, tests with coverage (about 8 minutes)
 #                                     also when docs/conn changed: marcel-conn's tests read those pages
+#   src/kit    ->  make check-kit     lint, types, tests with coverage (seconds)
 # Mutation testing is slower and runs in `make check-all` and CI.
 
 root="${CLAUDE_PROJECT_DIR:-$(pwd)}"
@@ -11,7 +12,7 @@ cd "$root" || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 mkdir -p .claude/.cache
 
-for service in agent conn; do
+for service in agent conn kit; do
     # Fingerprint of every changed or new file in this service. Nothing changed: nothing to check.
     paths="src/$service"
     [ "$service" = conn ] && paths="src/conn docs/conn"

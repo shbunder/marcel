@@ -17,7 +17,7 @@ case "$rel" in
         exit 2
         ;;
     src/agent/tests/acceptance/* | src/agent/pyproject.toml | src/agent/Makefile | Makefile | \
-        src/conn/pyproject.toml | src/conn/Makefile | \
+        src/conn/pyproject.toml | src/conn/Makefile | src/kit/pyproject.toml | src/kit/Makefile | \
         .claude/hooks/* | .claude/settings.json | .github/workflows/* | .githooks/*)
         if [ -f "$root/.claude/guard-unlocked" ]; then
             exit 0

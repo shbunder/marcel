@@ -46,6 +46,15 @@ jobs:
       - run: make -C src/conn install
       - run: make -C src/conn check
 
+  kit-fast:
+    name: connection kit, fast gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make -C src/kit install
+      - run: make -C src/kit check
+
   protected-files:
     name: Protected files changed?
     if: github.event_name == 'pull_request'
@@ -58,7 +67,7 @@ jobs:
         run: |
           changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- \
             src/agent/tests/acceptance src/agent/pyproject.toml src/agent/Makefile Makefile \
-            src/conn/pyproject.toml src/conn/Makefile \
+            src/conn/pyproject.toml src/conn/Makefile src/kit/pyproject.toml src/kit/Makefile \
             .claude/hooks .claude/settings.json .github/workflows .githooks)
           if [ -n "$changed" ]; then
             echo "::warning::These protected files changed and need the owner's eyes:"

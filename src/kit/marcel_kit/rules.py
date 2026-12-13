@@ -1,0 +1,113 @@
+"""The rules every declaration follows, written once.
+
+The declaration (`declare.py`) applies them when a tool is written, and the check anyone can run
+(`testing.py`) applies them again to what a client actually receives. Each function returns the
+problems it finds, in plain words; an empty list means the rule holds.
+"""
+
+import re
+from typing import Any
+
+KIT = 1
+"""The version of the kit's promise. A service says which one it was built for."""
+
+AUDIENCES = ('everyone', 'adults', 'owner', 'children-with-permission')
+MAX_TOOLS_PER_GROUP = 10
+MAX_SUMMARY = 160
+MAX_ASKS = 200
+MAX_BUTTON_WORDS = 3
+MAX_BUTTON = 24
+NEGATIONS = frozenset({'no', 'not', 'never', "don't", 'dont', 'cancel', 'nope'})
+
+GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
+VERB = re.compile(r'[a-z][a-z0-9_]*')
+BLANK = re.compile(r'\{([^{}]*)\}')
+
+
+def kit_problems(kit: object) -> list[str]:
+    return [] if kit == KIT and type(kit) is int else [f'built for kit {kit}, and this kit speaks kit {KIT}']
+
+
+def group_id_problems(group_id: object) -> list[str]:
+    if isinstance(group_id, str) and GROUP_ID.fullmatch(group_id):
+        return []
+    return [f'group id {group_id!r} must be lowercase letters, digits and _, start with a letter, at most 32 long']
+
+
+def audience_problems(audience: object) -> list[str]:
+    if audience in AUDIENCES:
+        return []
+    return [f'for {audience!r} must be one of {", ".join(AUDIENCES)}']
+
+
+def one_line_problems(what: str, text: object) -> list[str]:
+    if isinstance(text, str) and text.strip() and '\n' not in text:
+        return []
+    return [f'{what} must be one line that is not empty']
+
+
+def summary_problems(summary: object) -> list[str]:
+    if not isinstance(summary, str):
+        return ['needs a marcel/summary']
+    problems = one_line_problems('summary', summary)
+    if not summary.startswith('I '):
+        problems.append('summary must start with "I ", in Marcel\'s voice')
+    if len(summary) > MAX_SUMMARY:
+        problems.append(f'summary must be at most {MAX_SUMMARY} characters, it has {len(summary)}')
+    return problems
+
+
+def tool_name_problems(name: str, group_id: str) -> list[str]:
+    verb = name.removeprefix(f'{group_id}_')
+    if verb != name and VERB.fullmatch(verb):
+        return []
+    return [f'tool name {name!r} must be {group_id}_<verb>: lowercase letters, digits and _']
+
+
+def asks_problems(asks: object, arguments: set[str]) -> list[str]:
+    """The question a writing tool asks: short, with {argument} blanks and [optional parts]."""
+    if not isinstance(asks, str) or not asks.strip():
+        return ['needs asks=, the question the member is asked']
+    problems = [] if len(asks) <= MAX_ASKS else [f'asks must be at most {MAX_ASKS} characters, it has {len(asks)}']
+    for blank in BLANK.findall(asks):
+        if blank not in arguments:
+            problems.append(f"asks: {{{blank}}} is not one of this tool's arguments ({', '.join(sorted(arguments))})")
+    problems += _bracket_problems(BLANK.sub('', asks))
+    return problems
+
+
+def _bracket_problems(text: str) -> list[str]:
+    """What is left once every {blank} is taken out: no braces, and [ ] in pairs, never nested."""
+    problems = []
+    if '{' in text:
+        problems.append('asks has an unmatched {')
+    if '}' in text:
+        problems.append('asks has an unmatched }')
+    open_part = False
+    for character in text:
+        if character == '[' and open_part:
+            problems.append('asks has an optional part inside another')
+        elif character == ']' and not open_part:
+            problems.append('asks has an unmatched ]')
+        open_part = {'[': True, ']': False}.get(character, open_part)
+    if open_part:
+        problems.append('asks has an unclosed [')
+    return problems
+
+
+def button_problems(button: object) -> list[str]:
+    if not isinstance(button, str) or not button.strip():
+        return ['needs button=, the words on the yes button']
+    problems = []
+    words = button.lower().split()
+    if len(words) > MAX_BUTTON_WORDS:
+        problems.append(f'button must be at most {MAX_BUTTON_WORDS} words')
+    if len(button) > MAX_BUTTON:
+        problems.append(f'button must be at most {MAX_BUTTON} characters')
+    if NEGATIONS & set(words):
+        problems.append(f'button {button!r} must say yes: not a negation')
+    return problems
+
+
+def flag_problems(meta: dict[str, Any], key: str) -> list[str]:
+    return [] if type(meta.get(key)) is bool else [f'needs {key} as true or false']

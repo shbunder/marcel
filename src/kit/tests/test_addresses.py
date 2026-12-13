@@ -1,0 +1,62 @@
+"""One app: an MCP address per group, one for everything, and a health check."""
+
+import pytest
+
+from example.service import service
+from marcel_kit.testing import connect, running
+
+pytestmark = pytest.mark.anyio
+
+
+async def names_at(path: str) -> list[str]:
+    async with connect(service, path) as client:
+        return sorted(tool.name for tool in await client.list_tools())
+
+
+async def test_the_address_for_everything_lists_every_tool() -> None:
+    assert await names_at('/mcp') == ['media_request', 'media_search', 'notes_add', 'notes_list']
+
+
+async def test_each_group_has_its_own_address_with_only_its_tools() -> None:
+    assert await names_at('/mcp/media') == ['media_request', 'media_search']
+    assert await names_at('/mcp/notes') == ['notes_add', 'notes_list']
+
+
+async def test_a_group_address_describes_only_its_own_group() -> None:
+    async with connect(service, '/mcp/notes') as client:
+        capabilities = client.session.server_capabilities
+
+    assert capabilities is not None
+    assert capabilities.experimental is not None
+    [group] = capabilities.experimental['marcel/kit']['groups']
+    assert group['id'] == 'notes'
+
+
+async def test_a_tool_of_another_group_cannot_be_called_at_a_group_address() -> None:
+    async with connect(service, '/mcp/media') as client:
+        result = await client.call_tool('notes_list', {}, raise_on_error=False)
+
+    assert result.is_error is True
+
+
+async def test_a_tool_called_at_its_group_address_answers() -> None:
+    async with connect(service, '/mcp/notes') as client:
+        await client.call_tool('notes_add', {'line': 'milk'})
+        result = await client.call_tool('notes_list', {})
+
+    assert result.structured_content is not None
+    assert result.structured_content['lines'][-1] == 'milk'
+
+
+async def test_health_says_ok() -> None:
+    async with running(service) as http:
+        answer = await http.get('/health')
+
+    assert (answer.status_code, answer.json()) == (200, {'status': 'ok'})
+
+
+async def test_an_address_for_a_group_that_does_not_exist_is_not_found() -> None:
+    async with running(service) as http:
+        answer = await http.post('/mcp/nothing', json={})
+
+    assert answer.status_code == 404

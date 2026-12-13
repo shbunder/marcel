@@ -28,7 +28,9 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 
 - `src/` — all code. `src/agent/` is the AI service (Python package `marcel_agent`, Docker
   service `marcel-agent`). `src/conn/` is the connection service (Python package `marcel_conn`,
-  Docker service `marcel-conn`). `src/ios/` is the iPhone app (SwiftUI; `make -C src/ios check` builds it and runs its tests in the simulator).
+  Docker service `marcel-conn`), which becomes the connection kit over time. `src/kit/` is the
+  connection kit (package `marcel_kit`): what a family builds its own connection service with
+  (ADR-016). `src/ios/` is the iPhone app (SwiftUI; `make -C src/ios check` builds it and runs its tests in the simulator).
 - `docs/` — for a developer who wants to install, run or change Marcel.
 - `project/` — working material: research, design, decisions, the board.
 - `refs/` — read-only links to other projects. Look things up there; never edit.

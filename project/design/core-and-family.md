@@ -102,8 +102,8 @@ group when it needs it. At most one reading tool per service is offered from the
 
 **What travels in MCP.** Ordinary MCP tools, with the standard read-only hint, and the rest in
 the tool's `_meta` under a `marcel/` prefix: `summary`, `group`, `startsLoaded`, `asks`,
-`button`, `mayStand`, `for`. The service's own description (`serverInfo` and its `_meta`)
-carries `marcel/kit` (the version of this promise), its groups with their descriptions, and
+`button`, `mayStand`, `for`. The service's own description (in MCP's `experimental` capability, under `marcel/kit`,
+which reaches clients of the old and the new protocol alike) carries `marcel/kit` (the version of this promise), its groups with their descriptions, and
 its sign-ins. marcel-agent reads all of it cautiously: anything missing or oddly written counts
 as "changes something, asks first".
 
