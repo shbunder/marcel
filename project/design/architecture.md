@@ -28,7 +28,7 @@ Written 2026-12-12, updated 2026-12-13. Parts marked **(built)** exist in `src/a
 
 ## The parts
 
-### The iPhone app (planned, `src/ios/`)
+### The iPhone app (`src/ios/`; a first shell, not yet connected)
 Native SwiftUI. It shows the conversation, draws cards, collects approvals and opens the
 sign-in sheet. It holds no history and no secrets beyond its own app token. At first start it
 is given the address of the family's home server; that is the only configuration.

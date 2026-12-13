@@ -40,7 +40,7 @@ make check-all    # everything, including mutation testing
 ```
 src/        all code          src/agent    the AI service (Docker service: marcel-agent)
                               src/conn     the connection service (Docker service: marcel-conn)
-                              src/ios      the iPhone app (not here yet)
+                              src/ios      the iPhone app (a first shell; not connected to the backend yet)
 docs/       for developers who install, run or change Marcel
 project/    working material: research, design, decisions, the board
 refs/       read-only links to earlier attempts and to Harry's own repository (not in git)
