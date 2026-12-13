@@ -3,98 +3,213 @@ import Foundation
 import MarcelCore
 import Observation
 
-/// The one conversation, as the screen shows it. Your message shows the moment you send it; Marcel's reply grows as
-/// its pieces arrive from the transport. One reply at a time: while one is arriving you can type the next message,
-/// but not send it (the backend refuses a second message while Marcel is still answering).
+/// The one conversation, as the screen shows it.
+///
+/// - The conversation comes from the backend (`reload`), on start and when the app comes back. What it loads
+///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in.
+/// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
+///   is arriving you can type the next message, but not send it.
+/// - A message Marcel did not answer leaves the conversation and is kept on the phone (`unsent`), with the reason,
+///   until it is sent again or dismissed. The backend keeps nothing of a failed turn (ADR-015).
 @MainActor
 @Observable
 public final class ChatModel {
-    /// What Marcel is doing, for the avatar and the top bar.
-    public enum Activity: Equatable, Sendable {
-        case idle
-        /// Your message is sent; nothing of the reply has arrived yet.
-        case thinking
-        /// The reply is arriving.
-        case talking
+    /// What the small word under the avatar says. Nothing while Marcel is simply here.
+    public enum Status: Equatable, Sendable {
+        case here
+        case answering
+        case outOfReach
+        case problem
     }
 
     public private(set) var messages: [ChatMessage]
+    /// Messages Marcel did not answer, oldest first. Shown after the conversation.
+    public private(set) var unsent: [UnsentMessage]
     /// What is in the text field.
     public var draft = ""
-    public private(set) var activity: Activity = .idle
-    /// Why the last reply did not arrive in full, in plain words.
-    public private(set) var problem: String?
+    public private(set) var status: Status = .here
+    /// The backend no longer knows this phone. The app goes back to the welcome screen.
+    public private(set) var signedOut = false
+    /// The reply of the turn that is running, for the avatar. Nil between turns.
+    private var current: Reply?
+    private var answering = false
 
     @ObservationIgnored private let transport: any ChatTransport
+    @ObservationIgnored private let store: any UnsentStore
+    @ObservationIgnored private let now: () -> Date
 
-    public init(transport: any ChatTransport, messages: [ChatMessage] = []) {
+    public init(transport: any ChatTransport, unsent: any UnsentStore = MemoryUnsentStore(),
+                now: @escaping () -> Date = Date.init, messages: [ChatMessage] = []) {
         self.transport = transport
+        self.store = unsent
+        self.now = now
         self.messages = messages
+        self.unsent = unsent.load()
     }
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    public var canSend: Bool { activity == .idle && !text.isEmpty }
+    public var canSend: Bool { !answering && !text.isEmpty }
 
-    /// Sends what is in the field. Your message shows at once; the task it returns ends when Marcel's reply is
-    /// complete. Returns nil, and does nothing, when the field is empty or a reply is still arriving.
+    /// Whether "Try again" works now: not while a reply is arriving.
+    public var canRetry: Bool { !answering }
+
+    public var statusWord: String? {
+        switch status {
+        case .here: nil
+        case .answering: "answering"
+        case .outOfReach: "out of reach"
+        case .problem: "ran into a problem"
+        }
+    }
+
+    /// The avatar's pose: thinking until something of the reply arrives, working on its laptop while a tool runs,
+    /// talking while the words arrive.
+    public var avatar: AvatarState {
+        guard answering, let current else { return answering ? .thinking : .idle }
+        if current.isUsingATool { return .working(1) }
+        return current.hasContent ? .talking : .thinking
+    }
+
+    // MARK: Sending
+
+    /// Sends what is in the field. The task it returns ends when the turn is over. Returns nil, and does nothing,
+    /// when the field is empty or a reply is still arriving.
     @discardableResult
     public func send() -> Task<Void, Never>? {
         guard canSend else { return nil }
         let text = text
         draft = ""
-        problem = nil
-        messages.append(ChatMessage(author: .member, text: text))
-        activity = .thinking
-        return Task { await receive(transport.send(text)) }
+        return start(text)
     }
 
-    private func receive(_ reply: AsyncThrowingStream<String, Error>) async {
-        // The reply's row is added with its first piece, so an empty reply never shows.
-        var row: Int?
+    /// Sends an unsent message again; it leaves the unsent list. Nil while a reply is still arriving.
+    @discardableResult
+    public func tryAgain(_ id: String) -> Task<Void, Never>? {
+        guard !answering, let message = unsent.first(where: { $0.id == id }), message.canTryAgain else { return nil }
+        forget(id)
+        return start(message.text)
+    }
+
+    /// Forgets an unsent message.
+    public func dismiss(_ id: String) {
+        forget(id)
+        if unsent.isEmpty, status == .problem { status = .here }
+    }
+
+    private func forget(_ id: String) {
+        unsent.removeAll { $0.id == id }
+        store.save(unsent)
+    }
+
+    private func start(_ text: String) -> Task<Void, Never> {
+        let asked = ChatMessage(author: .member, text: text, time: now())
+        messages.append(asked)
+        answering = true
+        current = nil
+        status = .answering
+        return Task { await run(text, asked: asked.id) }
+    }
+
+    private func run(_ text: String, asked: String) async {
+        let started = now()
+        let replyId = UUID().uuidString
         do {
-            for try await piece in reply {
-                if let row {
-                    messages[row].text += piece
-                } else {
-                    messages.append(ChatMessage(author: .marcel, text: piece, isArriving: true))
-                    row = messages.count - 1
-                    activity = .talking
+            for try await update in transport.send(text) {
+                switch update {
+                case .reconnecting:
+                    status = .outOfReach
+                case .reply(let reply):
+                    status = .answering
+                    show(reply, as: replyId, started: started)
                 }
             }
+            switch current?.outcome {
+            case .failed(let why, let code):
+                keep(text, asked: asked, reply: replyId, reason: why, code: code, status: .problem)
+            case .finished, .needsApproval: status = .here
+            case nil: keep(text, asked: asked, reply: replyId, reason: TransportError.lost.localizedDescription,
+                           status: .problem)
+            }
+        } catch TransportError.signedOut {
+            signedOut = true
+        } catch TransportError.busy {
+            keep(text, asked: asked, reply: replyId, reason: TransportError.busy.localizedDescription, status: .problem)
+            await followTheRunningTurn()
+            answering = false
+            await reload()
         } catch {
-            problem = "Marcel could not finish the reply. Send your message again."
+            let away = (error as? TransportError) == .unreachable
+            keep(text, asked: asked, reply: replyId, reason: error.localizedDescription,
+                 status: away ? .outOfReach : .problem)
         }
-        if let row { messages[row].isArriving = false }
-        activity = .idle
-    }
-}
-
-extension ChatModel.Activity {
-    /// The avatar's pose. The giraffe has no talking loop: it types on its laptop while the reply is written.
-    public var avatar: AvatarState {
-        switch self {
-        case .idle: .idle
-        case .thinking: .thinking
-        case .talking: .working(1)
-        }
+        answering = false
+        current = nil
     }
 
-    /// The few words under Marcel's name, or nil when there is nothing to say.
-    public var caption: String? {
-        switch self {
-        case .idle: nil
-        case .thinking: "Thinking…"
-        case .talking: "Writing…"
+    /// Puts the reply so far on screen, in place of what was shown of it.
+    private func show(_ reply: Reply, as id: String, started: Date) {
+        current = reply
+        let at = messages.firstIndex { $0.id == id }
+        guard reply.hasContent else {
+            // A replay starts over from nothing.
+            if let at { messages.remove(at: at) }
+            return
+        }
+        let over = reply.outcome != nil
+        let work = reply.steps.isEmpty
+            ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
+        let row = ChatMessage(id: id, author: .marcel, text: reply.shownText, isArriving: !over, time: started,
+                              work: work)
+        if let at { messages[at] = row } else { messages.append(row) }
+    }
+
+    /// Takes the message and its reply out of the conversation and keeps the message as unsent.
+    private func keep(_ text: String, asked: String, reply: String, reason: String, code: String? = nil,
+                      status: Status) {
+        messages.removeAll { $0.id == asked || $0.id == reply }
+        unsent.append(UnsentMessage(text: text, reason: reason, code: code))
+        store.save(unsent)
+        self.status = status
+    }
+
+    /// When the backend is still busy with an earlier message: show that turn until it is over.
+    private func followTheRunningTurn() async {
+        let id = UUID().uuidString
+        do {
+            for try await case .reply(let reply) in transport.follow() { show(reply, as: id, started: now()) }
+        } catch {
+            // The reload after this shows whatever the backend kept.
         }
     }
 
-    /// What VoiceOver reads for the top bar.
-    public func spoken(name: String) -> String {
-        switch self {
-        case .idle: name
-        case .thinking: "\(name) is thinking"
-        case .talking: "\(name) is writing"
+    // MARK: Loading
+
+    /// Loads the conversation from the backend and shows it in place of what was shown. Does nothing while a reply
+    /// is arriving. When the backend is still writing a reply (the app was closed or away meanwhile), that reply is
+    /// followed as it arrives, and the conversation is loaded again once it is complete.
+    public func reload() async {
+        guard !answering else { return }
+        do {
+            let loaded = try await transport.conversation()
+            guard !answering else { return }
+            messages = loaded.messages
+            if status == .outOfReach { status = .here }
+            if loaded.running {
+                answering = true
+                status = .answering
+                await followTheRunningTurn()
+                answering = false
+                current = nil
+                status = .here
+                await reload()
+            }
+        } catch TransportError.signedOut {
+            signedOut = true
+        } catch TransportError.unreachable {
+            status = .outOfReach
+        } catch {
+            status = .problem
         }
     }
 }

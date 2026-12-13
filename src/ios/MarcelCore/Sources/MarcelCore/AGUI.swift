@@ -1,0 +1,121 @@
+import Foundation
+
+/// One event of a reply, as marcel-agent sends it: AG-UI, one JSON object per `data:` line of a server-sent event
+/// stream. Only the events the app uses are named; every other kind is kept as `.other` and changes nothing.
+public enum AGUIEvent: Equatable, Sendable {
+    case runStarted(runId: String)
+    case textStarted(messageId: String)
+    case text(messageId: String, delta: String)
+    case textEnded(messageId: String)
+    case toolStarted(id: String, name: String)
+    case toolEnded(id: String)
+    case toolResult(id: String)
+    /// The turn is over. `interrupts` holds what Marcel asks the member's say-so for; empty when it simply finished.
+    case runFinished(interrupts: [String])
+    /// The turn failed or ran over its time. `message` is the backend's plain sentence for the member; `code` says
+    /// which kind (`took_too_long`, `daily_limit`, `failed`), nil from a backend that sends none.
+    case runError(message: String, code: String?)
+    case other(type: String)
+
+    /// Reads one line of the stream. Nil for anything that is not a `data:` line holding an event: blank lines,
+    /// comments, other fields, and data that is not JSON.
+    public init?(line: some StringProtocol) {
+        guard line.hasPrefix("data:") else { return nil }
+        // The space after `data:` is optional; the JSON reader skips it.
+        let payload = line.dropFirst("data:".count)
+        guard let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+              let type = object["type"] as? String
+        else { return nil }
+        self = Self.event(type, object)
+    }
+
+    private static func event(_ type: String, _ object: [String: Any]) -> AGUIEvent {
+        func text(_ key: String) -> String { object[key] as? String ?? "" }
+        switch type {
+        case "RUN_STARTED": return .runStarted(runId: text("runId"))
+        case "TEXT_MESSAGE_START": return .textStarted(messageId: text("messageId"))
+        case "TEXT_MESSAGE_CONTENT": return .text(messageId: text("messageId"), delta: text("delta"))
+        case "TEXT_MESSAGE_END": return .textEnded(messageId: text("messageId"))
+        case "TOOL_CALL_START": return .toolStarted(id: text("toolCallId"), name: text("toolCallName"))
+        case "TOOL_CALL_END": return .toolEnded(id: text("toolCallId"))
+        case "TOOL_CALL_RESULT": return .toolResult(id: text("toolCallId"))
+        case "RUN_FINISHED":
+            let outcome = object["outcome"] as? [String: Any]
+            let interrupts = outcome?["interrupts"] as? [[String: Any]] ?? []
+            return .runFinished(interrupts: interrupts.map { $0["message"] as? String ?? "" })
+        case "RUN_ERROR": return .runError(message: text("message"), code: object["code"] as? String)
+        default: return .other(type: type)
+        }
+    }
+}
+
+/// Marcel's reply as far as it has arrived: its text, the tools it used, and how the turn ended. Built by applying
+/// the turn's events in order, from its first; nothing here touches the network.
+public struct Reply: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case finished
+        /// Marcel wants to do something that needs the member's say-so. Approvals are a later story.
+        case needsApproval
+        /// The backend's sentence for what went wrong, and its code.
+        case failed(message: String, code: String?)
+    }
+
+    public struct Step: Equatable, Sendable {
+        public var id: String
+        public var name: String
+        public var done: Bool
+    }
+
+    /// Shown in place of an approval until approvals are built.
+    public static let approvalsComeLater = "Marcel wants to do something; approvals come later."
+
+    /// The turn this is, from its first event.
+    public private(set) var runId: String?
+    public private(set) var text = ""
+    public private(set) var steps: [Step] = []
+    /// Nil until the turn is over.
+    public private(set) var outcome: Outcome?
+    /// The text message the last words belong to: a reply can be several, around its tool steps.
+    private var speaking: String?
+
+    public init() {}
+
+    /// The reply after one more event. Events after the turn is over change nothing.
+    public mutating func apply(_ event: AGUIEvent) {
+        guard outcome == nil else { return }
+        switch event {
+        case .runStarted(let runId): self.runId = runId
+        case .text(let message, let delta) where !delta.isEmpty:
+            // A new text message after a tool step starts a new paragraph.
+            if let speaking, speaking != message { text += "\n\n" }
+            text += delta
+            speaking = message
+        case .toolStarted(let id, let name): steps.append(Step(id: id, name: name, done: false))
+        case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
+        case .runFinished(let interrupts): outcome = interrupts.isEmpty ? .finished : .needsApproval
+        case .runError(let message, let code): outcome = .failed(message: message, code: code)
+        default: break
+        }
+    }
+
+    /// The reply a whole recorded stream adds up to.
+    public static func reading(_ lines: some Sequence<some StringProtocol>) -> Reply {
+        var reply = Reply()
+        for line in lines {
+            if let event = AGUIEvent(line: line) { reply.apply(event) }
+        }
+        return reply
+    }
+
+    /// What the member reads: the text, and for an approval the sentence that stands in for it.
+    public var shownText: String {
+        guard outcome == .needsApproval else { return text }
+        return text.isEmpty ? Self.approvalsComeLater : text + "\n\n" + Self.approvalsComeLater
+    }
+
+    /// True while a tool is running: Marcel is working, not writing.
+    public var isUsingATool: Bool { steps.contains { !$0.done } && outcome == nil }
+
+    /// True once there is something to show for it.
+    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty }
+}

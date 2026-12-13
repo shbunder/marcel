@@ -13,11 +13,55 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var text: String
     /// True while more of the text is still on its way.
     public var isArriving: Bool
+    /// When it was said, if known.
+    public var time: Date?
+    /// The tools Marcel used for this reply. Nil for the member's messages and for replies without a tool.
+    public var work: Work?
 
-    public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false) {
+    public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
+                time: Date? = nil, work: Work? = nil) {
         self.id = id
         self.author = author
         self.text = text
         self.isArriving = isArriving
+        self.time = time
+        self.work = work
+    }
+}
+
+/// What Marcel did for one reply besides writing: the tools it used, and how long the reply took.
+public struct Work: Equatable, Sendable {
+    /// The tools' names, in the order they were used.
+    public var steps: [String]
+    public var started: Date?
+    /// Nil while Marcel is still working.
+    public var finished: Date?
+
+    public init(steps: [String], started: Date? = nil, finished: Date? = nil) {
+        self.steps = steps
+        self.started = started
+        self.finished = finished
+    }
+
+    /// The small grey line at the foot of the reply: "Worked 6 s · 2 steps", or "Working · 5 s · 2 steps" while it
+    /// lasts. Nil when no tool was used: the line shows only then.
+    public func line(now: Date) -> String? {
+        guard !steps.isEmpty else { return nil }
+        let count = steps.count == 1 ? "1 step" : "\(steps.count) steps"
+        let took = started.map { Self.duration(from: $0, to: finished ?? now) }
+        switch (finished, took) {
+        case (nil, let took?): return "Working · \(took) · \(count)"
+        case (nil, nil): return "Working · \(count)"
+        case (_, let took?): return "Worked \(took) · \(count)"
+        case (_, nil): return "Worked · \(count)"
+        }
+    }
+
+    /// "6 s", "1 min 20 s", "2 min". Never negative, whatever the clocks say.
+    static func duration(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start).rounded(.down)))
+        guard seconds >= 60 else { return "\(seconds) s" }
+        let rest = seconds % 60
+        return rest == 0 ? "\(seconds / 60) min" : "\(seconds / 60) min \(rest) s"
     }
 }

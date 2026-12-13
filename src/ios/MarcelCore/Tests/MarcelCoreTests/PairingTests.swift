@@ -126,18 +126,6 @@ final class PairingTests: XCTestCase {
         }
         XCTAssertNil(pairing.backend)
     }
-
-    func testTheStandInPairsWithoutANetworkAndGivesAToken() async throws {
-        let tokens = MemoryTokens()
-        let pairing = Pairing(service: StandInPairingService(), tokens: tokens,
-                              backends: UserDefaultsPairedBackendStore(defaults: defaults))
-
-        // An address nothing answers on: the stand-in must not need it.
-        let backend = try await pairing.pair("https://nothing-listens.invalid/pair#any-code")
-
-        XCTAssertEqual(backend.address.absoluteString, "https://nothing-listens.invalid")
-        XCTAssertNotNil(tokens.value)
-    }
 }
 
 /// The app token in memory.

@@ -23,6 +23,8 @@ public struct ChatBubble: View {
     public var text: String
     /// The helper's colour (its look, as drawn in light mode); nil for Marcel's rose.
     public var color: PixelColor?
+    /// The member's own colours (ADR-015). When set, they win over `color`.
+    public var look: MemberLook?
 
     @Environment(\.colorScheme) private var scheme
 
@@ -31,15 +33,21 @@ public struct ChatBubble: View {
         self.color = color
     }
 
+    /// The member's bubble in the soft tint of their Marcel's colour.
+    public init(_ text: String, look: MemberLook) {
+        self.text = text
+        self.look = look
+    }
+
     public var body: some View {
         let palette = ChatPalette(scheme)
         Text(text)
             .font(.body)
-            .foregroundStyle(palette.youInk.color)
+            .foregroundStyle((look?.bubbleText(scheme) ?? palette.youInk).color)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(palette.bubble(color).color, in: ChatBubbleShape())
+            .background((look?.bubble(scheme) ?? palette.bubble(color)).color, in: ChatBubbleShape())
     }
 }
 

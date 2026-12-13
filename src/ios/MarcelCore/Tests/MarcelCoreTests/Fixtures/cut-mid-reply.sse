@@ -1,0 +1,10 @@
+data: {"type":"RUN_STARTED","timestamp":1797187404361,"threadId":"from-the-app","runId":"run-5","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797187404366,"messageId":"5ff497c2-4a26-4e71-84e2-740043adaa6a","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187404366,"messageId":"5ff497c2-4a26-4e71-84e2-740043adaa6a","delta":"One, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187405369,"messageId":"5ff497c2-4a26-4e71-84e2-740043adaa6a","delta":"two, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187406371,"messageId":"5ff497c2-4a26-4e71-84e2-740043adaa6a","delta":"three, "}
+

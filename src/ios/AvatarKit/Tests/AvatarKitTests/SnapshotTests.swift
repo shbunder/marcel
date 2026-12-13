@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class SnapshotTests: XCTestCase {
     static let scale: CGFloat = 3
-    static let loops = ["idle", "thinking", "working1", "working2", "working3", "needs_you", "done"]
+    static let loops = ["idle", "thinking", "working1", "working2", "working3", "needs_you", "done", "talking"]
     static let snapshots = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("__Snapshots__")
 

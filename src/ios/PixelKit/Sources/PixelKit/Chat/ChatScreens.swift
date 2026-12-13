@@ -274,12 +274,16 @@ public struct ChatComposerField<Accessory: View>: View {
     public var sendEnabled: Bool
     /// Above the field, on the strip: what goes with the next message.
     public var accessory: Accessory
+    /// The member's own colours. When set, the composer is quiet (ADR-015): the plain background, no lines, the
+    /// field a shade of the background, and the send button in the member's button colour with dark text.
+    public var look: MemberLook?
 
     @Environment(\.colorScheme) private var scheme
 
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
-                send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
+                look: MemberLook? = nil, send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
+        self.look = look
         self.sendLabel = sendLabel
         self.sendEnabled = sendEnabled
         _text = text
@@ -301,8 +305,23 @@ public struct ChatComposerField<Accessory: View>: View {
         }
         .padding(.horizontal, ChatScreenMetrics.inset)
         .padding(.vertical, 8)
-        .background(palette.card.color)
-        .overlay(alignment: .top) { Rectangle().fill(palette.line.color).frame(height: 1) }
+        .background((look == nil ? palette.card : Neutral.background(scheme)).color)
+        .overlay(alignment: .top) {
+            if look == nil { Rectangle().fill(palette.line.color).frame(height: 1) }
+        }
+    }
+
+    private var fieldFill: PixelColor { look == nil ? ChatPalette(scheme).well : Neutral.field(scheme) }
+    private var fieldBorder: Color { look == nil ? ChatPalette(scheme).line.color : .clear }
+
+    private func sendFill(_ palette: ChatPalette) -> PixelColor {
+        guard canSend else { return look == nil ? palette.well : Neutral.field(scheme) }
+        return look?.button ?? ChatCardKind.done.label(in: palette)
+    }
+
+    private func sendInk(_ palette: ChatPalette) -> PixelColor {
+        guard canSend else { return look == nil ? palette.muted : Neutral.quiet(scheme) }
+        return look?.buttonText ?? ChatCardKind.done.buttonText(in: palette)
     }
 
     private func bar(_ palette: ChatPalette) -> some View {
@@ -311,16 +330,16 @@ public struct ChatComposerField<Accessory: View>: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: PixelMetrics.minTapTarget, alignment: .leading)
-                .background(palette.well.color, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(fieldFill.color, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .strokeBorder(palette.line.color, lineWidth: 1))
+                    .strokeBorder(fieldBorder, lineWidth: 1))
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.body.weight(.bold))
-                    .foregroundStyle((canSend ? ChatCardKind.done.buttonText(in: palette) : palette.muted).color)
+                    .foregroundStyle(sendInk(palette).color)
                     .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
-                    .background((canSend ? ChatCardKind.done.label(in: palette) : palette.well).color, in: Circle())
-                    .overlay(Circle().strokeBorder(canSend ? Color.clear : palette.line.color, lineWidth: 1))
+                    .background(sendFill(palette).color, in: Circle())
+                    .overlay(Circle().strokeBorder(canSend ? Color.clear : fieldBorder, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
@@ -343,12 +362,12 @@ public struct ChatComposerField<Accessory: View>: View {
 
     private func editable(_ palette: ChatPalette) -> some View {
         TextField(text: $text, axis: .vertical) {
-            Text(placeholder).foregroundStyle(palette.muted.color)
+            Text(placeholder).foregroundStyle((look == nil ? palette.muted : Neutral.quiet(scheme)).color)
         }
         .lineLimit(1...5)
         .font(.body)
-        .foregroundStyle(palette.ink.color)
-        .tint(ChatCardKind.done.label(in: palette).color)
+        .foregroundStyle((look == nil ? palette.ink : Neutral.text(scheme)).color)
+        .tint((look?.sign ?? ChatCardKind.done.label(in: palette)).color)
         .accessibilityLabel(fieldLabel)
     }
 }
@@ -387,8 +406,8 @@ extension ChatComposerField where Accessory == EmptyView {
     /// A composer with nothing above the field.
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
-                send: @escaping () -> Void) {
+                look: MemberLook? = nil, send: @escaping () -> Void) {
         self.init(text: text, placeholder: placeholder, fieldLabel: fieldLabel, still: still, focused: focused,
-                  sendLabel: sendLabel, sendEnabled: sendEnabled, send: send, accessory: { EmptyView() })
+                  sendLabel: sendLabel, sendEnabled: sendEnabled, look: look, send: send, accessory: { EmptyView() })
     }
 }

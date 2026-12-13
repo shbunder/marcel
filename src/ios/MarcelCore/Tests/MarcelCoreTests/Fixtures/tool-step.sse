@@ -1,0 +1,30 @@
+data: {"type":"RUN_STARTED","timestamp":1797187401304,"threadId":"from-the-app","runId":"run-2","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797187402314,"messageId":"ba3daea7-1f1f-422c-a974-a42a30c7460b","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797187402314,"messageId":"ba3daea7-1f1f-422c-a974-a42a30c7460b"}
+
+data: {"type":"TOOL_CALL_START","timestamp":1797187402314,"toolCallId":"call_weather_1","toolCallName":"weather","parentMessageId":"ba3daea7-1f1f-422c-a974-a42a30c7460b"}
+
+data: {"type":"TOOL_CALL_ARGS","timestamp":1797187402314,"toolCallId":"call_weather_1","delta":"{\"city\": \"Ghent\"}"}
+
+data: {"type":"TOOL_CALL_END","timestamp":1797187402314,"toolCallId":"call_weather_1"}
+
+data: {"type":"TOOL_CALL_RESULT","timestamp":1797187402317,"messageId":"89dc2c6a-e9b6-40fc-b347-408a3fd35b25","toolCallId":"call_weather_1","content":"Sunny in Ghent, 12 degrees","role":"tool"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797187402320,"messageId":"1e729dbe-419b-4c1b-b240-31c986276b89","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187402320,"messageId":"1e729dbe-419b-4c1b-b240-31c986276b89","delta":"It is "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187402822,"messageId":"1e729dbe-419b-4c1b-b240-31c986276b89","delta":"sunny in "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187403324,"messageId":"1e729dbe-419b-4c1b-b240-31c986276b89","delta":"Ghent, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187403826,"messageId":"1e729dbe-419b-4c1b-b240-31c986276b89","delta":"12 degrees."}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797187404329,"messageId":"1e729dbe-419b-4c1b-b240-31c986276b89"}
+
+data: {"type":"CUSTOM","name":"pydantic_ai_conversation_saved","value":{"conversation_id":"ann","entry_ids":["01a270b7-822a-7785-b15c-6b753318c67b","01a270b7-822a-7785-b15c-6b762cd4c1f5","01a270b7-822a-7785-b15c-6b77e0b9c4d6","01a270b7-822a-7785-b15c-6b7881c5f1e3"]}}
+
+data: {"type":"RUN_FINISHED","timestamp":1797187404331,"threadId":"from-the-app","runId":"run-2","outcome":{"type":"success"}}
+

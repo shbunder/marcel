@@ -25,7 +25,6 @@ public struct WelcomeView: View {
     }
 
     public var body: some View {
-        let palette = ChatPalette(scheme)
         Scrolling(still: still) {
             VStack(spacing: PixelMetrics.steps(5)) {
                 WelcomeAvatar(still: still)
@@ -33,11 +32,11 @@ public struct WelcomeView: View {
                 Text("Where is your family's Marcel? Scan the code you got from the person who runs it at home.")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(palette.muted.color)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
                     .frame(maxWidth: 300)
                 Group {
                     if still {
-                        palette.card.color
+                        Neutral.field(scheme).color
                     } else {
                         QRScannerView { code in submit(code) }
                     }
@@ -45,13 +44,12 @@ public struct WelcomeView: View {
                 .frame(width: 220, height: 220)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(ChatCardKind.done.frame(in: palette).color,
-                                  style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+                    .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
                 .accessibilityLabel("Camera, looking for the code")
                 VStack(alignment: .leading, spacing: PixelMetrics.steps(2)) {
                     Text("Or paste the link you were sent")
                         .font(.subheadline)
-                        .foregroundStyle(palette.muted.color)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
                     WelcomeField(placeholder: "https://…/pair#…", text: $pasted, still: still) { submit(pasted) }
                     WelcomeButton(title: working ? "Signing in…" : "Sign in", enabled: !working && !pasted.isEmpty) {
                         submit(pasted)
@@ -60,24 +58,22 @@ public struct WelcomeView: View {
                 if let problem {
                     Text(problem)
                         .font(.subheadline)
-                        .foregroundStyle(ChatCardKind.failed.label(in: palette).color)
+                        .foregroundStyle(Neutral.text(scheme).color)
                         .multilineTextAlignment(.center)
                 }
                 Text("No code? Ask the person who runs Marcel at home for one.")
                     .font(.footnote)
-                    .foregroundStyle(palette.muted.color)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
                     .multilineTextAlignment(.center)
             }
             .padding(20)
-            // The code and how to get in on a plain, high-contrast card over the bow tiling.
-            .background(palette.card.color, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.line.color, lineWidth: 1))
             .frame(maxWidth: 360)
             .padding(.horizontal, 24)
             .padding(.vertical, 40)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background { BowTiling.start.ignoresSafeArea() }
+        // Plain, like the conversation: the avatar is the only ornament.
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
     }
 
     private func submit(_ text: String) {
@@ -104,7 +100,6 @@ public struct LockView: View {
     }
 
     public var body: some View {
-        let palette = ChatPalette(scheme)
         VStack(spacing: PixelMetrics.steps(5)) {
             Spacer()
             WelcomeAvatar(still: still)
@@ -112,7 +107,7 @@ public struct LockView: View {
             if let problem = lock.problem {
                 Text(problem)
                     .font(.subheadline)
-                    .foregroundStyle(ChatCardKind.failed.label(in: palette).color)
+                    .foregroundStyle(Neutral.text(scheme).color)
             }
             WelcomeButton(title: "Unlock", enabled: true) { Task { await lock.unlock() } }
                 .frame(maxWidth: 240)
@@ -120,7 +115,7 @@ public struct LockView: View {
         }
         .padding(PixelMetrics.padding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.well.color.ignoresSafeArea())
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
         .task { if !still { await lock.unlock() } }
     }
 }
@@ -160,7 +155,7 @@ struct WelcomeTitle: View {
     var body: some View {
         Text(text)
             .font(.title3.weight(.bold))
-            .foregroundStyle(ChatPalette(scheme).ink.color)
+            .foregroundStyle(Neutral.text(scheme).color)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)
@@ -177,44 +172,42 @@ struct WelcomeField: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let palette = ChatPalette(scheme)
         Group {
             if still {
                 Text(text.isEmpty ? placeholder : text)
-                    .foregroundStyle((text.isEmpty ? palette.muted : palette.ink).color)
+                    .foregroundStyle((text.isEmpty ? Neutral.quiet(scheme) : Neutral.text(scheme)).color)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 TextField(placeholder, text: $text)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .onSubmit(submit)
-                    .foregroundStyle(palette.ink.color)
+                    .foregroundStyle(Neutral.text(scheme).color)
             }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: PixelMetrics.minTapTarget)
-        .background(Capsule().fill(palette.card.color))
-        .overlay(Capsule().strokeBorder(palette.line.color, lineWidth: 1))
+        .background(Capsule().fill(Neutral.field(scheme).color))
     }
 }
 
-/// The screen's main button (wireframe Q6): a rose pill with bold white words, at least 44 pt tall.
+/// The screen's main button: a pill in the member's second colour with bold dark words (ADR-015: what you tap to act
+/// pops; before a member is known the pink giraffe's colours stand in), at least 44 pt tall.
 struct WelcomeButton: View {
     var title: String
     var enabled: Bool
     var action: () -> Void
 
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.memberLook) private var look
 
     var body: some View {
-        let palette = ChatPalette(scheme)
         Button(action: action) {
             Text(title)
                 .font(.body.weight(.bold))
-                .foregroundStyle(ChatCardKind.done.buttonText(in: palette).color)
+                .foregroundStyle(look.buttonText.color)
                 .padding(.horizontal, 24)
                 .frame(minHeight: PixelMetrics.minTapTarget)
-                .background(ChatCardKind.done.label(in: palette).color, in: Capsule())
+                .background(look.button.color, in: Capsule())
                 .opacity(enabled ? 1 : 0.5)
                 .frame(maxWidth: .infinity)
         }

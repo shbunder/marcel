@@ -1,0 +1,129 @@
+import Foundation
+import XCTest
+
+@testable import MarcelCore
+
+/// The conversation so far, from `GET /conversation`, as the screen shows it: one row per message of the member,
+/// one row per reply of Marcel however many messages the backend stored for it, with its tool steps and times.
+final class ConversationHistoryTests: XCTestCase {
+    private func recorded() throws -> [ChatMessage] {
+        let data = try Data(contentsOf: ReplyTests.fixtures.appending(path: "conversation.json"))
+        return try ConversationHistory.messages(from: data)
+    }
+
+    private func time(_ text: String) -> Date {
+        try! Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    func testARecordedConversationBecomesOneRowPerMessageAndPerReply() throws {
+        let rows = try recorded()
+
+        XCTAssertEqual(rows.map(\.author), [.member, .marcel, .member, .marcel, .member, .marcel, .member, .marcel])
+        XCTAssertEqual(rows.map(\.text), [
+            "Hello Marcel", "One, two, three, four, five, done.",
+            "Use a tool for the weather", "It is sunny in Ghent, 12 degrees.",
+            "Send a mail to the plumber", Reply.approvalsComeLater,
+            "Count slowly", "One, two, three, four, five, done.",
+        ])
+        XCTAssertTrue(rows.allSatisfy { !$0.isArriving })
+    }
+
+    func testTheMembersMessagesKeepTheIdsTheAppGaveThem() throws {
+        let rows = try recorded()
+        XCTAssertEqual(rows.filter { $0.author == .member }.map(\.id), ["msg-1", "msg-2", "msg-3", "msg-5"])
+    }
+
+    func testAReplyWithAToolStepCarriesItsStepsAndHowLongItTook() throws {
+        let rows = try recorded()
+        let weather = rows[3]
+
+        XCTAssertEqual(weather.work?.steps, ["weather"])
+        // From the member's message to Marcel's last message of the reply.
+        XCTAssertEqual(weather.work?.started, rows[2].time)
+        XCTAssertNotNil(weather.work?.finished)
+        XCTAssertGreaterThan(weather.work!.finished!, weather.work!.started!)
+        XCTAssertNil(rows[1].work, "no tool, no work line")
+        XCTAssertNil(rows[0].work)
+    }
+
+    func testAToolCallThatWaitsForTheMembersSayItShowsTheApprovalSentence() throws {
+        let rows = try recorded()
+        XCTAssertEqual(rows[5].work?.steps, ["send_mail"])
+        XCTAssertEqual(rows[5].text, Reply.approvalsComeLater)
+    }
+
+    func testEveryRowHasItsTime() throws {
+        let rows = try recorded()
+        XCTAssertEqual(rows[0].time!.timeIntervalSince1970,
+                       time("2026-12-13T18:43:15.261179+00:00").timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertTrue(rows.allSatisfy { $0.time != nil })
+        // A reply's time is that of its first message.
+        XCTAssertLessThanOrEqual(rows[0].time!, rows[1].time!)
+    }
+
+    func testTimesAreReadWithAndWithoutFractionsOfASecond() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Hi"},
+            {"id": "b", "role": "assistant", "content": "Hello"}
+        ], "times": {"a": "2026-12-13T09:00:00+00:00", "b": "2026-12-13T09:00:01.250000+00:00"}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows[0].time, Date(timeIntervalSince1970: 1_797_152_400))
+        XCTAssertEqual(rows[1].time!.timeIntervalSince1970, 1_797_152_401.25, accuracy: 0.001)
+    }
+
+    func testTwoTextsInOneReplyAreTwoParagraphsAndAMessageWithoutATimeHasNone() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Hi"},
+            {"id": "b", "role": "assistant", "content": "Let me look."},
+            {"id": "c", "role": "assistant", "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "calendar", "arguments": "{}"}},
+                {"id": "t2", "type": "function", "function": {"name": "mail", "arguments": "{}"}}]},
+            {"id": "d", "role": "tool", "content": "ok", "toolCallId": "t1"},
+            {"id": "e", "role": "tool", "content": "ok", "toolCallId": "t2"},
+            {"id": "f", "role": "assistant", "content": "All clear."}
+        ], "times": {}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[1].id, "b", "a reply is named after its first message")
+        XCTAssertEqual(rows[1].text, "Let me look.\n\nAll clear.")
+        XCTAssertEqual(rows[1].work, Work(steps: ["calendar", "mail"]))
+        XCTAssertNil(rows[0].time)
+    }
+
+    func testMessagesTheScreenDoesNotShowAreLeftOut() throws {
+        let json = """
+        {"messages": [
+            {"id": "s", "role": "system", "content": "secret"},
+            {"id": "a", "role": "user", "content": [{"type": "text", "text": "a picture"}]},
+            {"id": "r", "role": "reasoning", "content": "hmm"},
+            {"id": "b", "role": "assistant", "content": "Nice."}
+        ], "times": {}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["", "Nice."], "a message without text keeps its place")
+        XCTAssertEqual(rows.map(\.author), [.member, .marcel])
+    }
+
+    func testTheBackendSaysWhetherAReplyIsStillBeingWritten() throws {
+        let running = #"{"messages": [{"id": "a", "role": "user", "content": "Hi"}], "times": {}, "running": true}"#
+        XCTAssertEqual(try ConversationHistory.conversation(from: Data(running.utf8)).running, true)
+        let idle = #"{"messages": [], "times": {}, "running": false}"#
+        XCTAssertEqual(try ConversationHistory.conversation(from: Data(idle.utf8)).running, false)
+        let older = #"{"messages": [], "times": {}}"#
+        XCTAssertEqual(try ConversationHistory.conversation(from: Data(older.utf8)).running, false,
+                       "a backend that does not say is taken as not running")
+        XCTAssertEqual(try ConversationHistory.conversation(from: Data(running.utf8)).messages.map(\.text), ["Hi"])
+    }
+
+    func testAnEmptyConversationIsEmptyAndSomethingElseIsRefused() throws {
+        XCTAssertEqual(try ConversationHistory.messages(from: Data(#"{"messages": [], "times": {}}"#.utf8)), [])
+        XCTAssertThrowsError(try ConversationHistory.messages(from: Data("<html>".utf8)))
+    }
+}

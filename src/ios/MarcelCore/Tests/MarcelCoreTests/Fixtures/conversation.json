@@ -1,0 +1,85 @@
+{
+    "messages": [
+        {
+            "id": "msg-1",
+            "role": "user",
+            "content": "Hello Marcel"
+        },
+        {
+            "id": "01a270b7-7645-73f4-9c4a-1f0ca5e6b059.0",
+            "role": "assistant",
+            "content": "One, two, three, four, five, done."
+        },
+        {
+            "id": "msg-2",
+            "role": "user",
+            "content": "Use a tool for the weather"
+        },
+        {
+            "id": "01a270b7-822a-7785-b15c-6b762cd4c1f5.0",
+            "role": "assistant",
+            "toolCalls": [
+                {
+                    "id": "call_weather_1",
+                    "type": "function",
+                    "function": {
+                        "name": "weather",
+                        "arguments": "{\"city\":\"Ghent\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "id": "01a270b7-822a-7785-b15c-6b77e0b9c4d6.0",
+            "role": "tool",
+            "content": "Sunny in Ghent, 12 degrees",
+            "toolCallId": "call_weather_1"
+        },
+        {
+            "id": "01a270b7-822a-7785-b15c-6b7881c5f1e3.0",
+            "role": "assistant",
+            "content": "It is sunny in Ghent, 12 degrees."
+        },
+        {
+            "id": "msg-3",
+            "role": "user",
+            "content": "Send a mail to the plumber"
+        },
+        {
+            "id": "01a270b7-823e-763b-a69b-d5b006335e64.0",
+            "role": "assistant",
+            "toolCalls": [
+                {
+                    "id": "call_mail_1",
+                    "type": "function",
+                    "function": {
+                        "name": "send_mail",
+                        "arguments": "{\"to\":\"the plumber\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "id": "msg-5",
+            "role": "user",
+            "content": "Count slowly"
+        },
+        {
+            "id": "01a270b7-99ce-777a-a49f-ff6df0781d3d.0",
+            "role": "assistant",
+            "content": "One, two, three, four, five, done."
+        }
+    ],
+    "times": {
+        "msg-1": "2026-12-13T18:43:15.261179+00:00",
+        "01a270b7-7645-73f4-9c4a-1f0ca5e6b059.0": "2026-12-13T18:43:15.265018+00:00",
+        "msg-2": "2026-12-13T18:43:21.308051+00:00",
+        "01a270b7-822a-7785-b15c-6b762cd4c1f5.0": "2026-12-13T18:43:22.313928+00:00",
+        "01a270b7-822a-7785-b15c-6b77e0b9c4d6.0": "2026-12-13T18:43:22.317646+00:00",
+        "01a270b7-822a-7785-b15c-6b7881c5f1e3.0": "2026-12-13T18:43:22.319901+00:00",
+        "msg-3": "2026-12-13T18:43:24.345951+00:00",
+        "01a270b7-823e-763b-a69b-d5b006335e64.0": "2026-12-13T18:43:24.348242+00:00",
+        "msg-5": "2026-12-13T18:43:24.364296+00:00",
+        "01a270b7-99ce-777a-a49f-ff6df0781d3d.0": "2026-12-13T18:43:24.366511+00:00"
+    }
+}

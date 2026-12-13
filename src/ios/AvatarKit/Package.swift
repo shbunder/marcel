@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
-// AvatarKit: plays the pixel avatar's sprite sheet. The bundled sheet in Sources/AvatarKit/Resources is the giraffe
-// the Pixel Zoo drew for the October 2026 app: the stand-in avatar until avatars are drawn by code.
+// AvatarKit: plays the pixel avatar's sprite sheet. The bundled sheets in Sources/AvatarKit/Resources are the pink
+// giraffe the owner approved, in a light and a dark version: the stand-in avatar until avatars are drawn by code.
 import PackageDescription
 
 let package = Package(
@@ -11,7 +11,8 @@ let package = Package(
         .target(
             name: "AvatarKit",
             resources: [
-                .copy("Resources/giraffe-rose-professional.png"), .copy("Resources/giraffe-rose-professional.json"),
+                .copy("Resources/marcel-giraffe.png"), .copy("Resources/marcel-giraffe.json"),
+                .copy("Resources/marcel-giraffe-dark.png"), .copy("Resources/marcel-giraffe-dark.json"),
             ]
         ),
         .testTarget(name: "AvatarKitTests", dependencies: ["AvatarKit"], exclude: ["__Snapshots__", "Fixtures"]),

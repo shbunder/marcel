@@ -5,11 +5,53 @@ public protocol PairingService: Sendable {
     func token(for link: PairingLink) async throws -> String
 }
 
-/// A stand-in until the app calls the backend: accepts any well-formed link without a network call.
-public struct StandInPairingService: PairingService {
-    public init() {}
+/// The real one: `POST <backend>/pair` with the link's code; the backend answers with the app token, once.
+public struct BackendPairingService: PairingService {
+    private let session: URLSession
 
-    public func token(for link: PairingLink) async throws -> String { "stand-in-token" }
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public func token(for link: PairingLink) async throws -> String {
+        var request = URLRequest(url: link.backend.appending(path: "pair"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["code": link.code])
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code != .cancelled {
+            throw PairingError.unreachable
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        switch status {
+        case 200:
+            struct Paired: Decodable { var token: String }
+            guard let paired = try? JSONDecoder().decode(Paired.self, from: data) else {
+                throw PairingError.refused(status)
+            }
+            return paired.token
+        case 404: throw PairingError.linkNoLongerWorks
+        default: throw PairingError.refused(status)
+        }
+    }
+}
+
+/// Why pairing did not work, in one plain sentence for the welcome screen.
+public enum PairingError: Error, LocalizedError, Equatable {
+    /// The code was used before, is older than a day, or was never given out.
+    case linkNoLongerWorks
+    case unreachable
+    case refused(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .linkNoLongerWorks: "This link no longer works. Ask for a new one."
+        case .unreachable: "Marcel could not be reached. Check that this phone is online, then try again."
+        case .refused(let status): "Marcel's server could not pair this phone (error \(status)). Try again later."
+        }
+    }
 }
 
 /// Whether this phone is paired, and how it gets paired: the link is read, its code is traded for a token, the
@@ -18,12 +60,25 @@ public struct Pairing: Sendable {
     private let service: any PairingService
     private let tokens: any TokenStore
     private let backends: any PairedBackendStore
+    private let clock: @Sendable () -> Date
 
     public init(service: any PairingService, tokens: any TokenStore = KeychainTokenStore(),
-                backends: any PairedBackendStore = UserDefaultsPairedBackendStore()) {
+                backends: any PairedBackendStore = UserDefaultsPairedBackendStore(),
+                clock: @escaping @Sendable () -> Date = Date.init) {
         self.service = service
         self.tokens = tokens
         self.backends = backends
+        self.clock = clock
+    }
+
+    /// Where the app token is, for the transport.
+    public var tokenStore: any TokenStore { tokens }
+
+    /// "Disconnect this phone", or the backend no longer knows it: the token and the address are forgotten.
+    public func forget() {
+        // A token the Keychain will not delete is useless without its address, which is cleared either way.
+        try? tokens.delete()
+        backends.clear()
     }
 
     /// The backend this phone is paired with, or nil. An address without its token does not count: without the
@@ -41,7 +96,7 @@ public struct Pairing: Sendable {
         let token = try await service.token(for: link)
         // The token first: an address is only remembered once its token is safely kept.
         try tokens.save(token)
-        let backend = PairedBackend(address: link.backend)
+        let backend = PairedBackend(address: link.backend, pairedAt: clock())
         try backends.save(backend)
         return backend
     }

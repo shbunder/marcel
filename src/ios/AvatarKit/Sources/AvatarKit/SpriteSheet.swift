@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Foundation
 import ImageIO
 
@@ -54,7 +55,7 @@ public final class SpriteSheet: Sendable {
     }
 
     public let name: String
-    /// One frame, in sprite pixels (32 × 32 for every Pixel Zoo avatar).
+    /// One frame, in sprite pixels (42 × 42 for Marcel's giraffe: the 32 × 32 animal with room to move).
     public let frameWidth: Int
     public let frameHeight: Int
     public let loops: [String: SpriteLoop]
@@ -111,13 +112,21 @@ public final class SpriteSheet: Sendable {
         self.frames = frames
     }
 
-    /// Marcel's own avatar (giraffe, rose, professional), drawn by the Pixel Zoo and bundled: the stand-in avatar
-    /// until avatars are drawn by code.
-    public static let giraffe: SpriteSheet = {
-        do { return try SpriteSheet(named: "giraffe-rose-professional", in: .module) } catch {
-            fatalError("AvatarKit could not load the giraffe: \(error)")
+    /// Marcel's own avatar, the pink giraffe the owner approved, bundled until avatars are drawn by code.
+    public static let giraffe = bundled("marcel-giraffe")
+    /// The same giraffe for a dark background: its outline is lighter, so the animal stays whole (ADR-015).
+    public static let giraffeDark = bundled("marcel-giraffe-dark")
+
+    private static func bundled(_ name: String) -> SpriteSheet {
+        do { return try SpriteSheet(named: name, in: .module) } catch {
+            fatalError("AvatarKit could not load \(name): \(error)")
         }
-    }()
+    }
+
+    /// The sheet to draw in this colour scheme: the giraffe has a dark version; any other sheet is drawn as it is.
+    public func drawn(in scheme: ColorScheme) -> SpriteSheet {
+        self === SpriteSheet.giraffe && scheme == .dark ? .giraffeDark : self
+    }
 
     public var frameCount: Int { frames.count }
 

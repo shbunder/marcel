@@ -29,6 +29,8 @@ struct AppLockModifier: ViewModifier {
     var lock: AppLock
     var paired: Bool
     @Environment(\.scenePhase) private var phase
+    /// Read here and handed to the lock's own window, which does not inherit the app's environment.
+    @Environment(\.memberLook) private var look
     @State private var window = LockWindow()
 
     func body(content: Content) -> some View {
@@ -43,7 +45,7 @@ struct AppLockModifier: ViewModifier {
                 default: break
                 }
             }
-            .onChange(of: cover, initial: true) { _, cover in window.show(cover, lock: lock) }
+            .onChange(of: cover, initial: true) { _, cover in window.show(cover, lock: lock, look: look) }
     }
 }
 
@@ -52,14 +54,15 @@ struct AppLockModifier: ViewModifier {
 final class LockWindow {
     private(set) var window: UIWindow?
 
-    func show(_ cover: LockCover, lock: AppLock) {
+    func show(_ cover: LockCover, lock: AppLock, look: MemberLook = .pinkGiraffe) {
         guard cover != .none else {
             window?.isHidden = true
             window = nil
             return
         }
         let window = window ?? Self.make()
-        let view: AnyView = cover == .lock ? AnyView(LockView(lock: lock)) : AnyView(PrivacyCover())
+        let view: AnyView = cover == .lock
+            ? AnyView(LockView(lock: lock).environment(\.memberLook, look)) : AnyView(PrivacyCover())
         window.rootViewController = UIHostingController(rootView: view)
         window.isHidden = false
         if cover == .lock { window.makeKey() }
@@ -82,6 +85,6 @@ struct PrivacyCover: View {
     var body: some View {
         WelcomeAvatar(still: true)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ChatPalette(scheme).well.color.ignoresSafeArea())
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
     }
 }

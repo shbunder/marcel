@@ -12,13 +12,11 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
-| **APP-2** | The app speaks AG-UI | Typing a message in the simulator shows Marcel's reply appearing as it is written, from a backend running on the laptop. Built in the owner's new look (ADR-015). |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
 | Id | Story | Done when |
 |---|---|---|
-| **APP-3** | Pairing | A fresh install asks for the backend link (QR or paste), stores its token in the Keychain, and reaches the conversation. |
 | **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. Needs an Apple signing team. |
 
 ## Later
@@ -167,3 +165,5 @@ Before connections for the family (M3), and partly before M2:
 | **BE-11** (second part) | Change a member's role or daily limit | `members change <id> --role … --daily-budget …` (or `--no-daily-limit`); what is not given stays as it was; the only owner cannot stop being one. Nobody edits `family.json` by hand any more for anything the commands cover. 243 tests, 1,019 of 1,019 planted bugs caught | 2026-12-13 |
 | **BE-10** | A failed turn is told to the member plainly | A turn that ends in an error ends with one plain sentence and a code: `took_too_long`, `daily_limit` ("You have reached today's spending limit. A parent can raise it.") or `failed`. The real error goes to the server's log only. Found on the way: setting a daily limit of 0 with `members change` did nothing; fixed. The model library's own warnings now fail a test. 247 tests, 1,057 of 1,057 planted bugs caught | 2026-12-13 |
 | **BE-18** | The app can tell a reply is still being written, and a long silence is not a dead line | `GET /conversation` says `running` while Marcel is still answering. During a long silence a listener is sent a comment line every 15 seconds, which readers of server-sent events skip; it is never kept in the replay. Both asked for by the app work (APP-2). 250 tests, 1,065 of 1,065 planted bugs caught | 2026-12-13 |
+| **APP-2** | The app speaks AG-UI | In the simulator, against a real marcel-agent on the laptop (stand-in model): the conversation loads from the backend with day lines, a reply appears as it is written, a tool step shows as "Worked … · 1 step", a reply cut off mid-way is fetched again and replaces the partial one, an app killed mid-reply follows the reply on restart, a failed message stays on the phone with "Try again" across a restart. In the owner's look (ADR-015): avatar centred as the one button with a sheet, soft bubble in the avatar's main colour, buttons in its second colour, plain background, light and dark; the new giraffe, with a test that no frame is cut off. 205 tests in five packages. Not driven by hand (this Mac's Xcode has no Simulator window): the taps on Try again, Dismiss, What happened and Disconnect, which are covered by tests | 2026-12-13 |
+| **APP-3** | Pairing | The app reads a pairing link (pasted or scanned), sends the code to `POST /pair`, keeps the token in the Keychain and reaches the conversation; a wrong, used or late link gets one plain sentence; a phone the backend no longer lets in goes back to Welcome. Proven with a real pairing link from a real backend in the simulator | 2026-12-13 |

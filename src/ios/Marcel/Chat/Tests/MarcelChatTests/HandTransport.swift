@@ -1,32 +1,105 @@
 import Foundation
 import MarcelCore
 
-/// A transport the test drives by hand: it records what was sent, and the test says each piece of the reply.
+/// A transport the test drives by hand: it records what was sent, and the test says each event of the reply.
 final class HandTransport: ChatTransport, @unchecked Sendable {
     struct Broke: Error {}
 
     private let lock = NSLock()
     private var texts: [String] = []
-    private var reply: AsyncThrowingStream<String, Error>.Continuation?
+    private var turn: AsyncThrowingStream<TurnUpdate, Error>.Continuation?
+    private var reply = Reply()
+    /// What `conversation()` answers, in turn; the last one repeats.
+    private var history: [Result<Conversation, Error>] = [.success(Conversation(messages: [], running: false))]
+    private var loads = 0
+    private var followed: [TurnUpdate] = []
 
     /// Every text sent, in order.
     var sent: [String] { lock.withLock { texts } }
+    /// How often the conversation was loaded.
+    var conversationLoads: Int { lock.withLock { loads } }
 
-    func send(_ text: String) -> AsyncThrowingStream<String, Error> {
-        let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+    /// What `conversation()` answers from now on.
+    func conversationIs(_ rows: [ChatMessage], running: Bool = false) {
+        lock.withLock { history = [.success(Conversation(messages: rows, running: running))] }
+    }
+    /// Answers these, one load after the other.
+    func conversationsAre(_ answers: [Conversation]) { lock.withLock { history = answers.map { .success($0) } } }
+    func conversationFails(_ error: Error) { lock.withLock { history = [.failure(error)] } }
+    /// What `follow()` replays.
+    func latestTurnIs(_ updates: [TurnUpdate]) { lock.withLock { followed = updates } }
+
+    func conversation() async throws -> Conversation {
+        try lock.withLock {
+            loads += 1
+            return try (history.count > 1 ? history.removeFirst() : history[0]).get()
+        }
+    }
+
+    func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
+        let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
         lock.withLock {
             texts.append(text)
-            reply = continuation
+            turn = continuation
+            reply = Reply()
+            reply.apply(.runStarted(runId: "r"))
         }
         return stream
     }
 
-    /// The next piece of the reply arrives.
-    func say(_ piece: String) { lock.withLock { reply }?.yield(piece) }
+    func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
+        let updates = lock.withLock { followed }
+        return AsyncThrowingStream { continuation in
+            for update in updates { continuation.yield(update) }
+            continuation.finish()
+        }
+    }
 
-    /// The reply is complete.
-    func finish() { lock.withLock { reply }?.finish() }
+    private func apply(_ event: AGUIEvent) {
+        let (continuation, now) = lock.withLock { () -> (AsyncThrowingStream<TurnUpdate, Error>.Continuation?, Reply) in
+            reply.apply(event)
+            return (turn, reply)
+        }
+        continuation?.yield(.reply(now))
+    }
 
-    /// The reply stops with an error.
-    func breakOff() { lock.withLock { reply }?.finish(throwing: Broke()) }
+    /// The turn starts: nothing to show yet.
+    func start() { lock.withLock { turn }?.yield(.reply(lock.withLock { reply })) }
+    /// The next words of the reply arrive.
+    func say(_ piece: String, message: String = "m1") { apply(.text(messageId: message, delta: piece)) }
+    /// Marcel starts using a tool.
+    func useTool(_ name: String) { apply(.toolStarted(id: name, name: name)) }
+    /// The tool's result is in.
+    func toolDone(_ name: String) { apply(.toolResult(id: name)) }
+    /// The connection broke; the transport tries to get the turn back.
+    func reconnecting() { lock.withLock { turn }?.yield(.reconnecting) }
+    /// The replay after a reconnect starts over from the first event.
+    func replayFromTheStart() {
+        lock.withLock {
+            reply = Reply()
+            reply.apply(.runStarted(runId: "r"))
+        }
+        start()
+    }
+
+    /// The turn is over.
+    func finish() {
+        apply(.runFinished(interrupts: []))
+        lock.withLock { turn }?.finish()
+    }
+
+    /// The turn waits for the member's say-so.
+    func askApproval() {
+        apply(.runFinished(interrupts: ["Approve send_mail?"]))
+        lock.withLock { turn }?.finish()
+    }
+
+    /// The turn failed on the backend (RUN_ERROR).
+    func fail(_ message: String, code: String? = "failed") {
+        apply(.runError(message: message, code: code))
+        lock.withLock { turn }?.finish()
+    }
+
+    /// The turn could not be followed: the transport throws.
+    func breakOff(_ error: Error = Broke()) { lock.withLock { turn }?.finish(throwing: error) }
 }

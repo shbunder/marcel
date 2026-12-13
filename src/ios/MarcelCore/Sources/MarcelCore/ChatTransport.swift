@@ -1,11 +1,52 @@
 import Foundation
 
-/// How a message reaches Marcel and how the reply comes back. The chat knows only this; what is behind it (today a
-/// stand-in, later the backend) can change without the chat noticing.
+/// What a turn tells the chat while it runs.
+public enum TurnUpdate: Equatable, Sendable {
+    /// Marcel's reply as far as it has arrived. Each update holds the whole reply so far, so after a reconnect the
+    /// replayed turn simply replaces what was shown.
+    case reply(Reply)
+    /// The connection broke before the turn was over; the transport is trying to get it back.
+    case reconnecting
+}
+
+/// How a message reaches Marcel and how the reply comes back. The chat knows only this; what is behind it (the
+/// backend, or a stand-in) can change without the chat noticing.
 public protocol ChatTransport: Sendable {
-    /// Sends the member's text. Marcel's reply comes back as pieces of text, in order, so it can be shown as it is
-    /// written. The stream ends when the reply is complete, and throws when it could not be finished.
-    func send(_ text: String) -> AsyncThrowingStream<String, Error>
+    /// The conversation so far, oldest first, and whether a reply is still being written.
+    func conversation() async throws -> Conversation
+    /// Sends the member's text. The stream ends when the turn is over (finished, waiting for an approval, or failed:
+    /// see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
+    func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error>
+    /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
+    /// when there is none.
+    func follow() -> AsyncThrowingStream<TurnUpdate, Error>
+}
+
+/// Why a turn or a load did not work, in plain words.
+public enum TransportError: Error, LocalizedError, Equatable {
+    /// The backend no longer knows this phone's token. The app goes back to the welcome screen.
+    case signedOut
+    /// Marcel is still answering an earlier message; this one was not taken.
+    case busy
+    /// The backend could not be reached.
+    case unreachable
+    /// The connection broke and the turn could not be found again.
+    case lost
+    /// The message never reached Marcel: the backend's latest turn is an earlier one.
+    case notDelivered
+    /// The backend answered with a status the app does not expect.
+    case refused(Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .signedOut: "This phone is no longer connected to Marcel. Ask for a new link to connect it again."
+        case .busy: "Marcel was still answering an earlier message, so this one was not sent."
+        case .unreachable: "Marcel is out of reach. Check that this phone is online, then try again."
+        case .lost: "The connection broke and Marcel's answer was lost."
+        case .notDelivered: "This message did not reach Marcel."
+        case .refused(let status): "Marcel's server could not take this (error \(status))."
+        }
+    }
 }
 
 /// A stand-in for the backend: answers every message with the same canned text, word by word, with no network.
@@ -16,11 +57,14 @@ public struct CannedTransport: ChatTransport {
     public var between: Duration
     /// The whole reply to a message.
     public var reply: @Sendable (String) -> String
+    /// The conversation so far.
+    public var history: [ChatMessage]
 
-    public init(thinking: Duration = .seconds(1), between: Duration = .milliseconds(60),
+    public init(thinking: Duration = .seconds(1), between: Duration = .milliseconds(60), history: [ChatMessage] = [],
                 reply: @escaping @Sendable (String) -> String = CannedTransport.standInReply) {
         self.thinking = thinking
         self.between = between
+        self.history = history
         self.reply = reply
     }
 
@@ -30,17 +74,26 @@ public struct CannedTransport: ChatTransport {
             + "You said: “\(said)”"
     }
 
-    public func send(_ text: String) -> AsyncThrowingStream<String, Error> {
+    public func conversation() async throws -> Conversation { Conversation(messages: history, running: false) }
+
+    public func follow() -> AsyncThrowingStream<TurnUpdate, Error> { AsyncThrowingStream { $0.finish() } }
+
+    public func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
         let pieces = Self.pieces(of: reply(text))
         let thinking = thinking, between = between
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    var reply = Reply()
+                    reply.apply(.runStarted(runId: "canned"))
                     try await Task.sleep(for: thinking)
                     for (index, piece) in pieces.enumerated() {
                         if index > 0 { try await Task.sleep(for: between) }
-                        continuation.yield(piece)
+                        reply.apply(.text(messageId: "canned", delta: piece))
+                        continuation.yield(.reply(reply))
                     }
+                    reply.apply(.runFinished(interrupts: []))
+                    continuation.yield(.reply(reply))
                     continuation.finish()
                 } catch {
                     // Nobody is listening any more.

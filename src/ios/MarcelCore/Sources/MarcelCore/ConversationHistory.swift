@@ -1,0 +1,128 @@
+import Foundation
+
+/// The conversation so far, as `GET /conversation` gives it, turned into what the screen shows: one row per message
+/// of the member, and one row per reply of Marcel, however many messages the backend stored for that reply (its
+/// words, its tool calls, the tools' results). Messages the screen does not show (system, reasoning) are left out.
+/// The conversation so far, and whether Marcel is still writing a reply that is not in it yet.
+public struct Conversation: Equatable, Sendable {
+    public var messages: [ChatMessage]
+    public var running: Bool
+
+    public init(messages: [ChatMessage], running: Bool) {
+        self.messages = messages
+        self.running = running
+    }
+}
+
+public enum ConversationHistory {
+    public static func conversation(from data: Data) throws -> Conversation {
+        struct Running: Decodable { var running: Bool? }
+        let running = try JSONDecoder().decode(Running.self, from: data).running ?? false
+        return Conversation(messages: try messages(from: data), running: running)
+    }
+
+    public static func messages(from data: Data) throws -> [ChatMessage] {
+        let soFar = try JSONDecoder().decode(SoFar.self, from: data)
+        var rows: [ChatMessage] = []
+        var reply: ReplySoFar?
+        var asked: Date?
+        func endReply() {
+            if let done = reply?.row { rows.append(done) }
+            reply = nil
+        }
+        for message in soFar.messages {
+            let time = soFar.times[message.id].flatMap(Self.date)
+            switch message.role {
+            case "user":
+                endReply()
+                rows.append(ChatMessage(id: message.id, author: .member, text: message.content ?? "", time: time))
+                asked = time
+            case "assistant":
+                if reply == nil { reply = ReplySoFar(id: message.id, time: time, asked: asked) }
+                reply?.add(message, at: time)
+            case "tool":
+                reply?.answered(message.toolCallId, at: time)
+            default:
+                continue
+            }
+        }
+        endReply()
+        return rows
+    }
+
+    /// The backend's times: ISO 8601, with or without fractions of a second.
+    static func date(_ text: String) -> Date? {
+        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+            ?? (try? Date(text, strategy: Date.ISO8601FormatStyle()))
+    }
+}
+
+/// One reply of Marcel while its messages are read.
+private struct ReplySoFar {
+    let id: String
+    let time: Date?
+    let asked: Date?
+    var paragraphs: [String] = []
+    var steps: [String] = []
+    var waiting: Set<String> = []
+    var last: Date?
+
+    init(id: String, time: Date?, asked: Date?) {
+        self.id = id
+        self.time = time
+        self.asked = asked
+    }
+
+    mutating func add(_ message: SoFar.Message, at time: Date?) {
+        if let text = message.content, !text.isEmpty { paragraphs.append(text) }
+        for call in message.toolCalls ?? [] {
+            steps.append(call.function.name)
+            waiting.insert(call.id)
+        }
+        last = time ?? last
+    }
+
+    mutating func answered(_ call: String?, at time: Date?) {
+        if let call { waiting.remove(call) }
+        last = time ?? last
+    }
+
+    var row: ChatMessage {
+        // A tool call nobody answered is one that waits for the member's say-so.
+        let shown = waiting.isEmpty ? paragraphs : paragraphs + [Reply.approvalsComeLater]
+        let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
+        return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work)
+    }
+}
+
+/// `{"messages": [AG-UI messages], "times": {id: ISO time}}`.
+private struct SoFar: Decodable {
+    struct Message: Decodable {
+        struct Call: Decodable {
+            struct Function: Decodable { var name: String }
+            var id: String
+            var function: Function
+        }
+
+        var id: String
+        var role: String
+        /// Text only. A message whose content is something else (a picture) shows without text.
+        var content: String?
+        var toolCalls: [Call]?
+        var toolCallId: String?
+
+        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            role = try values.decode(String.self, forKey: .role)
+            content = try? values.decodeIfPresent(String.self, forKey: .content)
+            toolCalls = try values.decodeIfPresent([Call].self, forKey: .toolCalls)
+            toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
+        }
+    }
+
+    var messages: [Message]
+    var times: [String: String]
+}

@@ -32,7 +32,7 @@ final class AvatarStateTests: XCTestCase {
 
     func testEveryLoopExistsInTheSheet() {
         let states: [AvatarState] = [.idle, .thinking, .working(1), .working(2), .working(3), .needsYou, .done,
-                                     .reading, .error]
+                                     .reading, .error, .talking]
         for state in states {
             XCTAssertNotNil(SpriteSheet.giraffe.loops[state.loopName], "the sheet has no \(state.loopName) loop")
         }
@@ -54,11 +54,11 @@ final class AvatarStateTests: XCTestCase {
 
     func testSheetLoadsFromThePackageBundle() {
         let sheet = SpriteSheet.giraffe
-        XCTAssertEqual(sheet.frameWidth, 32)
-        XCTAssertEqual(sheet.frameHeight, 32)
-        XCTAssertGreaterThan(sheet.frameCount, 0)
-        XCTAssertEqual(sheet.image(frame: sheet.frameCount - 1).width, 32)
-        XCTAssertEqual(sheet.image(frame: sheet.frameCount - 1).height, 32)
+        XCTAssertEqual(sheet.frameWidth, 42)
+        XCTAssertEqual(sheet.frameHeight, 42)
+        XCTAssertEqual(sheet.frameCount, 48)
+        XCTAssertEqual(sheet.image(frame: sheet.frameCount - 1).width, 42)
+        XCTAssertEqual(sheet.image(frame: sheet.frameCount - 1).height, 42)
     }
 
     func testVoiceOverReadsTheState() {
@@ -67,5 +67,6 @@ final class AvatarStateTests: XCTestCase {
         XCTAssertEqual(AvatarState.thinking.accessibilityDescription(name: "Gigi"), "Gigi is thinking")
         XCTAssertEqual(AvatarState.reading.accessibilityDescription, "Marcel is reading")
         XCTAssertEqual(AvatarState.error.accessibilityDescription, "Marcel ran into a problem")
+        XCTAssertEqual(AvatarState.talking.accessibilityDescription, "Marcel is writing")
     }
 }

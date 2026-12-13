@@ -1,8 +1,8 @@
 # The iPhone app
 
-A first shell of the app. It builds, runs in the iOS simulator and shows two screens: the welcome screen
-and the conversation. It does not talk to a backend yet. Pairing and Marcel's replies are stand-ins
-(see "What is a stand-in").
+The app builds, runs in the iOS simulator and talks to a real marcel-agent: it pairs with a pairing link,
+loads the conversation so far, and shows Marcel's replies as they are written. It has two screens: the
+welcome screen and the conversation.
 
 Swift 6, SwiftUI, iOS 18 or later. It needs a Mac with Xcode. Nothing else has to be installed.
 
@@ -32,7 +32,7 @@ Run them from the repo root.
 |---|---|
 | `make -C src/ios app` | Builds the app for the simulator |
 | `make -C src/ios run` | Builds, starts the simulator, installs the app and opens it |
-| `make -C src/ios run-demo` | The same, but starts in the conversation with one message sent (see "The demo switch") |
+| `make -C src/ios run-demo` | The same, but with stand-ins and no backend: starts in the conversation with one message sent (see "Development switches") |
 | `make -C src/ios screenshot` | Saves a picture of what the simulator shows and prints where |
 | `make -C src/ios reset` | Removes the app from the simulator, so the next run starts at the welcome screen |
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
@@ -71,44 +71,77 @@ Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this 
 machine (`127.0.0.1` or `localhost`). Anything else is refused with a plain sentence. The simulator has no
 camera, so paste the link there.
 
-**The conversation.** Your messages on the right in rose. Marcel's replies as plain text on the left. The reply
-appears word by word. The giraffe at the top shows what Marcel is doing: thinking, writing, or nothing. While a
-reply is arriving you can type the next message but not send it.
+**The conversation.** A plain background, and the avatar centred at the top. Your messages on the right, in a
+soft tint of your Marcel's main colour (the pink giraffe's `#e57fab` until "Create your Marcel" exists); the send
+button and "Try again" take its second colour, `#49d1ae`. Marcel's
+replies as plain text on the left, appearing word by word. When Marcel used a tool, one small grey line at the
+foot of the reply says so: "Working · 5 s · 1 step" while it lasts, "Worked 6 s · 1 step" after; tap it to see the
+steps. A small grey word under the avatar shows only when Marcel is not simply there: "answering", "out of reach",
+"ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
+day. While a reply is arriving you can type the next message but not send it.
+
+Tapping the avatar opens a sheet with "This phone" (the backend's address, and since when it is paired) and
+"Disconnect this phone", which forgets the token and the address and goes back to the welcome screen. The app
+also goes back there by itself when the backend no longer knows the phone's token.
 
 After pairing, the app asks for Face ID or the phone's passcode when it opens, and again after five minutes
 away. A phone without a passcode is never locked.
 
-## What is a stand-in
+## How the app talks to the backend
 
-Two things are fake until later stories. Both sit behind a small interface in `MarcelCore`, so the real thing
-replaces one type and the screens do not change.
+All of it is in `MarcelCore`, with URLSession only.
 
-- **Marcel's replies** (until story APP-2). `CannedTransport` answers every message with the same text, one word
-  at a time, and says in that text that it is not connected. The real one will implement `ChatTransport` and
-  speak AG-UI to the backend.
-- **Pairing** (until story APP-3). `StandInPairingService` accepts any well-formed link without calling the
-  backend. The app then stores a made-up token in the Keychain and the backend's address in the app's settings,
-  exactly where the real ones will go. The real one will implement `PairingService` and call `POST /pair`.
+- **Pairing.** `POST <backend>/pair` with the code after the `#`. The token that comes back goes to the Keychain;
+  the backend's address and the time of pairing go to the app's settings. A used or old link shows "This link no
+  longer works. Ask for a new one."
+- **The conversation so far.** `GET /conversation?limit=50` when the app starts and whenever it comes back from the
+  background. What it loads replaces what is shown, because the backend's message ids differ from the ones used
+  while a reply streamed in.
+- **A message.** `POST /agent`, read as AG-UI events (`AGUI.swift`). The reader is a plain function over the
+  event lines and is tested on streams recorded from a real marcel-agent (`MarcelCore/Tests/MarcelCoreTests/Fixtures`).
+- **A dropped connection.** When the stream stops before the turn is over, the app asks `GET /agent`, which replays
+  the turn from its first event, and the replay replaces the half reply. It tries five times over about half a
+  minute. If the latest turn on the backend is an earlier one, the message never arrived.
+- **A message Marcel did not answer** (the turn failed, the backend was out of reach, Marcel was still busy with an
+  earlier message) leaves the conversation and is kept on the phone, in the app's settings. Under it, on Marcel's
+  side: "That didn't work. Your message is kept on this phone, so you can try again.", a "What happened" that shows
+  the backend's own sentence, "Try again" and "Dismiss". At the daily spending limit (code `daily_limit`) the
+  backend's sentence shows instead, without "Try again". It survives a restart. Disconnecting the phone forgets it.
+- **A reply still being written** when the app starts or comes back (the backend says `"running": true`) is
+  followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete.
+- **A long silence** while a tool runs is fine: the backend sends `: still working` every 15 seconds, which the
+  app skips. 45 seconds without any line at all counts as a dropped connection.
+- **An approval** (Marcel wants to do something that needs your say-so) shows as the sentence "Marcel wants to do
+  something; approvals come later." Approvals are a later story.
 
-### The demo switch
+## Development switches
 
-For development and screenshots only. `make run-demo` starts the app with the launch argument `-MarcelDemo`.
-The app then starts as if paired, skips the lock, and sends one message by itself, so the conversation shows
-without tapping. It stores nothing: the next normal start is unaffected.
+For development and screenshots only. They are launch arguments, which a person opening the app cannot set, and
+the code that reads them is left out of release builds (`Marcel/App/AppStart.swift`).
 
-It cannot be on in a normal start. The app looks only at its launch arguments, which a person opening the app
-cannot set. The code is left out of release builds entirely (`Marcel/App/AppStart.swift`).
+| Argument | What it does |
+|---|---|
+| `-MarcelDemo` | Stand-ins, no backend: already paired, not locked, a short conversation, one message sent by itself. Nothing is stored. `make run-demo` passes it |
+| `-MarcelPairingLink <link>` | Pairs with this link at the welcome screen, as if it had been pasted. Real pairing |
+| `-MarcelSay <text>` | Sends this message once the conversation has loaded |
+| `-MarcelShowSheet` | Opens the sheet behind the avatar at once |
+| `-MarcelNoLock` | No Face ID or passcode, for a simulator nobody can type into |
+
+To try the app against marcel-agent on the laptop: add a member with `MARCEL_PUBLIC_URL=http://127.0.0.1:7420`
+(see `docs/getting-started.md`), start it, then
+`make -C src/ios run ARGS="-MarcelNoLock -MarcelPairingLink http://127.0.0.1:7420/pair#<code>"`. Plain `http` is
+accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 106 tests in five packages:
+`make -C src/ios test` runs 205 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
-| PixelKit | 39 | Every component's look, contrast, fonts, Markdown, accessibility |
-| AvatarKit | 26 | Animation timing, states, sharp pixels, the avatar's look |
-| MarcelCore | 21 | The pairing link, pairing and where the token goes, the canned replies arriving in pieces |
-| MarcelChat | 11 | Sending, the reply growing, one reply at a time, an empty message, a reply that breaks off |
+| PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
+| AvatarKit | 30 | Animation timing, states, sharp pixels, the avatar's look, no frame drawn to its edge |
+| MarcelCore | 85 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages |
+| MarcelChat | 32 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line |
 | MarcelWelcome | 9 | The lock, and the look of the welcome and lock screens |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
@@ -132,7 +165,7 @@ The October 2026 app (linked at `refs/marcel-src/ios`, about 42,000 lines) was t
 
 **Written new**
 
-- `MarcelCore`: the message type, `ChatTransport`, the pairing link reader, pairing, the two stand-ins.
+- `MarcelCore`: the message type, `ChatTransport` and its real and canned versions, the pairing link reader, pairing.
 - The conversation's model and screen in `Marcel/Chat`, and `Marcel/App`.
 - `Makefile` and `scripts/simulator.py`.
 
@@ -147,7 +180,12 @@ The October 2026 app (linked at `refs/marcel-src/ios`, about 42,000 lines) was t
 
 **Known differences from the design**
 
-- Colours are the October app's (rose `#f08aa0` for your bubble), not yet the brand set in
-  `project/design/palette.json` (rose `#cc5e76`).
-- The giraffe has no "talking" animation. It types on its laptop while a reply is written.
+- All three screens follow ADR-015: the plain neutral background of the brand set, your bubble in a soft tint of
+  your Marcel's main colour, and what you tap to act ("Sign in", "Unlock", send, "Try again") in its second colour
+  with dark text. Every screen reads these from one setting (`memberLook`, set in `Marcel/App/RootView.swift`); until
+  "Create your Marcel" exists it is the pink giraffe's `#e57fab` and `#49d1ae`. Links in Marcel's replies are
+  underlined in the text colour. The brand rose is left for the app icon.
+- The giraffe is a bundled picture sheet (`AvatarKit/Sources/AvatarKit/Resources/marcel-giraffe*.png`), with a
+  dark version whose outline is lighter. It thinks, works on its laptop while a tool runs, and talks while the words
+  arrive. Avatars drawn by code are a later story.
 - The home-screen icon is a set of loose PNGs, so there is no dark or tinted icon.

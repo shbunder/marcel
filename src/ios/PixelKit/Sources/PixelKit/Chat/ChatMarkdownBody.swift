@@ -86,7 +86,7 @@ struct ChatMarkdownBody: View {
             piece.font = font
             if let url = span.link {
                 piece.link = url
-                piece.foregroundColor = palette.link.color
+                piece.foregroundColor = palette.ink.color
                 piece.underlineStyle = .single
             }
             result += piece

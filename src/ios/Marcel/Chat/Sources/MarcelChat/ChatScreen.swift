@@ -3,52 +3,64 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// The conversation: Marcel's avatar and name at the top, the messages, and the composer at the bottom.
+/// The conversation (ADR-015): the avatar centred at the top as the one button, the messages, and the composer.
+/// A plain background, no lines, one accent colour (the member's). Older messages run up under the avatar.
 public struct ChatScreen: View {
     @Bindable var model: ChatModel
     var name: String
+    /// This phone's pairing, for the sheet behind the avatar.
+    var phone: PairedBackend?
+    var disconnect: () -> Void
 
+    @State private var showsSheet: Bool
     @FocusState private var typing: Bool
+    @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
 
-    public init(model: ChatModel, name: String = "Marcel") {
+    public init(model: ChatModel, name: String = "Marcel", phone: PairedBackend? = nil, showsSheet: Bool = false,
+                disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.name = name
+        self.phone = phone
+        self.disconnect = disconnect
+        _showsSheet = State(initialValue: showsSheet)
     }
 
     public var body: some View {
-        let palette = ChatPalette(scheme)
-        VStack(spacing: 0) {
-            ChatTopBar(name: name, activity: model.activity)
-            feed
-            if let problem = model.problem {
-                Text(problem)
-                    .font(.subheadline)
-                    .foregroundStyle(ChatCardKind.failed.label(in: palette).color)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, ChatScreenMetrics.inset)
-                    .padding(.vertical, 8)
-                    .background(palette.card.color)
+        feed
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ChatAvatarButton(name: name, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
             }
-            // Never disabled for typing; only the send button waits for the reply to finish.
-            ChatComposerField(text: $model.draft, placeholder: "Message \(name)…", fieldLabel: "Message to \(name)",
-                              focused: $typing, sendEnabled: model.activity == .idle) { model.send() }
-        }
-        // The top bar and the composer are on the card colour; it runs on under the status bar and the home bar.
-        .background(palette.card.color.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Never disabled for typing; only the send button waits for the reply to finish.
+                ChatComposerField(text: $model.draft, placeholder: "Message \(name)…", fieldLabel: "Message to \(name)",
+                                  focused: $typing, sendEnabled: model.canSend, look: look) { model.send() }
+            }
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .sheet(isPresented: $showsSheet) {
+                PhoneSheet(phone: phone) {
+                    showsSheet = false
+                    disconnect()
+                }
+            }
     }
 
     private var feed: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: FeedMetrics.spacing) {
-                    ForEach(model.messages) { message in
-                        FeedRow(message: message).id(message.id)
+                    ForEach(Feed.items(model.messages)) { item in
+                        switch item {
+                        case .day(let text, _): DayLineView(text: text)
+                        case .message(let message): FeedRow(message: message, look: look).id(message.id)
+                        }
+                    }
+                    ForEach(model.unsent) { message in
+                        UnsentRow(message: message, look: look, canRetry: model.canRetry,
+                                  retry: { model.tryAgain(message.id) }, dismiss: { model.dismiss(message.id) })
                     }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
@@ -56,51 +68,114 @@ public struct ChatScreen: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            // A new message, or a reply that grew: keep the newest words in view.
-            .onChange(of: model.messages.last) {
-                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.end, anchor: .bottom) }
-            }
+            // A new message, or a reply that grew: keep the newest words in view. No animation: the words arriving
+            // are the motion.
+            .onChange(of: model.messages.last) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            .onChange(of: model.unsent.count) { proxy.scrollTo(Self.end, anchor: .bottom) }
         }
-        .background { BowTiling.chat }
     }
 }
 
 enum FeedMetrics {
     static let spacing: CGFloat = PixelMetrics.steps(6)
     static let inset: CGFloat = PixelMetrics.steps(7)
+    /// The avatar's box at the top. The 42-pixel giraffe zooms by whole numbers, so a 96 pt box draws it 84 pt wide
+    /// (ADR-015: about 84 points).
+    static let avatar: CGFloat = 96
 }
 
-/// The strip at the top: Marcel's avatar playing what it is doing, its name, and a few words while it is busy.
-struct ChatTopBar: View {
+/// The avatar, centred, with nothing behind it and no line under it, and a small word under it only when Marcel is
+/// not simply here. It is the one button: it opens the sheet.
+struct ChatAvatarButton: View {
     var name: String
-    var activity: ChatModel.Activity
+    var avatar: AvatarState
+    var word: String?
+    var open: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let palette = ChatPalette(scheme)
-        HStack(spacing: 10) {
-            AvatarView(state: activity.avatar, size: .medium, name: name)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(palette.ink.color)
-                if let caption = activity.caption {
-                    Text(caption)
-                        .font(.footnote)
-                        .foregroundStyle(palette.muted.color)
+        Button(action: open) {
+            VStack(spacing: 0) {
+                AvatarView(state: avatar, box: FeedMetrics.avatar, name: name)
+                if let word {
+                    Text(word)
+                        .font(.caption)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
                 }
             }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(word.map { "\(name), \($0)" } ?? name)
+        .accessibilityHint("Shows this phone's connection")
+        .accessibilityAddTraits([.isButton, .isHeader])
+    }
+}
+
+/// Behind the avatar. In version 1 only "This phone" and "Disconnect this phone" (ADR-015).
+struct PhoneSheet: View {
+    var phone: PairedBackend?
+    var disconnect: () -> Void
+
+    @State private var confirming = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("This phone")
+                .font(.headline)
+                .foregroundStyle(Neutral.text(scheme).color)
+            VStack(alignment: .leading, spacing: 12) {
+                if let phone {
+                    detail("Connected to", PhoneSheet.address(phone.address))
+                    if let since = phone.pairedAt {
+                        detail("Since", since.formatted(date: .long, time: .shortened))
+                    }
+                } else {
+                    detail("Connected to", "Not connected")
+                }
+            }
+            // Neutral, not red: the confirmation guards it, and one colour pops per screen.
+            Button("Disconnect this phone") { confirming = true }
+                .font(.body)
+                .foregroundStyle(Neutral.text(scheme).color)
+                .frame(minHeight: PixelMetrics.minTapTarget)
+                .confirmationDialog("Disconnect this phone?", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Disconnect", role: .destructive, action: disconnect)
+                } message: {
+                    Text("To connect it again you need a new link from the person who runs Marcel at home.")
+                }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, ChatScreenMetrics.inset)
-        .padding(.vertical, 6)
-        // Tall enough for the name and the words under it, so the bar does not jump when Marcel starts thinking.
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-        .background(palette.card.color)
-        .overlay(alignment: .bottom) { Rectangle().fill(palette.line.color).frame(height: 1) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(activity.spoken(name: name))
-        .accessibilityAddTraits(.isHeader)
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
+        .presentationDetents([.medium])
+    }
+
+    private func detail(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.footnote)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+            Text(value)
+                .font(.body)
+                .foregroundStyle(Neutral.text(scheme).color)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The backend's address as a person reads it: no scheme for https, the port when there is one.
+    static func address(_ url: URL) -> String {
+        guard let host = url.host() else { return url.absoluteString }
+        let scheme = url.scheme == "https" ? "" : "\(url.scheme ?? "")://"
+        let port = url.port.map { ":\($0)" } ?? ""
+        let path = url.path() == "/" ? "" : url.path()
+        return scheme + host + port + path
     }
 }

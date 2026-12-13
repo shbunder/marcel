@@ -1,0 +1,16 @@
+data: {"type":"RUN_STARTED","timestamp":1797187404343,"threadId":"from-the-app","runId":"run-3","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797187404348,"messageId":"687347aa-dd75-42b0-9b1f-b902d9484234","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797187404348,"messageId":"687347aa-dd75-42b0-9b1f-b902d9484234"}
+
+data: {"type":"TOOL_CALL_START","timestamp":1797187404348,"toolCallId":"call_mail_1","toolCallName":"send_mail","parentMessageId":"687347aa-dd75-42b0-9b1f-b902d9484234"}
+
+data: {"type":"TOOL_CALL_ARGS","timestamp":1797187404348,"toolCallId":"call_mail_1","delta":"{\"to\": \"the plumber\"}"}
+
+data: {"type":"TOOL_CALL_END","timestamp":1797187404348,"toolCallId":"call_mail_1"}
+
+data: {"type":"CUSTOM","name":"pydantic_ai_conversation_saved","value":{"conversation_id":"ann","entry_ids":["01a270b7-823e-763b-a69b-d5afbf868714","01a270b7-823e-763b-a69b-d5b006335e64"]}}
+
+data: {"type":"RUN_FINISHED","timestamp":1797187404351,"threadId":"from-the-app","runId":"run-3","outcome":{"type":"interrupt","interrupts":[{"id":"int-call_mail_1","reason":"tool_call","message":"Approve send_mail({\"to\":\"the plumber\"})?","toolCallId":"call_mail_1","responseSchema":{"properties":{"approved":{"type":"boolean"},"editedArgs":{"type":"object"},"reason":{"type":"string"}},"required":["approved"],"type":"object"}}]}}
+

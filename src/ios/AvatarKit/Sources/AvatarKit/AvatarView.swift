@@ -91,6 +91,7 @@ public struct AvatarFrameView: View {
     /// The square box, in points.
     let box: CGFloat
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var scheme
 
     public init(sheet: SpriteSheet = .giraffe, frame: Int, size: AvatarSize) {
         self.init(sheet: sheet, frame: frame, box: size.points)
@@ -104,6 +105,8 @@ public struct AvatarFrameView: View {
     }
 
     public var body: some View {
+        // Both giraffe sheets have the same frames and loops; only the drawing differs.
+        let sheet = sheet.drawn(in: scheme)
         let zoom = CGFloat(AvatarSize.zoom(box: box, frameWidth: sheet.frameWidth, frameHeight: sheet.frameHeight,
                                            displayScale: displayScale))
         Image(decorative: sheet.image(frame: frame), scale: displayScale)

@@ -3,9 +3,12 @@ import Foundation
 /// What pairing leaves behind besides the token: which backend this phone talks to. Not secret.
 public struct PairedBackend: Codable, Equatable, Sendable {
     public var address: URL
+    /// When this phone was paired. Nil for a pairing kept before this was recorded.
+    public var pairedAt: Date?
 
-    public init(address: URL) {
+    public init(address: URL, pairedAt: Date? = nil) {
         self.address = address
+        self.pairedAt = pairedAt
     }
 }
 

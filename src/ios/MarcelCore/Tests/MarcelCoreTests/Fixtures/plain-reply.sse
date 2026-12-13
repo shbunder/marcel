@@ -1,0 +1,22 @@
+data: {"type":"RUN_STARTED","timestamp":1797187395251,"threadId":"from-the-app","runId":"run-1","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797187395265,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187395265,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","delta":"One, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187396268,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","delta":"two, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187397270,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","delta":"three, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187398273,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","delta":"four, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187399275,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","delta":"five, "}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797187400278,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817","delta":"done."}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797187401280,"messageId":"f4f4fc99-4f65-4cbf-a7e1-bc1818597817"}
+
+data: {"type":"CUSTOM","name":"pydantic_ai_conversation_saved","value":{"conversation_id":"ann","entry_ids":["01a270b7-7645-73f4-9c4a-1f0b78c03a73","01a270b7-7645-73f4-9c4a-1f0ca5e6b059"]}}
+
+data: {"type":"RUN_FINISHED","timestamp":1797187401286,"threadId":"from-the-app","runId":"run-1","outcome":{"type":"success"}}
+

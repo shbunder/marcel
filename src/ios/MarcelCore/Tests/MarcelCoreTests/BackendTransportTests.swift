@@ -1,0 +1,348 @@
+import Foundation
+import XCTest
+
+@testable import MarcelCore
+
+/// The real transport against a pretend marcel-agent that answers with recorded streams.
+final class BackendTransportTests: XCTestCase {
+    private var server: StubServer!
+    private var tokens: MemoryTokens!
+    private var transport: BackendTransport!
+    private let address = URL(string: "https://marcel.example.org")!
+
+    override func setUp() {
+        server = StubServer()
+        tokens = MemoryTokens()
+        try? tokens.save("the-app-token")
+        transport = BackendTransport(address: address, tokens: tokens, session: server.session,
+                                     retryDelays: [.zero, .zero, .zero])
+    }
+
+    /// A recorded stream, as if it belonged to the turn with this run id.
+    private func recorded(_ name: String, runId: String) throws -> String {
+        let text = try ReplyTests.lines(name).joined(separator: "\n")
+        return text.replacingOccurrences(of: #""runId":"run-\d+""#, with: "\"runId\":\"\(runId)\"",
+                                         options: .regularExpression)
+    }
+
+    /// Answers `POST /agent` with a recorded stream for the turn that was posted.
+    private func answerTurns(with name: String, breaks: Bool = false) {
+        server.on("POST /agent") { [unowned self] request in
+            let runId = request.json?["runId"] as? String ?? "?"
+            return .stream(try! recorded(name, runId: runId), breaks: breaks)
+        }
+    }
+
+    /// Answers `GET /agent` with a recorded stream for the last turn posted.
+    private func answerCatchUp(with name: String, breaks: Bool = false) {
+        server.on("GET /agent") { [unowned self] _ in
+            let posted = server.requests.last { $0.method == "POST" }
+            let runId = posted?.json?["runId"] as? String ?? "?"
+            return .stream(try! recorded(name, runId: runId), breaks: breaks)
+        }
+    }
+
+    private func updates(_ stream: AsyncThrowingStream<TurnUpdate, Error>) async throws -> [TurnUpdate] {
+        var all: [TurnUpdate] = []
+        for try await update in stream { all.append(update) }
+        return all
+    }
+
+    private func replies(_ updates: [TurnUpdate]) -> [Reply] {
+        updates.compactMap { if case .reply(let reply) = $0 { reply } else { nil } }
+    }
+
+    private func failure(of stream: AsyncThrowingStream<TurnUpdate, Error>) async -> Error? {
+        do {
+            _ = try await updates(stream)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    // MARK: Sending
+
+    func testAMessageIsPostedTheWayMarcelAgentExpects() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.send("Hello Marcel"))
+
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.path, "/agent")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+        XCTAssertEqual(request.headers["Content-Type"], "application/json")
+        let body = try XCTUnwrap(request.json)
+        XCTAssertEqual(body["threadId"] as? String, "from-the-app")
+        XCTAssertEqual((body["tools"] as? [Any])?.count, 0)
+        XCTAssertEqual((body["context"] as? [Any])?.count, 0)
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(messages[0]["role"] as? String, "user")
+        XCTAssertEqual(messages[0]["content"] as? String, "Hello Marcel")
+        XCTAssertFalse((messages[0]["id"] as? String ?? "").isEmpty)
+        XCTAssertFalse((body["runId"] as? String ?? "").isEmpty)
+    }
+
+    func testEveryMessageAndTurnGetsAFreshId() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.send("One"))
+        _ = try await updates(transport.send("Two"))
+
+        let bodies = server.requests.compactMap(\.json)
+        let runs = bodies.compactMap { $0["runId"] as? String }
+        let ids = bodies.compactMap { ($0["messages"] as? [[String: Any]])?.first?["id"] as? String }
+        XCTAssertEqual(Set(runs).count, 2)
+        XCTAssertEqual(Set(ids).count, 2)
+    }
+
+    func testTheReplyGrowsUpdateByUpdateAndEndsFinished() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        let replies = replies(try await updates(transport.send("Hello")))
+
+        let texts = replies.map(\.text).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+        XCTAssertEqual(texts, ["", "One, ", "One, two, ", "One, two, three, ", "One, two, three, four, ",
+                               "One, two, three, four, five, ", "One, two, three, four, five, done."])
+        XCTAssertEqual(replies.last?.outcome, .finished)
+    }
+
+    func testAToolStepComesThrough() async throws {
+        answerTurns(with: "tool-step.sse")
+
+        let last = replies(try await updates(transport.send("Weather?"))).last
+
+        XCTAssertEqual(last?.steps.map(\.name), ["weather"])
+        XCTAssertEqual(last?.text, "It is sunny in Ghent, 12 degrees.")
+    }
+
+    func testAFailedTurnEndsTheStreamWithTheBackendsWordsNotWithAnError() async throws {
+        answerTurns(with: "run-error.sse")
+
+        let last = replies(try await updates(transport.send("Please fail"))).last
+
+        XCTAssertEqual(last?.outcome, .failed(message: "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment.", code: "failed"))
+        XCTAssertEqual(server.requests.count, 1, "a finished turn is not fetched again")
+    }
+
+    func testAnApprovalEndsTheTurn() async throws {
+        answerTurns(with: "approval.sse")
+
+        let last = replies(try await updates(transport.send("Mail the plumber"))).last
+
+        XCTAssertEqual(last?.outcome, .needsApproval)
+    }
+
+    // MARK: Refusals
+
+    func testAPhoneTheBackendNoLongerKnowsIsSignedOut() async {
+        server.on("POST /agent", .status(401, #"{"detail":"unknown or missing app token"}"#))
+
+        let error = await failure(of: transport.send("Hi"))
+
+        XCTAssertEqual(error as? TransportError, .signedOut)
+    }
+
+    func testASecondMessageWhileMarcelIsAnsweringIsBusy() async {
+        server.on("POST /agent", .status(409, #"{"detail":"Marcel is still answering your last message"}"#))
+
+        let error = await failure(of: transport.send("Hi"))
+
+        XCTAssertEqual(error as? TransportError, .busy)
+        XCTAssertEqual(server.requests.count, 1, "busy is the caller's to handle")
+    }
+
+    func testAnUnexpectedStatusIsRefusedWithItsNumber() async {
+        server.on("POST /agent", .status(500, "oops"))
+
+        let error = await failure(of: transport.send("Hi"))
+
+        XCTAssertEqual(error as? TransportError, .refused(500))
+    }
+
+    func testWithoutATokenNothingIsAsked() async {
+        try? tokens.delete()
+
+        let error = await failure(of: transport.send("Hi"))
+
+        XCTAssertEqual(error as? TransportError, .signedOut)
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    // MARK: A dropped connection
+
+    func testAStreamCutMidReplyIsCaughtUpWithGetAgentAndReplacedByTheWholeTurn() async throws {
+        answerTurns(with: "cut-mid-reply.sse", breaks: true)
+        answerCatchUp(with: "replay.sse")
+
+        let all = try await updates(transport.send("Count slowly"))
+
+        XCTAssertEqual(server.requests.map { "\($0.method) \($0.path)" }, ["POST /agent", "GET /agent"])
+        XCTAssertEqual(server.requests[1].headers["Authorization"], "Bearer the-app-token")
+        let reconnect = try XCTUnwrap(all.firstIndex(of: .reconnecting))
+        let before = replies(Array(all[..<reconnect])), after = replies(Array(all[reconnect...]))
+        XCTAssertEqual(before.last?.text, "One, two, three, ")
+        // The replay starts from the turn's first event: a fresh reply, not added to the partial one.
+        XCTAssertEqual(after.first?.text, "")
+        XCTAssertEqual(after.last?.text, "One, two, three, four, five, done.")
+        XCTAssertEqual(after.last?.outcome, .finished)
+    }
+
+    func testACatchUpThatBreaksTooIsTriedAgain() async throws {
+        answerTurns(with: "cut-mid-reply.sse", breaks: true)
+        var tries = 0
+        server.on("GET /agent") { [unowned self] _ in
+            tries += 1
+            let runId = server.requests.first?.json?["runId"] as? String ?? "?"
+            return .stream(try! recorded(tries == 1 ? "cut-mid-reply.sse" : "replay.sse", runId: runId),
+                           breaks: tries == 1)
+        }
+
+        let last = replies(try await updates(transport.send("Count slowly"))).last
+
+        XCTAssertEqual(tries, 2)
+        XCTAssertEqual(last?.outcome, .finished)
+    }
+
+    func testAMessageWhoseAnswerNeverArrivedIsCaughtUpToo() async throws {
+        // The message reached the backend, but the connection failed before the answer began.
+        var posted: String?
+        server.on("POST /agent") { request in
+            posted = request.json?["runId"] as? String
+            return .offline
+        }
+        server.on("GET /agent") { [unowned self] _ in .stream(try! recorded("plain-reply.sse", runId: posted ?? "?")) }
+
+        let last = replies(try await updates(transport.send("Hello"))).last
+
+        XCTAssertEqual(last?.outcome, .finished)
+    }
+
+    func testWhenTheLatestTurnIsAnEarlierOneTheMessageDidNotArrive() async {
+        server.on("POST /agent", .offline)
+        server.on("GET /agent") { [unowned self] _ in .stream(try! recorded("plain-reply.sse", runId: "an-earlier-turn")) }
+
+        let error = await failure(of: transport.send("Hello"))
+
+        XCTAssertEqual(error as? TransportError, .notDelivered)
+    }
+
+    func testWhenTheBackendHasNoTurnAnyMoreTheAnswerIsLost() async {
+        // A restart of marcel-agent forgets the latest turn.
+        answerTurns(with: "cut-mid-reply.sse", breaks: true)
+        server.on("GET /agent", .status(204))
+
+        let error = await failure(of: transport.send("Count slowly"))
+
+        XCTAssertEqual(error as? TransportError, .lost)
+    }
+
+    func testWhenTheBackendStaysOutOfReachItGivesUpAfterItsTries() async throws {
+        answerTurns(with: "cut-mid-reply.sse", breaks: true)
+        server.on("GET /agent", .offline)
+
+        var all: [TurnUpdate] = []
+        var failure: Error?
+        do { for try await update in transport.send("Count slowly") { all.append(update) } } catch { failure = error }
+
+        XCTAssertEqual(failure as? TransportError, .unreachable)
+        XCTAssertEqual(all.filter { $0 == .reconnecting }.count, 3, "one try per delay")
+        XCTAssertEqual(server.requests.filter { $0.method == "GET" }.count, 3)
+    }
+
+    func testSignedOutWhileCatchingUpIsSignedOut() async {
+        answerTurns(with: "cut-mid-reply.sse", breaks: true)
+        server.on("GET /agent", .status(401))
+
+        let error = await failure(of: transport.send("Count slowly"))
+
+        XCTAssertEqual(error as? TransportError, .signedOut)
+    }
+
+    // MARK: Following the latest turn
+
+    func testFollowingReplaysTheLatestTurn() async throws {
+        server.on("GET /agent", .stream(try recorded("tool-step.sse", runId: "whatever")))
+
+        let last = replies(try await updates(transport.follow())).last
+
+        XCTAssertEqual(last?.text, "It is sunny in Ghent, 12 degrees.")
+        XCTAssertEqual(server.requests.first?.headers["Authorization"], "Bearer the-app-token")
+    }
+
+    func testFollowingWhenThereIsNoTurnEndsAtOnce() async throws {
+        server.on("GET /agent", .status(204))
+
+        let all = try await updates(transport.follow())
+
+        XCTAssertTrue(all.isEmpty)
+    }
+
+    // MARK: The conversation so far
+
+    func testTheConversationIsLoadedWithTheTokenAndMapped() async throws {
+        let recorded = try String(contentsOf: ReplyTests.fixtures.appending(path: "conversation.json"), encoding: .utf8)
+        server.on("GET /conversation", .status(200, recorded))
+
+        let loaded = try await transport.conversation()
+
+        XCTAssertEqual(loaded.messages.count, 8)
+        XCTAssertEqual(loaded.messages.first?.text, "Hello Marcel")
+        XCTAssertFalse(loaded.running)
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual(request.query, "limit=50")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+    }
+
+    func testLoadingTheConversationSignedOutOrOfflineSaysSo() async {
+        server.on("GET /conversation", .status(401))
+        do {
+            _ = try await transport.conversation()
+            XCTFail("should be signed out")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .signedOut)
+        }
+
+        server.on("GET /conversation", .offline)
+        do {
+            _ = try await transport.conversation()
+            XCTFail("should be out of reach")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .unreachable)
+        }
+    }
+
+    func testABackendBelowAPathIsAskedBelowThatPath() async throws {
+        transport = BackendTransport(address: URL(string: "https://example.org/marcel")!, tokens: tokens,
+                                     session: server.session, retryDelays: [])
+        server.on("GET /marcel/conversation", .status(200, #"{"messages": [], "times": {}}"#))
+
+        let loaded = try await transport.conversation()
+
+        XCTAssertEqual(loaded.messages, [])
+    }
+
+    func testTheBackendsSignOfLifeDuringALongSilenceIsSkipped() async throws {
+        // marcel-agent sends ": still working" every 15 seconds while a tool runs.
+        let lines = try recorded("tool-step.sse", runId: "r").components(separatedBy: "\n")
+        let withSigns = lines.flatMap { $0.contains("TOOL_CALL_END") ? [$0, "", ": still working", ""] : [$0] }
+        server.on("POST /agent") { request in
+            let runId = request.json?["runId"] as? String ?? "?"
+            return .stream(withSigns.joined(separator: "\n").replacingOccurrences(of: #""runId":"r""#,
+                                                                                with: "\"runId\":\"\(runId)\""))
+        }
+
+        let last = replies(try await updates(transport.send("Weather?"))).last
+
+        XCTAssertEqual(last?.text, "It is sunny in Ghent, 12 degrees.")
+        XCTAssertEqual(last?.outcome, .finished)
+        XCTAssertEqual(server.requests.count, 1, "no reconnect")
+    }
+
+    func testAfter45SecondsWithoutAnyLineTheTurnIsFetchedAgain() {
+        // The backend's sign of life comes every 15 seconds, so 45 seconds of nothing is a dead line.
+        XCTAssertEqual(BackendTransport.quietLimit, 45)
+    }
+}

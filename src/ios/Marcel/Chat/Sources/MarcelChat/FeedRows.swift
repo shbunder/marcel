@@ -5,23 +5,25 @@ import SwiftUI
 /// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left.
 struct FeedRow: View {
     var message: ChatMessage
+    var look: MemberLook
 
     var body: some View {
         switch message.author {
-        case .member: UserBubble(text: message.text)
-        case .marcel: MarcelReply(text: message.text)
+        case .member: UserBubble(text: message.text, look: look)
+        case .marcel: MarcelReply(text: message.text, work: message.work)
         }
     }
 }
 
-/// Your message: a rounded bubble on the right in Marcel's rose, with the notch (bottom-right corner squared off).
+/// Your message: a rounded bubble on the right in the soft tint of your Marcel's colour (ADR-015).
 struct UserBubble: View {
     var text: String
+    var look: MemberLook
 
     var body: some View {
         HStack {
             Spacer(minLength: 64)
-            ChatBubble(text)
+            ChatBubble(text, look: look)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
@@ -30,19 +32,136 @@ struct UserBubble: View {
 }
 
 /// Marcel's reply: plain formatted text across the full width, no bubble, drawn by PixelKit's shared Markdown view
-/// in its chat style. Drawn again with every piece that arrives, so it grows as it is written.
+/// in its chat style, with the work line at its foot when a tool was used.
 struct MarcelReply: View {
     var text: String
+    var work: Work?
 
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         let parts = ItemMarkdown.parse(text)
-        // One element for VoiceOver; the reply's web links stay reachable as named actions ("Open the offers").
-        MarkdownView(parts: parts, style: .chat)
-            .accessibilityElement(children: .combine)
-            .modifier(LinkActions(links: parts.flatMap(\.links), open: { openURL($0) }))
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 6) {
+            if !text.isEmpty {
+                // One element for VoiceOver; the reply's web links stay reachable as named actions.
+                MarkdownView(parts: parts, style: .chat)
+                    .accessibilityElement(children: .combine)
+                    .modifier(LinkActions(links: parts.flatMap(\.links), open: { openURL($0) }))
+            }
+            if let work, !work.steps.isEmpty { WorkLine(work: work) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// "Worked 6 s · 2 steps", small and grey, at the foot of a reply; "Working · 5 s · 2 steps" while it lasts, counting
+/// the seconds. Tapping it lists the steps.
+struct WorkLine: View {
+    var work: Work
+
+    @State private var open = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { open.toggle() } label: {
+                // Only a running line ticks; a finished one is drawn once.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(work.line(now: work.finished == nil ? context.date : .now) ?? "")
+                }
+                .font(.caption)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+                .frame(minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(open ? "Hides the steps" : "Lists the steps")
+            if open {
+                ForEach(Array(work.steps.enumerated()), id: \.offset) { _, step in
+                    Text(step)
+                        .font(.caption)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
+                }
+            }
+        }
+    }
+}
+
+/// "Today", "Yesterday" or the date, small and grey, above the first message of a day.
+struct DayLineView: View {
+    var text: String
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(Neutral.quiet(scheme).color)
+            .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A message Marcel did not answer: your bubble where it was, and under it, on Marcel's side, one plain sentence,
+/// "What happened" with the reason behind it, "Try again" in your Marcel's second colour and a quiet "Dismiss".
+struct UnsentRow: View {
+    var message: UnsentMessage
+    var look: MemberLook
+    var canRetry: Bool
+    var retry: () -> Void
+    var dismiss: () -> Void
+
+    @State private var showsWhy = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let line = FailureLine(message)
+        VStack(alignment: .leading, spacing: 8) {
+            UserBubble(text: message.text, look: look)
+            Text(line.sentence)
+                .font(.body)
+                .foregroundStyle(Neutral.text(scheme).color)
+                .fixedSize(horizontal: false, vertical: true)
+            if let why = line.whatHappened {
+                Button { showsWhy.toggle() } label: {
+                    Text("What happened")
+                        .font(.footnote)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
+                        .underline()
+                        .frame(minHeight: 28, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(showsWhy ? "Hides the reason" : "Shows the reason")
+                if showsWhy {
+                    Text(why)
+                        .font(.footnote)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack(spacing: 8) {
+                if line.offersTryAgain {
+                    Button(action: retry) {
+                        Text("Try again")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(look.buttonText.color)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: PixelMetrics.minTapTarget)
+                            .background(look.button.color, in: Capsule())
+                    }
+                    .disabled(!canRetry)
+                    .opacity(canRetry ? 1 : 0.45)
+                }
+                Button("Dismiss", action: dismiss)
+                    .font(.subheadline)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -10,6 +10,8 @@ public enum AvatarState: Hashable, Sendable {
     case reading
     /// For a few seconds after something went wrong (the `error` loop).
     case error
+    /// While Marcel's words arrive (the `talking` loop).
+    case talking
     /// An idle mood, played now and then while Marcel is free (`mood_wink`, `mood_sleepy`, …), by its loop's name.
     case mood(String)
 
@@ -37,6 +39,7 @@ public enum AvatarState: Hashable, Sendable {
         case .done: "done"
         case .reading: "reading"
         case .error: "error"
+        case .talking: "talking"
         case .mood(let loop): loop
         }
     }
@@ -54,6 +57,7 @@ public enum AvatarState: Hashable, Sendable {
         case .done: "\(name) is done"
         case .reading: "\(name) is reading"
         case .error: "\(name) ran into a problem"
+        case .talking: "\(name) is writing"
         }
     }
 }
