@@ -30,13 +30,15 @@ check-agent:  ## marcel-agent: lint, types, tests with coverage, CRAP score, lay
 check-conn:  ## marcel-conn: lint, types, tests with coverage. At its own bar for now (ADR-011)
 	$(MAKE) -C $(CONN) check
 
-mutation:  ## Slow gate: mutation testing (marcel-agent only, for now)
+mutation:  ## Slow gate: mutation testing (marcel-agent and the kit)
 	$(MAKE) -C $(AGENT) mutation
+	$(MAKE) -C $(KIT) mutation
 
-check-kit:  ## The connection kit: lint, types, tests with coverage
+check-kit:  ## The connection kit: lint, types, tests with coverage, CRAP score, layering rules
 	$(MAKE) -C $(KIT) check
 
-check-all: check-conn check-kit  ## Every gate
+check-all: check-conn  ## Every gate
+	$(MAKE) -C $(KIT) check-all
 	$(MAKE) -C $(AGENT) check-all
 
 run:  ## Start marcel-agent on this machine

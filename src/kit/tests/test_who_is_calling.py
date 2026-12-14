@@ -8,18 +8,19 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from types import ModuleType
+from typing import Any, TypedDict
 
 import httpx2
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastmcp import Client
-from jwt.algorithms import OKPAlgorithm
+from jwt.algorithms import OKPAlgorithm, RSAAlgorithm
 from starlette.applications import Starlette
 
-from example.service import NOTES, service
-from marcel_kit import Caller, Door
+from marcel_kit import Caller, Door, Service
 from marcel_kit.caller import door
 from marcel_kit.testing import client_on, connect
 
@@ -57,25 +58,27 @@ def the_door(**personal: Caller) -> Door:
     return Door('example-family', agent_keys=key_set(MARCEL), personal_tokens=personal)
 
 
-def app(guard: Door | None = None) -> Starlette:
+def app(service: Service, guard: Door | None = None) -> Starlette:
     return service.app(door=guard or the_door())
 
 
 @asynccontextmanager
-async def calling(token: str | None, guard: Door | None = None) -> AsyncGenerator[Client]:
-    served = app(guard)
+async def calling(service: Service, token: str | None, guard: Door | None = None) -> AsyncGenerator[Client]:
+    served = app(service, guard)
     async with served.router.lifespan_context(served), client_on(served, '/mcp', token=token) as client:
         yield client
 
 
-async def status_as(token: str | None, guard: Door | None = None) -> dict[str, Any] | None:
-    async with calling(token, guard) as client:
+async def status_as(service: Service, token: str | None, guard: Door | None = None) -> dict[str, Any] | None:
+    async with calling(service, token, guard) as client:
         return (await client.call_tool('admin_status', {})).structured_content
 
 
-async def raw(token: str | None, method: str, params: dict[str, Any], guard: Door | None = None) -> httpx2.Response:
+async def raw(
+    service: Service, token: str | None, method: str, params: dict[str, Any], guard: Door | None = None
+) -> httpx2.Response:
     """One MCP request sent straight over HTTP, so the status of the answer can be seen."""
-    served = app(guard)
+    served = app(service, guard)
     headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
     if token is not None:
         headers['Authorization'] = f'Bearer {token}'
@@ -91,20 +94,20 @@ async def raw(token: str | None, method: str, params: dict[str, Any], guard: Doo
 HELLO = {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'test', 'version': '1'}}
 
 
-async def refused(token: str | None, guard: Door | None = None) -> int:
+async def refused(service: Service, token: str | None, guard: Door | None = None) -> int:
     """Try a real MCP client with this token, which must get nowhere, and give the status it was answered with."""
     # The client wraps the refusal in its own errors, which differ by handshake; the status says what happened.
     with pytest.raises(Exception):  # noqa: B017
-        await status_as(token, guard)
-    return (await raw(token, 'initialize', HELLO, guard)).status_code
+        await status_as(service, token, guard)
+    return (await raw(service, token, 'initialize', HELLO, guard)).status_code
 
 
-async def test_a_call_with_a_valid_note_reaches_the_tool_and_the_tool_sees_who_is_calling() -> None:
-    assert await status_as(note()) == {'films': 3, 'notes': len(NOTES), 'asked_by': 'ann'}
+async def test_a_call_with_a_valid_note_reaches_the_tool_and_the_tool_sees_who_is_calling(service: Service) -> None:
+    assert await status_as(service, note()) == {'films': 3, 'notes': 0, 'asked_by': 'ann'}
 
 
-async def test_the_tool_sees_the_member_and_role_the_note_names() -> None:
-    async with calling(note(sub='ben', role='member')) as client:
+async def test_the_tool_sees_the_member_and_role_the_note_names(service: Service) -> None:
+    async with calling(service, note(sub='ben', role='member')) as client:
         result = await client.call_tool('admin_status', {})
 
     assert result.structured_content is not None
@@ -135,44 +138,94 @@ async def test_the_tool_sees_the_member_and_role_the_note_names() -> None:
         pytest.param('', id='empty'),
     ],
 )
-async def test_a_wrong_note_is_refused_through_a_real_mcp_client(token: str) -> None:
-    assert await refused(token) == 401
+async def test_a_wrong_note_is_refused_through_a_real_mcp_client(service: Service, token: str) -> None:
+    assert await refused(service, token) == 401
 
 
-async def test_a_call_without_a_note_is_refused() -> None:
-    assert await refused(None) == 401
+async def test_only_ed25519_notes_get_in_even_when_the_key_set_holds_another_kind_of_key(service: Service) -> None:
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rsa_key = {**RSAAlgorithm.to_jwk(other.public_key(), as_dict=True), 'kid': 'rsa-key', 'alg': 'RS256', 'use': 'sig'}
+    keys = {'keys': [*key_set(MARCEL)['keys'], rsa_key]}
+    claims = {'iss': 'marcel-agent', 'sub': 'ann', 'role': 'owner', 'aud': 'example-family'}
+    now = datetime.now(UTC)
+    signed_with_rsa = jwt.encode(
+        {**claims, 'iat': now, 'exp': now + timedelta(minutes=1)}, other, algorithm='RS256', headers={'kid': 'rsa-key'}
+    )
+    guard = Door('example-family', agent_keys=keys)
+
+    assert await refused(service, signed_with_rsa, guard) == 401
+    assert await status_as(service, note(), guard) == {'films': 3, 'notes': 0, 'asked_by': 'ann'}
 
 
-async def test_a_valid_note_is_answered_where_a_wrong_one_is_refused() -> None:
-    assert (await raw(note(), 'initialize', HELLO)).status_code == 200
-
-
-async def test_a_refused_call_is_answered_401_before_any_tool_runs() -> None:
-    before = list(NOTES)
-
-    answer = await raw(note(aud='another-family'), 'tools/call', {'name': 'notes_add', 'arguments': {'line': 'x'}})
+@pytest.mark.parametrize('path', ['/mcp/media', '/mcp/notes', '/mcp/admin'])
+async def test_every_group_address_refuses_a_call_without_a_note(service: Service, path: str) -> None:
+    served = app(service)
+    transport = httpx2.ASGITransport(app=served)
+    body = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': HELLO}
+    headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
+    async with (
+        served.router.lifespan_context(served),
+        httpx2.AsyncClient(transport=transport, base_url='http://service.test') as web,
+    ):
+        answer = await web.post(path, json=body, headers=headers)
 
     assert answer.status_code == 401
-    assert before == NOTES
 
 
-async def test_a_personal_token_lets_its_member_in_as_who_it_names() -> None:
+class Asker(TypedDict):
+    member: str
+    role: str
+
+
+async def test_the_tool_is_handed_the_member_and_the_role_the_note_names() -> None:
+    family = Service('example-family', kit=1)
+    admin = family.group('admin', 'Who asks', for_='everyone')
+
+    @admin.reads(summary='I say who asks')
+    def admin_asker(asker: Caller) -> Asker:
+        """Who asks."""
+        return {'member': asker.member, 'role': asker.role}
+
+    async with calling(family, note(sub='ben', role='parent')) as client:
+        result = await client.call_tool('admin_asker', {})
+
+    assert result.structured_content == {'member': 'ben', 'role': 'parent'}
+
+
+async def test_a_call_without_a_note_is_refused(service: Service) -> None:
+    assert await refused(service, None) == 401
+
+
+async def test_a_valid_note_is_answered_where_a_wrong_one_is_refused(service: Service) -> None:
+    assert (await raw(service, note(), 'initialize', HELLO)).status_code == 200
+
+
+async def test_a_refused_call_is_answered_401_before_any_tool_runs(example: ModuleType) -> None:
+    call = {'name': 'notes_add', 'arguments': {'line': 'x'}}
+
+    answer = await raw(example.service, note(aud='another-family'), 'tools/call', call)
+
+    assert answer.status_code == 401
+    assert example.NOTES == []
+
+
+async def test_a_personal_token_lets_its_member_in_as_who_it_names(service: Service) -> None:
     guard = the_door(**{'bens-claude-token': Caller('ben', 'member')})
 
-    assert (await status_as('bens-claude-token', guard) or {})['asked_by'] == 'ben'
+    assert await status_as(service, 'bens-claude-token', guard) == {'films': 3, 'notes': 0, 'asked_by': 'ben'}
 
 
-async def test_a_token_that_is_not_one_of_the_personal_tokens_is_refused() -> None:
+async def test_a_token_that_is_not_one_of_the_personal_tokens_is_refused(service: Service) -> None:
     guard = the_door(**{'bens-claude-token': Caller('ben', 'member')})
 
-    assert await refused('bens-claude-token-but-longer', guard) == 401
+    assert await refused(service, 'bens-claude-token-but-longer', guard) == 401
 
 
-async def test_a_service_given_no_key_and_no_tokens_lets_no_one_in() -> None:
-    assert await refused(note(), Door('example-family')) == 401
+async def test_a_service_given_no_key_and_no_tokens_lets_no_one_in(service: Service) -> None:
+    assert await refused(service, note(), Door('example-family')) == 401
 
 
-async def test_the_test_helper_calls_as_the_owner_unless_told_otherwise() -> None:
+async def test_the_test_helper_calls_as_the_owner_unless_told_otherwise(service: Service) -> None:
     async with connect(service) as client:
         owner = (await client.call_tool('admin_status', {})).structured_content
     async with connect(service, caller=Caller('cas', 'member')) as client:
@@ -182,17 +235,15 @@ async def test_the_test_helper_calls_as_the_owner_unless_told_otherwise() -> Non
     assert (member or {})['asked_by'] == 'cas'
 
 
-async def test_the_caller_is_handed_to_the_tool_and_is_not_an_argument_the_ai_sees() -> None:
+async def test_the_caller_is_handed_to_the_tool_and_is_not_an_argument_the_ai_sees(service: Service) -> None:
     async with connect(service) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
 
     assert tools['admin_status'].input_schema['properties'] == {}
 
 
-def test_a_tool_called_directly_is_handed_its_caller_like_any_argument() -> None:
-    from example.service import admin_status
-
-    assert admin_status(Caller('ann', 'owner'))['asked_by'] == 'ann'
+def test_a_tool_called_directly_is_handed_its_caller_like_any_argument(example: ModuleType) -> None:
+    assert example.admin_status(Caller('ann', 'owner'))['asked_by'] == 'ann'
 
 
 # The service's settings, as the family sets them for its container.
@@ -209,7 +260,9 @@ def test_the_door_is_set_from_the_services_environment(monkeypatch: pytest.Monke
     assert guard.agent_keys == key_set(MARCEL)
 
 
-async def test_a_service_started_from_its_environment_checks_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_service_started_from_its_environment_checks_notes(
+    service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv('MARCEL_KIT_AGENT_KEYS', json.dumps(key_set(MARCEL)))
     served = service.app()
 

@@ -57,6 +57,16 @@ jobs:
       - run: make -C src/kit install
       - run: make -C src/kit check
 
+  kit-mutation:
+    name: connection kit, mutation testing
+    runs-on: ubuntu-latest
+    needs: kit-fast
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make -C src/kit install
+      - run: make -C src/kit mutation
+
   protected-files:
     name: Protected files changed?
     if: github.event_name == 'pull_request'

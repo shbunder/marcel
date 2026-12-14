@@ -72,7 +72,8 @@ def asks_problems(asks: object, arguments: set[str]) -> list[str]:
     for blank in BLANK.findall(asks):
         if blank not in arguments:
             problems.append(f"asks: {{{blank}}} is not one of this tool's arguments ({', '.join(sorted(arguments))})")
-    problems += _bracket_problems(BLANK.sub('', asks))
+    # What a blank is replaced by does not matter, as long as it holds no bracket: no test can tell.
+    problems += _bracket_problems(BLANK.sub('', asks))  # pragma: no mutate
     return problems
 
 
@@ -83,7 +84,8 @@ def _bracket_problems(text: str) -> list[str]:
         problems.append('asks has an unmatched {')
     if '}' in text:
         problems.append('asks has an unmatched }')
-    open_part = False
+    # Starting from None instead would read the same as False everywhere below: no test can tell.
+    open_part = False  # pragma: no mutate
     for character in text:
         if character == '[' and open_part:
             problems.append('asks has an optional part inside another')

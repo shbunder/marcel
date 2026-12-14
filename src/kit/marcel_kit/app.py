@@ -32,10 +32,8 @@ DESCRIPTION = 'marcel/kit'
 
 def build_app(service: Service, door: Door) -> Starlette:
     """Every MCP address checks its caller at the same door. /health answers anyone."""
-    addresses = {'/mcp': _server(service, service.groups, door).http_app(path='/mcp')}
-    for group in service.groups:
-        path = f'/mcp/{group.id}'
-        addresses[path] = _server(service, [group], door).http_app(path=path)
+    served = {'/mcp': service.groups, **{f'/mcp/{group.id}': [group] for group in service.groups}}
+    addresses = {path: _server(service, groups, door).http_app(path=path) for path, groups in served.items()}
 
     @contextlib.asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncGenerator[None]:

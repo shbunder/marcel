@@ -19,6 +19,15 @@ whether work is done. Why this set was chosen is in
 These six are marcel-agent's. `make check-agent` runs the fast five in about 20 seconds;
 `make check-all` adds mutation testing and takes about three minutes more.
 
+### The connection kit has the same six gates
+
+`src/kit` (the kit a family builds its connection service with) is held to the same bar as
+marcel-agent: lint and format, types, tests with at least 95% branch coverage, the CRAP score,
+four layering rules, and mutation testing with every planted bug caught or exempt with a
+reason. It runs marcel-agent's CRAP and mutation-gate scripts from `src/agent/factory`.
+`make check-kit` runs the fast five in seconds; `make -C src/kit check-all` adds mutation
+testing.
+
 ### marcel-conn comes in at its own bar
 
 The connection service arrived as a separate project with lighter gates

@@ -133,7 +133,9 @@ class Group:
 
         return declare
 
-    def _add(self, function: Callable[..., Any], *, title: str | None, **declared: Any) -> None:
+    def _add(
+        self, function: Callable[..., Any], *, title: str | None, starts_loaded: bool = False, **declared: Any
+    ) -> None:
         name = function.__name__
         where = f'{self.id}.{name}'
         problems = rules.summary_problems(declared['summary']) + rules.tool_name_problems(name, self.id)
@@ -143,13 +145,14 @@ class Group:
             problems.append(f'group {self.id!r} may hold at most {rules.MAX_TOOLS_PER_GROUP} tools')
         _refuse(where, problems)
         shape = _shape(function, where)
-        self.service._claim(name, starts_loaded=declared.get('starts_loaded', False))
+        self.service._claim(name, starts_loaded=starts_loaded)
         self.tools.append(
             Declared(
                 function=function,
                 shape=shape,
                 title=title or _title(name),
                 caller=_caller_parameter(function),
+                starts_loaded=starts_loaded,
                 **declared,
             )
         )

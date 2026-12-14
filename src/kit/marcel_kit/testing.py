@@ -21,6 +21,7 @@ from typing import Any, Literal, Protocol
 
 import anyio
 import httpx2
+import mcp.types as mt
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from starlette.applications import Starlette
@@ -83,7 +84,13 @@ async def client_on(app: Starlette, path: str, *, token: str | None, mode: Mode 
 
 def _app(service: Servable, caller: Caller) -> Starlette:
     if isinstance(service, Service):
-        return service.app(door=Door(service.name, personal_tokens={_TOKEN: caller}))
+        door = Door(
+            # The test door lets in only its personal token and never reads the service's name, so
+            # no test can tell which name it holds.
+            service.name,  # pragma: no mutate
+            personal_tokens={_TOKEN: caller},
+        )
+        return service.app(door=door)
     return service.app()
 
 
@@ -129,8 +136,7 @@ async def _client(app: Starlette, path: str, mode: Mode, token: str | None = _TO
 async def _look(app: Starlette, path: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """What one address says about the service, and its tools, exactly as they arrive."""
     async with _client(app, path, 'auto') as client:
-        capabilities = client.session.server_capabilities
-        experimental = (capabilities.experimental if capabilities else None) or {}
+        experimental = (client.session.server_capabilities or mt.ServerCapabilities()).experimental or {}
         tools = [tool.model_dump(by_alias=True, exclude_none=True) for tool in await client.list_tools()]
     return experimental.get(DESCRIPTION), tools
 
@@ -162,7 +168,8 @@ def _tool_problems(tool: dict[str, Any], groups: dict[Any, dict[str, Any]]) -> l
     problems += _belonging_problems(tool['name'], meta, groups)
     if hints.get('readOnlyHint') is True:
         return problems + _reader_problems(meta, hints)
-    return problems + _writer_problems(meta, set(tool.get('inputSchema', {}).get('properties', {})))
+    # Every MCP tool has an inputSchema: the client refuses a tool without one.
+    return problems + _writer_problems(meta, set(tool['inputSchema'].get('properties', {})))
 
 
 def _belonging_problems(name: str, meta: dict[str, Any], groups: dict[Any, dict[str, Any]]) -> list[str]:

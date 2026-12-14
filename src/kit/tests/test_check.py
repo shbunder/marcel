@@ -11,13 +11,13 @@ from typing import Any, TypedDict
 import mcp.types as mt
 import pytest
 from fastmcp import FastMCP
-from fastmcp.tools import Tool
+from fastmcp.tools import FunctionTool, Tool
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from example.service import service
+from marcel_kit import Service
 from marcel_kit.testing import ServiceCheckError, check, find_problems
 
 pytestmark = pytest.mark.anyio
@@ -74,28 +74,49 @@ def built(spec: dict[str, Any]) -> Tool:
             return 'ok'
 
         function = untyped
-    return Tool.from_function(
+    annotations = spec.get('annotations')
+    tool = Tool.from_function(
         function,
         name=spec['name'],
         title=spec['title'],
-        description=spec['description'],
-        annotations=mt.ToolAnnotations.model_validate(spec['annotations']),
-        meta=spec['meta'],
+        description=spec.get('description'),
+        annotations=None if annotations is None else mt.ToolAnnotations.model_validate(annotations),
+        meta=spec.get('meta'),
         output_schema=None if not spec['typed'] else Tool.from_function(function).output_schema,
     )
+    if spec.get('bare_input'):
+        tool.parameters = {'type': 'object'}
+    if spec.get('meta') is None:
+        return WithoutMeta(**{name: getattr(tool, name) for name in type(tool).model_fields})
+    return tool
+
+
+class WithoutMeta(FunctionTool):
+    """A tool as a server not built on FastMCP sends it: no _meta at all, not even FastMCP's own."""
+
+    def get_meta(self) -> dict[str, Any] | None:  # pyrefly: ignore[bad-override] -- None is what leaves _meta out
+        return None
 
 
 class HandBuilt:
     """Something with an app(), like a Service, serving exactly the tools and description given."""
 
-    def __init__(self, tools: list[dict[str, Any]], groups: list[dict[str, Any]] | None, kit: Any = 1) -> None:
-        self.tools, self.groups, self.kit = tools, groups, kit
+    def __init__(
+        self,
+        tools: list[dict[str, Any]],
+        groups: list[dict[str, Any]] | None,
+        kit: Any = 1,
+        *,
+        says_groups: bool = True,
+    ) -> None:
+        self.tools, self.groups, self.kit, self.says_groups = tools, groups, kit, says_groups
 
     def server(self, groups: list[dict[str, Any]] | None, group: str | None) -> FastMCP:
-        described = {} if groups is None else {'marcel/kit': {'kit': self.kit, 'groups': groups}}
+        about: dict[str, Any] = {'kit': self.kit, 'groups': groups} if self.says_groups else {'kit': self.kit}
+        described = {} if groups is None else {'marcel/kit': about}
         server = FastMCP('hand-built', experimental_capabilities=described)
         for spec in self.tools:
-            if group is None or spec['meta'].get('marcel/group') == group:
+            if group is None or (spec.get('meta') or {}).get('marcel/group') == group:
                 server.add_tool(built(spec))
         return server
 
@@ -106,7 +127,9 @@ class HandBuilt:
             apps[path] = self.server([group], group['id']).http_app(path=path)
 
         @contextlib.asynccontextmanager
-        async def lifespan(_: Starlette) -> AsyncGenerator[None]:
+        async def lifespan(app: Starlette) -> AsyncGenerator[None]:
+            # A real service's start-up may use the app it is handed, so the check must hand it over.
+            app.state.started = True
             async with contextlib.AsyncExitStack() as stack:
                 for sub in apps.values():
                     await stack.enter_async_context(sub.router.lifespan_context(sub))
@@ -133,19 +156,30 @@ def changed(spec: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return copy
 
 
-async def test_the_example_service_passes_every_check() -> None:
+async def test_the_example_service_passes_every_check(service: Service) -> None:
     assert await find_problems(service) == []
 
 
-def test_check_can_be_called_from_an_ordinary_test_and_passes_quietly() -> None:
+def test_check_can_be_called_from_an_ordinary_test_and_passes_quietly(service: Service) -> None:
     check(service)
 
 
-def test_check_fails_with_every_problem_listed() -> None:
-    broken = HandBuilt([changed(READER, meta__marcel_summary='looks up films')], [GROUP])
+VOICE = 'summary must start with "I ", in Marcel\'s voice'
 
-    with pytest.raises(ServiceCheckError, match=r'media_search.*"I "'):
+
+def test_check_fails_with_every_problem_listed() -> None:
+    broken = HandBuilt(
+        [changed(READER, meta__marcel_summary='looks up films', annotations__openWorldHint=None)], [GROUP]
+    )
+
+    with pytest.raises(ServiceCheckError) as failed:
         check(broken)
+
+    assert str(failed.value) == (
+        "The service breaks the kit's rules:\n"
+        '- media_search: needs openWorldHint as true or false\n'
+        f'- media_search: {VOICE}'
+    )
 
 
 async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
@@ -155,34 +189,76 @@ async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
 @pytest.mark.parametrize(
     ('tool', 'expected'),
     [
-        (changed(READER, meta__marcel_summary='looks up films'), 'start with "I "'),
-        (changed(READER, meta__marcel_summary='I ' + 'x' * 159), 'at most 160'),
-        (changed(READER, meta__marcel_summary=None), 'marcel/summary'),
-        (changed(READER, description=''), 'description for the AI'),
-        (changed(READER, typed=False), 'outputSchema'),
-        (changed(READER, name='search'), 'media_<verb>'),
-        (changed(READER, meta__marcel_group='films'), "group 'films'"),
-        (changed(READER, meta__marcel_group=None), 'marcel/group'),
-        (changed(READER, meta__marcel_for='adults'), "for 'adults'"),
-        (changed(READER, meta__marcel_startsLoaded='true'), 'marcel/startsLoaded'),
-        (changed(READER, annotations__openWorldHint=None), 'openWorldHint'),
-        (changed(READER, annotations__destructiveHint=True), 'destructiveHint'),
-        (changed(READER, meta__marcel_asks='Look up {title}?'), 'only reads'),
-        (changed(WRITER, meta__marcel_asks=None), 'marcel/asks'),
-        (changed(WRITER, meta__marcel_button=None), 'marcel/button'),
-        (changed(WRITER, meta__marcel_mayStand=None), 'marcel/mayStand'),
-        (changed(WRITER, meta__marcel_mayStand='no'), 'marcel/mayStand'),
-        (changed(WRITER, meta__marcel_asks='Request {name}?'), '{name} is not one of'),
-        (changed(WRITER, meta__marcel_asks='R' * 201), 'at most 200'),
-        (changed(WRITER, meta__marcel_button='No'), 'not a negation'),
-        (changed(WRITER, meta__marcel_button='Yes please request it'), 'at most 3 words'),
-        (changed(WRITER, meta__marcel_startsLoaded=True), 'only a reading tool'),
+        (changed(READER, meta__marcel_summary='looks up films'), VOICE),
+        (changed(READER, meta__marcel_summary='I ' + 'x' * 159), 'summary must be at most 160 characters, it has 161'),
+        (changed(READER, meta__marcel_summary='I look up\nfilms'), 'summary must be one line that is not empty'),
+        (changed(READER, meta__marcel_summary=None), 'needs a marcel/summary'),
+        (changed(READER, description=''), 'needs a description for the AI'),
+        (changed(READER, description=None), 'needs a description for the AI'),
+        (changed(READER, typed=False), 'needs an outputSchema: the shape of its answer'),
+        (changed(READER, name='search'), "tool name 'search' must be media_<verb>: lowercase letters, digits and _"),
+        (changed(READER, meta__marcel_group='films'), "names group 'films', which the service does not describe"),
+        (changed(READER, meta__marcel_group=None), 'needs marcel/group'),
+        (changed(READER, meta__marcel_for='adults'), "says for 'adults', but its group is for 'everyone'"),
+        (changed(READER, meta__marcel_startsLoaded='true'), 'needs marcel/startsLoaded as true or false'),
+        (changed(READER, annotations__openWorldHint=None), 'needs openWorldHint as true or false'),
+        (changed(READER, annotations__destructiveHint=True), 'only reads, so destructiveHint must be false'),
+        (
+            changed(READER, meta__marcel_asks='Look up {title}?'),
+            'only reads, so it must not carry marcel/asks, marcel/button or marcel/mayStand',
+        ),
+        (changed(WRITER, meta__marcel_asks=None), 'changes something, so it needs marcel/asks'),
+        (changed(WRITER, meta__marcel_button=None), 'changes something, so it needs marcel/button'),
+        (changed(WRITER, meta__marcel_mayStand=None), 'needs marcel/mayStand as true or false'),
+        (changed(WRITER, meta__marcel_mayStand='no'), 'needs marcel/mayStand as true or false'),
+        (
+            changed(WRITER, meta__marcel_asks='Request {name}?'),
+            "asks: {name} is not one of this tool's arguments (title)",
+        ),
+        (changed(WRITER, meta__marcel_asks='R' * 201), 'asks must be at most 200 characters, it has 201'),
+        (changed(WRITER, meta__marcel_button='No'), "button 'No' must say yes: not a negation"),
+        (changed(WRITER, meta__marcel_button='Yes please request it'), 'button must be at most 3 words'),
+        (
+            changed(WRITER, meta__marcel_startsLoaded=True),
+            'changes something, and only a reading tool may start loaded',
+        ),
     ],
 )
 async def test_a_tool_that_breaks_one_rule_is_named_with_the_rule(tool: dict[str, Any], expected: str) -> None:
-    problems = await find_problems(HandBuilt([tool], [GROUP]))
+    assert await find_problems(HandBuilt([tool], [GROUP])) == [f'{tool["name"]}: {expected}']
 
-    assert any(tool['name'] in problem and expected in problem for problem in problems), problems
+
+async def test_a_tool_that_carries_nothing_but_its_name_is_named_with_everything_it_lacks() -> None:
+    bare = {**WRITER, 'meta': None, 'annotations': None, 'description': None}
+
+    problems = await find_problems(HandBuilt([bare], [GROUP]))
+
+    assert problems == [
+        f'media_request: {problem}'
+        for problem in [
+            'needs readOnlyHint as true or false',
+            'needs destructiveHint as true or false',
+            'needs idempotentHint as true or false',
+            'needs openWorldHint as true or false',
+            'needs a description for the AI',
+            'needs a marcel/summary',
+            'needs marcel/startsLoaded as true or false',
+            'needs marcel/group',
+            'changes something, so it needs marcel/asks',
+            'changes something, so it needs marcel/button',
+            'needs marcel/mayStand as true or false',
+        ]
+    ]
+
+
+async def test_a_writing_tool_whose_input_lists_no_properties_has_no_arguments_for_its_blanks() -> None:
+    fine = {**changed(WRITER, meta__marcel_asks='Request it?'), 'bare_input': True}
+    blank = {**changed(WRITER, meta__marcel_asks='Request {title}?'), 'bare_input': True}
+
+    assert await find_problems(HandBuilt([fine], [GROUP])) == []
+    assert await find_problems(HandBuilt([blank], [GROUP])) == [
+        "media_request: asks: {title} is not one of this tool's arguments ()"
+    ]
 
 
 async def test_at_most_one_tool_in_a_service_starts_loaded() -> None:
@@ -191,15 +267,13 @@ async def test_at_most_one_tool_in_a_service_starts_loaded() -> None:
 
     problems = await find_problems(HandBuilt([first, second], [GROUP]))
 
-    assert any('start loaded' in problem for problem in problems), problems
+    assert problems == ['only one tool may start loaded, and these do: media_search, media_list']
 
 
 async def test_a_group_with_more_than_ten_tools_is_named() -> None:
     tools = [changed(READER, name=f'media_tool{number}') for number in range(11)]
 
-    problems = await find_problems(HandBuilt(tools, [GROUP]))
-
-    assert any("'media'" in problem and 'at most 10 tools' in problem for problem in problems), problems
+    assert await find_problems(HandBuilt(tools, [GROUP])) == ["group 'media' may hold at most 10 tools, it has 11"]
 
 
 async def test_ten_tools_in_a_group_are_fine() -> None:
@@ -209,40 +283,61 @@ async def test_ten_tools_in_a_group_are_fine() -> None:
 
 
 async def test_a_server_that_does_not_describe_itself_is_named() -> None:
-    problems = await find_problems(HandBuilt([READER], None))
+    assert await find_problems(HandBuilt([READER], None)) == [
+        '/mcp: the service does not describe itself: no marcel/kit in its experimental capability'
+    ]
 
-    assert any('marcel/kit' in problem for problem in problems), problems
+
+async def test_a_server_that_describes_no_groups_has_tools_in_groups_it_does_not_describe() -> None:
+    problems = await find_problems(HandBuilt([READER], [], says_groups=False))
+
+    assert problems == ["media_search: names group 'media', which the service does not describe"]
 
 
 @pytest.mark.parametrize('kit', [2, True, '1'])
 async def test_a_server_built_for_another_kit_version_is_named(kit: object) -> None:
     problems = await find_problems(HandBuilt([READER], [GROUP], kit=kit))
 
-    assert any(f'kit {kit}' in problem for problem in problems), problems
+    assert problems == [f'built for kit {kit}, and this kit speaks kit 1']
+
+
+EVERYONE = 'everyone, adults, owner, children-with-permission'
 
 
 @pytest.mark.parametrize(
     ('group', 'expected'),
     [
-        ({**GROUP, 'id': 'Media'}, 'group id'),
-        ({**GROUP, 'for': 'kids'}, "'kids'"),
-        ({**GROUP, 'description': 'Films\nand series'}, 'description'),
-        ({**GROUP, 'main': 'yes'}, 'main'),
-        ({**GROUP, 'optIn': None}, 'optIn'),
+        (
+            {**GROUP, 'id': 'Media'},
+            "group 'Media': group id 'Media' must be lowercase letters, digits and _, "
+            'start with a letter, at most 32 long',
+        ),
+        ({**GROUP, 'for': 'kids'}, f"group 'media': for 'kids' must be one of {EVERYONE}"),
+        (
+            {**GROUP, 'description': 'Films\nand series'},
+            "group 'media': description must be one line that is not empty",
+        ),
+        ({**GROUP, 'main': 'yes'}, "group 'media': needs main as true or false"),
+        ({**GROUP, 'optIn': None}, "group 'media': needs optIn as true or false"),
     ],
 )
 async def test_a_group_described_wrongly_is_named(group: dict[str, Any], expected: str) -> None:
-    problems = await find_problems(HandBuilt([], [group]))
+    assert await find_problems(HandBuilt([], [group])) == [expected]
 
-    assert any(expected in problem for problem in problems), problems
+
+async def test_every_group_described_wrongly_is_named() -> None:
+    groups = [{**GROUP, 'for': 'kids'}, {**GROUP, 'id': 'notes', 'main': False, 'optIn': 'no'}]
+
+    assert await find_problems(HandBuilt([], groups)) == [
+        f"group 'media': for 'kids' must be one of {EVERYONE}",
+        "group 'notes': needs optIn as true or false",
+    ]
 
 
 async def test_two_main_groups_are_named() -> None:
     groups = [GROUP, {**GROUP, 'id': 'notes'}]
 
-    problems = await find_problems(HandBuilt([], groups))
-
-    assert any('main group' in problem for problem in problems), problems
+    assert await find_problems(HandBuilt([], groups)) == ['a service has at most one main group']
 
 
 async def test_a_group_address_that_lists_another_groups_tool_is_named() -> None:
@@ -253,9 +348,10 @@ async def test_a_group_address_that_lists_another_groups_tool_is_named() -> None
     other = changed(READER, name='notes_list', meta__marcel_group='notes')
     groups = [GROUP, {**GROUP, 'id': 'notes', 'main': False}]
 
-    problems = await find_problems(Leaky([READER, other], groups))
-
-    assert any('/mcp/media' in problem and 'notes_list' in problem for problem in problems), problems
+    assert await find_problems(Leaky([READER, other], groups)) == [
+        "/mcp/media: must list exactly its own tools, ['media_search'], and lists ['media_search', 'notes_list']",
+        "/mcp/notes: must list exactly its own tools, ['notes_list'], and lists ['media_search', 'notes_list']",
+    ]
 
 
 async def test_a_group_address_that_describes_other_groups_is_named() -> None:
@@ -265,9 +361,10 @@ async def test_a_group_address_that_describes_other_groups_is_named() -> None:
 
     groups = [GROUP, {**GROUP, 'id': 'notes', 'main': False}]
 
-    problems = await find_problems(Talkative([READER], groups))
-
-    assert any('/mcp/media' in problem and 'describe' in problem for problem in problems), problems
+    assert await find_problems(Talkative([READER], groups)) == [
+        '/mcp/media: must describe only its own group',
+        '/mcp/notes: must describe only its own group',
+    ]
 
 
 async def test_a_service_without_health_is_named() -> None:
@@ -277,6 +374,4 @@ async def test_a_service_without_health_is_named() -> None:
             app.router.routes = [route for route in app.router.routes if getattr(route, 'path', '') != '/health']
             return app
 
-    problems = await find_problems(Unwell([READER], [GROUP]))
-
-    assert any('/health' in problem for problem in problems), problems
+    assert await find_problems(Unwell([READER], [GROUP])) == ['/health must answer {"status": "ok"}']
