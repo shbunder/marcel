@@ -9,9 +9,14 @@ public struct ChatScreen: View {
     @Bindable var model: ChatModel
     /// This phone's pairing, for the sheet behind the avatar.
     var phone: PairedBackend?
+    /// The member's connections, for the "Connections" row of the sheet and the screens behind it. Nil: no row.
+    var connections: ConnectionsModel?
     var disconnect: () -> Void
 
     @State private var showsSheet: Bool
+    @State private var showsConnections = false
+    /// "Connections" was tapped: the sheet closes first, then Connections opens.
+    @State private var opensConnections = false
     @FocusState private var typing: Bool
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
@@ -19,10 +24,11 @@ public struct ChatScreen: View {
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
 
-    public init(model: ChatModel, phone: PairedBackend? = nil, showsSheet: Bool = false,
-                disconnect: @escaping () -> Void = {}) {
+    public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
+                showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
+        self.connections = connections
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
@@ -38,10 +44,24 @@ public struct ChatScreen: View {
                                   focused: $typing, sendEnabled: model.canSend, look: look) { model.send() }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
-            .sheet(isPresented: $showsSheet) {
-                PhoneSheet(phone: phone) {
+            .sheet(isPresented: $showsSheet, onDismiss: {
+                if opensConnections {
+                    opensConnections = false
+                    showsConnections = true
+                }
+            }) {
+                PhoneSheet(phone: phone, connections: connections, openConnections: {
+                    opensConnections = true
+                    showsSheet = false
+                }) {
                     showsSheet = false
                     disconnect()
+                }
+            }
+            .fullScreenCover(isPresented: $showsConnections) {
+                if let connections {
+                    ConnectionsScreen(model: connections) { showsConnections = false }
+                        .environment(\.memberLook, look)
                 }
             }
     }
@@ -109,7 +129,7 @@ struct ChatAvatarButton: View {
         .padding(.bottom, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(word.map { "\(name), \($0)" } ?? name)
-        .accessibilityHint("Shows this phone's connection")
+        .accessibilityHint("Shows your connections and this phone")
         .accessibilityAddTraits([.isButton, .isHeader])
     }
 }
@@ -117,6 +137,8 @@ struct ChatAvatarButton: View {
 /// Behind the avatar. In version 1 only "This phone" and "Disconnect this phone" (ADR-015).
 struct PhoneSheet: View {
     var phone: PairedBackend?
+    var connections: ConnectionsModel?
+    var openConnections: () -> Void = {}
     var disconnect: () -> Void
 
     @State private var confirming = false
@@ -124,6 +146,10 @@ struct PhoneSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            if let connections {
+                ConnectionsSheetRow(line: connections.sheetLine, open: openConnections)
+                    .task { await connections.load() }
+            }
             Text("This phone")
                 .font(.headline)
                 .foregroundStyle(Neutral.text(scheme).color)
@@ -175,5 +201,41 @@ struct PhoneSheet: View {
         let port = url.port.map { ":\($0)" } ?? ""
         let path = url.path() == "/" ? "" : url.path()
         return scheme + host + port + path
+    }
+}
+
+/// The sheet's row above "This phone": a link sign, "Connections", and under it in grey "Your sign-ins" or how many
+/// need signing in again.
+struct ConnectionsSheetRow: View {
+    var line: String
+    var open: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: "link")
+                    .font(.title3)
+                    .foregroundStyle(Neutral.text(scheme).color)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connections")
+                        .font(.headline)
+                        .foregroundStyle(Neutral.text(scheme).color)
+                    Text(line)
+                        .font(.footnote)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+            }
+            .frame(minHeight: PixelMetrics.minTapTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }

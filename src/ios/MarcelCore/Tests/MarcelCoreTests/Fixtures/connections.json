@@ -1,0 +1,48 @@
+{"connections": [
+  {
+    "id": "media",
+    "name": "Media",
+    "description": "Films and series: look one up, ask for one",
+    "for": "everyone",
+    "icon": "film",
+    "state": "on",
+    "stopped": null,
+    "reads": [{"tool": "media_search", "summary": "I look up which films and series are here or on their way"}],
+    "writes": [{"tool": "media_request", "summary": "I ask for a film or series to be added for the family"}],
+    "signIn": {"kind": "none"}
+  },
+  {
+    "id": "vault",
+    "name": "Vault",
+    "description": "A pretend outside vault, for trying sign-ins: one test password opens it",
+    "for": "adults",
+    "icon": "lock",
+    "state": "off",
+    "stopped": null,
+    "reads": [{"tool": "vault_list", "summary": "I look at what is in your vault"}],
+    "writes": [{"tool": "vault_add", "summary": "I put an item in your vault"}],
+    "signIn": {
+      "kind": "form",
+      "fields": [
+        {
+          "name": "username",
+          "label": "Username",
+          "help": "The name you use at the vault",
+          "example": "name@vault.example",
+          "link": null,
+          "secret": false,
+          "per": "member"
+        },
+        {
+          "name": "password",
+          "label": "App password",
+          "help": "Not your own password: an app password made for Marcel",
+          "example": null,
+          "link": "https://vault.example/app-passwords",
+          "secret": true,
+          "per": "member"
+        }
+      ]
+    }
+  }
+]}

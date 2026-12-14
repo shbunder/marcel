@@ -22,6 +22,6 @@ let package = Package(
                 .product(name: "AvatarKit", package: "AvatarKit"),
             ]
         ),
-        .testTarget(name: "MarcelChatTests", dependencies: ["MarcelChat"]),
+        .testTarget(name: "MarcelChatTests", dependencies: ["MarcelChat"], exclude: ["__Snapshots__"]),
     ]
 )

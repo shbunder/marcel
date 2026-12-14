@@ -8,6 +8,8 @@ struct AppStart {
     var pairing: Pairing
     /// The conversation's transport for the backend this phone is paired with.
     var transport: (PairedBackend) -> any ChatTransport
+    /// The connection screens' requests for the backend this phone is paired with.
+    var connections: (PairedBackend) -> any ConnectionsClient
     var unsent: any UnsentStore
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
     var locks = true
@@ -26,6 +28,7 @@ struct AppStart {
         return AppStart(
             pairing: Pairing(service: BackendPairingService(), tokens: tokens),
             transport: { BackendTransport(address: $0.address, tokens: tokens) },
+            connections: { BackendConnections(address: $0.address, tokens: tokens) },
             unsent: UserDefaultsUnsentStore())
     }
 
@@ -81,9 +84,56 @@ extension AppStart {
         return AppStart(
             pairing: Pairing(service: BackendPairingService(), tokens: DemoTokens(), backends: DemoBackends(backend)),
             transport: { _ in CannedTransport(history: history) },
+            connections: { _ in DemoConnections() },
             unsent: MemoryUnsentStore(),
             locks: false,
             firstMessage: "What can you do?")
+    }
+}
+
+/// The demo's connections: the kit's example service as it answers, kept in memory. Signing in to the vault works
+/// with any values; nothing is sent or kept.
+private actor DemoConnections: ConnectionsClient {
+    private var list: [Connection] = {
+        let answer = #"""
+            {"connections": [
+              {"id": "media", "name": "Media", "description": "Films and series: look one up, ask for one",
+               "icon": "film", "state": "on",
+               "reads": [{"tool": "media_search", "summary": "I look up which films and series are here or on their way"}],
+               "writes": [{"tool": "media_request", "summary": "I ask for a film or series to be added for the family"}],
+               "signIn": {"kind": "none"}},
+              {"id": "vault", "name": "Vault",
+               "description": "A pretend outside vault, for trying sign-ins: one test password opens it",
+               "icon": "lock", "state": "off",
+               "reads": [{"tool": "vault_list", "summary": "I look at what is in your vault"}],
+               "writes": [{"tool": "vault_add", "summary": "I put an item in your vault"}],
+               "signIn": {"kind": "form", "fields": [
+                 {"name": "username", "label": "Username", "help": "The name you use at the vault",
+                  "example": "name@vault.example", "secret": false, "per": "member"},
+                 {"name": "password", "label": "App password",
+                  "help": "Not your own password: an app password made for Marcel",
+                  "link": "https://vault.example/app-passwords", "secret": true, "per": "member"}]}},
+              {"id": "admin", "name": "Admin", "description": "Looking after this service: what it holds",
+               "icon": "gearshape", "state": "owner-only", "signIn": {"kind": "none"}}
+            ]}
+            """#
+        return (try? Connection.list(from: Data(answer.utf8))) ?? []
+    }()
+
+    func connections() async throws -> [Connection] { list }
+
+    func signIn(_ id: String, values: [String: String]) async throws -> Connection {
+        try change(id, to: .on)
+    }
+
+    func switchOff(_ id: String, forget: Bool) async throws -> Connection {
+        try change(id, to: .off)
+    }
+
+    private func change(_ id: String, to state: Connection.State) throws -> Connection {
+        guard let at = list.firstIndex(where: { $0.id == id }) else { throw ConnectionsError.error("No such connection.") }
+        list[at].state = state
+        return list[at]
     }
 }
 

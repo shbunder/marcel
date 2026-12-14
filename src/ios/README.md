@@ -1,8 +1,8 @@
 # The iPhone app
 
 The app builds, runs in the iOS simulator and talks to a real marcel-agent: it pairs with a pairing link,
-loads the conversation so far, and shows Marcel's replies as they are written. It has two screens: the
-welcome screen and the conversation.
+loads the conversation so far, and shows Marcel's replies as they are written. It has the welcome screen, the
+conversation, and the connection screens behind the avatar.
 
 Swift 6, SwiftUI, iOS 18 or later. It needs a Mac with Xcode. Nothing else has to be installed.
 
@@ -11,7 +11,7 @@ Swift 6, SwiftUI, iOS 18 or later. It needs a Mac with Xcode. Nothing else has t
 ```
 Marcel.xcodeproj    the app project: one target, `Marcel`
 Marcel/App/         the app itself: start-up, and which screen shows (3 files)
-Marcel/Chat/        the conversation screen (package MarcelChat)
+Marcel/Chat/        the conversation screen and the connection screens (package MarcelChat)
 Marcel/Welcome/     the welcome screen and the Face ID lock (package MarcelWelcome)
 MarcelCore/         what the app knows about its backend (package MarcelCore)
 PixelKit/           the design kit: colours, fonts, components (see PixelKit/README.md)
@@ -64,7 +64,7 @@ than Xcode's iOS version, and Xcode then offers no simulator to build for. The M
 
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
 
-## The two screens
+## The screens
 
 **Welcome.** Shows on first start. Scan a QR code or paste a pairing link. A link looks like
 `https://<backend address>/pair#<one-time code>`. Plain `http` is accepted only for a backend on the same
@@ -85,9 +85,40 @@ VoiceOver on the avatar, "Juno is out of reach" when a message was not answered.
 it is Marcel. "Marcel" stays the name of the app and of the family's home server: the welcome and lock screens,
 "the person who runs Marcel at home", "Marcel's server".
 
-Tapping the avatar opens a sheet with "This phone" (the backend's address, and since when it is paired) and
+Tapping the avatar opens a sheet with "Connections" (see below), "This phone" (the backend's address, and since when it is paired) and
 "Disconnect this phone", which forgets the token and the address and goes back to the welcome screen. The app
 also goes back there by itself when the backend no longer knows the phone's token.
+
+**Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
+signing in again" when a sign-in stopped. Tapping it closes the sheet and opens Connections as a full screen. The app
+has no code for any one connection: every screen is drawn from the backend's `GET /connections` answer, so a
+connection added on the home server shows up without an app update. The screens follow `project/design/experience.md`,
+"Building the connection screens (KIT-4b)", word for word:
+
+- **The list**, grouped: Needs you, On, Switch on, Waiting for the owner, Only for the owner, Not for children. Each
+  group shows only when it has a connection; rows keep the answer's order. Each row has the connection's icon (an Apple
+  SF Symbol; a plain plug when there is none or the phone does not have it). The last two groups are greyed and cannot
+  be tapped. The list loads each time it opens and on pull down. While loading: a small spinner. None: "No connections
+  yet. The person who runs Marcel at home adds them." Out of reach: an amber box and "Try again".
+- **One connection**, per state: off (what it does, how you sign in, "Switch on and sign in"), on (what was given,
+  never the values; "Sign in again" and "Switch off"), stopped (when and why, "Sign in again"), waiting for the owner.
+  An OAuth connection shows its button greyed: the home server cannot do OAuth yet.
+- **The form**, from the connection's fields: each field's label, the example as greyed text, dots for a secret, the
+  help line, and "Where do I get the …?" for a field with a link, opened in Safari inside the app. The owner sees the
+  family's fields first. A refusal shows the service's sentence in the amber box, empties the secret fields and
+  outlines them. After a sign-in that works: the avatar, "<name> is on", and "Back to the conversation".
+- **Switch off** asks first, in a sheet: "Keep it on", "Switch off", or "Switch off and forget what Marcel learned".
+  The owner of a family connection gets "Switch off for everyone" instead.
+- A state or sign-in kind this version does not know shows greyed, last in the list, and its screen says "This version
+  of the app cannot switch it on yet." It never stops the list from loading.
+
+What a member types to sign in is sent once and kept nowhere: not logged, not stored on the phone, and the fields are
+emptied once a sign-in works (a refusal empties the secret ones). Only when the home server is out of reach does the
+form keep what was typed, so you can try again. Where the design says "Marcel" for the assistant ("Marcel can use it
+from now on"), the member's own name for it is used.
+
+Not yet: asking a parent for a connection, "On since <date>", read-only versus read-and-write, and a badge on the avatar
+for a stopped connection (the design's "Not now" list).
 
 After pairing, the app asks for Face ID or the phone's passcode when it opens, and again after five minutes
 away. A phone without a passcode is never locked.
@@ -118,6 +149,13 @@ All of it is in `MarcelCore`, with URLSession only.
   followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete.
 - **A long silence** while a tool runs is fine: the backend sends `: still working` every 15 seconds, which the
   app skips. 45 seconds without any line at all counts as a dropped connection.
+- **Connections.** `GET /connections`, `POST /connections/<id>/sign-in` with `{"values": {...}}` (every field shown,
+  nothing else) and `POST /connections/<id>/switch-off` with `{}` or `{"forget": true}`, all with the app token
+  (`ConnectionsClient.swift`, `Connection.swift`). marcel-agent passes them on to the family's connection service. 422
+  is a refused sign-in with the service's sentence; 400, 403 and 404 show the answer's `error` sentence; 503 or no
+  network is "out of reach"; 401 sends the phone back to the welcome screen. The answer is read tolerantly: a missing
+  optional part gets a default, an entry without an id is left out, and a secret flag that cannot be read counts as
+  secret. These requests use a session that writes nothing to disk.
 - **An approval** (Marcel wants to do something that needs your say-so) shows as the sentence "Marcel wants to do
   something; approvals come later." Approvals are a later story.
 
@@ -141,20 +179,21 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 225 tests in five packages:
+`make -C src/ios test` runs 294 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 30 | Animation timing, states, sharp pixels, the avatar's look, no frame drawn to its edge |
-| MarcelCore | 98 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name |
-| MarcelChat | 39 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name |
+| MarcelCore | 118 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
+| MarcelChat | 88 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form |
 | MarcelWelcome | 9 | The lock, and the look of the welcome and lock screens |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
 version, iOS 26.4.1. On another version those tests stop and say so. After a deliberate change to how something
 looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-AvatarKit`,
-`record-MarcelWelcome`), look at them, and commit them.
+`record-MarcelWelcome`), look at them, and commit them. MarcelChat's pictures (the connection list and form) have no
+`record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the conversation screen yet, and no test that taps through the app.
 

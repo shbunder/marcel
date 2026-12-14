@@ -12,6 +12,7 @@ struct RootView: View {
     private let start: AppStart
     @State private var backend: PairedBackend?
     @State private var chat: ChatModel?
+    @State private var connections: ConnectionsModel?
     @State private var lock: AppLock
     @State private var saidFirst = false
     @Environment(\.scenePhase) private var scenePhase
@@ -24,6 +25,7 @@ struct RootView: View {
         let backend = start.pairing.backend
         _backend = State(initialValue: backend)
         _chat = State(initialValue: backend.map { Self.chat(for: $0, start) })
+        _connections = State(initialValue: backend.map { ConnectionsModel(client: start.connections($0)) })
     }
 
     var body: some View {
@@ -40,7 +42,8 @@ struct RootView: View {
 
     @ViewBuilder private var screen: some View {
         if let backend, let chat {
-            ChatScreen(model: chat, phone: backend, showsSheet: start.showsSheet, disconnect: forget)
+            ChatScreen(model: chat, phone: backend, connections: connections, showsSheet: start.showsSheet,
+                       disconnect: forget)
                 .task {
                     await chat.reload()
                     guard let first = start.firstMessage, !saidFirst else { return }
@@ -49,6 +52,9 @@ struct RootView: View {
                     chat.send()
                 }
                 .onChange(of: chat.signedOut) { _, out in if out { forget() } }
+                .onChange(of: connections?.signedOut) { _, out in if out == true { forget() } }
+                // The connection screens speak of the assistant by the name the member gave it.
+                .onChange(of: chat.assistantName, initial: true) { _, name in connections?.assistantName = name }
         } else {
             WelcomeView(pair: pair)
                 .task {
@@ -63,6 +69,7 @@ struct RootView: View {
         // No lock straight after signing in.
         lock.signedIn()
         chat = Self.chat(for: paired, start)
+        connections = ConnectionsModel(client: start.connections(paired))
         backend = paired
     }
 
@@ -78,6 +85,7 @@ struct RootView: View {
         start.pairing.forget()
         start.unsent.save([])
         chat = nil
+        connections = nil
         backend = nil
     }
 }

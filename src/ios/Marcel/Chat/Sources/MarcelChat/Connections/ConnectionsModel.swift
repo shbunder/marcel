@@ -1,0 +1,221 @@
+import Foundation
+import MarcelCore
+import Observation
+
+/// The member's connections, as the Connections screens show them (experience.md, "Building the connection screens
+/// (KIT-4b)"). Everything is drawn from the `GET /connections` answer: the app has no code for any one connection,
+/// so a connection added on the home server shows up without an app update.
+///
+/// This model is the one place the connections are kept while the screens are open. A sign-in or a switch-off puts
+/// the answer's connection in place of the old one, so every screen shows it as the answer now has it.
+@MainActor
+@Observable
+public final class ConnectionsModel {
+    public enum Phase: Equatable, Sendable {
+        /// Before the first answer: the title and a small spinner.
+        case loading
+        case loaded
+        /// The list could not be loaded; the sentence goes in the amber box, with "Try again".
+        case failed(String)
+    }
+
+    public private(set) var phase: Phase = .loading
+    public private(set) var connections: [Connection] = []
+    /// The backend no longer knows this phone. The app goes back to the welcome screen.
+    public private(set) var signedOut = false
+    /// Why the last switch-off did not go through; nil when it did.
+    public private(set) var switchOffProblem: String?
+    /// The connection being switched off, while the request runs.
+    public private(set) var switchingOff: String?
+    /// The member's assistant (ADR-018), for the sentences that speak of it.
+    public var assistantName: String
+
+    @ObservationIgnored let client: any ConnectionsClient
+    @ObservationIgnored let calendar: Calendar
+
+    public init(client: any ConnectionsClient, assistantName: String = Assistant.marcel.name,
+                calendar: Calendar = .current) {
+        self.client = client
+        self.assistantName = assistantName
+        self.calendar = calendar
+    }
+
+    public let title = "Connections"
+
+    public var subtitle: String {
+        assistantName == Assistant.marcel.name
+            ? "Only your Marcel uses your sign-ins."
+            : "Only \(assistantName) uses your sign-ins."
+    }
+
+    public let emptySentence = "No connections yet. The person who runs Marcel at home adds them."
+
+    /// Loads the list. A list already shown stays until the new answer replaces it.
+    public func load() async {
+        do {
+            connections = try await client.connections()
+            phase = .loaded
+        } catch ConnectionsError.signedOut {
+            signedOut = true
+        } catch {
+            connections = []
+            phase = .failed(Self.sentence(error))
+        }
+    }
+
+    public func connection(_ id: String) -> Connection? {
+        connections.first { $0.id == id }
+    }
+
+    /// Puts a connection as an answer now has it in place of the one shown.
+    func replace(_ connection: Connection) {
+        if let at = connections.firstIndex(where: { $0.id == connection.id }) {
+            connections[at] = connection
+        } else {
+            connections.append(connection)
+        }
+    }
+
+    func signOut() { signedOut = true }
+
+    static func sentence(_ error: Error) -> String {
+        (error as? ConnectionsError ?? .unexpected(0)).sentence
+    }
+
+    // MARK: The list
+
+    /// How many connections need signing in again.
+    public var needsYou: Int { connections.filter { $0.state == .stopped && $0.isUnderstood }.count }
+
+    /// Under "Connections" in the sheet behind the avatar.
+    public var sheetLine: String {
+        switch needsYou {
+        case 0: "Your sign-ins"
+        case 1: "1 needs signing in again"
+        case let count: "\(count) need signing in again"
+        }
+    }
+
+    /// The groups in the spec's order, each only when it has a connection, rows in the answer's order. Connections
+    /// this version does not understand come last, under no label, greyed.
+    public var groups: [ConnectionGroup] {
+        let order: [(Connection.State?, String?)] = [
+            (.stopped, "Needs you"), (.on, "On"), (.off, "Switch on"),
+            (.waitingForOwner, "Waiting for the owner"), (.ownerOnly, "Only for the owner"),
+            (.notForChildren, "Not for children"), (nil, nil),
+        ]
+        return order.compactMap { state, label in
+            let rows = connections.filter { Self.group(of: $0) == state }.map { row($0) }
+            return rows.isEmpty ? nil : ConnectionGroup(label: label, isNeedsYou: state == .stopped, rows: rows)
+        }
+    }
+
+    /// Which group a connection is listed under; nil for the last, unlabelled one.
+    private static func group(of connection: Connection) -> Connection.State? {
+        switch connection.state {
+        case .ownerOnly, .notForChildren: connection.state
+        case _ where !connection.isUnderstood: nil
+        default: connection.state
+        }
+    }
+
+    private func row(_ connection: Connection) -> ConnectionRow {
+        let closed = connection.state == .ownerOnly || connection.state == .notForChildren
+        let second: String
+        let trailing: ConnectionRow.Trailing
+        switch connection.state {
+        case .ownerOnly:
+            (second, trailing) = ("For the person who runs Marcel at home", .nothing)
+        case .notForChildren:
+            (second, trailing) = ("For the adults in the family", .nothing)
+        case _ where !connection.isUnderstood:
+            (second, trailing) = (connection.description, .chevron)
+        case .stopped:
+            (second, trailing) = (ConnectionPage.stoppedOn(connection, calendar), .signIn)
+        case .on where connection.signIn.kind == .none:
+            (second, trailing) = ("No sign-in needed", .chevron)
+        case .waitingForOwner:
+            (second, trailing) = ("The owner sets it up for the family first", .chevron)
+        default:
+            (second, trailing) = (connection.description, .chevron)
+        }
+        return ConnectionRow(connection: connection, secondLine: second, trailing: trailing, isAvailable: !closed,
+                             isDimmed: closed || !connection.isUnderstood)
+    }
+
+    // MARK: One connection
+
+    public func page(_ id: String) -> ConnectionPage? {
+        connection(id).map { ConnectionPage($0, assistant: assistantName, calendar: calendar) }
+    }
+
+    public func switchOffSheet(_ id: String) -> SwitchOffSheet? {
+        connection(id).map { SwitchOffSheet($0, assistant: assistantName) }
+    }
+
+    /// A fresh form for signing in to this connection, with empty fields.
+    public func form(_ id: String) -> SignInForm? {
+        connection(id).map { SignInForm(connection: $0, model: self) }
+    }
+
+    /// Switches a connection off, and forgets what was learned from it when asked. True when it went through; the
+    /// connection then shows as the answer has it.
+    @discardableResult
+    public func switchOff(_ id: String, forget: Bool) async -> Bool {
+        switchingOff = id
+        switchOffProblem = nil
+        defer { switchingOff = nil }
+        do {
+            replace(try await client.switchOff(id, forget: forget))
+            return true
+        } catch ConnectionsError.signedOut {
+            signedOut = true
+        } catch {
+            switchOffProblem = Self.sentence(error)
+        }
+        return false
+    }
+
+    public func clearSwitchOffProblem() { switchOffProblem = nil }
+}
+
+/// One group of the list: a small grey label in the pixel font, and its rows in one rounded card.
+public struct ConnectionGroup: Equatable, Identifiable, Sendable {
+    /// Nil for the connections this version does not understand.
+    public var label: String?
+    /// "Needs you" has a small amber square before its label.
+    public var isNeedsYou: Bool
+    public var rows: [ConnectionRow]
+
+    public var id: String { label ?? "" }
+}
+
+/// One row: the icon, the name in semibold, a grey second line, and what is on the right.
+public struct ConnectionRow: Equatable, Identifiable, Sendable {
+    public enum Trailing: Equatable, Sendable {
+        /// A small "Sign in" button, for a stopped connection.
+        case signIn
+        case chevron
+        case nothing
+    }
+
+    public var connection: Connection
+    public var secondLine: String
+    public var trailing: Trailing
+    /// Whether it can be tapped. VoiceOver says "not available" when not.
+    public var isAvailable: Bool
+    /// Shown at 60% strength.
+    public var isDimmed: Bool
+
+    public var id: String { connection.id }
+    public var name: String { connection.name }
+
+    /// The plain plug sign, for a connection without an icon or with one this phone does not have.
+    public static let plug = "powerplug"
+
+    /// The SF Symbol to show for an `icon`; `exists` says whether the phone has a symbol of that name.
+    public static func symbol(for icon: String?, exists: (String) -> Bool) -> String {
+        guard let icon, !icon.isEmpty, exists(icon) else { return plug }
+        return icon
+    }
+}
