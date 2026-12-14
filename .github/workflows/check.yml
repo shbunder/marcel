@@ -18,8 +18,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: make -C src/agent install
-      # One test starts a real marcel-conn beside marcel-agent (tests/pair), so it is installed too.
+      # Tests in tests/pair start a real marcel-conn and a real kit service, so both are installed.
       - run: make -C src/conn install
+      - run: make -C src/kit install
       - run: make -C src/agent check
 
   agent-mutation:
@@ -31,6 +32,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: make -C src/agent install
       - run: make -C src/conn install
+      - run: make -C src/kit install
       - run: make -C src/agent mutation
 
   conn-fast:
