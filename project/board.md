@@ -111,7 +111,11 @@ by the owner; design in `design/core-and-family.md`)
   refused with a plain reason; a wrong body, a wrong token and a path trick were refused; Claude
   connected straight to Harry with a personal token and saw its five tools, a wrong token was
   refused. Not ported yet: De Tijd's full text (needs the browser), Slack alerts (the kit cannot
-  send them). Not tried on the NUC: its Claude session was offline.
+  send them). Step 4 on the NUC, 2026-12-14: the new Harry runs beside the old one (container
+  `harry-kit`, port 7440), and marcel-agent uses both through `MARCEL_CONNECTIONS`. On the
+  owner's iPhone: Connections listed the new Harry's four connections, and "what's the weather"
+  was answered by the new Harry (the old one was asked for its tool list only); no errors. Each
+  turn logs a warning for the three tools both offer, until the old Harry's are switched off.
 - KIT-8b A tool from a connection service named like one of Marcel's own tools (e.g.
   `read_file`) still breaks every message; refuse or rename it at start.
 - KIT-9 Optional form fields (the app now requires every field), and several values for one field
