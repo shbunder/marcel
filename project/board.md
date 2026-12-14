@@ -153,6 +153,13 @@ Before connections for the family (M3), and partly before M2:
   buttons, then "Connect" after pasting (not "Sign in"); one thing on screen at a time instead of
   the camera box, paste field, button and two explanations together. From the UI session's
   comparison, 2026-12-14.
+- APP-LABELS The day line ("Today") and the status word ("answering") in the pixel font, in
+  capitals, as experience.md and the wireframes say; today they use the normal small font.
+  After M1-ACCEPT. From the UI session's comparison, 2026-12-14.
+- APP-SHEET The sheet behind the avatar as in wireframe A: the avatar and the name at the top
+  with a close button, then one card with two rows, each with a small sign and a grey second
+  line, a chevron on Disconnect so it looks tappable; only as tall as what is in it. Keep the
+  address and "since". After M1-ACCEPT. From the UI session's comparison, 2026-12-14.
 - APP-WIDGET A home-screen widget with the member's avatar in its colours and "Ask <name>",
   opening the conversation; it follows a rename or a new avatar. A short screen in Settings
   shows how to add it. Owner, 2026-12-14.
