@@ -9,7 +9,7 @@ from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import SqliteMemoryStore
 
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
-from marcel_agent.api import create_app
+from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
 from marcel_agent.family import FamilyFile
@@ -68,11 +68,10 @@ def assemble(
         connections=[service.capability() for service in services],
     )
     app = create_app(
-        agent=agent,
+        answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=settings.side_chat_model),
         family=family,
         notes=notes,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
-        max_seconds_per_turn=settings.max_seconds_per_turn,
         services=services,
     )
     return Backend(app=app, agent=agent, services=tuple(services))

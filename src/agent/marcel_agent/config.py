@@ -4,8 +4,9 @@ The Anthropic API key is not here: the model library reads ANTHROPIC_API_KEY its
 """
 
 from pathlib import Path
+from typing import Self
 
-from pydantic import PositiveFloat, PositiveInt
+from pydantic import PositiveFloat, PositiveInt, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +14,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix='MARCEL_', extra='ignore')
 
     model: str = 'anthropic:claude-opus-5-5'
+    # The model side chats are answered by (ADR-017), for example a lighter one. Empty: the same
+    # model as the main conversation.
+    side_chat_model: str = ''
     # Used when the main model refuses or is unavailable. Empty string turns the fallback off.
     fallback_model: str = 'anthropic:claude-opus-4-8'
     # Where the family lives, as a time zone name such as Europe/Brussels. Marcel is told the
@@ -40,3 +44,9 @@ class Settings(BaseSettings):
     # Ends a turn that is still not finished after this long. Without it, a model or a tool
     # that never answers would keep that member from sending another message.
     max_seconds_per_turn: PositiveFloat = 900
+
+    @model_validator(mode='after')
+    def _side_chats_use_the_main_model_unless_told(self) -> Self:
+        if not self.side_chat_model:
+            self.side_chat_model = self.model
+        return self

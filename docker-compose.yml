@@ -24,6 +24,8 @@ services:
       MARCEL_PUBLIC_URL: ${MARCEL_PUBLIC_URL:-}
       MARCEL_MODEL: ${MARCEL_MODEL:-anthropic:claude-opus-5-5}
       MARCEL_FALLBACK_MODEL: ${MARCEL_FALLBACK_MODEL:-anthropic:claude-opus-4-8}
+      # The model side chats use. Empty: the same as MARCEL_MODEL.
+      MARCEL_SIDE_CHAT_MODEL: ${MARCEL_SIDE_CHAT_MODEL:-}
       # Where the family lives. Marcel is told the day and the hour in this time zone.
       MARCEL_TIMEZONE: ${MARCEL_TIMEZONE:-UTC}
       # A turn still not finished after this many seconds is ended.

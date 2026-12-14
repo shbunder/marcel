@@ -3,8 +3,11 @@
 from collections.abc import Sequence
 from typing import TypedDict
 
+from ag_ui.core import ActivityMessage
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+from marcel_agent.side_chats import SideChatNotePart, note_in
 
 
 class SoFar(TypedDict):
@@ -20,13 +23,18 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
     """Stored messages as AG-UI messages, plus the time each was said, by message id.
 
     The model library decides what a client may see: what the member typed, Marcel's replies
-    and its tool steps. Marcel's instructions and the notes it keeps are left out.
+    and its tool steps. Marcel's instructions and the notes it keeps are left out. A note sent from
+    a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`.
     """
     messages: list[dict[str, object]] = []
     times: dict[str, str] = {}
     for entry in entries:
         said_at = entry.message.timestamp
-        for position, message in enumerate(AGUIAdapter.dump_messages([entry.message])):
+        if (note := note_in(entry.message)) is not None:
+            shown = [_the_note(f'{entry.id}.0', note)]
+        else:
+            shown = AGUIAdapter.dump_messages([entry.message])
+        for position, message in enumerate(shown):
             # What the member typed keeps the id their app gave it. For everything else the
             # library makes up a new id on every load, so it gets one from where it is stored.
             if message.role != 'user':
@@ -37,3 +45,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
             if said_at is not None:
                 times[message.id] = said_at.isoformat()
     return {'messages': messages, 'times': times, 'running': running}
+
+
+def _the_note(message_id: str, note: SideChatNotePart) -> ActivityMessage:
+    content = {'side_chat_id': note.side_chat_id, 'title': note.title, 'text': note.content}
+    return ActivityMessage(id=message_id, activity_type='side_chat_note', content=content)

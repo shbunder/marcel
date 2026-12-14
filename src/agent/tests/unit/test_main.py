@@ -181,3 +181,22 @@ def test_the_assembled_backend_ends_a_turn_that_takes_longer_than_the_setting_al
 
     assert '"type":"RUN_ERROR"' in response.text
     assert 'Marcel took too long to answer' in response.text
+
+
+def test_side_chats_are_answered_by_the_configured_side_chat_model(
+    data_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The main model is a real one, which tests may not call. The side chat model is the model
+    # library's stand-in "test", which calls every tool it is given with "a" and so trips over the
+    # file tools. That error can only come from the stand-in: a real model fails before any tool,
+    # as the main one does here.
+    backend = assemble(Settings(fallback_model='', data_dir=data_dir, side_chat_model='test'), toolsets=[])
+    client = TestClient(backend.app)
+    side = client.post('/side-chats', headers=ANN).json()['id']
+
+    client.post(f'/side-chats/{side}/agent', json=turn_body('Hello'), headers=ANN)
+    client.post('/agent', json=turn_body('Hello'), headers=ANN)
+
+    side_error, main_error = [str(record.exc_info[1]) for record in caplog.records if record.exc_info]
+    assert side_error.startswith("Tool 'read_file' exceeded max retries count of 1.")
+    assert 'Anthropic provider' in main_error

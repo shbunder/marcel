@@ -1,6 +1,6 @@
 # Marcel: how it fits together
 
-Written 2026-12-12, updated 2026-12-13. Parts marked **(built)** exist in `src/agent/` or
+Written 2026-12-12, updated 2026-12-14. Parts marked **(built)** exist in `src/agent/` or
 `src/conn/` and are covered by tests. Everything else is the plan.
 
 ## The picture
@@ -39,8 +39,9 @@ one conversation per member. It knows no connection.
 
 | File | What it does | State |
 |---|---|---|
-| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far, with the member's assistant's current name and tone. `POST /pair` pairs a new phone and says who it belongs to and what their assistant is called. `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. The app's connection screens, relayed to the family's connection service for the member: `GET /connections`, `POST /connections/<id>/sign-in`, `POST /connections/<id>/switch-off` (below). | built |
-| `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time. | built; kept in memory only |
+| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far, with the member's assistant's current name and tone. `POST /pair` pairs a new phone and says who it belongs to and what their assistant is called. `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. The app's connection screens, relayed to the family's connection service for the member: `GET /connections`, `POST /connections/<id>/sign-in`, `POST /connections/<id>/switch-off` (below). The member's side chats under `/side-chats` (below). | built |
+| `marcel_agent/side_chats.py` | Side chats (ADR-017): starting one, listing, finding and deleting a member's own, titling one after its first message, what a new side chat is told of the main conversation, and adding a note from a side chat to the end of the main conversation. | built |
+| `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time, and one per side chat. | built; kept in memory only |
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit, and their assistant's name (1 to 30 characters, Marcel unless given) and tone (plain, warm or playful). Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
 | `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, change a role or daily limit, give one a new link (cutting their old phone off), remove one. | built |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. After the fixed instructions come two short blocks: the name and tone the member gave their assistant (ADR-018), and the day and hour in the family's time zone. When either changes mid-conversation, the change is added to the conversation as a line; what was already sent is never rewritten. | built |
@@ -49,7 +50,7 @@ one conversation per member. It knows no connection.
 | `marcel_agent/errors.py` | What the app is told in words the member reads: a failed turn as one plain sentence and a code; a question in its tool's own words (the AG-UI interrupt's `message`, with the button in its `metadata`). | built |
 | `marcel_agent/files.py` | Each member's own folder (`members/<member id>/` in the data folder, with `inbox/`, `work/`, `outputs/`) and the AI's file tools on it: read, list, find, search everywhere in it; write, edit and make folders in `work/` and `outputs/` only. The folder is picked by who the turn runs for. The tools are the model library's own; they start no program on the server and none of them deletes. | built |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
-| `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables. | built |
+| `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables, among them the model side chats use (`MARCEL_SIDE_CHAT_MODEL`, the main model unless set). | built |
 | `marcel_agent/backup.py` | A command that copies the data folder (databases, family file, signing key, members' files) into a dated folder and keeps the newest 14. Run nightly on the server. | built |
 
 #### The app's connection screens
@@ -118,12 +119,76 @@ What the tests prove today, through the same endpoint the app will use:
   the app is told so.
 - A member with no budget left is stopped before the model is called.
 - One member's memory is stored apart from another's.
+- Side chats (`tests/unit/test_side_chats.py`): a member can start several, continue, list,
+  read and delete them; each is titled after its first message, without asking the model. A
+  side chat is answered by the side chat model with the same instructions, tools and memory, and
+  what it writes to memory the main conversation sees. It counts on the same daily counter, and a
+  member at their limit is stopped there too. It sees the main conversation's latest summary and
+  last two messages, and what it was sent stays byte for byte the same whatever happens in the
+  main conversation afterwards. It never changes the main conversation. A note sent from it shows
+  in `/conversation` as its own kind of entry, the main conversation's model sees it from then on,
+  and everything the main conversation sent before it stays byte for byte the same. Another
+  member's token cannot list, read, send in, send from or delete a side chat.
 - Each member's file tools work in their own folder only, picked by who signed in. A path with
   `..`, an absolute path, a link inside the folder, or another member's id all fail to reach
   another member's files, for reading and for writing. `inbox/` can be read and not changed.
   Writing a file does not ask first. The file tools add nothing to what the model is told
   before each turn, and start no program on the server. A conversation carries on if the data
   folder is moved.
+
+#### Side chats: the API for the app
+
+A member's side chats (ADR-017). Every request needs the member's app token, checked like
+`/conversation`: without a valid one, 401. A side chat id that is not the member's own, another
+member's included, gets 404 `{"detail": "There is no side chat with that id."}`, so nothing is
+given away. A side chat is shown as:
+
+```json
+{"id": "6f1c…", "title": "Can you help me plan…", "updated": "2026-12-14T10:41:07.123456+00:00"}
+```
+
+`title` is `null` until the first message; then it is that message's first words (at most five
+words and 40 characters, with `…` when cut), never changed after. `updated` is when it last
+changed (a new message), with its time zone.
+
+| Request | Answer |
+|---|---|
+| `GET /side-chats` | `{"side_chats": [<side chat>, …]}`, the one changed last first |
+| `POST /side-chats` (no body) | 201, the new `<side chat>`. It is told where the main conversation stands now |
+| `GET /side-chats/<id>?limit=50` | `<side chat>` plus `messages`, `times`, `running`, exactly as `/conversation` gives them. `limit` is 1 to 200 |
+| `DELETE /side-chats/<id>` | 204. 409 while it is still answering |
+| `POST /side-chats/<id>/agent` | One turn, as `POST /agent`: same AG-UI request and event stream, same errors (`daily_limit`, `took_too_long`, `failed`). 409 `{"detail": "Marcel is still answering your last message in this side chat"}` while its previous turn runs. The main conversation and other side chats are not held up |
+| `GET /side-chats/<id>/agent` | The side chat's latest turn again, as `GET /agent`; 204 if there is none |
+| `POST /side-chats/<id>/to-conversation`, body `{"text": "…"}` | 201, the note as `/conversation` shows it from now on (below). `text`: 1 to 4000 characters after trimming, else 422 |
+
+"Send this to the conversation" adds a note to the end of the main conversation. In
+`GET /conversation` it is a standard AG-UI activity message:
+
+```json
+{"id": "01a2….0", "role": "activity", "activityType": "side_chat_note",
+ "content": {"side_chat_id": "6f1c…", "title": "Can you help me plan…", "text": "…"}}
+```
+
+with its time in `times` like any message. `title` is the side chat's title when the note was
+sent (it can be `null`); `side_chat_id` opens the side chat, which can since have been deleted
+(then 404). Sending is refused with 409 while the main conversation is still answering, and
+while it waits for the member's answer to a question (approve or not): that answer has to come
+right after the question. The app sends the text to carry over, for example the answer the
+button sits under.
+
+What the model sees, and why the prompt caches hold:
+
+- **A side chat** runs on the same agent as the main conversation, with the model set by
+  `MARCEL_SIDE_CHAT_MODEL`: the same fixed instructions, the member's assistant block, the hour,
+  memory, tools and files, and the same daily spending counter. When it starts, the main
+  conversation's latest summary (if there is one) and its last two messages are written once as
+  the first entry of the side chat's own history, framed as data in a `<main_conversation>` tag
+  with a note saying this is a side chat. It is never rewritten, so everything the side chat
+  sends stays the same from turn to turn and its cache holds.
+- **A note** is a new entry at the end of the main conversation, framed as data in a
+  `<side_chat_note title="…">` tag. Nothing already stored or already sent changes, so the
+  main conversation's cache holds and Claude accepts its history. The model first sees the note
+  on the member's next message there.
 
 ### marcel-conn, the connection service (in `src/conn/`; arrived as Harry on 2026-12-13)
 The plan: it holds every connection and every sign-in, for every member. It never thinks: it
@@ -181,7 +246,8 @@ Everything lives in one data folder on the home server (a Docker volume):
 
 - `family.json`: members, roles, limits, each member's assistant name and tone.
 - `conversations.sqlite`: every member's conversation, in full. When a conversation grows
-  large, Claude sees a summary of the older part; the full text stays here for search.
+  large, Claude sees a summary of the older part; the full text stays here for search. Each
+  member's side chats are kept here too, under the member's own scope, until they delete them.
 - `memory.sqlite`: each member's notes, in separate spaces.
 - `members/<member id>/`: each member's own files, in `inbox/`, `work/` and `outputs/`.
   Readable by the service user only.

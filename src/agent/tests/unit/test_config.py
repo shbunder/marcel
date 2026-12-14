@@ -53,3 +53,15 @@ def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds
 
     with pytest.raises(ValueError, match='max_seconds_per_turn'):
         Settings()
+
+
+def test_side_chats_use_the_main_model_unless_told_otherwise(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().side_chat_model == 'anthropic:claude-opus-5-5'
+    assert Settings(model='anthropic:claude-sonnet-5-5').side_chat_model == 'anthropic:claude-sonnet-5-5'
+    # Docker passes a setting that was left out as an empty value.
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', '')
+    assert Settings().side_chat_model == 'anthropic:claude-opus-5-5'
+
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'anthropic:claude-haiku-5')
+    assert Settings().side_chat_model == 'anthropic:claude-haiku-5'
+    assert Settings().model == 'anthropic:claude-opus-5-5'

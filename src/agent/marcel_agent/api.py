@@ -2,14 +2,17 @@
 
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Annotated, TypedDict
 
+from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import UsageLimits
-from pydantic_ai.conversation_store import ConversationStore
+from pydantic_ai.conversation_store import ConversationRecord, ConversationStore
 from pydantic_ai.exceptions import RunCancelled
+from pydantic_ai.models import Model
 from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from marcel_agent import history
@@ -18,6 +21,7 @@ from marcel_agent.connections import KitService, Relayed, a_connection_id
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.notes import Notes
+from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.turns import Turns
 
 _bearer = HTTPBearer(auto_error=False)
@@ -43,13 +47,24 @@ def _assistant(member: Member) -> _AssistantShown:
     return {'name': member.assistant.name, 'tone': member.assistant.tone}
 
 
+@dataclass(frozen=True)
+class Answering:
+    """What answers the member: the one agent, how long a turn may take, and the model side chats use.
+
+    `side_chat_model`: None is the agent's own model.
+    """
+
+    agent: MarcelAgent
+    max_seconds_per_turn: float
+    side_chat_model: Model | str | None = None
+
+
 def create_app(
     *,
-    agent: MarcelAgent,
+    answering: Answering,
     family: FamilyFile,
     notes: Notes,
     conversations: ConversationStore,
-    max_seconds_per_turn: float,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
     """`services`: the family's connection services built with the kit. Each one's tools are read once
@@ -65,7 +80,11 @@ def create_app(
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
-    app.include_router(_conversation(agent, family, conversations, max_seconds_per_turn))
+    main_turns = Turns()
+    app.include_router(_conversation(answering, family, conversations, main_turns))
+    side = _SideChatDoor(family, conversations)
+    app.include_router(_side_chats(conversations, side))
+    app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
     app.include_router(_connection_screens(family, services[0] if services else None))
     return app
 
@@ -157,11 +176,20 @@ def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
     return door
 
 
+def _deps(member: Member) -> MemberDeps:
+    return MemberDeps(
+        member_id=member.id,
+        role=member.role,
+        connections_token=member.connections_token,
+        daily_budget_usd=member.daily_budget_usd,
+        assistant=member.assistant,
+    )
+
+
 def _conversation(
-    agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore, max_seconds_per_turn: float
+    answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns
 ) -> APIRouter:
     door = APIRouter()
-    turns = Turns()
 
     def member_for(credentials: HTTPAuthorizationCredentials | None) -> Member:
         return _member_for(family, credentials)
@@ -172,14 +200,8 @@ def _conversation(
         member = member_for(credentials)
         response = await PlainAdapter.dispatch_request(
             request,
-            agent=agent,
-            deps=MemberDeps(
-                member_id=member.id,
-                role=member.role,
-                connections_token=member.connections_token,
-                daily_budget_usd=member.daily_budget_usd,
-                assistant=member.assistant,
-            ),
+            agent=answering.agent,
+            deps=_deps(member),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
             conversation_store=conversations,
@@ -190,7 +212,7 @@ def _conversation(
             usage_limits=UsageLimits(request_limit=None),
             # A turn belongs to the server and outlives the connection, so nothing else ends one
             # that is stuck. And while it runs, the member cannot send another message.
-            timeout=max_seconds_per_turn,
+            timeout=answering.max_seconds_per_turn,
             on_cancel=_took_too_long,
         )
         if not isinstance(response, StreamingResponse):
@@ -231,3 +253,171 @@ def _conversation(
         return {**so_far, 'assistant': _assistant(member)}
 
     return door
+
+
+_NO_SIDE_CHAT = 'There is no side chat with that id.'
+
+# One line of plain text or more, without the spaces around it.
+_NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGEST_NOTE)]
+
+
+class _Note(BaseModel):
+    text: _NoteText
+
+
+class _SideChatShown(TypedDict):
+    id: str
+    # The first words of its first message; None until one is sent.
+    title: str | None
+    # When it last changed, as an ISO 8601 time with its time zone.
+    updated: str
+
+
+class _SideChatSoFar(history.SoFar, _SideChatShown):
+    pass
+
+
+def _shown(record: ConversationRecord) -> _SideChatShown:
+    return {'id': record.conversation_id, 'title': record.title, 'updated': record.updated_at.isoformat()}
+
+
+def _first_words_typed(body: bytes) -> str | None:
+    """What the member typed in a turn's request the model library has accepted, or None if it holds none."""
+    typed = [
+        message for message in RunAgentInput.model_validate_json(body).messages if isinstance(message, UserMessage)
+    ]
+    if not typed:
+        return None
+    content = typed[-1].content
+    return content if isinstance(content, str) else ' '.join(_texts_in(content))
+
+
+def _texts_in(content: Sequence[object]) -> list[str]:
+    return [part.text for part in content if isinstance(part, TextInputContent)]
+
+
+class _SideChatDoor:
+    """What the side chat endpoints share: who may see which side chat, and the side chats' turns."""
+
+    def __init__(self, family: FamilyFile, conversations: ConversationStore) -> None:
+        self.family = family
+        self.side_chats = SideChats(conversations)
+        # One turn at a time per side chat, by side chat id.
+        self.turns = Turns()
+
+    async def found(
+        self, credentials: HTTPAuthorizationCredentials | None, side_chat_id: str
+    ) -> tuple[Member, ConversationRecord]:
+        member = _member_for(self.family, credentials)
+        record = await self.side_chats.find(member.id, side_chat_id)
+        if record is None:
+            # The same answer for another member's side chat as for none at all: nothing is given away.
+            raise HTTPException(status_code=404, detail=_NO_SIDE_CHAT)
+        return member, record
+
+
+def _side_chats(conversations: ConversationStore, side: _SideChatDoor) -> APIRouter:
+    """A member's side chats (ADR-017), kept until deleted, apart from the one conversation: list,
+    start, read and delete."""
+    door = APIRouter()
+    side_chats, turns, found = side.side_chats, side.turns, side.found
+
+    @door.get('/side-chats')
+    async def list_side_chats(credentials: _Credentials) -> dict[str, list[_SideChatShown]]:
+        """The member's side chats, the one changed last first."""
+        member = _member_for(side.family, credentials)
+        return {'side_chats': [_shown(record) for record in await side_chats.of(member.id)]}
+
+    @door.post('/side-chats', status_code=201)
+    async def start_side_chat(credentials: _Credentials) -> _SideChatShown:
+        """A new side chat, told where the main conversation stands now."""
+        member = _member_for(side.family, credentials)
+        return _shown(await side_chats.start(member.id))
+
+    @door.get('/side-chats/{side_chat_id}')
+    async def side_chat_so_far(
+        side_chat_id: str, credentials: _Credentials, limit: Annotated[int, Query(ge=1, le=200)] = 50
+    ) -> _SideChatSoFar:
+        """The newest part of a side chat, shaped like `/conversation`."""
+        member, record = await found(credentials, side_chat_id)
+        entries = await conversations.load_entries(side_chat_id, scope=member.id, limit=limit)
+        so_far = history.for_the_app(entries or [], running=turns.running(side_chat_id))
+        return {**so_far, **_shown(record)}
+
+    @door.delete('/side-chats/{side_chat_id}', status_code=204)
+    async def delete_side_chat(side_chat_id: str, credentials: _Credentials) -> Response:
+        member, _ = await found(credentials, side_chat_id)
+        if turns.running(side_chat_id):
+            raise HTTPException(status_code=409, detail=_STILL_ANSWERING_ON_THE_SIDE)
+        await side_chats.delete(member.id, side_chat_id)
+        return Response(status_code=204)
+
+    return door
+
+
+def _side_chat_turns(
+    answering: Answering, conversations: ConversationStore, side: _SideChatDoor, main_turns: Turns
+) -> APIRouter:
+    """A side chat's turns, and "Send this to the conversation"."""
+    door = APIRouter()
+    side_chats, turns, found = side.side_chats, side.turns, side.found
+
+    @door.post('/side-chats/{side_chat_id}/agent')
+    async def run_side_chat(side_chat_id: str, request: Request, credentials: _Credentials) -> Response:
+        """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
+        member, record = await found(credentials, side_chat_id)
+        response = await PlainAdapter.dispatch_request(
+            request,
+            agent=answering.agent,
+            deps=_deps(member),
+            model=answering.side_chat_model,
+            conversation_store=conversations,
+            conversation_scope=member.id,
+            conversation_id=side_chat_id,
+            usage_limits=UsageLimits(request_limit=None),
+            timeout=answering.max_seconds_per_turn,
+            on_cancel=_took_too_long,
+        )
+        if not isinstance(response, StreamingResponse):
+            return response
+        # As for /agent: nothing waits between this check and the start below.
+        if turns.running(side_chat_id):
+            raise HTTPException(status_code=409, detail=_STILL_ANSWERING_ON_THE_SIDE)
+        turn = turns.start(side_chat_id, response.body_iterator, media_type=response.media_type)
+        response.body_iterator = turn.follow()
+        if record.title is None and (typed := _first_words_typed(await request.body())):
+            await side_chats.name_after(member.id, record, typed)
+        return response
+
+    @door.get('/side-chats/{side_chat_id}/agent')
+    async def latest_side_turn(side_chat_id: str, credentials: _Credentials) -> Response:
+        """The side chat's latest turn again, from its first event to its last, like `GET /agent`."""
+        await found(credentials, side_chat_id)
+        turn = turns.latest(side_chat_id)
+        if turn is None:
+            return Response(status_code=204)
+        return StreamingResponse(turn.follow(), media_type=turn.media_type)
+
+    @door.post('/side-chats/{side_chat_id}/to-conversation', status_code=201)
+    async def send_to_the_conversation(side_chat_id: str, note: _Note, credentials: _Credentials) -> dict[str, object]:
+        """ "Send this to the conversation": a note from this side chat, added to the end of the main
+        conversation. Answers with the note as `/conversation` shows it from now on."""
+        member, record = await found(credentials, side_chat_id)
+        if main_turns.running(member.id):
+            raise HTTPException(status_code=409, detail=_MAIN_STILL_ANSWERING)
+        with main_turns.kept_busy(member.id):
+            try:
+                entry = await side_chats.send_to_the_conversation(member.id, record, note.text)
+            except WaitingForAnAnswerError:
+                raise HTTPException(status_code=409, detail=_MAIN_WAITS_FOR_AN_ANSWER) from None
+        [shown] = history.for_the_app([entry])['messages']
+        return shown
+
+    return door
+
+
+_STILL_ANSWERING_ON_THE_SIDE = 'Marcel is still answering your last message in this side chat'
+_MAIN_STILL_ANSWERING = 'Marcel is still answering in your conversation. Send it again when the answer is done.'
+_MAIN_WAITS_FOR_AN_ANSWER = (
+    'Your conversation is waiting for your answer to a question. Answer it, then send this again.'
+)

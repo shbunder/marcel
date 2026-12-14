@@ -51,6 +51,21 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
   put it in `.env` on a Marcel that is already running, run `docker compose up -d` once: the
   running container only sees the new value after that.
 
+## Side chats and their model
+
+Behind the conversation, each member can open side chats for a quick question on the side
+(ADR-017). They are kept until the member deletes them, stored with the conversations in the
+data volume, and they count against the same daily limit as the conversation.
+
+Side chats can use a lighter, cheaper model than the conversation. Set it in `.env` and run
+`docker compose up -d`:
+
+```sh
+MARCEL_SIDE_CHAT_MODEL=anthropic:claude-sonnet-5-5
+```
+
+Leave it out, or empty, and side chats use the same model as the conversation (`MARCEL_MODEL`).
+
 ## A lost phone, a link that ran out, someone leaving
 
 ```sh

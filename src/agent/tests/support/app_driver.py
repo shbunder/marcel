@@ -29,7 +29,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
-from marcel_agent.api import create_app
+from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
 from marcel_agent.family import FamilyFile, Member, hash_token
@@ -91,6 +91,10 @@ class ScriptedModel:
                 raise
         yield f'Last: {heard[-1]}'
 
+
+MAIN_MODEL = 'scripted-main'
+SIDE_CHAT_MODEL = 'scripted-side-chat'
+"""The names the stand-in model answers under, in the main conversation and in side chats."""
 
 ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
@@ -222,6 +226,27 @@ class AppDriver:
         headers = {} if token is None else {'Authorization': f'Bearer {token}'}
         return self.client.get('/agent', headers=headers)
 
+    def start_side_chat(self, member: str) -> str:
+        """Open a new side chat, as the app does behind the swipe. Returns its id."""
+        response = self.client.post('/side-chats', headers={'Authorization': f'Bearer {member}-app-token'})
+        assert response.status_code == 201, response.text
+        return response.json()['id']
+
+    def say_on_the_side(self, member: str, side_chat: str, text: str) -> str:
+        """Send one message in a side chat and return the full reply."""
+        response = self.post_side_turn(side_chat, text, token=f'{member}-app-token')
+        assert response.status_code == 200, response.text
+        return reply_text(response.text)
+
+    def post_side_turn(self, side_chat: str, text: str, *, token: str | None) -> Response:
+        headers = {} if token is None else {'Authorization': f'Bearer {token}'}
+        return self.client.post(f'/side-chats/{side_chat}/agent', json=turn_body(text), headers=headers)
+
+    def send_to_the_conversation(self, member: str, side_chat: str, text: str) -> Response:
+        """Press "Send this to the conversation" under an answer in a side chat."""
+        headers = {'Authorization': f'Bearer {member}-app-token'}
+        return self.client.post(f'/side-chats/{side_chat}/to-conversation', json={'text': text}, headers=headers)
+
 
 def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
     """The request the app sends for one message. Like the real app, every message and turn gets a fresh id."""
@@ -261,23 +286,26 @@ def start_marcel(
         return 'booked'
 
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools])
+    model = ScriptedModel()
+    # The agent's own model, not an override: an override would also replace the model a side
+    # chat is given, and a test could not tell which one answered.
+    agent.model = FunctionModel(stream_function=model.reply, model_name=MAIN_MODEL)
     conversations = InMemoryConversationStore()
     clock = Clock()
     family = FamilyFile(family_file(FAMILY), clock=clock)
     notes = Notes.in_folder(Path(tempfile.mkdtemp()))
+    side_chat_model = FunctionModel(stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
     app = create_app(
-        agent=agent,
+        answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=side_chat_model),
         family=family,
         notes=notes,
         conversations=conversations,
-        max_seconds_per_turn=settings.max_seconds_per_turn,
         services=() if kit is None else [kit(notes)],
     )
-    model = ScriptedModel()
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
     # turn that outlives its request is still there for the next request. It also starts and
     # stops the app the way the server does.
-    with agent.override(model=FunctionModel(stream_function=model.reply)), TestClient(impatient(app)) as client:
+    with TestClient(impatient(app)) as client:
         yield AppDriver(
             client=client,
             agent=agent,

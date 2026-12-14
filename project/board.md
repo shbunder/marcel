@@ -12,7 +12,6 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
-| **SIDE-1** (backend) | Side chats in marcel-agent (ADR-017) | Kept, several, deleted; same tools and memory; its own model setting; "send this to the conversation" leaves what the main conversation sent byte for byte the same; another member reaches none of it |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -176,13 +175,13 @@ Before connections for the family (M3), and partly before M2:
 
 **Side chat** (owner's idea, 2026-12-13, like the Claude app: swipe up past the end of the
 conversation to ask something on the side)
-- SIDE-1 Side chats behind a swipe (ADR-017, decided by the owner): pull up past the end of
-  the conversation to ask something on the side. Kept, several, switch, delete; same tools,
-  files and memory, may write memories; its model is a server setting (default: the same as the
-  main conversation; the owner's family will use Sonnet or Haiku); counts against the daily limit. It
-  sees memory, the latest summary of the main conversation and its last two messages. "Send
-  this to the conversation" puts a note from the side chat into the main conversation, as its
-  own kind of entry. Kept until deleted. Wireframes by the app design session.
+- SIDE-1b The app's side chats: pull up past the end of the conversation; the list, switch, new,
+  delete with "Undo"; "Send this to the conversation", shown in the main conversation as "From
+  your side chat · <title>" (an AG-UI activity entry) that opens the side chat; a note whose side
+  chat was deleted opens nothing. The backend is built (SIDE-1, shapes in
+  `design/architecture.md`). Differs from ADR-017: the note's text is sent by the app (the answer
+  the button sits under), not written by the model; a model-written sentence is a small follow-up
+  if the owner wants it.
 
 **M4 Trust and finding things**
 - Search and jump to a date. "Catch me up".
@@ -229,6 +228,7 @@ conversation to ask something on the side)
 | **KIT-1b** | Marcel asks in the connection's own words | marcel-agent recognises a kit service and reads its declarations cautiously: anything missing or slightly off means "asks first". A paused writing tool reaches the app with the declared question, its blanks filled from the call (optional parts dropped when empty), and the declared button. A group for the owner is not offered to other members. Proven with the real example service started as its own program | 2026-12-13 |
 | **KIT-2** | Who is calling | marcel-agent signs a one-minute note for every call to a kit service (a standard JWT, Ed25519; key made at first start, in the data folder, in the backup; public key at `/.well-known/jwks.json`). The kit checks it before any tool runs; 16 kinds of bad note are refused with 401. A tool takes a `Caller` to know who asks. Personal tokens per member for Claude Code and Desktop. The note never reaches the model. 338 agent tests, 1,413 of 1,413 planted bugs caught; 170 kit tests | 2026-12-13 |
 | **KIT-1c** | The kit has marcel-agent's gates | CRAP score, four layering rules (each proven able to fail), mutation testing: 1,013 of 1,013 planted bugs caught, three lines exempt with their reasons. Found on the way: no test would have noticed if a group's own address lost its door; one now does. 198 tests, 100% coverage. In CI as kit-mutation | 2026-12-14 |
+| **SIDE-1** (backend) | Side chats in marcel-agent (ADR-017) | A member keeps several side chats until deleted (`/side-chats`: list, start, read, send, replay, delete), each with the same tools, files and memory, answered by `MARCEL_SIDE_CHAT_MODEL` (default: the main model) and counted on the same daily limit. At its start a side chat is given, once, the latest summary and the last two messages of the main conversation; that entry never changes, so its prompt cache holds. "Send this to the conversation" adds a note at the end of the main conversation: proven byte for byte that nothing sent before changes. Another member reaches none of it. 535 agent tests, 2,187 of 2,187 planted bugs caught | 2026-12-14 |
 | **APP-LABELS, APP-SHEET, APP-WELCOME-QUIET, APP-4** | Four look fixes from comparing the app with the wireframes | "Today" and the status word in the pixel font, in capitals. The sheet behind the avatar: the avatar and the assistant's name with a close button, then one card with Connections, This phone and Disconnect, each with a sign and a grey second line; only as tall as it needs. Welcome: "Scan the code" and "Paste the link" first, then the camera or the paste field with "Connect", one step at a time. Older messages blur behind the avatar in a 142-point band that fades out over its last 26 points (it removes two colour filters from the system blur; a future iOS could change that, the fallback is a faint tint). 313 app tests in the simulator, pictures in light and dark | 2026-12-14 |
 | **KIT-5** | The template and the guide "Make your family's connection service", and personal tokens | `src/kit/template/` is a working family service (a group without sign-in, one with a form sign-in, a write that asks first) with its own tests, settings without secrets, a Dockerfile and a compose file beside marcel-agent; it takes the kit from GitHub at the tag `kit-0.1.0`. Proven by copying the template fresh, installing it against the kit and running its tests, in the fast gate. `python -m marcel_kit.tokens new/list/remove` makes a personal token for Claude Code and prints it once. The guide is `docs/make-your-family-service.md`. 357 kit tests, 2,028 of 2,028 planted bugs caught | 2026-12-14 |
 | **KIT-4b** (app) | The app's connection screens | A "Connections" row in the sheet behind the avatar opens the list, grouped as the approved wireframes and the build spec in `design/experience.md` say; each connection opens its own screen per state: the form (labels, help, greyed example, dots for secrets, the "where do I get it" link), a refusal in amber with the sentence the service gave, on, stopped with its date and reason, switching off with or without forgetting, waiting for the owner. Nothing is coded per connection: all of it is built from `GET /connections`, and an unknown state, kind or icon shows greyed or as a plain plug. No sign-in value stays in the app after sending. 294 app tests in the simulator (69 new), with pictures of the list and the form in light and dark. Not tapped through by hand: this Mac has no Simulator window | 2026-12-14 |

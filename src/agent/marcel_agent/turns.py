@@ -9,7 +9,8 @@ and ends a turn that is still running.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterable, AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator, Generator
+from contextlib import contextmanager
 
 type Piece = str | bytes | memoryview
 
@@ -83,13 +84,26 @@ class Turns:
 
     def __init__(self) -> None:
         self._latest: dict[str, Turn] = {}
+        self._kept_busy: set[str] = set()
 
     def latest(self, member_id: str) -> Turn | None:
         return self._latest.get(member_id)
 
     def running(self, member_id: str) -> bool:
         turn = self.latest(member_id)
-        return turn is not None and turn.running
+        return member_id in self._kept_busy or (turn is not None and turn.running)
+
+    @contextmanager
+    def kept_busy(self, member_id: str) -> Generator[None]:
+        """Count as running meanwhile, so no turn starts while something else writes to the conversation.
+
+        A turn that started would find the conversation changed when it saves, and lose its answer.
+        """
+        self._kept_busy.add(member_id)
+        try:
+            yield
+        finally:
+            self._kept_busy.discard(member_id)
 
     def start(self, member_id: str, reply: AsyncIterable[Piece], *, media_type: str | None) -> Turn:
         turn = self._latest[member_id] = Turn(reply, media_type=media_type)
