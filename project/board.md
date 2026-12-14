@@ -72,7 +72,9 @@ by the owner; design in `design/core-and-family.md`)
   (`GET /connections`, sign in, switch off) for the member with a fresh signed note, and passes
   the kit's "not connected" answer on; the app's connection screens draw the form from the
   fields (dots for secrets, the "how do I get one" link), show each state, a refusal, a stopped
-  sign-in with its date and reason, and offer "forget" when switching off. Still open in the
+  sign-in with its date and reason, and offer "forget" when switching off. Every state is drawn
+  on the wireframe canvas, page "M3 Connections", screens 2 to 15; the "Ask" button on screen 11
+  (a child asking a parent) waits until asking a parent is built. Still open in the
   kit: changing the family's key later; two groups sharing one sign-in; groups without a
   sign-in still do not refuse a member's tools themselves (KIT-2b).
 - KIT-5 The template and the guide: "Make your family's connection service".
