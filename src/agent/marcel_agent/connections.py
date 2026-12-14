@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 import mcp.types as mcp_types
@@ -64,6 +65,8 @@ _WRITER_KEYS = ('marcel/asks', 'marcel/button', 'marcel/mayStand')
 
 # Header names ignore letter case, so a change of case is the same header to every reader. KIT-2.
 _AUTHORIZATION = 'Authorization'  # pragma: no mutate
+# The same for the connection screens' body, sent as JSON. KIT-4b.
+_JSON = {'Content-Type': 'application/json'}  # pragma: no mutate
 # A group id as the kit allows it. Anything else is left out: it names a capability and an address.
 _GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
 _PART = re.compile(r'\[([^\[\]]*)\]')
@@ -310,10 +313,14 @@ class KitService:
     the answer to the load or the call.
     """
 
-    def __init__(self, url: str, *, service: str, notes: Notes) -> None:
+    def __init__(
+        self, url: str, *, service: str, notes: Notes, transport: httpx2.AsyncBaseTransport | None = None
+    ) -> None:
+        """`transport`: how the connection screens' requests travel. Left out, over the network."""
         self.url = url.rstrip('/')
         self.service = service
         self._notes = notes
+        self._transport = transport
         self.copy: Copy | None = None
 
     def _note(self, member: str, role: str) -> 'SignedNote':
@@ -404,6 +411,63 @@ class KitService:
         if listed != copy.tools_of(group):
             await self.refresh()
         return None
+
+    # The app's connection screens, relayed. Plain web requests, never tools: the model sees none of it.
+
+    async def screens(self, path: str, *, member: str, role: str, body: bytes | None = None) -> 'Relayed':
+        """Ask the service's connection screens at `path` (under /connections) for this member: GET
+        without a body, POST with one. The body and the answer are passed on unchanged, and so is
+        the answer's status when it is one the kit promises. The member's app token never travels:
+        only a note signed for them."""
+        method = 'GET' if body is None else 'POST'
+        async with httpx2.AsyncClient(
+            auth=self._note(member, role), transport=self._transport, timeout=SCREENS_WAIT
+        ) as client:
+            try:
+                answer = await client.request(method, f'{self.origin}{path}', content=body, headers=_JSON)
+            except httpx2.HTTPError as error:
+                _log.warning('%s did not answer %s %s at %s', self.service, method, path, self.origin, exc_info=error)
+                return Relayed.error(503, SCREENS_NOT_ANSWERING)
+        if answer.status_code not in _PASSED_ON:
+            _log.warning('%s answered %s %s with %s', self.service, method, path, answer.status_code)
+            return Relayed.error(503, SCREENS_CANNOT_USE)
+        return Relayed(answer.status_code, answer.content)
+
+    @property
+    def origin(self) -> str:
+        """Where the connection screens are: the scheme, host and port of the service's MCP
+        address, which the kit serves both from."""
+        address = urlsplit(self.url)
+        return f'{address.scheme}://{address.netloc}'
+
+
+SCREENS_WAIT = 20.0
+"""Seconds the service is given to answer a connection screen. A sign-in may ask an outside service first."""
+SCREENS_NOT_ANSWERING = 'The connection service is not answering right now. Nothing was changed. Try again in a moment.'
+SCREENS_CANNOT_USE = (
+    'The connection service gave an answer Marcel could not use. Nothing is known to have changed. '
+    'If it keeps happening, tell whoever looks after the family server.'
+)
+_PASSED_ON = frozenset({200, 400, 403, 404, 422})
+"""The statuses the kit promises its connection screens answer with, other than 401."""
+
+
+@dataclass(frozen=True)
+class Relayed:
+    """An answer for the app: its status, and JSON as it is to be sent."""
+
+    status: int
+    content: bytes
+
+    @classmethod
+    def error(cls, status: int, sentence: str) -> 'Relayed':
+        return cls(status, json.dumps({'error': sentence}).encode())
+
+
+def a_connection_id(wanted: str) -> bool:
+    """Whether the kit could have given a connection this id. Nothing else is sent on, so no path
+    trick reaches the service."""
+    return _GROUP_ID.fullmatch(wanted) is not None
 
 
 class _Loads(AbstractCapability[MemberDeps]):

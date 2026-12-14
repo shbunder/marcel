@@ -197,6 +197,37 @@ the older Harry. Pointing the agent at marcel-conn, `http://marcel-conn:7430/mcp
 the two are proven together (story CONN-1 on the board). To start or update only the agent:
 `docker compose up -d --build marcel-agent`.
 
+### A service built with the connection kit
+
+A family can run its own connection service, built with the kit in `src/kit` (see its README).
+Point marcel-agent at it with two settings in `.env`:
+
+| Setting | What it holds |
+|---|---|
+| `MARCEL_CONNECTIONS_URL` | The service's MCP address, for example `http://family-kit:7430/mcp` |
+| `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)` |
+
+The app's connection screens go through marcel-agent. It passes three requests on to the
+service, for the member whose phone asks, with a signed note naming them:
+
+| The app asks | What it does |
+|---|---|
+| `GET /connections` | Lists the member's connections, with the state of each |
+| `POST /connections/<id>/sign-in` | Signs the member in, with the values they typed |
+| `POST /connections/<id>/switch-off` | Switches the connection off for them, and can forget what they gave |
+
+- marcel-agent sends them to the same host and port as `MARCEL_CONNECTIONS_URL`, at
+  `/connections`. The service must serve both from there; the kit does.
+- The service's answers reach the app unchanged. If the service does not answer within 20
+  seconds, the app is told so in one sentence (status 503).
+- Without `MARCEL_CONNECTIONS_SERVICE`, the app shows no connections.
+- The AI never sees any of it.
+
+**The sign-ins are kept by the family's service, not by marcel-agent.** Its settings
+`MARCEL_KIT_SECRET_KEY` (the family's key the sign-ins are encrypted with) and `MARCEL_KIT_DATA`
+(the folder they are kept in) go in that service's own environment. marcel-agent never holds
+them and never needs them. Keep a copy of the key: without it every member signs in again.
+
 ## Updating
 
 ```sh

@@ -16,6 +16,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.request
 from collections.abc import AsyncIterator, Generator, Iterator
@@ -63,6 +64,7 @@ CALLS: dict[str, tuple[str, str, dict[str, Any]]] = {
     'Add milk to the notes': ('notes', 'notes_add', {'line': 'milk'}),
     'How much does the service hold?': ('admin', 'admin_status', {}),
     'How much do the notes hold?': ('notes', 'admin_status', {}),
+    'What is in my vault?': ('vault', 'vault_list', {}),
 }
 EVERY_TOOL = {
     'media_search',
@@ -111,7 +113,8 @@ class Running:
                 'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys()),
                 # The example keeps sign-ins, so it starts only with a family key and a folder.
                 'MARCEL_KIT_SECRET_KEY': base64.urlsafe_b64encode(os.urandom(32)).decode(),
-                'MARCEL_KIT_DATA': str(key.parent / 'kit-data'),
+                # A folder of its own: each start has a new family key, which could not read another's files.
+                'MARCEL_KIT_DATA': tempfile.mkdtemp(prefix='kit-data-', dir=key.parent),
             },
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -608,3 +611,121 @@ def test_a_service_that_marcel_agent_signs_for_by_the_wrong_name_lets_nothing_in
         assert marcel.services[0].copy is None
         assert 'The service says' not in reply_text(reply)
         assert 'another-family service is not answering' in reply_text(reply)
+
+
+# The app's connection screens, relayed for the member.
+
+PASSWORD = 'open-sesame'
+"""The one password the example's pretend vault accepts."""
+VAULT_LOGIN = {'username': 'ben-at-the-vault', 'password': PASSWORD}
+
+
+def _screen(marcel: Marcel, member: str, path: str, body: dict[str, Any] | None = None) -> httpx2.Response:
+    headers = {'Authorization': f'Bearer {member}-app'}
+    if body is None:
+        return marcel.client.get(path, headers=headers)
+    return marcel.client.post(path, json=body, headers=headers)
+
+
+def _states(answer: httpx2.Response) -> dict[str, str]:
+    assert answer.status_code == 200, answer.text
+    return {connection['id']: connection['state'] for connection in answer.json()['connections']}
+
+
+def test_the_app_lists_a_members_connections_through_marcel(marcel: Marcel) -> None:
+    ADDRESSES.clear()
+    CALLERS.clear()
+
+    ben = _screen(marcel, 'ben', '/connections')
+    ann = _screen(marcel, 'ann', '/connections')
+
+    assert _states(ben) == {'media': 'on', 'notes': 'on', 'admin': 'owner-only', 'vault': 'off'}
+    assert _states(ann) == {'media': 'on', 'notes': 'on', 'admin': 'on', 'vault': 'off'}
+    [vault] = [connection for connection in ben.json()['connections'] if connection['id'] == 'vault']
+    assert [field['name'] for field in vault['signIn']['fields']] == ['username', 'password']
+    assert ADDRESSES == ['/connections', '/connections']
+    assert CALLERS == [('ben', 'member'), ('ann', 'owner')]
+
+
+def test_a_member_signs_in_sees_it_on_and_switches_it_off_and_no_answer_holds_the_password(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        signed_in = _screen(marcel, 'ben', '/connections/vault/sign-in', {'values': VAULT_LOGIN})
+        listed = _screen(marcel, 'ben', '/connections')
+        switched_off = _screen(marcel, 'ben', '/connections/vault/switch-off', {'forget': True})
+        afterwards = _screen(marcel, 'ben', '/connections')
+
+        assert (signed_in.status_code, signed_in.json()['connection']['state']) == (200, 'on')
+        assert _states(listed)['vault'] == 'on'
+        assert (switched_off.status_code, switched_off.json()['connection']['state']) == (200, 'off')
+        assert _states(afterwards)['vault'] == 'off'
+        for answer in (signed_in, listed, switched_off, afterwards):
+            assert PASSWORD not in answer.text
+        # Ann's connections are her own: Ben's sign-in is not hers.
+        assert _states(_screen(marcel, 'ann', '/connections'))['vault'] == 'off'
+
+
+def test_a_sign_in_the_outside_refuses_gives_its_reason_and_not_the_password(marcel: Marcel) -> None:
+    refused = _screen(
+        marcel, 'ben', '/connections/vault/sign-in', {'values': {'username': 'ben', 'password': 'not-it'}}
+    )
+
+    assert (refused.status_code, refused.json()) == (422, {'refused': 'the vault did not accept that password'})
+    assert 'not-it' not in refused.text
+    assert _states(_screen(marcel, 'ben', '/connections'))['vault'] == 'off'
+
+
+def test_the_services_own_refusals_pass_through_unchanged(marcel: Marcel) -> None:
+    missing = _screen(marcel, 'ben', '/connections/nothing_here/sign-in', {'values': {}})
+    unfit = _screen(marcel, 'ben', '/connections/vault/sign-in', {'values': {'username': 'ben'}})
+
+    assert (missing.status_code, missing.json()) == (404, {'error': "there is no connection 'nothing_here'"})
+    assert unfit.status_code == 400
+    assert list(unfit.json()) == ['error']
+
+
+def test_a_sign_in_through_the_app_never_reaches_the_model(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        assert _screen(marcel, 'ben', '/connections/vault/sign-in', {'values': VAULT_LOGIN}).status_code == 200
+
+        reply = _ask(marcel, 'ben', 'Is Up here?')
+
+        assert reply_text(reply).startswith('The service says: {"films": [{"title": "Up"')
+        seen = ModelMessagesTypeAdapter.dump_json(SEEN).decode()
+        assert 'Is Up here?' in seen, 'the model was not shown the message at all'
+        # The group's own description speaks of sign-ins; the request itself never appears.
+        for trace in (PASSWORD, 'ben-at-the-vault', '/sign-in', '/connections', '"values"', 'username'):
+            assert trace not in seen
+            assert all(trace not in shown.instructions for shown in SHOWN)
+
+
+def test_the_services_not_connected_sentence_reaches_the_model_whole(marcel: Marcel) -> None:
+    reply = _ask(marcel, 'ben', 'What is in my vault?')
+
+    said = 'ben has not connected Vault yet. They can switch it on in the Marcel app. Nothing was done.'
+    assert reply_text(reply) == f'The service says: {json.dumps(said)}'
+    [answer] = [
+        part
+        for message in SEEN
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'vault_list'
+    ]
+    assert (answer.outcome, answer.content) == ('failed', said)
+
+
+def test_without_an_answer_from_the_service_the_app_is_told_plainly(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        own_service.stop()
+
+        listed = _screen(marcel, 'ben', '/connections')
+        signed_in = _screen(marcel, 'ben', '/connections/vault/sign-in', {'values': VAULT_LOGIN})
+
+        sentence = 'The connection service is not answering right now. Nothing was changed. Try again in a moment.'
+        assert (listed.status_code, listed.json()) == (503, {'error': sentence})
+        assert (signed_in.status_code, signed_in.json()) == (503, {'error': sentence})

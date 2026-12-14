@@ -73,6 +73,6 @@ def assemble(
         notes=notes,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
         max_seconds_per_turn=settings.max_seconds_per_turn,
-        starting=[service.refresh for service in services],
+        services=services,
     )
     return Backend(app=app, agent=agent, services=tuple(services))

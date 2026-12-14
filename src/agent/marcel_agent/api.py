@@ -1,6 +1,6 @@
 """What the app talks to."""
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, TypedDict
 
@@ -10,10 +10,11 @@ from pydantic import BaseModel, Field
 from pydantic_ai import UsageLimits
 from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.exceptions import RunCancelled
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.connections import KitService, Relayed, a_connection_id
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.notes import Notes
@@ -49,21 +50,73 @@ def create_app(
     notes: Notes,
     conversations: ConversationStore,
     max_seconds_per_turn: float,
-    starting: Sequence[Callable[[], Awaitable[object]]] = (),
+    services: Sequence[KitService] = (),
 ) -> FastAPI:
-    """`starting`: what to do once when the server starts, before the first request is answered."""
+    """`services`: the family's connection services built with the kit. Each one's tools are read once
+    when the server starts, before the first request is answered. The app's connection screens are
+    relayed to the first; there is one today."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
-        for start in starting:
-            await start()
+        for service in services:
+            await service.refresh()
         yield
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_conversation(agent, family, conversations, max_seconds_per_turn))
+    app.include_router(_connection_screens(family, services[0] if services else None))
     return app
+
+
+_NO_SERVICE = 'This family has no connection service set up, so there is nothing to sign in to or switch off.'
+_NO_SUCH = 'There is no connection with that name.'
+
+
+def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | None) -> Member:
+    member = family.authenticate(credentials.credentials) if credentials else None
+    if member is None:
+        raise HTTPException(status_code=401, detail='unknown or missing app token')
+    return member
+
+
+def _connection_screens(family: FamilyFile, kit: KitService | None) -> APIRouter:
+    """The app's connection screens, relayed to the family's connection service for the member.
+
+    Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
+    """
+    door = APIRouter()
+
+    def sent(relayed: Relayed) -> Response:
+        return Response(relayed.content, status_code=relayed.status, media_type='application/json')
+
+    async def change(connection: str, action: str, request: Request, credentials: _Credentials) -> Response:
+        member = _member_for(family, credentials)
+        if kit is None:
+            return JSONResponse({'error': _NO_SERVICE}, status_code=404)
+        if not a_connection_id(connection):
+            return JSONResponse({'error': _NO_SUCH}, status_code=404)
+        path = f'/connections/{connection}/{action}'
+        return sent(await kit.screens(path, member=member.id, role=member.role, body=await request.body()))
+
+    @door.get('/connections')
+    async def connections(credentials: _Credentials) -> Response:
+        """The member's connections, with the state of each, as the service lists them."""
+        member = _member_for(family, credentials)
+        if kit is None:
+            return JSONResponse({'connections': []})
+        return sent(await kit.screens('/connections', member=member.id, role=member.role))
+
+    @door.post('/connections/{connection}/sign-in')
+    async def sign_in(connection: str, request: Request, credentials: _Credentials) -> Response:
+        return await change(connection, 'sign-in', request, credentials)
+
+    @door.post('/connections/{connection}/switch-off')
+    async def switch_off(connection: str, request: Request, credentials: _Credentials) -> Response:
+        return await change(connection, 'switch-off', request, credentials)
+
+    return door
 
 
 def _took_too_long(_: RunCancelled) -> None:
@@ -111,10 +164,7 @@ def _conversation(
     turns = Turns()
 
     def member_for(credentials: HTTPAuthorizationCredentials | None) -> Member:
-        member = family.authenticate(credentials.credentials) if credentials else None
-        if member is None:
-            raise HTTPException(status_code=401, detail='unknown or missing app token')
-        return member
+        return _member_for(family, credentials)
 
     @door.post('/agent')
     async def run_agent(request: Request, credentials: _Credentials) -> Response:

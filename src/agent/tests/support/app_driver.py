@@ -31,6 +31,7 @@ from pydantic_ai_harness.memory import InMemoryMemoryStore
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import create_app
 from marcel_agent.config import Settings
+from marcel_agent.connections import KitService
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.members import pairing_link
 from marcel_agent.notes import Notes
@@ -236,7 +237,11 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 
 @contextmanager
-def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
+def start_marcel(
+    settings: Settings | None = None, *, kit: Callable[[Notes], KitService] | None = None
+) -> Generator[AppDriver]:
+    """`kit`: makes the family's connection service the app's connection screens are relayed to,
+    given the notes marcel-agent signs with. Left out, the family has none."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -266,6 +271,7 @@ def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
         notes=notes,
         conversations=conversations,
         max_seconds_per_turn=settings.max_seconds_per_turn,
+        services=() if kit is None else [kit(notes)],
     )
     model = ScriptedModel()
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
