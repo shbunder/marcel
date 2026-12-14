@@ -5,8 +5,11 @@ The example service's vault is a pretend outside service that accepts one test p
 call to it is written down in `OUTSIDE`, so a test can see that nothing outside was called.
 """
 
+import dataclasses
+import functools
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
@@ -269,6 +272,68 @@ async def test_kept_sign_ins_cannot_be_read_with_another_key(service: Service, t
     )
 
 
+KEY_CHANGED = (
+    "cannot read its kept sign-ins: the service's key changed. "
+    'The owner needs to set it back, or everyone signs in again.'
+)
+
+
+def kit_log(caplog: pytest.LogCaptureFixture) -> list[tuple[str, int, str]]:
+    return [record for record in caplog.record_tuples if record[0] == 'marcel_kit']
+
+
+def unreadable_said(tmp_path: Path, member: str) -> list[tuple[str, int, str]]:
+    """What the server's log holds when a member's kept sign-ins cannot be opened: the full path, and why."""
+    said = f'{kept_file(tmp_path / "data", member)} cannot be read with MARCEL_KIT_SECRET_KEY: was the key changed?'
+    return [('marcel_kit', logging.ERROR, said)]
+
+
+async def test_a_tool_whose_kept_sign_ins_the_key_cannot_open_says_so_plainly_without_the_folder(
+    example: ModuleType, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    await sign_in(example.service, Keep(tmp_path / 'data', KEY), 'ben-token', BENS)
+    example.OUTSIDE.clear()
+    other = Keep(tmp_path / 'data', Fernet.generate_key())
+
+    result = await call(example.service, other, BEN, 'vault_list')
+
+    assert result.is_error is True
+    assert text(result) == f'Vault {KEY_CHANGED} Nothing was done.'
+    assert str(tmp_path) not in repr(result)
+    assert example.OUTSIDE == []
+    assert kit_log(caplog) == unreadable_said(tmp_path, 'ben')
+
+
+@pytest.mark.parametrize(
+    ('method', 'path', 'body'),
+    [
+        ('GET', '/connections', None),
+        ('POST', '/connections/vault/sign-in', {'values': BENS}),
+        ('POST', '/connections/vault/switch-off', {}),
+    ],
+    ids=['listing', 'signing in', 'switching off'],
+)
+async def test_the_connection_screens_say_plainly_the_key_cannot_open_the_kept_sign_ins_without_the_folder(
+    example: ModuleType,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+    path: str,
+    body: Any,
+) -> None:
+    await sign_in(example.service, Keep(tmp_path / 'data', KEY), 'ben-token', BENS)
+    example.OUTSIDE.clear()
+    other = Keep(tmp_path / 'data', Fernet.generate_key())
+
+    async with web(example.service, other) as client:
+        answer = await client.request(method, path, json=body, headers=bearer('ben-token'))
+
+    assert (answer.status_code, answer.json()) == (500, {'error': f'The service {KEY_CHANGED}'})
+    assert str(tmp_path) not in answer.text
+    assert example.OUTSIDE == []
+    assert kit_log(caplog) == unreadable_said(tmp_path, 'ben')
+
+
 @pytest.mark.parametrize(
     ('values', 'message'),
     [
@@ -363,6 +428,85 @@ async def test_a_tool_of_a_connection_the_member_may_not_have_says_so(service: S
 
     assert text(result) == 'Vault is not for children. Nothing was done.'
     assert (result.meta or {})['marcel/notConnected']['state'] == 'not-for-children'
+
+
+class Asked(TypedDict):
+    asked_by: str
+
+
+def watched_admin_status(example: ModuleType) -> list[Caller]:
+    """Who the example's owner-only tool actually ran for, from now on."""
+    ran: list[Caller] = []
+    [declared] = example.admin.tools
+    original = declared.function
+
+    @functools.wraps(original)
+    def admin_status(caller: Caller) -> Any:
+        ran.append(caller)
+        return original(caller)
+
+    example.admin.tools[0] = dataclasses.replace(declared, function=admin_status)
+    return ran
+
+
+async def test_a_tool_of_an_owner_only_group_without_a_sign_in_is_refused_to_a_member_and_never_runs(
+    example: ModuleType, keep: Keep
+) -> None:
+    ran = watched_admin_status(example)
+
+    result = await call(example.service, keep, BEN, 'admin_status')
+
+    assert result.is_error is True
+    assert text(result) == 'Admin is for the owner only. Nothing was done.'
+    assert (result.meta or {})['marcel/notConnected'] == {'connection': 'admin', 'state': 'owner-only', 'stopped': None}
+    assert ran == []
+
+
+async def test_a_tool_of_an_owner_only_group_without_a_sign_in_still_runs_for_the_owner(
+    example: ModuleType, keep: Keep
+) -> None:
+    ran = watched_admin_status(example)
+
+    result = await call(example.service, keep, ANN, 'admin_status')
+
+    assert (result.is_error, result.structured_content) == (False, {'films': 3, 'notes': 0, 'asked_by': 'ann'})
+    assert ran == [ANN]
+
+
+async def test_a_tool_of_an_adults_group_without_a_sign_in_is_refused_to_a_child_and_changes_nothing(
+    example: ModuleType, keep: Keep
+) -> None:
+    result = await call(example.service, keep, CAS, 'notes_add', {'line': 'cas was here'})
+
+    assert result.is_error is True
+    assert text(result) == 'Notes is not for children. Nothing was done.'
+    assert (result.meta or {})['marcel/notConnected'] == {
+        'connection': 'notes',
+        'state': 'not-for-children',
+        'stopped': None,
+    }
+    assert example.NOTES == []
+
+
+async def test_a_tool_of_a_group_a_child_needs_permission_for_is_refused_to_a_child_and_runs_for_an_adult(
+    keep: Keep,
+) -> None:
+    family = Service('example-family', kit=1)
+    games = family.group('games', 'Games', for_='children-with-permission')
+    ran: list[str] = []
+
+    @games.reads(summary='I say who asks')
+    def games_who(caller: Caller) -> Asked:
+        """Who asks."""
+        ran.append(caller.member)
+        return {'asked_by': caller.member}
+
+    for_cas = await call(family, keep, CAS, 'games_who')
+    for_ben = await call(family, keep, BEN, 'games_who')
+
+    assert text(for_cas) == 'Games is not for children. Nothing was done.'
+    assert (for_ben.is_error, for_ben.structured_content) == (False, {'asked_by': 'ben'})
+    assert ran == ['ben']
 
 
 async def test_the_sign_in_is_handed_to_the_tool_and_is_not_an_argument_the_ai_sees(service: Service) -> None:

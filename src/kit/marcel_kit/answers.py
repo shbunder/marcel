@@ -5,12 +5,15 @@ door let it in (caller.py). That parameter is taken out of what the AI sees, so 
 neither see nor choose it. Called directly, as in a family's own tests, the tool is an ordinary
 function: pass a `Caller` like any other argument.
 
-A tool of a group with a sign-in runs only when the calling member's connection is on, and is
-handed their sign-in in a parameter typed `SignIn`, hidden from the AI in the same way. When the
-connection is not on, the tool does not run: the answer is an error with a sentence the AI can
-pass on ("ben has not connected Vault yet"), and in its `_meta`, under `marcel/notConnected`, the
-connection, its state and, if it stopped, when and why. A tool that raises `SignInRefused` marks
-the member's sign-in as stopped, and is answered the same way.
+A tool runs only when the calling member's connection to its group is on: the group is for them
+(connections.py decides, with or without a sign-in), and a group with a sign-in has theirs. The
+tool is handed their sign-in in a parameter typed `SignIn`, hidden from the AI in the same way.
+When the connection is not on, the tool does not run: the answer is an error with a sentence the
+AI can pass on ("Admin is for the owner only.", "ben has not connected Vault yet"), and in its
+`_meta`, under `marcel/notConnected`, the connection, its state and, if it stopped, when and why.
+A tool that raises `SignInRefused` marks the member's sign-in as stopped, and is answered the
+same way. When the service's key cannot open the member's kept sign-ins, the tool does not run
+either: the answer says so plainly, and the file's path goes to the server's log alone.
 
 Every answer is checked against the tool's declared shape. A wrong answer becomes an error that
 names only the place that is wrong, never the value: the value may be a member's private data,
@@ -28,9 +31,9 @@ from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError, to_json
 
 from marcel_kit.caller import calling
-from marcel_kit.connections import Look, look, sentence, stop
+from marcel_kit.connections import KEY_CHANGED, Look, key_changed, look, sentence, stop
 from marcel_kit.declare import Declared, Group
-from marcel_kit.kept import Keep
+from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignIn, SignInRefused
 
 
@@ -71,7 +74,11 @@ def checked(group: Group, tool: Declared, keep: Keep | None) -> Callable[..., An
 def _hand(group: Group, tool: Declared, keep: Keep | None, kwargs: dict[str, Any]) -> dict[str, Any] | ToolResult:
     """The arguments the tool runs with, or, when the member's connection is not on, the answer instead."""
     caller = calling()
-    seen = Look('on') if group.sign_in is None else look(group, caller, keep)
+    try:
+        seen = look(group, caller, keep)
+    except KeyChangedError as error:
+        key_changed(error)
+        return ToolResult(f'{group.name} {KEY_CHANGED} Nothing was done.', is_error=True)
     if seen.state != 'on':
         return _not_connected(group, seen, sentence(group, caller, seen))
     hidden = {tool.caller: caller, tool.sign_in: SignIn(seen.values)}

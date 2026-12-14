@@ -13,7 +13,9 @@ the request, decides whose connections these are. Every answer is JSON:
 
 Anything else is `{"error": "<what is wrong>"}`: 401 without a note or token the door accepts,
 404 for a connection that does not exist, 403 for one the member may not have, 400 for a request
-that does not fit. No answer ever holds a value the member gave: no secret ever comes back.
+that does not fit, 500 when the service's key cannot open the member's kept sign-ins (the file's
+path goes to the server's log alone). No answer ever holds a value the member gave: no secret
+ever comes back.
 """
 
 import re
@@ -25,9 +27,9 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from marcel_kit.caller import Caller, Door
-from marcel_kit.connections import NotAccepted, fields_for, look, sign_in, switch_off
+from marcel_kit.connections import KEY_CHANGED, NotAccepted, fields_for, key_changed, look, sign_in, switch_off
 from marcel_kit.declare import Group, Service
-from marcel_kit.kept import Keep
+from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignInRefused
 
 Handler = Callable[[Request, Caller], Awaitable[dict[str, Any]]]
@@ -84,6 +86,9 @@ def _answered(handle: Handler, door: Door) -> Callable[[Request], Awaitable[JSON
             return JSONResponse({'error': str(no)}, status_code=no.status)
         except SignInRefused as refused:
             return JSONResponse({'refused': str(refused)}, status_code=422)
+        except KeyChangedError as error:
+            key_changed(error)
+            return JSONResponse({'error': f'The service {KEY_CHANGED}'}, status_code=500)
 
     return endpoint
 

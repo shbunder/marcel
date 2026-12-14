@@ -113,10 +113,14 @@ The kit fills it in for every call and leaves it out of what the AI sees, so the
 see nor choose it. The tool stays a plain function: in a family's own tests, pass a `Caller`
 like any other argument. A question may not use it as a blank.
 
-Not yet: the service itself refusing a tool of an owner-only group to a member, when the group
-has no sign-in (marcel-agent does not offer it, but the service does not check it; a group with
-a sign-in does refuse, see "Sign-ins"), and sign-in by the MCP authorization
-standard for claude.ai (KIT-7).
+**A tool runs only for a member the group is for**, with or without a sign-in. An `owner` group's
+tools refuse anyone but the owner; an `adults` or `children-with-permission` group's tools refuse
+a child (asking a parent is not built yet). The tool does not run, and the answer is the same
+plain refusal as for a connection that is not on (see "Not connected" below), for example `Admin
+is for the owner only. Nothing was done.` The tool list still shows every tool to everyone:
+marcel-agent leaves out the ones a member may not have, and a refused call does nothing.
+
+Not yet: sign-in by the MCP authorization standard for claude.ai (KIT-7).
 
 ## Sign-ins
 
@@ -177,7 +181,8 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 - **A tool is handed the sign-in** by taking a parameter typed `SignIn`, the same way as `Caller`:
   the AI never sees it. The values are the calling member's own and the family's settings. Only a
   group with a form may have such a tool.
-- **Not connected.** When the member's connection is not on, no tool of the group runs. The
+- **Not connected.** When the member's connection is not on (including a group they may not
+  have, with or without a sign-in), no tool of the group runs. The
   answer is an MCP error with a sentence the AI can pass on, ending "Nothing was done.", for
   example `ben has not connected iCloud yet. They can switch it on in the Marcel app. Nothing was
   done.` Its `_meta` holds `marcel/notConnected`: `{"connection": "icloud", "state": "off",
@@ -212,6 +217,13 @@ readable only by the service's own user. Nothing stays in memory between calls.
 A service with a form sign-in does not start without both. A key that is not a Fernet key stops
 the start too.
 
+**When the key changed** and no longer opens a member's file, nothing is done and no answer names
+the file or the folder. A tool answers `Vault cannot read its kept sign-ins: the service's key
+changed. The owner needs to set it back, or everyone signs in again. Nothing was done.` The
+connection screens answer 500 `{"error": "The service cannot read its kept sign-ins: the
+service's key changed. The owner needs to set it back, or everyone signs in again."}`. The
+server's log (logger `marcel_kit`, level error) holds the file's full path.
+
 ### The connection screens
 
 Plain web requests with JSON, outside MCP. marcel-agent relays them from the app with its signed
@@ -227,7 +239,8 @@ connections they are, never the request. Without a note or token the door accept
 
 Every other refusal is `{"error": "<what is wrong>"}`: 400 for a body that does not fit (not a
 JSON object, values that are not text, fields missing or extra, a connection without a form),
-403 for a connection the member may not have, 404 for one that does not exist. The values must
+403 for a connection the member may not have, 404 for one that does not exist, 500 when the
+service's key cannot open the member's kept sign-ins (see "When the key changed"). The values must
 be exactly the fields the member is shown. The owner is also shown the family fields.
 
 A `<connection>`:

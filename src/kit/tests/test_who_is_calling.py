@@ -116,12 +116,31 @@ async def test_a_call_with_a_valid_note_reaches_the_tool_and_the_tool_sees_who_i
     assert await status_as(service, note()) == {'films': 3, 'notes': 0, 'asked_by': 'ann'}
 
 
-async def test_the_tool_sees_the_member_and_role_the_note_names(service: Service) -> None:
-    async with calling(service, note(sub='ben', role='member')) as client:
-        result = await client.call_tool('admin_status', {})
+class Asker(TypedDict):
+    member: str
+    role: str
 
-    assert result.structured_content is not None
-    assert result.structured_content['asked_by'] == 'ben'
+
+def who_asks() -> Service:
+    """A service with one tool for everyone that says who asks: the example's admin_status is the owner's alone."""
+    family = Service('example-family', kit=1)
+    admin = family.group('admin', 'Who asks', for_='everyone')
+
+    @admin.reads(summary='I say who asks')
+    def admin_asker(asker: Caller) -> Asker:
+        """Who asks."""
+        return {'member': asker.member, 'role': asker.role}
+
+    return family
+
+
+async def asker_as(family: Service, token: str, guard: Door | None = None) -> dict[str, Any] | None:
+    async with calling(family, token, guard) as client:
+        return (await client.call_tool('admin_asker', {})).structured_content
+
+
+async def test_the_tool_sees_the_member_and_role_the_note_names() -> None:
+    assert await asker_as(who_asks(), note(sub='ben', role='member')) == {'member': 'ben', 'role': 'member'}
 
 
 @pytest.mark.parametrize(
@@ -182,24 +201,8 @@ async def test_every_group_address_refuses_a_call_without_a_note(service: Servic
     assert answer.status_code == 401
 
 
-class Asker(TypedDict):
-    member: str
-    role: str
-
-
 async def test_the_tool_is_handed_the_member_and_the_role_the_note_names() -> None:
-    family = Service('example-family', kit=1)
-    admin = family.group('admin', 'Who asks', for_='everyone')
-
-    @admin.reads(summary='I say who asks')
-    def admin_asker(asker: Caller) -> Asker:
-        """Who asks."""
-        return {'member': asker.member, 'role': asker.role}
-
-    async with calling(family, note(sub='ben', role='parent')) as client:
-        result = await client.call_tool('admin_asker', {})
-
-    assert result.structured_content == {'member': 'ben', 'role': 'parent'}
+    assert await asker_as(who_asks(), note(sub='ben', role='parent')) == {'member': 'ben', 'role': 'parent'}
 
 
 async def test_a_call_without_a_note_is_refused(service: Service) -> None:
@@ -219,10 +222,10 @@ async def test_a_refused_call_is_answered_401_before_any_tool_runs(example: Modu
     assert example.NOTES == []
 
 
-async def test_a_personal_token_lets_its_member_in_as_who_it_names(service: Service) -> None:
+async def test_a_personal_token_lets_its_member_in_as_who_it_names() -> None:
     guard = the_door(**{'bens-claude-token': Caller('ben', 'member')})
 
-    assert await status_as(service, 'bens-claude-token', guard) == {'films': 3, 'notes': 0, 'asked_by': 'ben'}
+    assert await asker_as(who_asks(), 'bens-claude-token', guard) == {'member': 'ben', 'role': 'member'}
 
 
 async def test_a_token_that_is_not_one_of_the_personal_tokens_is_refused(service: Service) -> None:
@@ -235,14 +238,14 @@ async def test_a_service_given_no_key_and_no_tokens_lets_no_one_in(service: Serv
     assert await refused(service, note(), Door('example-family')) == 401
 
 
-async def test_the_test_helper_calls_as_the_owner_unless_told_otherwise(service: Service) -> None:
-    async with connect(service) as client:
-        owner = (await client.call_tool('admin_status', {})).structured_content
-    async with connect(service, caller=Caller('cas', 'member')) as client:
-        member = (await client.call_tool('admin_status', {})).structured_content
+async def test_the_test_helper_calls_as_the_owner_unless_told_otherwise() -> None:
+    family = who_asks()
+    async with connect(family) as client:
+        owner = (await client.call_tool('admin_asker', {})).structured_content
+    async with connect(family, caller=Caller('cas', 'member')) as client:
+        member = (await client.call_tool('admin_asker', {})).structured_content
 
-    assert (owner or {})['asked_by'] == 'owner'
-    assert (member or {})['asked_by'] == 'cas'
+    assert (owner, member) == ({'member': 'owner', 'role': 'owner'}, {'member': 'cas', 'role': 'member'})
 
 
 async def test_the_caller_is_handed_to_the_tool_and_is_not_an_argument_the_ai_sees(service: Service) -> None:

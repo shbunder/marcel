@@ -12,14 +12,28 @@ The one place that decides it, for the tools (answers.py) and for the app's scre
 """
 
 import inspect
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 from marcel_kit.caller import Caller
 from marcel_kit.declare import Group
-from marcel_kit.kept import Keep
+from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Field, Form, SignIn
+
+_log = logging.getLogger('marcel_kit')
+
+KEY_CHANGED = (
+    "cannot read its kept sign-ins: the service's key changed. "
+    'The owner needs to set it back, or everyone signs in again.'
+)
+"""Said after the connection's or the service's name. Never the file's path: the AI and the app read it."""
+
+
+def key_changed(error: KeyChangedError) -> None:
+    """Write down, on the server alone, which kept file could not be opened and why."""
+    _log.error(str(error))
 
 
 class NotAccepted(Exception):  # noqa: N818 -- it reads as the answer: not accepted

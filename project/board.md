@@ -65,12 +65,8 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 by the owner; design in `design/core-and-family.md`)
 - KIT-3b Tool names from several services can clash (groups are already named per service);
   the cached copy of a service's tools lives in memory only.
-- KIT-4c When the family's key cannot open a member's kept sign-ins, the error a tool gives
-  names the server's full folder path, and it reaches the model. Say it plainly without the path
-  ("this service's key changed; the owner must sign in again"), and log the path instead.
-- KIT-2b The kit itself refuses a tool of a group the calling member may not have (today
-  marcel-agent only leaves it out). And a question shows words the AI chose (the blanks), so a
-  cleverly worded title reaches the approval card: belongs with SAFE-1.
+- KIT-2b (second half) A question shows words the AI chose (the blanks), so a cleverly
+  worded title reaches the approval card: belongs with SAFE-1.
 - KIT-4b The app's connection screens (marcel-agent already relays the three requests). Owner's rule (experience.md, 2026-12-14): no connection
   is coded in the app; a new connection appears without an app update, because the app builds
   every connection screen at runtime from the `GET /connections` answer. Agreed by the owner on
@@ -81,8 +77,7 @@ by the owner; design in `design/core-and-family.md`)
   sign-in with its date and reason, and offer "forget" when switching off. Every state is drawn
   on the wireframe canvas, page "M3 Connections", screens 2 to 15; the "Ask" button on screen 11
   (a child asking a parent) waits until asking a parent is built. Still open in the
-  kit: changing the family's key later; two groups sharing one sign-in; groups without a
-  sign-in still do not refuse a member's tools themselves (KIT-2b).
+  kit: changing the family's key later; two groups sharing one sign-in.
 - KIT-5 The template and the guide: "Make your family's connection service".
 - KIT-6 The library rebuilt with the kit; the owner's own repository with the newspaper and the
   morning page; Harry switched off.
@@ -243,6 +238,7 @@ conversation to ask something on the side)
 | **KIT-1b** | Marcel asks in the connection's own words | marcel-agent recognises a kit service and reads its declarations cautiously: anything missing or slightly off means "asks first". A paused writing tool reaches the app with the declared question, its blanks filled from the call (optional parts dropped when empty), and the declared button. A group for the owner is not offered to other members. Proven with the real example service started as its own program | 2026-12-13 |
 | **KIT-2** | Who is calling | marcel-agent signs a one-minute note for every call to a kit service (a standard JWT, Ed25519; key made at first start, in the data folder, in the backup; public key at `/.well-known/jwks.json`). The kit checks it before any tool runs; 16 kinds of bad note are refused with 401. A tool takes a `Caller` to know who asks. Personal tokens per member for Claude Code and Desktop. The note never reaches the model. 338 agent tests, 1,413 of 1,413 planted bugs caught; 170 kit tests | 2026-12-13 |
 | **KIT-1c** | The kit has marcel-agent's gates | CRAP score, four layering rules (each proven able to fail), mutation testing: 1,013 of 1,013 planted bugs caught, three lines exempt with their reasons. Found on the way: no test would have noticed if a group's own address lost its door; one now does. 198 tests, 100% coverage. In CI as kit-mutation | 2026-12-14 |
+| **KIT-4c, KIT-2b** (first half) | Two kit fixes | A changed family key gives the AI and the app one plain sentence, and the folder path goes only to the server's log. Every tool call is checked against who its group is for, with or without a sign-in: Ben cannot run the owner's admin tool, a child cannot run an adults tool, and the refused tool never runs. 313 kit tests, 1,869 of 1,869 planted bugs caught | 2026-12-14 |
 | **KIT-4b** (backend) | marcel-agent passes the app's connection requests on | `GET /connections`, sign in and switch off go from the app, with the member's token, to the family's service with a fresh signed note for that member; bodies and answers pass unchanged; a bad id or path trick is refused before anything is sent; no service gives an empty list; a service that is down gives one plain sentence. The kit adds a connection's `icon` and a field's `example`. Proven against the real example service: Ben signs in to the vault, it shows on, he switches off, a wrong password is refused with its reason, and neither the model nor the conversation ever holds the password or the request. 492 agent tests, 1,975 of 1,975 planted bugs caught; 305 kit tests, 1,859 of 1,859 | 2026-12-14 |
 | **NAME-3b** | The app shows the assistant's own name | Kept from the pairing answer, refreshed on every conversation load, kept across a restart; "Message Juno…", the avatar's spoken label, and the reasons under an unanswered message use it; "Marcel" stays wherever it means the app or the home server (Welcome, the lock screen, pairing errors), and an older backend without a name gives "Marcel". 225 app tests in the simulator (20 new) | 2026-12-14 |
 | **NAME-3** | Each member names their own assistant (backend) | The family file keeps each member's assistant name (default Marcel, 1 to 30 characters, one line) and tone (plain, warm or playful); older files load as Marcel, plain. `members add` and `members change` take `--assistant-name` and `--tone`. The fixed instructions no longer say "You are Marcel" and now cover loading a group as well as searching (KIT-3b); the name and tone follow in a block of their own. A rename is added to the conversation as a line: proven with the scripted model that the instructions and earlier messages sent are byte for byte the same after a rename, and that the new name reaches the model once. `/pair` and `/conversation` answer `assistant: {name, tone}`. The app's part is NAME-3b | 2026-12-14 |

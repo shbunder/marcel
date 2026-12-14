@@ -23,6 +23,10 @@ SECRET_KEY = 'MARCEL_KIT_SECRET_KEY'
 DATA = 'MARCEL_KIT_DATA'
 
 
+class KeyChangedError(ValueError):
+    """A kept file the key cannot open. The message names the file's full path: for the server's log only."""
+
+
 class Keep:
     """The sign-ins kept in `folder`/sign-ins, encrypted with `key` (made with `Fernet.generate_key()`).
 
@@ -59,7 +63,7 @@ class Keep:
         try:
             return json.loads(self._fernet.decrypt(path.read_bytes()))
         except InvalidToken:
-            raise ValueError(f'{path} cannot be read with {SECRET_KEY}: was the key changed?') from None
+            raise KeyChangedError(f'{path} cannot be read with {SECRET_KEY}: was the key changed?') from None
 
     def _change(self, whose: str | None, connection: str, entry: dict[str, Any] | None) -> None:
         record = self._read(whose)
