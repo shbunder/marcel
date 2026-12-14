@@ -12,6 +12,8 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
+| **KIT-4b** (backend) | marcel-agent passes the app's three connection requests on to the family's service; the kit adds `icon` and `example` (owner, 2026-12-14) | Proven against the real example service: sign in, list, switch off, a refusal; the model never sees any of it |
+| **NAME-3b** | The app shows the assistant's own name | "Message Juno" after pairing and after a rename; "Marcel" from an older backend |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -72,10 +74,9 @@ by the owner; design in `design/core-and-family.md`)
   (`GET /connections`, sign in, switch off) for the member with a fresh signed note, and passes
   the kit's "not connected" answer on. Owner's rule (experience.md, 2026-12-14): no connection
   is coded in the app; a new connection appears without an app update, because the app builds
-  every connection screen at runtime from the `GET /connections` answer. Proposed by the UI
-  session, not yet decided by the owner: an `icon` on a group (an Apple SF Symbol name, a plain
-  plug sign when missing or unknown) and an `example` on a field (greyed text in the empty
-  field). A connection without a sign-in is always on, with no switch. The app's connection
+  every connection screen at runtime from the `GET /connections` answer. Agreed by the owner on
+  2026-12-14: an `icon` on a group (an Apple SF Symbol name, a plain plug sign when missing or
+  unknown) and an `example` on a field (greyed text in the empty field). A connection without a sign-in is always on, with no switch. The app's connection
   screens draw the form from the
   fields (dots for secrets, the "how do I get one" link), show each state, a refusal, a stopped
   sign-in with its date and reason, and offer "forget" when switching off. Every state is drawn
