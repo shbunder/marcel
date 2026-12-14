@@ -5,14 +5,16 @@ It knows nothing about any specific connection: everything outside arrives as to
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from functools import partial
+from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback
 from pydantic_ai.messages import InstructionPart
 from pydantic_ai.models.anthropic import AnthropicCompaction
-from pydantic_ai.toolsets import AbstractToolset
+from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
@@ -78,6 +80,29 @@ def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
     return InstructionPart(assistant_block(ctx.deps.assistant), on_change='append')
 
 
+@dataclass(kw_only=True)
+class TellTheTime(AbstractCapability[MemberDeps]):
+    """A tool that gives the time to the minute where the family lives.
+
+    The instructions carry only the hour, so that they change once an hour and the prompt cache
+    holds. "What time is it?" and "how long until four?" need the minute, so the model asks for it.
+    """
+
+    timezone: str
+    # A fixed id: the tool is sent with it, and one that changed per turn would break the prompt cache.
+    id: str | None = 'time'
+
+    def get_toolset(self) -> FunctionToolset[MemberDeps]:
+        zone = ZoneInfo(self.timezone)
+
+        def current_time() -> str:
+            """The date and the time to the minute where the family lives."""
+            now = datetime.now(zone)
+            return f'{now:%A} {now.day} {now:%B %Y, %H:%M} ({self.timezone})'
+
+        return FunctionToolset([current_time])
+
+
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
 
 # Marcel is told the hour, not only the day: "this evening" and "is it still open?" need it.
@@ -108,6 +133,8 @@ def build_agent(
         # it, and when the hour moves on it adds a line to the conversation instead of changing
         # what was already sent, so the prompt cache and the stored conversation stay valid.
         _announce_the_hour(timezone=settings.timezone),
+        # The minute, when the model needs it, without changing the instructions every minute.
+        TellTheTime(timezone=settings.timezone),
         # File tools on the member's own folder, which is picked by who the turn runs for.
         MemberFiles[MemberDeps](members_dir=settings.data_dir / MEMBERS, member=member_id),
     ]

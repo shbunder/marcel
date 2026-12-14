@@ -4,15 +4,16 @@ import UIKit
 #endif
 
 /// The band over the top of the conversation (ADR-015): older messages scroll up behind the avatar and go blurry there,
-/// as under the Claude app's top bar. It blurs what is behind it over the top 142 points, counted from the top of the
-/// safe area, and fades out over its last 26, so messages are sharp again just below the avatar. Above the safe area
+/// as under the Claude app's top bar. It blurs what is behind it over the top 112 points, counted from the top of the
+/// safe area, and fades out softly over its last 48 (owner, 2026-12-14: keep as much of the conversation visible as
+/// possible), so messages are sharp again just below the avatar. Above the safe area
 /// (behind the status bar) it carries on at full strength. The avatar and its status word are drawn over it, sharp.
 struct BlurBand: View {
     /// The height of the status bar above the safe area, which the band also covers.
     var statusBar: CGFloat
 
-    nonisolated static let height: CGFloat = 142
-    nonisolated static let fade: CGFloat = 26
+    nonisolated static let height: CGFloat = 112
+    nonisolated static let fade: CGFloat = 48
 
     /// How strong the blur is at a point of the band: 1 is full, 0 is none. `location` runs from 0 (top) to 1 (foot).
     struct Stop: Equatable {
@@ -49,6 +50,10 @@ final class PlainBlurView: UIVisualEffectView {
 
     init() {
         super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        // Switching between light and dark puts the tint filters back; take them off again.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PlainBlurView, _) in
+            Self.keepOnlyTheBlur(view)
+        }
     }
 
     @available(*, unavailable)
@@ -62,11 +67,6 @@ final class PlainBlurView: UIVisualEffectView {
         fade.locations = stops.map { NSNumber(value: $0.location) }
         Self.keepOnlyTheBlur(self)
         subviews.first?.layer.mask = fade
-    }
-
-    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-        super.traitCollectionDidChange(previous)
-        Self.keepOnlyTheBlur(self)
     }
 
     /// The blur view's inner layer carries three filters: the blur, a brightness curve and a colour boost. The last two

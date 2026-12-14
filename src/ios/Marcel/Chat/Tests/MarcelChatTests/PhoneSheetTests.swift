@@ -46,25 +46,25 @@ final class PhoneSheetTests: XCTestCase {
 
 /// The band over the top of the conversation that blurs the messages scrolling behind the avatar (APP-4, ADR-015).
 final class BlurBandTests: XCTestCase {
-    func testTheBandIs142PointsAndFadesOverItsLast26() {
-        XCTAssertEqual(BlurBand.height, 142)
-        XCTAssertEqual(BlurBand.fade, 26)
+    func testTheBandIs112PointsAndFadesSoftlyOverItsLast48() {
+        XCTAssertEqual(BlurBand.height, 112)
+        XCTAssertEqual(BlurBand.fade, 48)
     }
 
     func testTheMaskIsFullUntilTheFadeThenGoesToNothing() {
-        XCTAssertEqual(BlurBand.mask(total: 142), [
+        XCTAssertEqual(BlurBand.mask(total: 112), [
             BlurBand.Stop(strength: 1, location: 0),
-            BlurBand.Stop(strength: 1, location: 116.0 / 142),
+            BlurBand.Stop(strength: 1, location: 64.0 / 112),
             BlurBand.Stop(strength: 0, location: 1),
         ])
     }
 
-    /// Under the status bar the band grows upward; the fade stays 26 points at its foot.
+    /// Under the status bar the band grows upward; the fade stays 48 points at its foot.
     func testTheFadeKeepsItsLengthWhenTheBandIsTaller() {
-        XCTAssertEqual(BlurBand.mask(total: 204)[1], BlurBand.Stop(strength: 1, location: 178.0 / 204))
+        XCTAssertEqual(BlurBand.mask(total: 174)[1], BlurBand.Stop(strength: 1, location: 126.0 / 174))
     }
 
     func testABandShorterThanTheFadeFadesFromTheTop() {
-        XCTAssertEqual(BlurBand.mask(total: 20)[1], BlurBand.Stop(strength: 1, location: 0))
+        XCTAssertEqual(BlurBand.mask(total: 40)[1], BlurBand.Stop(strength: 1, location: 0))
     }
 }

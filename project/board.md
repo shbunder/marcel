@@ -21,6 +21,12 @@ without asking first. In progress:
 
 ## Later
 
+**Where the member is** (owner, 2026-12-14: "Marcel knows the time and my location")
+- LOC-1 Marcel knows where the member is. First the family's home town as a setting, told to
+  Marcel like the time zone (the weather already defaults to it). Then, only if the member
+  allows it in the app, the phone's own rough location (the town, not the street), sent with
+  each message and never stored. The exact time is done (TIME-2).
+
 **Test and live backends** (owner, 2026-12-14)
 - ENV-1 Two backends on the home server: live (the family's) and test, each with its own data,
   family file, port, public address and connection service (Harry live and Harry test), so a
@@ -225,6 +231,8 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **TIME-2** | Marcel can look up the exact time | Asked "what time is it?" on the real phone, Marcel could only give the hour. It now has a `current_time` tool: the date and the time to the minute in the family's time zone. The instructions still carry only the hour, so the prompt cache holds; the tool has a fixed id, because a pair test showed a changing one made what the model is sent differ every turn. 600 tests, 2,524 of 2,524 planted bugs caught | 2026-12-14 |
+| **APP-4b** | A softer, shorter blur at the top | Owner, on the real phone: the blur started too low. The band is now 112 points from the top of the safe area (was 142) and fades out over its last 48 (was 26), so more of the conversation stays sharp. The last two build warnings are gone (a deprecated light/dark hook, two badge colour lookups). 313 app tests in the simulator; installed on the owner's phone | 2026-12-14 |
 | **BE-1** | Backend skeleton with the quality gates | 84 tests, the acceptance ones through the app's own endpoint; 100% branch coverage; worst CRAP score 7; 3 layering rules kept; every planted bug caught or exempt (2 lines exempt until CONN-1); Docker image builds and answers its health check | 2026-12-12 |
 | **NAME-1** | Two clear names: marcel-agent and marcel-conn | The AI service is `src/agent`, Python package `marcel_agent`, Docker service `marcel-agent`. Same 84 tests pass, 100% branch coverage, 361 of 361 planted bugs caught or exempt; the Docker image builds under the new name and answers its health check; the file-protection hook guards the new paths | 2026-12-12 |
 | **OPS-1** | Marcel runs on the home server | `marcel-agent` runs in Docker on the home server behind the tunnel. From the laptop, sent the way the app will send it: Marcel answered, remembered the conversation across a rebuild, and ran a tool from Harry. A backup runs every night at 03:40 into a folder on the server; the first copy was checked there (both databases whole, the conversation in it), and putting a copy back was drilled in Docker on the laptop. 99 tests, 100% branch coverage, mutation testing passed in CI. `marcel-conn` joins with CONN-0. | 2026-12-12 |

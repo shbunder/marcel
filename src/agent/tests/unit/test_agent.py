@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import pytest
 from pydantic_ai import DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import ModelFallback
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -210,6 +210,29 @@ async def test_marcel_is_told_the_day_and_the_hour_where_the_family_lives() -> N
     assert before.strftime('%A') in told or after.strftime('%A') in told, told
     # The fixed text is still there, word for word, ahead of it.
     assert INSTRUCTIONS.strip() in seen[0]
+
+
+async def test_marcel_can_look_up_the_exact_time_where_the_family_lives() -> None:
+    """The hour above is all the instructions carry; "what time is it?" needs the minute, from a tool."""
+    answers: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if not returns:
+            return ModelResponse(parts=[ToolCallPart('current_time', {})])
+        answers.append(str(returns[0].content))
+        return ModelResponse(parts=[TextPart('ok')])
+
+    # A zone far from both this machine's and a build server's own clock, so a forgotten zone shows.
+    agent = build_agent(Settings(timezone='Pacific/Kiritimati'), memory_store=InMemoryMemoryStore(), toolsets=[])
+    before = datetime.now(ZoneInfo('Pacific/Kiritimati'))
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('What time is it?', deps=ANN)
+    after = datetime.now(ZoneInfo('Pacific/Kiritimati'))
+
+    [told] = answers
+    possible = {moment.strftime('%A %-d %B %Y, %H:%M (Pacific/Kiritimati)') for moment in (before, after)}
+    assert told in possible, told
 
 
 def test_a_time_zone_that_does_not_exist_stops_the_start() -> None:
