@@ -47,6 +47,19 @@ the phone, its own GPS")
 - CARDS-3 A picture Marcel made (a chart, a drawing) is shown in the conversation and can be
   saved or shared from there.
 
+**The phone as a connection** (owner, 2026-12-14: "contacts, calendar, etc."; plan and order in
+`project/design/the-phone-as-a-connection.md`; each works like LOC-1: the phone answers the tool)
+- PHONE-1 `phone_calendar`: events and reminders from every calendar on the phone, for a date
+  range or a word. Read only.
+- PHONE-2 `phone_contacts` and `phone_hand_off`: find a person; open a filled-in message, mail,
+  call or route for the member to send or start. Marcel never sends on its own.
+- PHONE-3 `phone_calendar_change`: add or move an event, add or finish a reminder. The phone shows
+  what will change and answers only after the member taps yes (ADR-009).
+- PHONE-4 "Ask Marcel" from the share sheet and Siri; a photo or a scanned document in a message.
+- PHONE-5 `phone_alarm`: an alarm or a timer, with iOS 26's own alarms.
+- PHONE-6 `phone_health` (daily totals, only when asked, never shown to a parent) and
+  `phone_home` (Apple Home, confirmed on the phone).
+
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
   its new lower default (`medium`) and the fallback model at its own. Needs a small real-model
