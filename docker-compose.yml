@@ -40,6 +40,10 @@ services:
       # Further connection services used beside the one above, such as a new Harry during a move:
       # a JSON list of {"url": ..., "service": ...}. Empty: only the one above.
       MARCEL_CONNECTIONS: ${MARCEL_CONNECTIONS:-}
+      # Apple's push service: the key's id and the developer team's id. The key itself is
+      # apple-push-key.p8 in the data volume. Empty: no notifications.
+      MARCEL_PUSH_KEY_ID: ${MARCEL_PUSH_KEY_ID:-}
+      MARCEL_PUSH_TEAM_ID: ${MARCEL_PUSH_TEAM_ID:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

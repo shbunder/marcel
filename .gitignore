@@ -49,3 +49,6 @@ xcuserdata/
 # Research notes that describe how the owner's home server is set up. Kept on the laptop only.
 project/research/notes/harry_connections_gateway.md
 project/research/notes/earlier_marcel_attempts.md
+
+# Apple APN Key
+*.p8

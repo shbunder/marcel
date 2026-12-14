@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -204,3 +205,17 @@ def test_the_two_old_settings_are_taken_as_they_always_were(monkeypatch: pytest.
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'harry:7430/mcp')
 
     assert Settings().connection_services() == (ConnectionService('harry:7430/mcp', ''),)
+
+
+def test_every_setting_the_owner_can_put_in_env_reaches_marcel_agent() -> None:
+    # Compose reads .env only to fill in docker-compose.yml: a setting with no line there never
+    # reaches the container. PUSH-1's two ids were missed this way on the home server.
+    repo = Path(__file__).resolve().parents[4]
+    offered = set(re.findall(r'^#? ?(MARCEL_[A-Z_]+)=', (repo / 'env.example').read_text(), re.MULTILINE))
+    marcel_agents = {f'MARCEL_{name.upper()}' for name in Settings.model_fields}
+    compose = (repo / 'docker-compose.yml').read_text()
+
+    missing = sorted(name for name in offered & marcel_agents if f'{name}: ${{{name}:' not in compose)
+
+    assert {'MARCEL_PUSH_KEY_ID', 'MARCEL_TIMEZONE'} <= offered & marcel_agents
+    assert missing == []

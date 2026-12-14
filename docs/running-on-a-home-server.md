@@ -315,7 +315,9 @@ This needs the paid Apple developer membership and a key from it, made once:
 
 1. At developer.apple.com, under Certificates, Identifiers & Profiles, then Keys, add a key with
    "Apple Push Notifications service (APNs)" ticked. Download it: a file named
-   `AuthKey_<key id>.p8`. Apple lets you download it once only; keep a copy somewhere safe.
+   `AuthKey_<key id>.p8`. Apple lets you download it once only; keep a copy somewhere safe. If you
+   copy it onto the server, close it to other users there (`chmod 600 AuthKey_<key id>.p8`); the
+   repository ignores `*.p8` files, so it is never committed by accident.
 2. Put it in the data volume as `apple-push-key.p8`, readable by the service user only:
 
    ```sh
