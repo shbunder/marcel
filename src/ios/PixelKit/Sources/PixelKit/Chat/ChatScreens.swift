@@ -188,11 +188,11 @@ public struct ChatBadge: View {
     }
 
     /// "Needs you" is the wireframe's bright gold with dark letters; the others are their label colour with light ones.
-    public static func fill(_ kind: ChatCardKind, in palette: ChatPalette) -> PixelColor {
+    public nonisolated static func fill(_ kind: ChatCardKind, in palette: ChatPalette) -> PixelColor {
         kind == .needsYou ? kind.frame(in: palette) : kind.label(in: palette)
     }
 
-    public static func text(_ kind: ChatCardKind, in palette: ChatPalette) -> PixelColor {
+    public nonisolated static func text(_ kind: ChatCardKind, in palette: ChatPalette) -> PixelColor {
         kind == .needsYou ? palette.youInk : kind.buttonText(in: palette)
     }
 }
