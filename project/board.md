@@ -21,6 +21,14 @@ without asking first. In progress:
 
 ## Later
 
+**Test and live backends** (owner, 2026-12-14)
+- ENV-1 Two backends on the home server: live (the family's) and test, each with its own data,
+  family file, port, public address and connection service (Harry live and Harry test), so a
+  change is tried on test before live. The test backend has a test member. The app keeps a
+  pairing with each; a hidden switch, shown to the family's owner only, moves the phone between
+  live and test, and the app shows plainly when it is on test. Live follows tested releases;
+  test follows main.
+
 Not to be started until M1 is accepted. Order within a milestone is not fixed yet.
 
 **M1 follow-ups**
