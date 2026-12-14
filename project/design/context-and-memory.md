@@ -74,7 +74,8 @@ still kept on the home server, because the app shows all of it. A tool that sear
 was the name of that restaurant in March?") brings back exact words that the summary only
 paraphrases. The model library has one ready-made: it ranks earlier messages by the search words
 and returns the best passages. Memory search already exists for Marcel's own notes; the notes are
-in a small database, not in files, and the search tool covers them.
+in a small database today, and the search tool covers them. Moving them into plain files is
+planned in [memory-files-and-jobs.md](memory-files-and-jobs.md).
 
 **5. Make the summary keep what matters to a family assistant.** The compaction is given a fixed
 focus, the same every time: what the member asked and decided, promises Marcel made that are not

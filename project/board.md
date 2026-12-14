@@ -90,6 +90,20 @@ messages, search what was compacted; plan and numbers in `project/design/context
 - CTX-3 Try Haiku or Sonnet for the summary (about $0.01 instead of $0.08), judged by the real-model
   checks (EVAL-1).
 
+**Memory as files, jobs, dreaming** (owner, 2026-12-14: "isn't memory simply files", scheduled
+jobs, a hidden job "dreaming" that cleans up memory; plan in
+`project/design/memory-files-and-jobs.md`)
+- MEM-1 Each member's memory as plain Markdown files in their own folder (`members/<id>/memory/`),
+  with the model library's own file store instead of the database. Marcel reads and tidies notes
+  with its file tools; the notes now in the database are copied over once.
+- JOB-1 Jobs on a schedule: a member asks "remind me every Monday at 8", Marcel keeps the job in
+  the member's folder (it survives a restart), runs a turn at that time and the answer arrives as
+  a notification. Hidden jobs (dreaming, the cost report) run the same way, off the member's list.
+- DREAM-1 Dreaming: once a night, for members who talked that day, a separate run rereads the
+  member's notes next to that day's conversation; merges, corrects and removes notes and keeps
+  `MEMORY.md` a short index. Yesterday's notes are kept so a dream can be undone. About $0.15 to
+  $0.45 per active member per night on Opus; after CTX-0 shows real sizes.
+
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
   its new lower default (`medium`) and the fallback model at its own. Needs a small real-model

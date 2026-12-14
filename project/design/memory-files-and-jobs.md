@@ -1,0 +1,118 @@
+# Memory as files, jobs, and dreaming
+
+Owner, 2026-12-14: is the Interoperable Context letter useful for us? Shouldn't memory simply be
+files, so Marcel can manage it easily? Start thinking about scheduled jobs, with a hidden job
+"dreaming" that cleans up memory. Use what the model library offers instead of building our own.
+
+Read with [context-and-memory.md](context-and-memory.md), which covers the conversation itself
+(compaction, the cache). This page covers Marcel's notes and work that runs on a schedule.
+
+## The Interoperable Context letter
+
+[interoperable-context.org/letter](https://interoperable-context.org/letter), last updated
+2026-12-07. A public statement by OpenAI, Notion, Microsoft and NVIDIA: people should be able to
+take their context (instructions, skills, documents, a knowledge base) from one AI tool to
+another, through common formats.
+
+- It is a promise, not a format. There is no specification and no repository yet.
+- It names the standards that exist today: MCP (Marcel already uses it for connections),
+  AGENTS.md, Agent Skills and Agent Plugins.
+- It says plainly that memories and conversation histories may stay inside each assistant.
+
+**For Marcel:** nothing to build today. It supports the choices already made: open standards
+first, and memory in plain files a person can read and take with them. Watch for a real format.
+
+## Memory as files
+
+**Today** each member's notes are in one small database (`memory.sqlite`), through the model
+library's memory tools: read, write, delete and search notes, with the main note, `MEMORY.md`,
+shown to Marcel at the start of each message.
+
+**The model library already offers the same memory in plain files** (`FileMemoryStore`): a
+folder of Markdown files per member, with `MEMORY.md` as the short main page and other files for
+longer notes. Same four tools, same behaviour. Two things get better:
+
+- **Marcel can manage it with the file tools it already has.** Put the folder inside the member's
+  own folder (`members/<id>/memory/`). Marcel then reads notes with its normal file tool, and
+  can tidy, split and link them like any other file. Each member's file tools only see their own
+  folder, so one member's Marcel still cannot see another's notes.
+- **People can read it.** The owner can look at, back up or hand over a member's memory as
+  ordinary files, and the nightly backup already copies the folder.
+
+The change costs one cold cache per member, once: the tool list changes (the separate
+`read_memory` tool steps aside for the file tool). The notes now in the database are copied into
+files once, at the first start.
+
+**Recommendation: switch to files (MEM-1).** It is the library's own piece, so this is a swap,
+not something new to maintain.
+
+## Jobs on a schedule
+
+Two kinds:
+
+1. **Jobs a member asks for**: "remind me every Monday at 8 to put the bins out", "check
+   tomorrow morning whether my parcel shipped". At the set time Marcel runs a turn on its own and
+   the result arrives as a notification (PUSH-1 already does this for a turn nobody watches).
+2. **Hidden jobs Marcel runs for itself**: dreaming (below), the cost report (CTX-0), the
+   nightly backup.
+
+**What the model library offers:** `Timers` lets Marcel set a wake-up for itself, and a
+long-lived timer list (`TimerRegistry`) can start a turn when one fires, even between messages.
+But its timers live only in memory: a restart of the server forgets them, and none can be more
+than a day away. It has no calendar-style repeat ("every Monday").
+
+**Recommendation (JOB-1):** a small job list of Marcel's own, kept in each member's folder as a
+file, so it survives a restart: when, how often, and the instruction to run. One loop in
+marcel-agent checks it every minute and starts a turn the same way a message does, so limits,
+spending and notifications all work as they do for a message. Marcel gets tools to add, list and
+cancel a member's jobs; hidden jobs are not on the member's list. Use the library's timer pieces
+where they fit (the "a timer fired" message Marcel sees), and build only the part that must
+survive a restart.
+
+## Dreaming: cleaning up memory while nobody talks
+
+**What it is.** A job that runs while the member is not talking to Marcel. It rereads Marcel's
+notes next to what was actually said, and rewrites the notes: duplicates merged, notes that turned
+out wrong corrected, stale notes removed, and the short main page kept short.
+
+**What others do.**
+- Anthropic has it as "Dreams" for its hosted agents (research preview since May 2026). A dream
+  reads the memory and 1 to 100 past sessions, and writes a new, reorganised memory without
+  changing the old one, so the result can be checked and thrown away. Its five jobs: fix
+  mistakes, build linked pages, promote a few notes to the always-shown page, focus memory on
+  one goal, and fill gaps no single session could see.
+  ([explainer](https://www.systemdesign.academy/explained/anthropic-agent-memory))
+- Anthropic's own findings from building it:
+  - only the always-shown page costs tokens every time, so it must stay small (Claude Code shows
+    the first 200 lines);
+  - strong models do better when told what memory is for than when given strict rules about it;
+  - one page per subject keeps facts better than one big shared table (57 of 57 facts against
+    41 of 57).
+- Research in 2026 (MemDream and others) reports the biggest gains on questions about time
+  ("when did I last...") and on linking things said in different conversations.
+
+**Marcel cannot use Anthropic's Dreams directly.** It works only on Anthropic's hosted agents
+and their memory stores, and Marcel runs its own agent on the home server. The idea is simple to
+do ourselves once memory is files.
+
+**Recommendation (DREAM-1):**
+- **When:** once a night, as a hidden job, only for members who talked to Marcel that day.
+- **What it reads:** the member's memory folder and that day's conversation, only that member's.
+- **What it does:** a separate run of Marcel with fixed dreaming instructions and only the
+  memory files as tools. It merges, corrects against what was said, removes what is stale,
+  keeps `MEMORY.md` an index of at most about 200 lines, and moves detail into one file per
+  subject (a person, a project, the house).
+- **Safety:** the old memory is kept as yesterday's copy, so one dream can be undone, and each
+  dream writes a short list of what it changed. Dreaming never writes outside the member's
+  memory folder and never sends anything.
+- **Cost:** a day's conversation of 30,000 to 100,000 tokens, read once: about $0.15 to $0.45 on
+  Opus 5.5 per active member per night, or about half that on Sonnet 5.5. The cost report
+  (CTX-0) shows the real sizes first.
+- **Prompt cache:** the dreaming instructions are fixed text. Changed memory reaches the next
+  conversation as a new memory block added at the end, which keeps the cache.
+
+## Order
+
+1. MEM-1 memory as files (small, unlocks the rest).
+2. JOB-1 jobs on a schedule (member reminders, and the place hidden jobs run).
+3. DREAM-1 dreaming, after CTX-0 shows what a day's conversation costs.
