@@ -21,11 +21,15 @@ without asking first. In progress:
 
 ## Later
 
-**Where the member is** (owner, 2026-12-14: "Marcel knows the time and my location")
-- LOC-1 Marcel knows where the member is. First the family's home town as a setting, told to
-  Marcel like the time zone (the weather already defaults to it). Then, only if the member
-  allows it in the app, the phone's own rough location (the town, not the street), sent with
-  each message and never stored. The exact time is done (TIME-2).
+**Where the member is** (owner, 2026-12-14: "Marcel should be able to fetch the location through
+the phone, its own GPS")
+- LOC-1 Marcel asks the phone where it is, when a question needs it. A tool that runs on the
+  phone (AG-UI lets the app answer a tool call itself): the first time, iOS asks the member's
+  permission; after that the phone answers with the town and rough coordinates (not the street),
+  only when Marcel asks, and the server does not keep it beyond the conversation. Following
+  Anthropic's advice on tools (fewer tools, each doing a whole job), it is one tool for "here and
+  now": the time to the minute and where the phone is, replacing `current_time` (TIME-2). Without
+  permission it says so, and gives the time and the family's time zone only.
 
 **Test and live backends** (owner, 2026-12-14)
 - ENV-1 Two backends on the home server: live (the family's) and test, each with its own data,
