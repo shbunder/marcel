@@ -1,0 +1,140 @@
+"""marcel-agent with a gateway and a kit service at once, both real (KIT-8).
+
+As during the move from the older Harry to the one built with the kit: marcel-conn stands in for
+the older Harry (a gateway, reached with each member's own token, in the two older settings) and
+the kit's example service for the new one (in MARCEL_CONNECTIONS). Both offer a tool named
+notes_add. Only the model is a stand-in.
+"""
+
+import json
+import shutil
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.profiles import ModelProfile
+
+from marcel_agent.family import hash_token
+from marcel_agent.main import build_backend
+from marcel_agent.notes import KEY_FILE
+from tests.pair.test_with_a_kit_service import CATALOGUE, _free_port, kit_service, marcels_key
+from tests.pair.test_with_marcel_conn import CONN_TOKEN, marcel_conn
+from tests.support.app_driver import events_in, reply_text, turn_body
+
+__all__ = ['kit_service', 'marcel_conn', 'marcels_key']  # Fixtures, used by name.
+
+SERVICE = 'example-family'
+
+# What the stand-in model does for each message, step by step: the words it searches the gateway
+# with, the group it loads, and the tool it calls. A step whose tool is not offered is skipped.
+STEPS: dict[str, list[tuple[str, dict[str, Any]]]] = {
+    'Who am I?': [('search_tools', {'queries': ['account', 'notes']}), ('account_whoami', {})],
+    'Add milk to the notes': [
+        ('search_tools', {'queries': ['notes']}),
+        ('load_capability', {'id': f'{SERVICE}/notes'}),
+        ('notes_add', {'line': 'milk'}),
+    ],
+    'Is Up here?': [('media_search', {'title': 'up'})],
+}
+
+SHOWN: list[tuple[str, set[str]]] = []
+"""What the model was shown for each answer: its instructions and the names of the tools offered."""
+
+
+async def _answers(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+    offered = {tool.name for tool in info.function_tools}
+    SHOWN.append((info.instructions or '', offered))
+    parts = [part for message in messages if isinstance(message, ModelRequest) for part in message.parts]
+    # Each test asks once, so the conversation holds one message typed by Ann. The model library's own
+    # lines, such as the one after a load, are marked <system>.
+    [asked] = [
+        part.content for part in parts if type(part) is UserPromptPart and not str(part.content).startswith('<system>')
+    ]
+    steps = STEPS[str(asked)]
+    done = [part for part in parts if isinstance(part, ToolReturnPart)]
+    for name, arguments in steps[len(done) :]:
+        if name in offered:
+            yield {0: DeltaToolCall(name=name, json_args=json.dumps(arguments))}
+            return
+    yield f'Said: {json.dumps(done[-1].content) if done else "nothing"}'
+
+
+def _marcel(gateway: str, kit: str, key: Path, data: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    family = [
+        {
+            'id': 'ann',
+            'name': 'Ann',
+            'role': 'owner',
+            'token_sha256': hash_token('ann-app'),
+            'connections_token': CONN_TOKEN,
+        }
+    ]
+    (data / 'family.json').write_text(json.dumps(family))
+    shutil.copy2(key, data / KEY_FILE)
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data))
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', gateway)
+    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': kit, 'service': SERVICE}]))
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    SHOWN.clear()
+    backend = build_backend()
+    stand_in = FunctionModel(stream_function=_answers, profile=ModelProfile(supported_native_tools=frozenset()))
+    with backend.agent.override(model=stand_in), TestClient(backend.app) as client:
+        yield client
+
+
+@pytest.fixture
+def marcel(
+    marcel_conn: str, kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[TestClient]:
+    yield from _marcel(marcel_conn, kit_service, marcels_key, tmp_path, monkeypatch)
+
+
+def _ask(marcel: TestClient, text: str) -> str:
+    reply = marcel.post('/agent', json=turn_body(text), headers={'Authorization': 'Bearer ann-app'})
+    assert reply.status_code == 200, reply.text
+    return reply.text
+
+
+def _groups(instructions: str) -> list[str]:
+    _, _, after = instructions.partition(CATALOGUE)
+    return [line.split(':')[0] for line in after.splitlines() if line.startswith('- ')]
+
+
+def test_the_gateways_tools_are_found_by_search_beside_the_kit_services_groups(marcel: TestClient) -> None:
+    reply = _ask(marcel, 'Who am I?')
+
+    assert reply_text(reply) == 'Said: {"id": "owner", "name": "the owner"}'
+    instructions, offered = SHOWN[0]
+    assert _groups(instructions) == [f'- {SERVICE}/{group}' for group in ('media', 'notes', 'admin', 'vault')]
+    assert {'search_tools', 'load_capability', 'media_search'} <= offered
+    # The search found the gateway's account_whoami, and not its notes_add, which the kit service has too.
+    assert 'account_whoami' in SHOWN[1][1]
+    assert 'notes_add' not in SHOWN[1][1]
+
+
+def test_a_tool_the_kit_service_and_the_gateway_both_have_is_the_kit_services(marcel: TestClient) -> None:
+    outcome = events_in(_ask(marcel, 'Add milk to the notes'))[-1]['outcome']
+
+    # The kit service's own question, not the gateway's "Approve notes_add(...)".
+    assert outcome['type'] == 'interrupt', outcome
+    [question] = outcome['interrupts']
+    assert question['message'] == 'Add "milk" to the family notes?'
+
+
+def test_a_gateway_that_is_down_leaves_the_kit_service_answering_and_the_model_is_told(
+    kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nobody = f'http://127.0.0.1:{_free_port()}/mcp'
+    for marcel in _marcel(nobody, kit_service, marcels_key, tmp_path, monkeypatch):
+        reply = _ask(marcel, 'Is Up here?')
+
+        assert reply_text(reply).startswith('Said: {"films": [{"title": "Up"')
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+        assert (
+            f'The connection service at {nobody} is not answering, so the tools it gives cannot be found or used '
+            'right now. Tell the person if they ask for something it does.'
+        ) in SHOWN[0][0]

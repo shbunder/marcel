@@ -30,14 +30,17 @@ def build() -> FastAPI:
 def build_backend() -> Backend:
     """The backend as the server starts it, with the connections at the configured address."""
     settings = Settings()
-    if not settings.connections_service:
-        return assemble(settings, toolsets=[connections_toolset(settings.connections_url)])
+    listed = settings.connection_services()
     # Signs with the key assemble() makes at the start, in the same folder.
     notes = Notes.in_folder(settings.data_dir)
-    # One kit service today. Several would each be one KitService in this list, each with its own
-    # address and name; the AI sees every group as `<service>/<group>`, so their groups never clash.
-    services = [KitService(settings.connections_url, service=settings.connections_service, notes=notes)]
-    return assemble(settings, services=services)
+    # The AI sees every group as `<service>/<group>`, so groups never clash. A tool named the same
+    # in two kit services is taken from the one listed first.
+    services: list[KitService] = []
+    for kit in (entry for entry in listed if entry.service):
+        services.append(KitService(kit.url, service=kit.service, notes=notes, earlier=tuple(services)))
+    # At most one gateway, which connection_services() makes sure of. Its tools give way to the kit services'.
+    toolsets = [connections_toolset(entry.url, kits=services) for entry in listed if not entry.service]
+    return assemble(settings, toolsets=toolsets, services=services)
 
 
 def assemble(

@@ -3,11 +3,24 @@
 The Anthropic API key is not here: the model library reads ANTHROPIC_API_KEY itself.
 """
 
+import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlsplit
 
 from pydantic import PositiveFloat, PositiveInt, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+@dataclass(frozen=True)
+class ConnectionService:
+    """One connection service Marcel uses: its MCP address, and its name if it is built with the
+    connection kit. Without a name it is a gateway such as marcel-conn or the older Harry, which
+    gets each member's own connections token instead of a signed note."""
+
+    url: str
+    service: str
 
 
 class Settings(BaseSettings):
@@ -37,6 +50,10 @@ class Settings(BaseSettings):
     # Set, Marcel sends it a signed note naming the member on every call. Empty, the service is
     # marcel-conn, and Marcel sends it the member's own connections token instead.
     connections_service: str = ''
+    # Further connection services, used beside the one above, as a JSON list:
+    # [{"url": "http://harry:7430/mcp", "service": "harry"}]. Leave "service" out for a gateway.
+    # Read by connection_services(), which refuses a list it cannot use.
+    connections: str = ''
     # Older history is summarised once a conversation grows past this many tokens.
     compaction_token_threshold: int = 150_000
     # Stops one runaway turn, whatever the member's daily budget is.
@@ -50,3 +67,73 @@ class Settings(BaseSettings):
         if not self.side_chat_model:
             self.side_chat_model = self.model
         return self
+
+    def connection_services(self) -> tuple[ConnectionService, ...]:
+        """Every connection service, in the order the owner listed them: the one in the two older
+        settings first, as before, then those in MARCEL_CONNECTIONS. A list Marcel cannot use is
+        refused with one sentence saying why."""
+        listed = (ConnectionService(self.connections_url, self.connections_service), *_listed(self.connections))
+        _check(listed)
+        return listed
+
+
+_SHAPE = (
+    'MARCEL_CONNECTIONS must be a JSON list of connection services, each written as '
+    '{"url": "<its MCP address>", "service": "<its name>"}, with the name left out for a service '
+    "reached with each member's own connections token."
+)
+_KEYS = frozenset({'url', 'service'})
+
+
+def _listed(text: str) -> tuple[ConnectionService, ...]:
+    if not text:
+        return ()
+    try:
+        entries = json.loads(text)
+    except json.JSONDecodeError:
+        raise ValueError(_SHAPE) from None
+    if not isinstance(entries, list) or not all(_an_entry(entry) for entry in entries):
+        raise ValueError(_SHAPE)
+    listed = tuple(ConnectionService(entry['url'], entry.get('service', '')) for entry in entries)
+    for service in listed:
+        address = urlsplit(service.url)
+        if address.scheme not in ('http', 'https') or not address.hostname:
+            raise ValueError(
+                f'MARCEL_CONNECTIONS lists {service.url!r}, which is not a web address starting with http:// or https://.'
+            )
+    return listed
+
+
+def _an_entry(entry: object) -> bool:
+    return (
+        isinstance(entry, dict)
+        and set(entry) <= _KEYS
+        and isinstance(entry.get('url'), str)
+        and isinstance(entry.get('service', ''), str)
+    )
+
+
+def _check(listed: tuple[ConnectionService, ...]) -> None:
+    _once_each([service.url.removesuffix('/') for service in listed])
+    _named_apart([service.service for service in listed if service.service])
+    gateways = [service.url for service in listed if not service.service]
+    if len(gateways) > 1:
+        raise ValueError(
+            "Marcel can use one connection service without a name (reached with each member's own connections "
+            f'token), and both {gateways[0]} and {gateways[1]} have none.'
+        )
+
+
+def _once_each(addresses: list[str]) -> None:
+    for address in addresses:
+        if addresses.count(address) > 1:
+            raise ValueError(f'The connection service at {address} is listed twice. List it once.')
+
+
+def _named_apart(names: list[str]) -> None:
+    for name in names:
+        if names.count(name) > 1:
+            raise ValueError(
+                f'Two connection services are named {name!r}. '
+                'Each service built with the connection kit needs a name of its own.'
+            )

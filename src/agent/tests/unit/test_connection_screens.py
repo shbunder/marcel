@@ -302,3 +302,174 @@ def test_a_sign_in_never_reaches_the_model_or_the_conversation(marcel_with_a_kit
     assert 'Hello' in so_far
     for trace in ('open-sesame', 'ann-at-the-vault', 'vault', 'sign-in'):
         assert trace not in so_far
+
+
+# Two kit services (KIT-8): their lists merged, each change sent to the service that lists the connection.
+
+SECOND = 'harry'
+SECOND_ADDRESS = 'http://127.0.0.1:19/mcp'
+VAULT = {'id': 'vault', 'name': 'Vault', 'state': 'off'}
+DIARY = {'id': 'diary', 'name': 'Diary', 'state': 'off', 'signIn': {'kind': 'form', 'fields': []}}
+
+
+@pytest.fixture
+def harry() -> StandIn:
+    second = StandIn()
+    second.content = json.dumps({'connections': [DIARY]}).encode()
+    return second
+
+
+@pytest.fixture
+def marcel_with_two(kit: StandIn, harry: StandIn) -> Generator[AppDriver]:
+    def first(notes: Notes) -> KitService:
+        return KitService(ADDRESS, service=SERVICE, notes=notes, transport=httpx2.MockTransport(kit))
+
+    def second(notes: Notes) -> KitService:
+        return KitService(SECOND_ADDRESS, service=SECOND, notes=notes, transport=httpx2.MockTransport(harry))
+
+    with start_marcel(kits=[first, second]) as driver:
+        yield driver
+
+
+def _asked(stand_in: StandIn) -> list[tuple[str, str]]:
+    return [(request.method, str(request.url)) for request in stand_in.requests]
+
+
+def test_the_lists_of_two_services_are_merged_in_their_order_each_connection_saying_its_service(
+    marcel_with_two: AppDriver, kit: StandIn, harry: StandIn
+) -> None:
+    response = marcel_with_two.client.get('/connections', headers=BEN)
+
+    assert (response.status_code, response.json()) == (
+        200,
+        {'connections': [{**VAULT, 'service': SERVICE}, {**DIARY, 'service': SECOND}]},
+    )
+    assert _asked(kit) == [('GET', 'http://127.0.0.1:9/connections')]
+    assert _asked(harry) == [('GET', 'http://127.0.0.1:19/connections')]
+    # Each was asked with a note for Ben, addressed to that service alone.
+    assert [kit.note(marcel_with_two.notes)['aud'], _audience(harry, marcel_with_two.notes)] == [SERVICE, SECOND]
+
+
+def _audience(stand_in: StandIn, notes: Notes) -> str:
+    [request] = stand_in.requests
+    [key] = notes.public_keys()['keys']
+    token = request.headers['Authorization'].removeprefix('Bearer ')
+    claims = jwt.decode(token, jwt.PyJWK(key).key, algorithms=['EdDSA'], audience=SECOND, issuer='marcel-agent')
+    assert (claims['sub'], claims['role']) == ('ben', 'member')
+    return claims['aud']
+
+
+def test_a_connection_two_services_both_list_is_the_first_ones_and_the_clash_is_logged(
+    marcel_with_two: AppDriver, harry: StandIn, caplog: pytest.LogCaptureFixture
+) -> None:
+    harry.content = json.dumps({'connections': [{**VAULT, 'state': 'on'}, DIARY]}).encode()
+
+    with caplog.at_level(logging.WARNING, logger='marcel_agent.connections'):
+        response = marcel_with_two.client.get('/connections', headers=BEN)
+        marcel_with_two.client.get('/connections', headers=BEN)
+
+    assert response.json() == {'connections': [{**VAULT, 'service': SERVICE}, {**DIARY, 'service': SECOND}]}
+    assert caplog.messages == [
+        f'Two connection services list a connection named vault: it is taken from {SERVICE}, not from {SECOND}.'
+    ]
+
+
+@pytest.mark.parametrize(
+    'fails',
+    [
+        {'fails': httpx2.ConnectError('connection refused')},
+        {'status': 500},
+        {'content': b'not json'},
+        {'content': b'["vault"]'},
+        {'content': b'{"connections": {"id": "diary"}}'},
+        {'content': b'{"connections": [{"name": "Diary"}]}'},
+        {'content': b'{"connections": ["diary"]}'},
+    ],
+    ids=['down', 'unpromised status', 'not json', 'not an object', 'not a list', 'no id', 'not an object in the list'],
+)
+def test_a_service_whose_list_cannot_be_had_is_named_and_the_others_are_still_listed(
+    marcel_with_two: AppDriver, harry: StandIn, fails: dict[str, Any]
+) -> None:
+    for name, value in fails.items():
+        setattr(harry, name, value)
+
+    response = marcel_with_two.client.get('/connections', headers=BEN)
+
+    assert (response.status_code, response.json()) == (
+        200,
+        {'connections': [{**VAULT, 'service': SERVICE}], 'notAnswering': [SECOND]},
+    )
+
+
+@pytest.mark.parametrize(
+    'content',
+    [b'not json', b'["vault"]', b'{"connections": {"id": "diary"}}', b'{"connections": [{"name": "Diary"}]}'],
+)
+def test_a_list_that_cannot_be_read_is_logged_naming_the_service(
+    marcel_with_two: AppDriver, harry: StandIn, caplog: pytest.LogCaptureFixture, content: bytes
+) -> None:
+    harry.content = content
+
+    with caplog.at_level(logging.WARNING, logger='marcel_agent.connections'):
+        marcel_with_two.client.get('/connections', headers=BEN)
+
+    assert caplog.messages == [f'{SECOND} answered GET /connections with a list Marcel could not read']
+
+
+def test_when_no_service_answers_the_app_is_told_plainly(
+    marcel_with_two: AppDriver, kit: StandIn, harry: StandIn
+) -> None:
+    kit.fails = harry.fails = httpx2.ConnectError('connection refused')
+
+    response = marcel_with_two.client.get('/connections', headers=BEN)
+
+    assert (response.status_code, response.json()) == (503, {'error': NOT_ANSWERING})
+
+
+@pytest.mark.parametrize('action', ['sign-in', 'switch-off'])
+def test_a_change_goes_to_the_service_that_lists_the_connection(
+    marcel_with_two: AppDriver, kit: StandIn, harry: StandIn, action: str
+) -> None:
+    body = b'{"values": {"password": "open-diary"}}'
+
+    response = marcel_with_two.client.post(f'/connections/diary/{action}', content=body, headers=BEN)
+
+    # The stand-in answers the change with its list; what matters is that it is passed on unchanged.
+    assert (response.status_code, response.content) == (200, harry.content)
+    assert _asked(kit) == [('GET', 'http://127.0.0.1:9/connections')]
+    assert _asked(harry) == [
+        ('GET', 'http://127.0.0.1:19/connections'),
+        ('POST', f'http://127.0.0.1:19/connections/diary/{action}'),
+    ]
+    assert harry.requests[1].content == body
+
+
+def test_a_change_to_a_connection_both_list_goes_to_the_first(
+    marcel_with_two: AppDriver, kit: StandIn, harry: StandIn
+) -> None:
+    harry.content = json.dumps({'connections': [VAULT]}).encode()
+
+    marcel_with_two.client.post('/connections/vault/sign-in', json={'values': {}}, headers=BEN)
+
+    assert _asked(kit)[-1] == ('POST', 'http://127.0.0.1:9/connections/vault/sign-in')
+    assert [method for method, _ in _asked(harry)] == ['GET']
+
+
+def test_a_change_to_a_connection_no_service_lists_is_sent_nowhere(
+    marcel_with_two: AppDriver, kit: StandIn, harry: StandIn
+) -> None:
+    response = marcel_with_two.client.post('/connections/calendar/sign-in', json={'values': {}}, headers=BEN)
+
+    assert (response.status_code, response.json()) == (404, {'error': NO_SUCH})
+    assert [method for method, _ in _asked(kit) + _asked(harry)] == ['GET', 'GET']
+
+
+def test_a_change_to_a_connection_only_a_silent_service_could_have_says_it_is_not_answering(
+    marcel_with_two: AppDriver, kit: StandIn, harry: StandIn
+) -> None:
+    harry.fails = httpx2.ConnectError('connection refused')
+
+    response = marcel_with_two.client.post('/connections/diary/sign-in', json={'values': {}}, headers=BEN)
+
+    assert (response.status_code, response.json()) == (503, {'error': NOT_ANSWERING})
+    assert [method for method, _ in _asked(kit)] == ['GET']

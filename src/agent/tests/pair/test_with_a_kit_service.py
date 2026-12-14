@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
-from collections.abc import AsyncIterator, Generator, Iterator
+from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -95,18 +95,21 @@ def marcels_key(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return folder / KEY_FILE
 
 
+def _the_example(port: int) -> list[str]:
+    return ['uvicorn', '--factory', 'example.service:service.app', '--host', '127.0.0.1', '--port', str(port)]
+
+
 class Running:
     """The kit's example service, running as its own program, knowing marcel-agent's public key."""
 
-    def __init__(self, key: Path, port: int | None = None) -> None:
+    def __init__(
+        self, key: Path, port: int | None = None, *, program: Callable[[int], list[str]] | None = None
+    ) -> None:
+        """`program`: what to run, given the port. Left out, the kit's example service."""
         self.port = port or _free_port()
         self.address = f'http://127.0.0.1:{self.port}/mcp'
         self._started = subprocess.Popen(
-            [
-                *('uv', 'run', '--quiet', '--project', str(KIT)),
-                *('uvicorn', '--factory', 'example.service:service.app', '--host', '127.0.0.1'),
-                *('--port', str(self.port)),
-            ],
+            ['uv', 'run', '--quiet', '--project', str(KIT), *(program or _the_example)(self.port)],
             cwd=KIT,
             env={
                 **os.environ,

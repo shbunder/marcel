@@ -45,12 +45,12 @@ one conversation per member. It knows no connection.
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit, and their assistant's name (1 to 30 characters, Marcel unless given) and tone (plain, warm or playful). Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
 | `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, change a role or daily limit, give one a new link (cutting their old phone off), remove one. | built |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. After the fixed instructions come two short blocks: the name and tone the member gave their assistant (ADR-018), and the day and hour in the family's time zone. When either changes mid-conversation, the change is added to the conversation as a line; what was already sent is never rewritten. | built |
-| `marcel_agent/connections.py` | The only place that knows a connection service exists. Opens it per turn as the member: marcel-conn with the member's own token, a kit service with a signed note per request. Reads a kit service's declarations cautiously: a tool runs without asking only if it is marked read-only and its declaration is whole; a writing tool asks with its own question (blanks filled from the call) and button; a group for the owner is offered to the owner only, `adults` and `children-with-permission` to adults (every role today). A server that does not describe itself as a kit service: asks unless read-only, offered to everyone. A kit service (`KitService`) is offered one group at a time: its groups and tools are read once when marcel-agent starts (and again at each message while it has not answered, and when a load finds a group's tools changed); the AI sees one line per group the member may have (`<service>/<group>: <description>`, in the service's order) and the tool marked to start loaded; it loads a group with the model library's own deferred capabilities (`load_capability`), and each group's tools are called at the group's own address (`/mcp/<group>`). Above 15 groups only names, with a `find_groups` tool. A service that does not answer is said to be unavailable in the answer to the load or call. marcel-conn, which has no groups, is still found by the library's tool search. One service today; several would each be one `KitService` in `main.py`. Also relays the app's connection screens to a kit service (`KitService.screens`), as plain web requests, never as tools. | built; proven against a real marcel-conn and a real kit service by tests |
+| `marcel_agent/connections.py` | The only place that knows a connection service exists. Opens it per turn as the member: marcel-conn with the member's own token, a kit service with a signed note per request. Reads a kit service's declarations cautiously: a tool runs without asking only if it is marked read-only and its declaration is whole; a writing tool asks with its own question (blanks filled from the call) and button; a group for the owner is offered to the owner only, `adults` and `children-with-permission` to adults (every role today). A server that does not describe itself as a kit service: asks unless read-only, offered to everyone. A kit service (`KitService`) is offered one group at a time: its groups and tools are read once when marcel-agent starts (and again at each message while it has not answered, and when a load finds a group's tools changed); the AI sees one line per group the member may have (`<service>/<group>: <description>`, in the service's order) and the tool marked to start loaded; it loads a group with the model library's own deferred capabilities (`load_capability`), and each group's tools are called at the group's own address (`/mcp/<group>`). Above 15 groups only names, with a `find_groups` tool. A service that does not answer is said to be unavailable in the answer to the load or call. marcel-conn, which has no groups, is still found by the library's tool search. Several services at once (KIT-8): any number of kit services and at most one gateway (a service without a name, such as marcel-conn or the older Harry), all offered together. Two kit services' groups never clash (`<service>/<group>`). A tool name two services share is offered once: a kit service's wins over the gateway's, and between kit services the one listed first wins; each clash is logged once. A gateway that cannot be reached leaves the turn going without its tools, and the AI is told so in one sentence, added under the gateway's own key so what was sent before stays the same. A token the gateway refuses still ends the turn. Also relays the app's connection screens to the kit services (`ConnectionScreens`), as plain web requests, never as tools. | built; proven against a real marcel-conn and real kit services by tests |
 | `marcel_agent/notes.py` | The signed note for a kit service: a standard JWT signed with Ed25519, naming the member, their role and the service, valid one minute. The key is made at the first start and kept in the data folder (`caller-key.pem`, owner-only); its public half is published at `/.well-known/jwks.json`. | built |
 | `marcel_agent/errors.py` | What the app is told in words the member reads: a failed turn as one plain sentence and a code; a question in its tool's own words (the AG-UI interrupt's `message`, with the button in its `metadata`). | built |
 | `marcel_agent/files.py` | Each member's own folder (`members/<member id>/` in the data folder, with `inbox/`, `work/`, `outputs/`) and the AI's file tools on it: read, list, find, search everywhere in it; write, edit and make folders in `work/` and `outputs/` only. The folder is picked by who the turn runs for. The tools are the model library's own; they start no program on the server and none of them deletes. | built |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
-| `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables, among them the model side chats use (`MARCEL_SIDE_CHAT_MODEL`, the main model unless set). | built |
+| `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables, among them the model side chats use (`MARCEL_SIDE_CHAT_MODEL`, the main model unless set), and the connection services: the one in `MARCEL_CONNECTIONS_URL` and `MARCEL_CONNECTIONS_SERVICE` first, then those listed in `MARCEL_CONNECTIONS`. A list it cannot use stops the start with one sentence. | built |
 | `marcel_agent/backup.py` | A command that copies the data folder (databases, family file, signing key, members' files) into a dated folder and keeps the newest 14. Run nightly on the server. | built |
 
 #### The app's connection screens
@@ -67,14 +67,24 @@ The app builds every connection screen from what the family's connection service
 - **Who is asking.** The member's app token, checked like `/conversation`: without a valid one,
   401 and nothing is sent. The service gets a new signed note for that member and their role,
   never the app token.
-- **Where.** `<origin>` is the scheme, host and port of `MARCEL_CONNECTIONS_URL`: for
+- **Where.** `<origin>` is the scheme, host and port of the service's MCP address: for
   `http://family-kit:7430/mcp` it is `http://family-kit:7430`. The kit serves `/mcp` and
   `/connections` from the same place. A service behind a path prefix would not be found.
+- **Several kit services.** With one, everything below holds as written. With more than one:
+  - The list asks every service at once and merges their lists in the order the services are
+    listed. Each connection gets one more field, `"service"`, the name of the service it belongs
+    to. A connection id two services both list is the first one's; the clash is logged.
+  - A service that does not answer, or answers with something that is not a list, is left out
+    and named in `"notAnswering": ["<service>"]`; the others are still listed (200). If none
+    answers: 503 as below.
+  - A sign-in or switch-off first asks every service's list for the member, then goes to the
+    service that lists that id. None lists it: 404 `{"error": ...}`. None lists it but one did
+    not answer: 503, as the connection may be that one's.
 - **Passed on unchanged.** Bodies and answers, byte for byte, with the status, when the status is
   one the kit promises: 200, 400, 403, 404, 422.
 - **Refused before sending.** An `<id>` the kit could never give a connection (lowercase letters,
   digits and `_`, starting with a letter, at most 32 characters): 404 `{"error": ...}`.
-- **No kit service set up** (`MARCEL_CONNECTIONS_SERVICE` empty): the list is
+- **No kit service set up** (no service with a name, in `MARCEL_CONNECTIONS_SERVICE` or `MARCEL_CONNECTIONS`): the list is
   `{"connections": []}`; sign in and switch off answer 404 `{"error": ...}`.
 - **The service does not answer** within 20 seconds, or cannot be reached: 503
   `{"error": "The connection service is not answering right now. ..."}`. Any other status from
@@ -107,6 +117,18 @@ What the tests prove today, through the same endpoint the app will use:
   vault refuses gives 422 with the vault's reason; the service's own 400 and 404 pass through;
   a stopped service gives 503 with one plain sentence; nothing of a sign-in reaches the model.
   The service's "not connected" sentence reaches the model whole, as the tool's failed answer.
+- With two kit services started beside it (`tests/pair/test_with_two_kit_services.py`: the example
+  and the example again under another name with a diary of its own): both are read at the start
+  and the model sees both services' groups in their order; what it sees first is the same from
+  one message to the next; a tool only the second has is called there, with a note for that
+  service; a tool both have is called at the first; a stopped second service leaves the first
+  answering and the AI says which one is not; the app gets one merged list, a sign-in and
+  switch-off reach the service the connection belongs to, and with one service stopped the app
+  still gets the other's connections.
+- With marcel-conn as the gateway beside the example kit service
+  (`tests/pair/test_with_a_gateway_and_a_kit_service.py`): the gateway's tools are found by search
+  beside the kit's groups; `notes_add`, which both offer, is the kit service's (its own question
+  reaches the app); a gateway that is down leaves the kit service answering and the AI is told.
 - A tool that needs approval pauses the turn instead of running. It runs once the member
   says yes and not when they say no. A yes for something Marcel never asked, a yes after a
   no, and one member's yes for another member's question are all refused.

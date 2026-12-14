@@ -37,6 +37,9 @@ services:
       # Only for a family's own service built with the connection kit: its name. Empty for Harry
       # and marcel-conn, which get each member's own connections token instead.
       MARCEL_CONNECTIONS_SERVICE: ${MARCEL_CONNECTIONS_SERVICE:-}
+      # Further connection services used beside the one above, such as a new Harry during a move:
+      # a JSON list of {"url": ..., "service": ...}. Empty: only the one above.
+      MARCEL_CONNECTIONS: ${MARCEL_CONNECTIONS:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

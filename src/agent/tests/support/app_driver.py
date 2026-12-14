@@ -9,7 +9,7 @@ import asyncio
 import json
 import tempfile
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator, MutableMapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator, MutableMapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -263,10 +263,13 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 @contextmanager
 def start_marcel(
-    settings: Settings | None = None, *, kit: Callable[[Notes], KitService] | None = None
+    settings: Settings | None = None,
+    *,
+    kit: Callable[[Notes], KitService] | None = None,
+    kits: Sequence[Callable[[Notes], KitService]] = (),
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
-    given the notes marcel-agent signs with. Left out, the family has none."""
+    given the notes marcel-agent signs with. Left out, the family has none. `kits`: several, in order."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -300,7 +303,7 @@ def start_marcel(
         family=family,
         notes=notes,
         conversations=conversations,
-        services=() if kit is None else [kit(notes)],
+        services=[make(notes) for make in ([] if kit is None else [kit]) + list(kits)],
     )
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
     # turn that outlives its request is still there for the next request. It also starts and

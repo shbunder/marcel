@@ -136,6 +136,7 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
 | `MARCEL_CONNECTIONS_URL` | The connection service's address: marcel-conn, or a family's own service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
 | `MARCEL_CONNECTIONS_SERVICE` | For a kit service: its name, as written in `Service('<name>', ...)`. Then every call carries a note signed by marcel-agent naming the member and that service. Leave it empty for marcel-conn, which gets each member's own connections token instead [empty] |
+| `MARCEL_CONNECTIONS` | Further connection services, used beside the one above, as a JSON list: `[{"url": "http://harry:7430/mcp", "service": "harry"}]`. Leave `"service"` out for one reached with each member's own token (at most one such service). See [running on a home server](running-on-a-home-server.md#two-connection-services-side-by-side) [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
 

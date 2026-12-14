@@ -232,17 +232,61 @@ service, for the member whose phone asks, with a signed note naming them:
 | `POST /connections/<id>/sign-in` | Signs the member in, with the values they typed |
 | `POST /connections/<id>/switch-off` | Switches the connection off for them, and can forget what they gave |
 
-- marcel-agent sends them to the same host and port as `MARCEL_CONNECTIONS_URL`, at
+- marcel-agent sends them to the same host and port as the service's MCP address, at
   `/connections`. The service must serve both from there; the kit does.
 - The service's answers reach the app unchanged. If the service does not answer within 20
   seconds, the app is told so in one sentence (status 503).
-- Without `MARCEL_CONNECTIONS_SERVICE`, the app shows no connections.
+- With several kit services (next section), the app gets one list of all their connections,
+  and a sign-in or switch-off goes to the service the connection belongs to.
+- Without a kit service, the app shows no connections.
 - The AI never sees any of it.
 
 **The sign-ins are kept by the family's service, not by marcel-agent.** Its settings
 `MARCEL_KIT_SECRET_KEY` (the family's key the sign-ins are encrypted with) and `MARCEL_KIT_DATA`
 (the folder they are kept in) go in that service's own environment. marcel-agent never holds
 them and never needs them. Keep a copy of the key: without it every member signs in again.
+
+### Two connection services side by side
+
+marcel-agent can use more than one connection service at once. This is for a move from one to
+another, such as from the older Harry (reached with each member's own connections token) to a
+Harry built with the connection kit: while the new one has weather, news and calendar, and the
+old one still has reMarkable, Slack and the morning page, Marcel uses both.
+
+Keep the old service where it is, and add the new one in `MARCEL_CONNECTIONS` in `.env`:
+
+```bash
+# The older Harry, as before: no name, so each member's own connections token goes with each call.
+MARCEL_CONNECTIONS_URL=http://host.docker.internal:7430/mcp
+MARCEL_CONNECTIONS_SERVICE=
+# The new Harry, built with the kit: its MCP address, and its name as in Service('harry', ...).
+MARCEL_CONNECTIONS='[{"url": "http://host.docker.internal:7440/mcp", "service": "harry"}]'
+```
+
+Use the new Harry's real address and name. Keep the single quotes around the list. The new Harry
+also needs marcel-agent's public key, as in [Make your family's connection service](make-your-family-service.md).
+Then restart the agent: `docker compose up -d marcel-agent`.
+
+- **Order.** The service in the two older settings comes first, then those in
+  `MARCEL_CONNECTIONS`, in their order. Each entry is `{"url": ..., "service": ...}`; leave
+  `"service"` out (or empty) for a service reached with each member's own token. At most one such
+  service can be used.
+- **Refused at the start**, with one sentence in the log saying why: a list that is not written
+  as above, an address that does not start with `http://` or `https://`, the same address twice,
+  two kit services with the same name, or two services without a name.
+- **Two tools with the same name.** Both Harrys may have a tool by the same name, such as the
+  weather. Only one is offered: a kit service's wins over the older kind, and between two kit
+  services the one listed first wins. The log says once which one was left out. So as each
+  connection moves to the new Harry, Marcel uses the new one for it without any change here.
+- **One service down.** Marcel still answers, with the tools of the services that are up, and
+  says plainly which one is not answering.
+- **The app's connections.** The list holds the connections of every kit service, each saying
+  which service it belongs to. If one kit service does not answer, the app still gets the
+  others'. The older Harry has no connection screens, so it adds nothing to the list.
+
+When the move is done, point the two older settings at the new Harry
+(`MARCEL_CONNECTIONS_URL` its address, `MARCEL_CONNECTIONS_SERVICE=harry`) and remove
+`MARCEL_CONNECTIONS`.
 
 ## Updating
 

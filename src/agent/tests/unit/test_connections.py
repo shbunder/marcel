@@ -1,4 +1,8 @@
 import asyncio
+import socket
+import threading
+import time
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -9,9 +13,11 @@ import httpx2
 import jwt
 import mcp.types as mcp_types
 import pytest
+import uvicorn
+from mcp.server import MCPServer
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.mcp import MCPToolset
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import ToolAnnotations, ToolDefinition
@@ -28,6 +34,7 @@ from marcel_agent.connections import (
     SignedNote,
     connections_toolset,
     declared,
+    gateway_not_answering,
     members_token,
 )
 from marcel_agent.family import Assistant, Role
@@ -542,3 +549,295 @@ def test_a_group_whose_service_does_not_answer_says_so_when_it_is_loaded_and_is_
     )
     assert caplog.messages == ['The tools of fam/media could not be read at http://127.0.0.1:9/X/media']
     assert caplog.records[0].exc_info is not None
+
+
+# Several connection services at once (KIT-8).
+
+
+@dataclass
+class Turns:
+    """What the model was shown on each request of several turns, and what each tool call answered."""
+
+    shown: list[tuple[str, tuple[ToolDefinition, ...]]] = field(
+        default_factory=list[tuple[str, tuple[ToolDefinition, ...]]]
+    )
+    answers: list[object] = field(default_factory=list[object])
+    sent: list[list[ModelMessage]] = field(default_factory=list[list[ModelMessage]])
+
+
+def _turns(
+    capabilities: list[Any],
+    toolsets: list[Any],
+    *turns: list[tuple[str, dict[str, Any]]],
+    member: str = 'ben',
+    before_turn: Callable[[int], None] = lambda _: None,
+) -> Turns:
+    """Runs these turns one after another in one conversation. In each, the model makes its calls in
+    order, then ends. `before_turn` is called with each turn's number before it starts."""
+    seen = Turns()
+    script: list[tuple[str, dict[str, Any]]] = []
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.shown.append((info.instructions or '', tuple(info.function_tools)))
+        seen.sent.append(list(messages))
+        seen.answers.extend(
+            part.content
+            for part in getattr(messages[-1], 'parts', [])
+            if isinstance(part, ToolReturnPart) and part.tool_name != 'load_capability'
+        )
+        if script:
+            return ModelResponse(parts=[ToolCallPart(*script.pop(0))])
+        return ModelResponse(parts=[TextPart('done')])
+
+    agent = Agent(
+        FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset())),
+        deps_type=MemberDeps,
+        capabilities=capabilities,
+        toolsets=toolsets,
+    )
+    deps = MemberDeps(
+        member_id=member, role='member', connections_token='ben-gateway', daily_budget_usd=None, assistant=Assistant()
+    )
+    history: list[ModelMessage] = []
+    for number, calls in enumerate(turns):
+        before_turn(number)
+        script.extend(calls)
+        history = agent.run_sync('hello', deps=deps, message_history=history).all_messages()
+    return seen
+
+
+def _weather(name: str, key: Path, *tools: str, earlier: tuple[KitService, ...] = ()) -> KitService:
+    kit = KitService(NOBODY, service=name, notes=Notes(key), earlier=earlier)
+    kit.copy = Copy.of(_described(_entry('weather')), [_kit_tool(tool, 'weather') for tool in tools])
+    return kit
+
+
+def _not_answering(service: str) -> str:
+    return (
+        f'The {service} service is not answering, so its tools cannot be used right now. '
+        'Nothing was done. Tell the person, and try again later.'
+    )
+
+
+def test_a_tool_name_two_kit_services_share_belongs_to_the_one_listed_first_and_the_clash_is_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    new = _weather('new', tmp_path / 'key.pem', 'weather_forecast')
+    old = _weather('old', tmp_path / 'key.pem', 'weather_forecast', 'weather_alerts', earlier=(new,))
+    loads = [('load_capability', {'id': 'new/weather'}), ('load_capability', {'id': 'old/weather'})]
+
+    seen = _turns(
+        [new.capability(), old.capability()],
+        [],
+        [*loads, ('weather_forecast', {})],
+        [*loads, ('weather_alerts', {})],
+    )
+
+    assert {tool.name for tool in seen.shown[2][1]} == {'load_capability', 'weather_forecast', 'weather_alerts'}
+    # The call reached the first service: it is the one said not to answer (nothing listens at its address).
+    assert seen.answers == [_not_answering('new'), _not_answering('old')]
+    clashes = [record for record in caplog.records if record.levelname == 'WARNING' and 'offer' in record.message]
+    assert [record.getMessage() for record in clashes] == [
+        'Two connection services offer a tool named weather_forecast: it is taken from new, not from old.'
+    ]
+
+
+def test_the_clash_is_decided_by_the_order_the_services_are_listed_in(tmp_path: Path) -> None:
+    old = _weather('old', tmp_path / 'key.pem', 'weather_forecast')
+    new = _weather('new', tmp_path / 'key.pem', 'weather_forecast', earlier=(old,))
+
+    seen = _turns(
+        [old.capability(), new.capability()],
+        [],
+        [
+            ('load_capability', {'id': 'new/weather'}),
+            ('load_capability', {'id': 'old/weather'}),
+            ('weather_forecast', {}),
+        ],
+    )
+
+    assert seen.answers == [_not_answering('old')]
+
+
+def test_a_service_listed_earlier_that_is_down_leaves_the_name_to_the_next(tmp_path: Path) -> None:
+    down = KitService(NOBODY, service='down', notes=Notes(tmp_path / 'key.pem'))
+    up = _weather('up', tmp_path / 'key.pem', 'weather_forecast', earlier=(down,))
+
+    seen = _turns(
+        [down.capability(), up.capability()],
+        [],
+        [('load_capability', {'id': 'up/weather'}), ('weather_forecast', {})],
+    )
+
+    assert seen.answers == [_not_answering('up')]
+
+
+def test_what_the_model_is_sent_with_two_services_is_the_same_from_one_turn_to_the_next(tmp_path: Path) -> None:
+    new = _weather('new', tmp_path / 'key.pem', 'weather_forecast', 'weather_alerts')
+    films = KitService(NOBODY, service='films', notes=Notes(tmp_path / 'key.pem'), earlier=(new,))
+    films.copy = Copy.of(
+        _described(_entry('media'), _entry('notes')),
+        [_kit_tool('media_search', 'media', starts_loaded=True), _kit_tool('notes_list', 'notes')],
+    )
+
+    seen = _turns([new.capability(), films.capability()], [], [], [], [])
+
+    first, second, third = seen.shown
+    assert first == second == third
+    instructions, tools = first
+    assert [line for line in instructions.splitlines() if line.startswith('- ')] == [
+        '- new/weather: The weather group',
+        '- films/media: The media group',
+        '- films/notes: The notes group',
+    ]
+    assert {tool.name for tool in tools} == {'load_capability', 'media_search'}
+
+
+GATEWAY_DOWN = (
+    'The connection service at http://127.0.0.1:9/mcp is not answering, so the tools it gives cannot be '
+    'found or used right now. Tell the person if they ask for something it does.'
+)
+
+
+def test_a_gateway_that_is_down_leaves_marcel_answering_with_the_other_services_and_says_so_plainly(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    new = _weather('new', tmp_path / 'key.pem', 'weather_forecast')
+
+    seen = _turns(
+        [new.capability()],
+        [connections_toolset(NOBODY, kits=[new])],
+        [('load_capability', {'id': 'new/weather'}), ('weather_forecast', {})],
+        [],
+    )
+
+    first_instructions, first_tools = seen.shown[0]
+    assert GATEWAY_DOWN in first_instructions
+    assert '- new/weather: The weather group' in first_instructions
+    assert {tool.name for tool in first_tools} == {'load_capability'}
+    assert seen.answers == [_not_answering('new')]
+    # The next turn is shown the same, so the prompt cache holds while it stays down.
+    assert seen.shown[-1][0] == first_instructions
+    logged = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+    unreached = [record for record in logged if 'gateway' in record.getMessage()]
+    assert [record.getMessage() for record in unreached] == [
+        'The gateway at http://127.0.0.1:9/mcp could not be reached'
+    ] * 2
+    assert all(record.exc_info is not None for record in unreached)
+
+
+def test_a_gateway_that_fails_for_another_reason_than_not_being_reached_still_ends_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fails(self: MCPToolset[MemberDeps]) -> None:
+        # As the library would report a session it opened but could not use: not a network failure.
+        raise RuntimeError('the session could not be used') from ValueError('a bad answer')
+
+    monkeypatch.setattr(MCPToolset, '__aenter__', fails)
+
+    with pytest.raises(RuntimeError, match='the session could not be used'):
+        _turns([], [connections_toolset(NOBODY)], [])
+
+
+class StandInGateway:
+    """A gateway, the outside world here: a real MCP server in this process, with one read-only tool,
+    weather_forecast. It can be stopped."""
+
+    def __init__(self) -> None:
+        server = MCPServer('gateway')
+
+        @server.tool(annotations=mcp_types.ToolAnnotations(read_only_hint=True))
+        def weather_forecast() -> str:
+            """The weather where the family lives."""
+            return 'sunny, says the gateway'
+
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0))
+            port = probe.getsockname()[1]
+        self.url = f'http://127.0.0.1:{port}/mcp'
+        self._server = uvicorn.Server(
+            uvicorn.Config(server.streamable_http_app(), host='127.0.0.1', port=port, log_level='warning')
+        )
+        self._running = threading.Thread(target=self._server.run, daemon=True)
+        self._running.start()
+        deadline = time.monotonic() + 10
+        while not self._server.started:
+            assert time.monotonic() < deadline, 'the stand-in gateway did not start'
+            time.sleep(0.02)
+
+    def stop(self) -> None:
+        self._server.should_exit = True
+        self._running.join(timeout=10)
+
+
+@pytest.fixture
+def gateway() -> Generator[StandInGateway]:
+    running = StandInGateway()
+    try:
+        yield running
+    finally:
+        running.stop()
+
+
+def _lines_said(messages: list[ModelMessage]) -> str:
+    """Everything the model library added to the conversation in the user's place, as one text."""
+    return ' '.join(
+        str(getattr(part, 'content', ''))
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+    )
+
+
+def test_a_gateway_that_goes_down_between_two_messages_is_told_as_a_line_and_what_was_sent_stays_the_same(
+    gateway: StandInGateway,
+) -> None:
+    down = gateway_not_answering(gateway.url)
+
+    seen = _turns(
+        [], [connections_toolset(gateway.url)], [], [], before_turn=lambda turn: gateway.stop() if turn == 1 else None
+    )
+
+    (first_instructions, first_tools), (second_instructions, second_tools) = seen.shown
+    # A gateway that answers adds nothing to what the model is told; going down changes none of it.
+    assert first_instructions == second_instructions == ''
+    assert down not in _lines_said(seen.sent[0])
+    assert down in _lines_said(seen.sent[1])
+    # While it is down there is nothing of it to search, so the library's search tool is not offered.
+    assert [tool.name for tool in first_tools] == ['search_tools']
+    assert [tool.name for tool in second_tools] == []
+
+
+def test_a_tool_the_gateway_shares_with_a_kit_service_is_the_kit_services_and_the_clash_is_logged_once(
+    gateway: StandInGateway, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    new = _weather('new', tmp_path / 'key.pem', 'weather_forecast')
+    search = ('search_tools', {'queries': ['weather']})
+
+    seen = _turns(
+        [new.capability()],
+        [connections_toolset(gateway.url, kits=[new])],
+        [search, ('load_capability', {'id': 'new/weather'}), ('weather_forecast', {})],
+        [search],
+    )
+
+    # The call went to the kit service: it is the one said not to answer (nothing listens at its address).
+    assert _not_answering('new') in seen.answers
+    assert 'sunny, says the gateway' not in str(seen.answers)
+    clashes = [record.getMessage() for record in caplog.records if 'offer a tool' in record.getMessage()]
+    assert clashes == [
+        'Two connection services offer a tool named weather_forecast: '
+        f'it is taken from new, not from the gateway at {gateway.url}.'
+    ]
+
+
+def test_without_a_clash_the_gateways_tool_is_found_and_called(gateway: StandInGateway, tmp_path: Path) -> None:
+    other = _weather('other', tmp_path / 'key.pem', 'weather_alerts')
+
+    seen = _turns(
+        [other.capability()],
+        [connections_toolset(gateway.url, kits=[other])],
+        [('search_tools', {'queries': ['weather']}), ('weather_forecast', {})],
+    )
+
+    assert 'sunny, says the gateway' in str(seen.answers)

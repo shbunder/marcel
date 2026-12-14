@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
-from marcel_agent.connections import KitService, Relayed, a_connection_id
+from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitService, Relayed, a_connection_id
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.notes import Notes
@@ -67,9 +67,9 @@ def create_app(
     conversations: ConversationStore,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
-    """`services`: the family's connection services built with the kit. Each one's tools are read once
-    when the server starts, before the first request is answered. The app's connection screens are
-    relayed to the first; there is one today."""
+    """`services`: the family's connection services built with the kit, in the order they are listed.
+    Each one's tools are read once when the server starts, before the first request is answered. The
+    app's connection screens are relayed to them all."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -85,12 +85,11 @@ def create_app(
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
-    app.include_router(_connection_screens(family, services[0] if services else None))
+    app.include_router(_connection_screens(family, ConnectionScreens(services) if services else None))
     return app
 
 
 _NO_SERVICE = 'This family has no connection service set up, so there is nothing to sign in to or switch off.'
-_NO_SUCH = 'There is no connection with that name.'
 
 
 def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | None) -> Member:
@@ -100,8 +99,8 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     return member
 
 
-def _connection_screens(family: FamilyFile, kit: KitService | None) -> APIRouter:
-    """The app's connection screens, relayed to the family's connection service for the member.
+def _connection_screens(family: FamilyFile, screens: ConnectionScreens | None) -> APIRouter:
+    """The app's connection screens, relayed to the family's connection services for the member.
 
     Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
     """
@@ -112,20 +111,20 @@ def _connection_screens(family: FamilyFile, kit: KitService | None) -> APIRouter
 
     async def change(connection: str, action: str, request: Request, credentials: _Credentials) -> Response:
         member = _member_for(family, credentials)
-        if kit is None:
+        if screens is None:
             return JSONResponse({'error': _NO_SERVICE}, status_code=404)
         if not a_connection_id(connection):
-            return JSONResponse({'error': _NO_SUCH}, status_code=404)
-        path = f'/connections/{connection}/{action}'
-        return sent(await kit.screens(path, member=member.id, role=member.role, body=await request.body()))
+            return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
+        body = await request.body()
+        return sent(await screens.changed(connection, action, member=member.id, role=member.role, body=body))
 
     @door.get('/connections')
     async def connections(credentials: _Credentials) -> Response:
-        """The member's connections, with the state of each, as the service lists them."""
+        """The member's connections, with the state of each, as the services list them."""
         member = _member_for(family, credentials)
-        if kit is None:
+        if screens is None:
             return JSONResponse({'connections': []})
-        return sent(await kit.screens('/connections', member=member.id, role=member.role))
+        return sent(await screens.listed(member=member.id, role=member.role))
 
     @door.post('/connections/{connection}/sign-in')
     async def sign_in(connection: str, request: Request, credentials: _Credentials) -> Response:

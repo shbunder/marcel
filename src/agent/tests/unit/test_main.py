@@ -15,9 +15,9 @@ from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.family import hash_token
-from marcel_agent.main import assemble, build
+from marcel_agent.main import assemble, build, build_backend
 from marcel_agent.members import main as add_member
-from tests.support.app_driver import impatient, turn_body
+from tests.support.app_driver import impatient, reply_text, turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}
 
@@ -200,3 +200,59 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     side_error, main_error = [str(record.exc_info[1]) for record in caplog.records if record.exc_info]
     assert side_error.startswith("Tool 'read_file' exceeded max retries count of 1.")
     assert 'Anthropic provider' in main_error
+
+
+# Several connection services (KIT-8). Nothing listens at these addresses.
+
+GATEWAY = 'http://127.0.0.1:9/mcp'
+FIRST_KIT = 'http://127.0.0.1:19/mcp'
+SECOND_KIT = 'http://127.0.0.1:29/mcp'
+
+
+def test_the_backend_uses_the_service_in_the_old_settings_and_every_listed_one_in_that_order(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', GATEWAY)
+    monkeypatch.setenv(
+        'MARCEL_CONNECTIONS',
+        json.dumps([{'url': FIRST_KIT, 'service': 'new'}, {'url': SECOND_KIT, 'service': 'films'}]),
+    )
+    shown: list[str] = []
+
+    async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        shown.append(info.instructions or '')
+        yield 'Still here.'
+
+    backend = build_backend()
+    with backend.agent.override(model=FunctionModel(stream_function=model)), TestClient(backend.app) as client:
+        reply = client.post('/agent', json=turn_body('Hello'), headers=ANN)
+
+    assert [(service.url, service.service) for service in backend.services] == [
+        (FIRST_KIT, 'new'),
+        (SECOND_KIT, 'films'),
+    ]
+    assert reply_text(reply.text) == 'Still here.'
+    [instructions] = shown
+    assert [line for line in instructions.splitlines() if line.startswith('- ')] == [
+        '- new: Not answering right now. Load it to try again.',
+        '- films: Not answering right now. Load it to try again.',
+    ]
+    assert f'The connection service at {GATEWAY} is not answering' in instructions
+
+
+def test_a_list_of_services_marcel_cannot_use_stops_the_start_with_one_sentence(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', FIRST_KIT)
+    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'new')
+    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': SECOND_KIT, 'service': 'new'}]))
+
+    with pytest.raises(ValueError) as stopped:
+        build()
+
+    assert str(stopped.value) == (
+        "Two connection services are named 'new'. Each service built with the connection kit needs a name of its own."
+    )
+    assert sorted(path.name for path in data_dir.iterdir()) == ['family.json']
