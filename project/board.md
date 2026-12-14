@@ -104,6 +104,20 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
   `MEMORY.md` a short index. Yesterday's notes are kept so a dream can be undone. About $0.15 to
   $0.45 per active member per night on Opus; after CTX-0 shows real sizes.
 
+**The web** (owner, 2026-12-14: search like Claude Code; act on the web and order things;
+passwords filled in by code, never seen by the AI; few broad tools; plan in
+`project/design/the-web.md`)
+- WEB-1 Marcel searches the web and reads pages, with Claude's own `web_search` and `web_fetch`
+  (run at Anthropic, so nothing on the home network is reached; answers carry their sources).
+- WEB-2 One `browse` tool in the family's connection service: a browser in its own container
+  that reaches a goal by clicking and reading, without signing in. Asks before it submits.
+- WEB-3 Signing in and buying: the member's site passwords kept by the family's service (KIT-4)
+  and typed in by plain code on that exact site only; the AI never sees them. The browser stops
+  before paying; the phone shows the basket and total from the shop's own page and the member
+  taps Order; a parent's limit per order and month. Needs an ADR first.
+- TOOLS-1 Fewer, broader tools: one shell in a sandbox instead of the eight file tools, once
+  there is a sandbox.
+
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
   its new lower default (`medium`) and the fallback model at its own. Needs a small real-model
