@@ -8,10 +8,9 @@ struct PhoneLocator: PhoneAnswering {
     /// How long to wait for a position before answering that the phone does not know.
     static let patience: Duration = .seconds(10)
 
-    func answer(_ tool: String) async -> PhoneAnswer {
-        guard tool == "phone_location" else { return .unknown }
+    func answer(_ question: Reply.Step) async -> PhoneAnswer {
         guard let location = await Self.position() else {
-            return Self.refused ? .notAllowed : .unknown
+            return Self.refused ? .notAllowed(to: "where this phone is") : .unknown
         }
         return .located(place: await Self.town(of: location), latitude: location.coordinate.latitude,
                         longitude: location.coordinate.longitude, timeZone: TimeZone.current.identifier)

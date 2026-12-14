@@ -1,5 +1,7 @@
 """Puts the pieces together. Start with: uvicorn marcel_agent.main:build --factory"""
 
+import logging
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -24,7 +26,27 @@ class Backend:
 
 
 def build() -> FastAPI:
+    show_marcels_log()
     return build_backend().app
+
+
+class _ToStandardError(logging.Handler):
+    """Writes each line to the standard error of the moment, the way Python's own last-resort
+    handler does."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        sys.stderr.write(self.format(record) + '\n')
+
+
+def show_marcels_log() -> None:
+    """Writes marcel_agent's own lines, from INFO up, with their level and source. Uvicorn sets up only
+    its own loggers; without this, Python prints warnings only and the usage lines are lost."""
+    marcels = logging.getLogger('marcel_agent')
+    marcels.setLevel(logging.INFO)
+    if not any(isinstance(handler, _ToStandardError) for handler in marcels.handlers):
+        handler = _ToStandardError()
+        handler.setFormatter(logging.Formatter('%(levelname)s %(name)s: %(message)s'))
+        marcels.addHandler(handler)
 
 
 def build_backend() -> Backend:

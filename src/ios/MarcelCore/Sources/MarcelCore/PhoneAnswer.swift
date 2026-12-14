@@ -6,13 +6,17 @@ import Foundation
 public enum PhoneAnswer: Equatable, Sendable {
     /// The town, and the position to about a kilometre: never the street.
     case located(place: String, latitude: Double, longitude: Double, timeZone: String)
-    /// The member has not allowed it.
-    case notAllowed
+    /// The member's calendar and reminders for the days asked (PHONE-1).
+    case calendar(CalendarPage)
+    /// The member has not allowed Marcel to see this: "where this phone is", "their calendar and reminders".
+    case notAllowed(to: String)
+    /// Marcel asked in a way the phone cannot answer; the sentence says what is wrong.
+    case wrongQuestion(String)
     /// No position came in time.
     case unknown
 
     /// The tools the phone answers, by the names marcel-agent gives them.
-    public static let tools: Set<String> = ["phone_location"]
+    public static let tools: Set<String> = ["phone_location", "phone_calendar"]
 
     /// The answer as the model reads it: JSON with its keys in a fixed order.
     public var json: String {
@@ -20,7 +24,9 @@ public enum PhoneAnswer: Equatable, Sendable {
         case let .located(place, latitude, longitude, timeZone):
             ["place": place, "latitude": Self.aboutAKilometre(latitude),
              "longitude": Self.aboutAKilometre(longitude), "time_zone": timeZone]
-        case .notAllowed: ["error": "The member has not allowed Marcel to see where this phone is."]
+        case let .calendar(page): page.json
+        case let .notAllowed(what): ["error": "The member has not allowed Marcel to see \(what)."]
+        case let .wrongQuestion(sentence): ["error": sentence]
         case .unknown: ["error": "This phone could not tell where it is just now."]
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
@@ -35,5 +41,6 @@ public enum PhoneAnswer: Equatable, Sendable {
 
 /// Answers Marcel's questions for the phone. The app's answers ask iOS; tests use a fake.
 public protocol PhoneAnswering: Sendable {
-    func answer(_ tool: String) async -> PhoneAnswer
+    /// `question` is the tool Marcel called, with what it asked in `arguments`.
+    func answer(_ question: Reply.Step) async -> PhoneAnswer
 }

@@ -116,6 +116,37 @@ PHONE_LOCATION = ToolDefinition(
     parameters_json_schema={'type': 'object', 'properties': {}, 'additionalProperties': False},
 )
 
+PHONE_CALENDAR = ToolDefinition(
+    name='phone_calendar',
+    description=(
+        "The member's own calendar and reminders, from every account on their phone. "
+        'Gives the events of one or more days, each with its title, start, end, calendar and place, and the '
+        'reminders not yet done that are due by the last of those days, or have no date. The phone answers '
+        'this itself. The first time, it asks the member for permission; it may answer that it is not allowed.'
+    ),
+    parameters_json_schema={
+        'type': 'object',
+        'properties': {
+            'first_day': {
+                'type': 'string',
+                'format': 'date',
+                'description': 'The first day, as 2026-12-15. Today when left out.',
+            },
+            'days': {
+                'type': 'integer',
+                'minimum': 1,
+                'maximum': 31,
+                'description': 'How many days from the first one. 1 when left out.',
+            },
+            'words': {
+                'type': 'string',
+                'description': 'Only events and reminders whose title, place or notes contain these words.',
+            },
+        },
+        'additionalProperties': False,
+    },
+)
+
 
 @dataclass(kw_only=True)
 class AskThePhone(AbstractCapability[MemberDeps]):
@@ -128,7 +159,7 @@ class AskThePhone(AbstractCapability[MemberDeps]):
     id: str | None = 'phone'
 
     def get_toolset(self) -> ExternalToolset[MemberDeps]:
-        return ExternalToolset([PHONE_LOCATION])
+        return ExternalToolset([PHONE_LOCATION, PHONE_CALENDAR])
 
 
 _log = logging.getLogger(__name__)
@@ -176,6 +207,7 @@ MARCELS_OWN_TOOLS = frozenset(
         # The time, and where the phone is.
         'current_time',
         PHONE_LOCATION.name,
+        PHONE_CALENDAR.name,
         # The model library's, for loading a group of a connection service.
         'load_capability',
     }

@@ -53,7 +53,7 @@ final class PhoneQuestionsTests: XCTestCase {
     }
 
     func testWithoutPermissionTheAnswerSaysSo() {
-        XCTAssertEqual(PhoneAnswer.notAllowed.json,
+        XCTAssertEqual(PhoneAnswer.notAllowed(to: "where this phone is").json,
                        #"{"error":"The member has not allowed Marcel to see where this phone is."}"#)
     }
 
@@ -72,8 +72,8 @@ final class FakePhone: PhoneAnswering, @unchecked Sendable {
 
     var questions: [String] { lock.withLock { asked } }
 
-    func answer(_ tool: String) async -> PhoneAnswer {
-        lock.withLock { asked.append(tool) }
+    func answer(_ question: Reply.Step) async -> PhoneAnswer {
+        lock.withLock { asked.append(question.name) }
         return answer
     }
 }

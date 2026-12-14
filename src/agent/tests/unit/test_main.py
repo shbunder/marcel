@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -256,3 +257,20 @@ def test_a_list_of_services_marcel_cannot_use_stops_the_start_with_one_sentence(
         "Two connection services are named 'new'. Each service built with the connection kit needs a name of its own."
     )
     assert sorted(path.name for path in data_dir.iterdir()) == ['family.json']
+
+
+def test_the_real_backend_writes_marcels_own_log_lines_once_with_their_level_and_source(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """On the home server the usage line ('model answered: ...') never showed: nothing set up
+    marcel_agent's logging, so Python printed warnings only, with no level or source."""
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    build()
+    build()  # Started twice in one process, a line must still be written once.
+    capsys.readouterr()
+
+    logging.getLogger('marcel_agent.agent').info('model answered: %s', 'test')
+    logging.getLogger('marcel_agent.agent').debug('not this')
+    logging.getLogger('httpx').info('nor what other libraries say')
+
+    assert capsys.readouterr().err == 'INFO marcel_agent.agent: model answered: test\n'

@@ -91,7 +91,7 @@ public struct BackendTransport: ChatTransport {
             // Marcel asked the phone: answer, and post the answers as the next turn, which carries the reply on.
             messages = []
             for question in questions {
-                let answer = await phone.answer(question.name)
+                let answer = await phone.answer(question)
                 messages.append(["id": UUID().uuidString, "role": "tool", "toolCallId": question.id,
                                  "content": answer.json])
             }

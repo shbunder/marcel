@@ -56,8 +56,8 @@ The other direction, from the phone to Marcel, is just as useful:
   a PDF into the conversation).
 - **A photo or a scanned document** added to a message (the photo picker needs no permission).
 - **A reminder from Marcel** as a notification. A notification the app sets on the phone itself
-  works today. One the home server sends needs Apple's push service, which needs the paid
-  developer membership (99 dollars a year).
+  needs nothing from the server. One the home server sends goes through Apple's push service,
+  which the family's paid developer membership allows.
 
 ## Privacy
 
@@ -81,5 +81,5 @@ The other direction, from the phone to Marcel, is just as useful:
 
 ## Signing note
 
-Calendar, Contacts, HealthKit, Apple Home and alarms all work with the free developer sign-in the
-app uses now. Push notifications and TestFlight need the paid membership.
+The app is signed with a paid developer membership (owner, 2026-12-14). Calendar, Contacts,
+HealthKit, Apple Home, alarms, push notifications and TestFlight are all available to it.

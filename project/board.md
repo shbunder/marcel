@@ -50,7 +50,10 @@ the phone, its own GPS")
 **The phone as a connection** (owner, 2026-12-14: "contacts, calendar, etc."; plan and order in
 `project/design/the-phone-as-a-connection.md`; each works like LOC-1: the phone answers the tool)
 - PHONE-1 `phone_calendar`: events and reminders from every calendar on the phone, for a date
-  range or a word. Read only.
+  range or a word. Read only. Built 2026-12-14: marcel-agent declares the tool (fixed wording, one
+  fixed id with `phone_location`); the app reads the phone's calendar and reminders and answers it.
+  Still to show: on the owner's phone, "what do I have tomorrow?" asks permission once and answers
+  from the phone's own calendar.
 - PHONE-2 `phone_contacts` and `phone_hand_off`: find a person; open a filled-in message, mail,
   call or route for the member to send or start. Marcel never sends on its own.
 - PHONE-3 `phone_calendar_change`: add or move an event, add or finish a reminder. The phone shows
@@ -59,6 +62,16 @@ the phone, its own GPS")
 - PHONE-5 `phone_alarm`: an alarm or a timer, with iOS 26's own alarms.
 - PHONE-6 `phone_health` (daily totals, only when asked, never shown to a parent) and
   `phone_home` (Apple Home, confirmed on the phone).
+
+**Push notifications** (owner, 2026-12-14, now that the developer membership is paid: "when Marcel
+is finished with a task, when Marcel is not open")
+- PUSH-1 A reply that finishes while the app is closed sends a notification; tapping it opens the
+  conversation at that reply. A turn already runs on to the end on the server when the app closes
+  (APP-2). The app gives marcel-agent its push address after pairing; marcel-agent sends through
+  Apple's push service with a key the owner makes in the developer account and puts on the home
+  server, never in the repository. The notification says only "Marcel answered", not the reply:
+  what is in it passes through Apple. No notification when the app is open. The daily cap and
+  quiet hours stay with M5.
 
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
@@ -282,6 +295,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **LOG-1** | Marcel's own log lines reach the server's log | The home server found the usage line ("model answered: ...") from AUDIT-0 never showed: nothing set up marcel-agent's logging, so Python printed warnings only, with no level or source. The server now writes marcel-agent's own lines from INFO up as `INFO marcel_agent.agent: ...`, once each, and other libraries' lines stay out. 612 tests, 2,599 of 2,599 planted bugs caught | 2026-12-14 |
 | **KIT-8b** | A connection's tool named like one of Marcel's own no longer breaks every message | A connection service or the gateway offering, say, `read_file` made every message fail. Such a tool is now left out, once logged, and the service's other tools keep working. A test checks the list of Marcel's own tool names against the tools it is really given, so the list cannot fall behind. 609 tests, 2,582 of 2,582 planted bugs caught | 2026-12-14 |
 | **AUDIT-0** | Two fixes from the harness audit | A message stopped by the per-message token cap was reported to the app as "today's spending limit", which also takes away "try again"; it now says the message needed too much work, and can be tried again (test through the app's endpoint). Each model answer is logged with its tokens by how they are billed and why it stopped, counts only, never content. 606 tests, 2,553 of 2,553 planted bugs caught | 2026-12-14 |
 | **TIME-2** | Marcel can look up the exact time | Asked "what time is it?" on the real phone, Marcel could only give the hour. It now has a `current_time` tool: the date and the time to the minute in the family's time zone. The instructions still carry only the hour, so the prompt cache holds; the tool has a fixed id, because a pair test showed a changing one made what the model is sent differ every turn. 600 tests, 2,524 of 2,524 planted bugs caught | 2026-12-14 |

@@ -104,6 +104,14 @@ kilometre and the time zone, never the street; nothing is kept on the phone and 
 Without permission, or without a position within 10 seconds, the answer says so. `PhoneLocator` asks iOS;
 `BackendTransport` answers and carries the reply on.
 
+**The calendar on the phone (PHONE-1).** The same way, Marcel can ask for the member's calendar and reminders:
+from a day (today when left out), for 1 to 31 days, optionally only what contains some words. The phone reads every
+account it holds, so iCloud, Google and work calendars come together. The answer has each event's title, start, end,
+calendar and place, and the reminders not yet done that are due by the last day or have no date, with times in the
+phone's time zone. Notes are searched but never sent. The first time, iOS asks permission for the calendar and for
+reminders separately; with neither, the answer says so. `PhoneCalendar` asks iOS, `CalendarPage` makes the answer,
+and `ThePhone` sends each question to the part of iOS that knows.
+
 **Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
 signing in again" when a sign-in stopped. Tapping it closes the sheet and opens Connections as a full screen. The app
 has no code for any one connection: every screen is drawn from the backend's `GET /connections` answer, so a

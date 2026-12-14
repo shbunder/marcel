@@ -27,7 +27,8 @@ final class ReplyTests: XCTestCase {
         let reply = Reply.reading(try Self.lines("tool-step.sse"))
 
         XCTAssertEqual(reply.text, "It is sunny in Ghent, 12 degrees.", "no blank paragraph from the empty message")
-        XCTAssertEqual(reply.steps, [Reply.Step(id: "call_weather_1", name: "weather", done: true)])
+        XCTAssertEqual(reply.steps, [Reply.Step(id: "call_weather_1", name: "weather", done: true,
+                                                arguments: #"{"city": "Ghent"}"#)])
         XCTAssertEqual(reply.outcome, .finished)
         XCTAssertFalse(reply.isUsingATool)
     }

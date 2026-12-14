@@ -8,6 +8,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case text(messageId: String, delta: String)
     case textEnded(messageId: String)
     case toolStarted(id: String, name: String)
+    /// A piece of what a tool is asked: the pieces, joined, are its arguments as JSON.
+    case toolArguments(id: String, delta: String)
     case toolEnded(id: String)
     case toolResult(id: String)
     /// The turn is over. `interrupts` holds what Marcel asks the member's say-so for; empty when it simply finished.
@@ -37,6 +39,7 @@ public enum AGUIEvent: Equatable, Sendable {
         case "TEXT_MESSAGE_CONTENT": return .text(messageId: text("messageId"), delta: text("delta"))
         case "TEXT_MESSAGE_END": return .textEnded(messageId: text("messageId"))
         case "TOOL_CALL_START": return .toolStarted(id: text("toolCallId"), name: text("toolCallName"))
+        case "TOOL_CALL_ARGS": return .toolArguments(id: text("toolCallId"), delta: text("delta"))
         case "TOOL_CALL_END": return .toolEnded(id: text("toolCallId"))
         case "TOOL_CALL_RESULT": return .toolResult(id: text("toolCallId"))
         case "RUN_FINISHED":
@@ -64,6 +67,8 @@ public struct Reply: Equatable, Sendable {
         public var id: String
         public var name: String
         public var done: Bool
+        /// What the tool was asked, as JSON; empty when it was asked nothing.
+        public var arguments = ""
     }
 
     /// Shown in place of an approval until approvals are built, with the assistant's own name.
@@ -96,6 +101,8 @@ public struct Reply: Equatable, Sendable {
             text += delta
             speaking = message
         case .toolStarted(let id, let name): steps.append(Step(id: id, name: name, done: false))
+        case .toolArguments(let id, let delta):
+            if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].arguments += delta }
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
         case .runFinished(let interrupts): outcome = interrupts.isEmpty ? .finished : .needsApproval
         case .runError(let message, let code): outcome = .failed(message: message, code: code)
