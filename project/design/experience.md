@@ -178,8 +178,9 @@ in the backend today)**, their Marcel says so plainly and offers to ask a parent
   pairing), the default pink giraffe's colours stand in. The brand rose stays for the app icon.
 - The name a member gives their assistant is used everywhere the app speaks of it. "Marcel"
   stays the name of the app and of the family's home server.
-- The app icon keeps its giraffe and its name for everyone and takes the member's avatar
-  colours. A home-screen widget shows the member's own avatar and the name they gave it.
+- The app icon is a bow tie, not an avatar. It keeps its name for everyone and takes the
+  member's avatar colours. A home-screen widget shows the member's own avatar and the name they
+  gave it.
 - In dark mode the avatar's outline is a shade lighter, so the animal stays whole without a backdrop.
 - Answers that are more than text (a day, a place on a map, a small chart, an approval that
   slides up from the bottom) are cards. Wireframes exist; none of it is in version 1.
