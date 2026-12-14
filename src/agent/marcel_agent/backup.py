@@ -39,6 +39,8 @@ def back_up(data_dir: Path, backup_dir: Path, *, day: date, keep: int) -> list[P
     copies = [_copy_database(database, unfinished / database.name) for database in sorted(data_dir.glob('*.sqlite'))]
     copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.json'))]
     copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.pem'))]
+    # Apple's push key (PUSH-1): Apple lets the owner download it once only.
+    copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.p8'))]
     copies += _copy_members_files(data_dir / MEMBERS, unfinished / MEMBERS)
     if not copies:
         raise BackupError(f'nothing to back up in {data_dir}')

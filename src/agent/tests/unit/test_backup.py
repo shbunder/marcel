@@ -81,6 +81,20 @@ def test_the_key_marcel_signs_its_notes_with_is_in_the_backup_closed_to_others(d
     assert copy.stat().st_mode & 0o777 == 0o600
 
 
+def test_apples_push_key_is_in_the_backup_closed_to_others(data_dir: Path, tmp_path: Path) -> None:
+    # Apple lets the owner download it once only (PUSH-1).
+    key = data_dir / 'apple-push-key.p8'
+    key.write_text('the push key')
+    key.chmod(0o600)
+
+    copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    copy = tmp_path / 'backups' / '2026-12-12' / 'apple-push-key.p8'
+    assert copy in copies
+    assert copy.read_text() == 'the push key'
+    assert copy.stat().st_mode & 0o777 == 0o600
+
+
 def test_each_members_files_are_in_the_backup(data_dir: Path, tmp_path: Path) -> None:
     (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
     (data_dir / 'members' / 'ann' / 'work' / 'plan.txt').write_text('buy bread')
