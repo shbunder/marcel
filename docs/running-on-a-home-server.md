@@ -9,13 +9,49 @@ service, and how it reaches the family's connection service.
 Marcel does not start with nobody in the family, so the order is: build, add yourself, start.
 
 ```sh
-cp env.example .env          # then put ANTHROPIC_API_KEY, MARCEL_PUBLIC_URL and MARCEL_TIMEZONE in .env
+install -m 600 /dev/null .env.local   # this server's own settings; git keeps the file out
+$EDITOR .env.local                    # ANTHROPIC_API_KEY and MARCEL_PUBLIC_URL; see "Settings" below
 mkdir -p -m 700 ~/marcel-backups   # where the nightly copies go; see "Backups" below
 docker compose build
 docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"
 docker compose up -d
 docker compose ps            # marcel-agent should say "healthy"
 ```
+
+## Settings
+
+Two files beside `docker-compose.yml` hold marcel-agent's settings:
+
+| File | In git | What it holds |
+|---|---|---|
+| `.env` | Yes | Every setting, with the value that works out of the box. Secrets are empty |
+| `.env.local` | No | This server's own values and every secret. A line here wins over the same line in `.env` |
+
+Copy a line from `.env` into `.env.local` and change it there; never change `.env` itself. Every
+line starts with `export`, so both files also work in a shell. A server needs at least:
+
+```sh
+export ANTHROPIC_API_KEY=sk-ant-...
+export MARCEL_PUBLIC_URL=https://marcel.example.org
+```
+
+After a change, run `docker compose up -d marcel-agent`: the running container only sees new
+values after that. marcel-agent does not start without `ANTHROPIC_API_KEY`, and says so in one
+line of its log.
+
+**Installed before the settings moved to these two files?** Your own settings are in `.env`,
+which is now part of the repository, so `git pull` stops with "untracked working tree files
+would be overwritten". Rename yours first, then pull:
+
+```sh
+mv .env .env.local && chmod 600 .env.local
+git pull
+docker compose up -d marcel-agent
+```
+
+If your old `.env` set `MARCEL_BACKUP_FOLDER`, that line has no effect in `.env.local`: Docker
+Compose needs it before it reads that file. Set it in the shell that runs `docker compose`
+instead (see "Backups" below), or the nightly copies go to `~/marcel-backups`.
 
 ## Adding a family member
 
@@ -36,9 +72,9 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 - `--tone` is how their assistant speaks to them: `plain` (clear and to the point, the
   default), `warm` (kind and encouraging) or `playful` (light, with a touch of humour).
 - No restart is needed; the running backend knows the new member at once.
-- `MARCEL_PUBLIC_URL` in `.env` must hold the address phones reach Marcel at, starting with
+- `MARCEL_PUBLIC_URL` in `.env.local` must hold the address phones reach Marcel at, starting with
   `https://`, for example `https://marcel.example.org`. The link is built from it. After you
-  put it in `.env` on a Marcel that is already running, run `docker compose up -d` once: the
+  put it in `.env.local` on a Marcel that is already running, run `docker compose up -d` once: the
   running container only sees the new value after that.
 
 ## Side chats and their model
@@ -47,7 +83,7 @@ Behind the conversation, each member can open side chats for a quick question on
 (ADR-017). They are kept until the member deletes them, stored with the conversations in the
 data volume, and they count against the same daily limit as the conversation.
 
-Side chats can use a lighter, cheaper model than the conversation. Set it in `.env` and run
+Side chats can use a lighter, cheaper model than the conversation. Set it in `.env.local` and run
 `docker compose up -d`:
 
 ```sh
@@ -112,7 +148,8 @@ docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
 ```
 
 - **Where the copies go:** the folder `marcel-backups` in your home folder on the server (set
-  `MARCEL_BACKUP_FOLDER` in `.env` for another place). It is a plain folder, not a Docker
+  `MARCEL_BACKUP_FOLDER` in your shell when you run `docker compose` for another place; Docker
+  Compose needs it before it reads `.env.local`). It is a plain folder, not a Docker
   volume, so removing the volume does not remove the copies.
 - **Create that folder yourself, before starting Marcel:** `mkdir -p -m 700 ~/marcel-backups`.
   If Docker has to create it, it belongs to root and the backup fails with "permission
@@ -198,7 +235,7 @@ server, which on the owner's server is the older Harry. To start or update only 
 
 A family can run its own connection service, built with the kit in `src/kit`. How to make one
 and run it here: [Make your family's connection service](make-your-family-service.md).
-Point marcel-agent at it with two settings in `.env`:
+Point marcel-agent at it with two settings in `.env.local`:
 
 | Setting | What it holds |
 |---|---|
@@ -235,14 +272,14 @@ another, such as from the older Harry (reached with each member's own connection
 Harry built with the connection kit: while the new one has weather, news and calendar, and the
 old one still has reMarkable, Slack and the morning page, Marcel uses both.
 
-Keep the old service where it is, and add the new one in `MARCEL_CONNECTIONS` in `.env`:
+Keep the old service where it is, and add the new one in `MARCEL_CONNECTIONS` in `.env.local`:
 
 ```bash
 # The older Harry, as before: no name, so each member's own connections token goes with each call.
-MARCEL_CONNECTIONS_URL=http://host.docker.internal:7430/mcp
-MARCEL_CONNECTIONS_SERVICE=
+export MARCEL_CONNECTIONS_URL=http://host.docker.internal:7430/mcp
+export MARCEL_CONNECTIONS_SERVICE=
 # The new Harry, built with the kit: its MCP address, and its name as in Service('harry', ...).
-MARCEL_CONNECTIONS='[{"url": "http://host.docker.internal:7440/mcp", "service": "harry"}]'
+export MARCEL_CONNECTIONS='[{"url": "http://host.docker.internal:7440/mcp", "service": "harry"}]'
 ```
 
 Use the new Harry's real address and name. Keep the single quotes around the list. The new Harry
@@ -319,7 +356,7 @@ This needs the paid Apple developer membership and a key from it, made once:
    docker compose exec -u root marcel-agent sh -c 'chown marcel /data/apple-push-key.p8 && chmod 600 /data/apple-push-key.p8'
    ```
 
-3. In `.env`, set `MARCEL_PUSH_KEY_ID` (the 10 characters in the file name) and
+3. In `.env.local`, set `MARCEL_PUSH_KEY_ID` (the 10 characters in the file name) and
    `MARCEL_PUSH_TEAM_ID` (your team's id, top right of the developer site), then
    `docker compose up -d marcel-agent`.
 

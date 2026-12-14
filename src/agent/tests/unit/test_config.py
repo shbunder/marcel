@@ -207,16 +207,69 @@ def test_the_two_old_settings_are_taken_as_they_always_were(monkeypatch: pytest.
     assert Settings().connection_services() == (ConnectionService('harry:7430/mcp', ''),)
 
 
-def test_every_setting_the_owner_can_put_in_env_reaches_marcel_agent() -> None:
-    # Compose reads .env only to fill in docker-compose.yml: a setting with no line there never
-    # reaches the container. PUSH-1's two ids were missed this way on the home server.
-    # Looked for upwards, because mutation testing runs the tests from a copy one folder deeper.
-    repo = next(folder for folder in Path(__file__).resolve().parents if (folder / 'env.example').is_file())
-    offered = set(re.findall(r'^#? ?(MARCEL_[A-Z_]+)=', (repo / 'env.example').read_text(), re.MULTILINE))
-    marcel_agents = {f'MARCEL_{name.upper()}' for name in Settings.model_fields}
-    compose = (repo / 'docker-compose.yml').read_text()
+def _repo() -> Path:
+    # Searched for, not counted: mutation testing runs the tests from a copy one folder deeper.
+    return next(folder for folder in Path(__file__).resolve().parents if (folder / 'docker-compose.yml').exists())
 
-    missing = sorted(name for name in offered & marcel_agents if f'{name}: ${{{name}:' not in compose)
 
-    assert {'MARCEL_PUSH_KEY_ID', 'MARCEL_TIMEZONE'} <= offered & marcel_agents
-    assert missing == []
+REPO = _repo()
+
+# Settings Marcel keeps to itself: the image sets the folders, and the rest are tuned in code.
+# Every other setting is the owner's to change, and has a line in the committed .env (SETTINGS-1).
+INTERNAL = {
+    'data_dir',
+    'backup_dir',
+    'backups_to_keep',
+    'push_topic',
+    'compaction_token_threshold',
+    'max_tokens_per_turn',
+}
+OWNERS_SETTINGS = {f'MARCEL_{name.upper()}' for name in Settings.model_fields if name not in INTERNAL}
+
+
+def _committed_env() -> dict[str, str]:
+    """The committed .env, line by line: blank, a comment, or `export NAME=value`."""
+    committed: dict[str, str] = {}
+    for line in (REPO / '.env').read_text().splitlines():
+        if not line or line.startswith('#'):
+            continue
+        assert line.startswith('export '), f'{line!r} does not start with "export "'
+        name, _, value = line.removeprefix('export ').partition('=')
+        committed[name] = value
+    return committed
+
+
+def test_the_committed_env_lists_what_the_owner_may_change_and_no_secret() -> None:
+    committed = _committed_env()
+
+    assert 'MARCEL_PUSH_KEY_ID' in OWNERS_SETTINGS
+    assert committed.keys() == OWNERS_SETTINGS | {'ANTHROPIC_API_KEY', 'MARCEL_BACKUP_FOLDER'}
+    # Secrets and this family's own ids go in .env.local, which git keeps out.
+    assert committed['ANTHROPIC_API_KEY'] == ''
+    assert committed['MARCEL_PUSH_KEY_ID'] == committed['MARCEL_PUSH_TEAM_ID'] == ''
+
+
+def test_marcel_agent_starts_from_the_committed_values_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in _committed_env().items():
+        # The shell and Docker Compose both take the quotes off a quoted value.
+        monkeypatch.setenv(name, value.strip("'"))
+
+    settings = Settings()
+
+    assert settings.timezone == 'Europe/Brussels'
+    assert settings.side_chat_model == settings.model == 'anthropic:claude-opus-5-5'
+    assert settings.max_seconds_per_turn == 900
+    assert settings.connection_services() == (ConnectionService('http://host.docker.internal:7430/mcp', ''),)
+    # The image puts the data and the backups in its own folders; the committed file leaves them there.
+    assert settings.data_dir == Path('data')
+
+
+def test_marcel_agent_reads_the_committed_env_and_then_the_local_one() -> None:
+    compose = (REPO / 'docker-compose.yml').read_text()
+    marcel_agent = compose.split('\n  marcel-agent:\n')[1].split('\nvolumes:')[0]
+
+    # .env.local comes second, so its values win. A server without one still starts.
+    assert '    env_file:\n      - path: .env\n      - path: .env.local\n        required: false\n' in marcel_agent
+    # A setting written into docker-compose.yml would be taken over both files; only the backup
+    # folder is, because Docker Compose needs it for a volume, before the container exists.
+    assert re.findall(r'\$\{((?:MARCEL|ANTHROPIC)_\w+)', marcel_agent) == ['MARCEL_BACKUP_FOLDER']

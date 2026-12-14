@@ -1,6 +1,7 @@
 """Puts the pieces together. Start with: uvicorn marcel_agent.main:build --factory"""
 
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -30,7 +31,19 @@ class Backend:
 
 def build() -> FastAPI:
     show_marcels_log()
+    refuse_to_start_without_a_key(Settings())
     return build_backend().app
+
+
+def refuse_to_start_without_a_key(settings: Settings) -> None:
+    """Stops at the start, in one sentence, when Claude is to answer and its key is missing: otherwise
+    every message would fail later. The model library reads the key itself (SETTINGS-1)."""
+    models = (settings.model, settings.fallback_model, settings.side_chat_model)
+    if any(model.startswith('anthropic:') for model in models) and not os.environ.get('ANTHROPIC_API_KEY'):
+        raise RuntimeError(
+            'ANTHROPIC_API_KEY is empty. On the home server put it in .env.local beside docker-compose.yml; '
+            'elsewhere export it in your shell. Then start Marcel again.'
+        )
 
 
 class _ToStandardError(logging.Handler):

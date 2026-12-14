@@ -105,6 +105,47 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
+@pytest.mark.parametrize('key', [None, ''])
+@pytest.mark.parametrize(
+    ('model', 'fallback', 'side_chats'),
+    [
+        ('anthropic:claude-opus-5-5', 'anthropic:claude-opus-4-8', ''),
+        ('test', 'anthropic:claude-opus-4-8', ''),
+        ('test', '', 'anthropic:claude-sonnet-5-5'),
+    ],
+)
+def test_starting_without_an_anthropic_key_fails_with_one_sentence(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, model: str, fallback: str, side_chats: str
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_MODEL', model)
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', fallback)
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', side_chats)
+    if key is None:
+        monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    else:
+        monkeypatch.setenv('ANTHROPIC_API_KEY', key)
+
+    with pytest.raises(RuntimeError) as stopped:
+        build()
+
+    assert str(stopped.value) == (
+        'ANTHROPIC_API_KEY is empty. On the home server put it in .env.local beside docker-compose.yml; '
+        'elsewhere export it in your shell. Then start Marcel again.'
+    )
+
+
+def test_a_family_using_no_anthropic_model_needs_no_anthropic_key(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_MODEL', 'test')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+
+    assert TestClient(build()).get('/health').json() == {'status': 'ok'}
+
+
 def test_the_key_for_signing_notes_is_made_at_the_first_start_and_kept(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -190,8 +231,10 @@ def test_the_assembled_backend_ends_a_turn_that_takes_longer_than_the_setting_al
 
 
 def test_side_chats_are_answered_by_the_configured_side_chat_model(
-    data_dir: Path, caplog: pytest.LogCaptureFixture
+    data_dir: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Without a key, the real model fails at once with the provider's own error.
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
     # The main model is a real one, which tests may not call. The side chat model is the model
     # library's stand-in "test", which calls every tool it is given: the side chat's reply holds
     # tool calls, which only the stand-in makes. A real model fails before any tool, as the main

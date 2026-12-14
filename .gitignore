@@ -4,6 +4,8 @@ refs/*
 
 # Secrets and local data
 .env
+# Except Marcel's own settings at the top, which hold defaults only (secrets go in .env.local).
+!/.env
 .env.local
 .env.*.local
 data/

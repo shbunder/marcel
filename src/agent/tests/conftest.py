@@ -4,6 +4,8 @@ from collections.abc import Generator
 # Quiet start-up, and no daily "is there a new version" call from the model library.
 os.environ.setdefault('PYDANTIC_AI_NO_BANNER', '1')
 os.environ.setdefault('PYDANTIC_AI_NO_VERSION_CHECK', '1')
+# marcel-agent refuses to start without a key (SETTINGS-1). This one is never sent: no test reaches a real model.
+os.environ.setdefault('ANTHROPIC_API_KEY', 'not-a-real-key')
 
 import pytest
 from hypothesis import settings

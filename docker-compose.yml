@@ -15,31 +15,13 @@ services:
     # Only reachable from the NUC itself; the Cloudflare tunnel forwards to it.
     ports:
       - "127.0.0.1:7420:7420"
-    environment:
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?put ANTHROPIC_API_KEY in .env}
-      # The address phones reach Marcel at. A pairing link is built from it when a member is added.
-      MARCEL_PUBLIC_URL: ${MARCEL_PUBLIC_URL:-}
-      MARCEL_MODEL: ${MARCEL_MODEL:-anthropic:claude-opus-5-5}
-      MARCEL_FALLBACK_MODEL: ${MARCEL_FALLBACK_MODEL:-anthropic:claude-opus-4-8}
-      # The model side chats use. Empty: the same as MARCEL_MODEL.
-      MARCEL_SIDE_CHAT_MODEL: ${MARCEL_SIDE_CHAT_MODEL:-}
-      # Where the family lives. Marcel is told the day and the hour in this time zone.
-      MARCEL_TIMEZONE: ${MARCEL_TIMEZONE:-UTC}
-      # A turn still not finished after this many seconds is ended.
-      MARCEL_MAX_SECONDS_PER_TURN: ${MARCEL_MAX_SECONDS_PER_TURN:-900}
-      # Where the connections are: the family's connection service. The default is a service
-      # on the server itself, outside Docker, at port 7430.
-      MARCEL_CONNECTIONS_URL: ${MARCEL_CONNECTIONS_URL:-http://host.docker.internal:7430/mcp}
-      # Only for a family's own service built with the connection kit: its name. Empty for an
-      # older gateway such as the first Harry, which gets each member's own connections token instead.
-      MARCEL_CONNECTIONS_SERVICE: ${MARCEL_CONNECTIONS_SERVICE:-}
-      # Further connection services used beside the one above, such as a new Harry during a move:
-      # a JSON list of {"url": ..., "service": ...}. Empty: only the one above.
-      MARCEL_CONNECTIONS: ${MARCEL_CONNECTIONS:-}
-      # Apple's push service: the key's id and the developer team's id. The key itself is
-      # apple-push-key.p8 in the data volume. Empty: no notifications.
-      MARCEL_PUSH_KEY_ID: ${MARCEL_PUSH_KEY_ID:-}
-      MARCEL_PUSH_TEAM_ID: ${MARCEL_PUSH_TEAM_ID:-}
+    # Every setting, from .env (in git, the defaults) and then .env.local (not in git, this server's
+    # own values and secrets), which wins. A server without .env.local still starts, but Marcel
+    # refuses to without an Anthropic key.
+    env_file:
+      - path: .env
+      - path: .env.local
+        required: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

@@ -117,7 +117,10 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
 
 ## Settings
 
-All settings are environment variables. Defaults in brackets.
+All settings are environment variables. Defaults in brackets. On the home server, Docker Compose
+takes them from `.env` and `.env.local` at the top of the repository (see
+[Running on a home server](running-on-a-home-server.md#settings)); for `make run` on your own
+machine, export the ones you need in your shell.
 
 | Variable | Meaning |
 |---|---|

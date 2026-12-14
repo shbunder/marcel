@@ -178,11 +178,11 @@ Your service joins Marcel's own network, so marcel-agent reaches it by name.
    docker compose ps     # family-kit should say "healthy"
    ```
 
-**Then tell marcel-agent where it is.** In Marcel's own `.env`:
+**Then tell marcel-agent where it is.** In Marcel's own `.env.local`:
 
 ```sh
-MARCEL_CONNECTIONS_URL=http://family-kit:7430/mcp
-MARCEL_CONNECTIONS_SERVICE=our-family      # the name in Service('our-family', ...)
+export MARCEL_CONNECTIONS_URL=http://family-kit:7430/mcp
+export MARCEL_CONNECTIONS_SERVICE=our-family      # the name in Service('our-family', ...)
 ```
 
 and in Marcel's folder: `docker compose up -d marcel-agent`.
