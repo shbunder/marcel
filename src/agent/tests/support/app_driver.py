@@ -20,6 +20,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from pydantic_ai import ApprovalRequired, RunContext
 from pydantic_ai.conversation_store import InMemoryConversationStore
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -32,6 +33,7 @@ from marcel_agent.api import create_app
 from marcel_agent.config import Settings
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.members import pairing_link
+from marcel_agent.notes import Notes
 
 FAMILY = (
     Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), 'ann-gateway-token', None),
@@ -111,8 +113,10 @@ class AppDriver:
     model: ScriptedModel
     family: FamilyFile
     clock: Clock
-    # What Marcel has really sent with its one tool that needs the member's say-so.
+    # What Marcel has really done with its tools that need the member's say-so.
     outbox: list[str]
+    # What marcel-agent signs its notes to connection services with.
+    notes: Notes
 
     def add_member(self, name: str) -> str:
         """What the owner does: add someone to the family. Returns the pairing link the command shows."""
@@ -141,13 +145,23 @@ class AppDriver:
         assert question['message'].startswith('Approve send_mail('), question
         return question['id']
 
-    def answer(self, member: str, question: str, *, approve: bool) -> dict[str, Any]:
+    def ask_marcel_to_book_the_plumber(self, member: str) -> dict[str, Any]:
+        """Have Marcel want to use a tool that declared its own question and button, as a kit
+        service's writing tool does. Returns the question exactly as the app receives it."""
+        with self.agent.override(model=TestModel(call_tools=['book_plumber'])):
+            response = self.post_turn('Book the plumber', token=f'{member}-app-token')
+        outcome = events_in(response.text)[-1]['outcome']
+        assert outcome['type'] == 'interrupt', outcome
+        [question] = outcome['interrupts']
+        return question
+
+    def answer(self, member: str, question: str, *, approve: bool, tool: str = 'send_mail') -> dict[str, Any]:
         """Send the member's yes or no to a question, as the app does. Returns the last event of the reply."""
         body = turn_body('')
         body['messages'] = []
         body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': approve}}]
         headers = {'Authorization': f'Bearer {member}-app-token'}
-        with self.agent.override(model=TestModel(call_tools=['send_mail'])):
+        with self.agent.override(model=TestModel(call_tools=[tool])):
             response = self.client.post('/agent', json=body, headers=headers)
         assert response.status_code == 200, response.text
         return events_in(response.text)[-1]
@@ -230,13 +244,23 @@ def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
         outbox.append(to)
         return 'sent'
 
+    @tools.tool
+    def book_plumber(ctx: RunContext[MemberDeps], day: str) -> str:
+        """Book the plumber. Asks first in its own words, as a kit service's writing tool does."""
+        if not ctx.tool_call_approved:
+            raise ApprovalRequired(metadata={'question': f'Book the plumber for {day}?', 'button': 'Book'})
+        outbox.append(f'plumber on {day}')
+        return 'booked'
+
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools])
     conversations = InMemoryConversationStore()
     clock = Clock()
     family = FamilyFile(family_file(FAMILY), clock=clock)
+    notes = Notes.in_folder(Path(tempfile.mkdtemp()))
     app = create_app(
         agent=agent,
         family=family,
+        notes=notes,
         conversations=conversations,
         max_seconds_per_turn=settings.max_seconds_per_turn,
     )
@@ -253,6 +277,7 @@ def start_marcel(settings: Settings | None = None) -> Generator[AppDriver]:
             family=family,
             clock=clock,
             outbox=outbox,
+            notes=notes,
         )
 
 

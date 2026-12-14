@@ -1,7 +1,8 @@
 """A tiny family service, built with the kit.
 
-Two groups, each with a tool that reads and a tool that writes. Nothing here reaches outside:
-the films are a fixed list and the notes live in memory. It is what the kit's own tests run
+Two groups for the family, each with a tool that reads and a tool that writes, and one group for
+the owner alone. Nothing here reaches outside: the films are a fixed list and the notes live in
+memory. It is what the kit's own tests run
 against, and the seed of the template a family starts from.
 
 Run it with:  uv run uvicorn --factory example.service:service.app
@@ -11,12 +12,19 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel
 
-from marcel_kit import Service
+from marcel_kit import Caller, Service
 
 service = Service('example-family', kit=1)
 
 media = service.group('media', 'Films and series: look one up, ask for one', for_='everyone', main=True)
 notes = service.group('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True)
+admin = service.group('admin', 'Looking after this service: what it holds', for_='owner')
+
+
+class Status(TypedDict):
+    films: int
+    notes: int
+    asked_by: str
 
 
 class Film(TypedDict):
@@ -101,3 +109,9 @@ def notes_add(line: str) -> Added:
     """Add one line at the end of the family notes. Lines are never changed or removed."""
     NOTES.append(line)
     return Added(line=line, count=len(NOTES))
+
+
+@admin.reads(summary='I tell how many films and notes this service holds', open_world=False)
+def admin_status(caller: Caller) -> Status:
+    """How many films and how many lines of notes this service holds, and who asked. For the owner only."""
+    return {'films': len(FILMS), 'notes': len(NOTES), 'asked_by': caller.member}

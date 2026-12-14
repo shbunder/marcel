@@ -50,6 +50,9 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    port 7430 and refuses every call until `HARRY_API_TOKEN` is set in `src/conn/.env.local`;
    see [docs/conn/](conn/index.md).
 
+   Or use the connection kit's example service instead: see "A service built with the kit"
+   below.
+
 3. Pair, as a new phone would. The code is the part of the link after the `#`.
 
    ```sh
@@ -126,9 +129,33 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
-| `MARCEL_CONNECTIONS_URL` | The gateway's address [`http://localhost:7430/mcp`] |
+| `MARCEL_CONNECTIONS_URL` | The connection service's address: marcel-conn, or a family's own service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
+| `MARCEL_CONNECTIONS_SERVICE` | For a kit service: its name, as written in `Service('<name>', ...)`. Then every call carries a note signed by marcel-agent naming the member and that service. Leave it empty for marcel-conn, which gets each member's own connections token instead [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
+
+## A service built with the kit
+
+A family's own connection service is built with the kit in `src/kit` (see its README). To try
+it with the kit's example service:
+
+1. Start marcel-agent once, so it makes its signing key (`caller-key.pem` in the data folder,
+   readable by the service user only; the nightly backup copies it). Its public half is
+   published at `http://127.0.0.1:7420/.well-known/jwks.json`.
+2. Give that public key set to the service and start it:
+
+   ```sh
+   cd src/kit
+   export MARCEL_KIT_AGENT_KEYS="$(curl -s http://127.0.0.1:7420/.well-known/jwks.json)"
+   make run-example               # http://127.0.0.1:7430/mcp
+   ```
+
+3. Point marcel-agent at it by address and name, and start it again:
+   `MARCEL_CONNECTIONS_URL=http://127.0.0.1:7430/mcp MARCEL_CONNECTIONS_SERVICE=example-family`.
+
+marcel-agent then signs a note for every call: the member, their role, the service's name,
+valid for one minute. The service lets nothing else in. A writing tool's question and button
+reach the app with the approval request; a group for the owner is not offered to anyone else.
 
 ## Where the code is
 
@@ -141,14 +168,17 @@ src/agent/
     family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
     members.py       the owner's command for adding a member
     agent.py         the one agent
-    connections.py   the only place that knows a gateway exists
+    connections.py   the only place that knows a connection service exists; reads a kit service's declarations
+    notes.py         the signed note that tells a kit service who is calling, and the key it is signed with
+    errors.py        a failed turn in plain words; a question in its tool's own words
     files.py         each member's own folder, and Marcel's file tools on it
     main.py          puts the pieces together
-    backup.py        copies the data folder, members' files included, into a dated folder; run nightly
+    backup.py        copies the data folder, signing key and members' files included, into a dated folder; run nightly
     config.py        settings
   factory/         tools that guard quality (CRAP score, mutation gate); not part of the product
   tests/
     acceptance/      what Marcel must do, seen from the phone. Owned by the project owner.
+    pair/            marcel-agent beside a real marcel-conn, and beside the kit's example service, each started as its own program
     unit/            everything else
     support/         the scripted stand-in model and the app driver used by tests
 ```

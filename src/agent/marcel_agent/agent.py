@@ -17,6 +17,7 @@ from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
 
 from marcel_agent.config import Settings
+from marcel_agent.family import Role
 from marcel_agent.files import MEMBERS, MemberFiles
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -36,6 +37,7 @@ class MemberDeps:
     """What a single turn knows about the member it runs for."""
 
     member_id: str
+    role: Role
     connections_token: str
     daily_budget_usd: Decimal | None
 

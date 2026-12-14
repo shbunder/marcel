@@ -26,8 +26,13 @@ class Settings(BaseSettings):
     # The address phones reach this backend at, for example https://marcel.example.org.
     # Needed to make a pairing link when a member is added.
     public_url: str = ''
-    # The connections gateway (Harry). Marcel knows this address and nothing else about connections.
+    # The connection service: marcel-conn, or a family's own service built with the connection kit.
+    # Marcel knows this address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'
+    # The name of the kit service at that address (the name it was made with: Service('<name>', ...)).
+    # Set, Marcel sends it a signed note naming the member on every call. Empty, the service is
+    # marcel-conn, and Marcel sends it the member's own connections token instead.
+    connections_service: str = ''
     # Older history is summarised once a conversation grows past this many tokens.
     compaction_token_threshold: int = 150_000
     # Stops one runaway turn, whatever the member's daily budget is.

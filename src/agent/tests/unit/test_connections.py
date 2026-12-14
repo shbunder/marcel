@@ -1,57 +1,283 @@
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 
+import httpx2
+import jwt
 import pytest
 from pydantic_ai import RunContext
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.tools import ToolAnnotations, ToolDefinition
-from pydantic_ai.toolsets import ApprovalRequiredToolset, DeferredLoadingToolset
+from pydantic_ai.toolsets import DeferredLoadingToolset
 
 from marcel_agent.agent import MemberDeps
-from marcel_agent.connections import connections_toolset, member_token, needs_approval
+from marcel_agent.connections import Declaration, SignedNote, caller, connections_toolset, declared
+from marcel_agent.family import Role
+from marcel_agent.notes import Notes
 
 
-def _ctx(token: str = 'ann-gateway') -> RunContext[MemberDeps]:
-    deps = MemberDeps(member_id='ann', connections_token=token, daily_budget_usd=Decimal('1'))
+def _ctx(token: str = 'ann-gateway', member: str = 'ann', role: Role = 'owner') -> RunContext[MemberDeps]:
+    deps = MemberDeps(member_id=member, role=role, connections_token=token, daily_budget_usd=Decimal('1'))
     # Only .deps is read by the code under test.
     return cast(RunContext[MemberDeps], type('Ctx', (), {'deps': deps})())
 
 
-def _tool(annotations: ToolAnnotations | None) -> ToolDefinition:
-    return ToolDefinition(name='mail_send', annotations=annotations)
+READER = {
+    'marcel/summary': 'I look up films',
+    'marcel/group': 'media',
+    'marcel/for': 'everyone',
+    'marcel/startsLoaded': False,
+}
+WRITER = {
+    'marcel/summary': 'I ask for a film',
+    'marcel/group': 'media',
+    'marcel/for': 'everyone',
+    'marcel/startsLoaded': False,
+    'marcel/asks': 'Request {title}[ as a {kind}] for the family?',
+    'marcel/button': 'Request',
+    'marcel/mayStand': False,
+}
 
 
-def test_the_gateway_is_called_with_the_members_own_token() -> None:
-    assert member_token(_ctx('ben-gateway')) == 'ben-gateway'
+def _tool(*, read_only: bool | None = None, meta: dict[str, Any] | None = None) -> ToolDefinition:
+    """A tool as the MCP toolset hands it on: the standard hints, and the tool's `_meta` as it arrived."""
+    annotations = None if read_only is None else ToolAnnotations(read_only=read_only)
+    return ToolDefinition(name='media_request', annotations=annotations, metadata={'meta': meta})
 
 
-def test_a_tool_marked_read_only_runs_without_asking() -> None:
-    assert needs_approval(_ctx(), _tool(ToolAnnotations(read_only=True)), {}) is False
+def test_marcel_conn_is_called_with_the_members_own_token(tmp_path: Path) -> None:
+    assert caller(service='', notes=Notes.in_folder(tmp_path))(_ctx('ben-gateway')) == 'ben-gateway'
+
+
+def test_a_kit_service_is_called_with_a_note_signed_for_the_member_and_the_service(tmp_path: Path) -> None:
+    notes = Notes.in_folder(tmp_path)
+
+    auth = caller(service='our-family', notes=notes)(_ctx('ben-gateway', member='ben', role='member'))
+
+    assert isinstance(auth, SignedNote)
+    note = _bearer(auth)
+    claims = jwt.decode(note, _public_key(notes), algorithms=['EdDSA'], audience='our-family')
+    assert (claims['sub'], claims['role'], claims['aud']) == ('ben', 'member', 'our-family')
+    assert 'ben-gateway' not in note
+
+
+def test_every_request_gets_a_note_made_at_that_moment(tmp_path: Path) -> None:
+    notes = Notes.in_folder(tmp_path)
+    clock = [datetime(2026, 12, 13, 9, 0, tzinfo=UTC).timestamp()]
+    auth = SignedNote(notes, member='ann', role='owner', audience='our-family', clock=lambda: clock[0])
+
+    first = _bearer(auth)
+    clock[0] += 600.5
+    later = _bearer(auth)
+
+    options: Any = {'verify_exp': False, 'verify_iat': False}
+    read = [
+        jwt.decode(n, _public_key(notes), algorithms=['EdDSA'], audience='our-family', options=options)
+        for n in (first, later)
+    ]
+    assert read[1]['iat'] - read[0]['iat'] == 600
+    assert read[1]['exp'] - read[1]['iat'] == 60
+
+
+def _bearer(auth: httpx2.Auth) -> str:
+    request = next(auth.auth_flow(httpx2.Request('POST', 'http://our-family.test/mcp')))
+    scheme, _, note = request.headers['Authorization'].partition(' ')
+    assert scheme == 'Bearer'
+    return note
+
+
+def _public_key(notes: Notes) -> Any:
+    return jwt.PyJWKSet.from_dict(notes.public_keys()).keys[0]
+
+
+# A server that is not a kit service: as before KIT-1b, only the standard read-only hint counts.
+
+
+def test_a_tool_of_another_server_marked_read_only_runs_without_asking() -> None:
+    assert declared(_tool(read_only=True), kit=False).reads is True
+
+
+@pytest.mark.parametrize('read_only', [None, False])
+def test_a_tool_of_another_server_not_marked_read_only_asks_first(read_only: bool | None) -> None:
+    assert declared(_tool(read_only=read_only), kit=False).reads is False
+
+
+def test_a_tool_of_another_server_asks_in_the_libraries_words_and_is_offered_to_everyone() -> None:
+    declaration = declared(_tool(read_only=False, meta=WRITER), kit=False)
+
+    # Its `_meta` is not read: only a kit service's is.
+    assert declaration.approval({'title': 'Up'}) is None
+    assert declaration.offered_to('member') is True
+
+
+# A kit service: its declarations are read, cautiously.
+
+
+def test_a_kit_tool_that_reads_and_says_so_completely_runs_without_asking() -> None:
+    assert declared(_tool(read_only=True, meta=READER), kit=True).reads is True
 
 
 @pytest.mark.parametrize(
-    'annotations',
+    'meta',
     [
         None,
-        ToolAnnotations(),
-        ToolAnnotations(read_only=False),
-        ToolAnnotations(destructive=True),
-        ToolAnnotations(read_only=False, destructive=False),
+        {},
+        {**READER, 'marcel/summary': None},
+        {key: value for key, value in READER.items() if key != 'marcel/summary'},
+        {**READER, 'marcel/group': 7},
+        {key: value for key, value in READER.items() if key != 'marcel/group'},
+        {**READER, 'marcel/for': 'grown-ups'},
+        {key: value for key, value in READER.items() if key != 'marcel/for'},
+        {**READER, 'marcel/startsLoaded': 'false'},
+        {**READER, 'marcel/startsLoaded': 0},
+        {key: value for key, value in READER.items() if key != 'marcel/startsLoaded'},
+        {**READER, 'marcel/asks': 'Look it up?'},
+        {**READER, 'marcel/button': 'Look'},
+        {**READER, 'marcel/mayStand': True},
+    ],
+    ids=[
+        'no meta',
+        'empty meta',
+        'summary not text',
+        'no summary',
+        'group not text',
+        'no group',
+        'unknown for',
+        'no for',
+        'startsLoaded as a string',
+        'startsLoaded as a number',
+        'no startsLoaded',
+        'carries a question',
+        'carries a button',
+        'carries mayStand',
     ],
 )
-def test_anything_not_marked_read_only_asks_the_member_first(annotations: ToolAnnotations | None) -> None:
-    assert needs_approval(_ctx(), _tool(annotations), {}) is True
+def test_a_kit_tool_marked_read_only_whose_declaration_is_not_exactly_right_asks_first(
+    meta: dict[str, Any] | None,
+) -> None:
+    assert declared(_tool(read_only=True, meta=meta), kit=True).reads is False
 
 
-def test_gateway_tools_are_found_by_search_and_guarded_by_approval() -> None:
-    toolset = connections_toolset('http://gateway.test/mcp')
+@pytest.mark.parametrize('read_only', [None, False])
+def test_a_kit_tool_not_marked_read_only_asks_first_whatever_it_declares(read_only: bool | None) -> None:
+    assert declared(_tool(read_only=read_only, meta=READER), kit=True).reads is False
+
+
+def test_a_writing_kit_tool_asks_with_its_question_filled_in_and_its_button() -> None:
+    declaration = declared(_tool(read_only=False, meta=WRITER), kit=True)
+
+    assert declaration.approval({'title': 'Up', 'kind': 'series'}) == {
+        'question': 'Request Up as a series for the family?',
+        'button': 'Request',
+    }
+
+
+@pytest.mark.parametrize(
+    ('arguments', 'question'),
+    [
+        ({'title': 'Up'}, 'Request Up for the family?'),
+        ({'title': 'Up', 'kind': None}, 'Request Up for the family?'),
+        ({'title': 'Up', 'kind': ''}, 'Request Up for the family?'),
+        ({'title': 'Up', 'kind': 'film'}, 'Request Up as a film for the family?'),
+    ],
+)
+def test_an_optional_part_of_the_question_is_kept_only_when_its_blanks_have_values(
+    arguments: dict[str, Any], question: str
+) -> None:
+    approval = declared(_tool(meta=WRITER), kit=True).approval(arguments)
+
+    assert approval == {'question': question, 'button': 'Request'}
+
+
+def test_an_optional_part_with_two_blanks_needs_both() -> None:
+    meta = {**WRITER, 'marcel/asks': 'Book it[ from {start} to {end}]?'}
+
+    assert declared(_tool(meta=meta), kit=True).approval({'start': 'Mon'}) == {
+        'question': 'Book it?',
+        'button': 'Request',
+    }
+    assert declared(_tool(meta=meta), kit=True).approval({'start': 'Mon', 'end': 'Fri'}) == {
+        'question': 'Book it from Mon to Fri?',
+        'button': 'Request',
+    }
+
+
+def test_a_blank_that_is_not_text_is_filled_with_its_value_written_as_json() -> None:
+    meta = {**WRITER, 'marcel/asks': 'Set {count} timers, {loud}, for {names} at {place}?'}
+    arguments = {'count': 3, 'loud': True, 'names': ['Ann', 'Ben'], 'place': {'room': 'kitchen'}}
+
+    approval = declared(_tool(meta=meta), kit=True).approval(arguments)
+
+    assert approval == {
+        'question': 'Set 3 timers, true, for ["Ann","Ben"] at {"room":"kitchen"}?',
+        'button': 'Request',
+    }
+
+
+def test_a_question_whose_required_blank_has_no_value_is_not_used() -> None:
+    # The library's own question, which shows every argument, is then the honest one.
+    assert declared(_tool(meta=WRITER), kit=True).approval({'kind': 'film'}) is None
+
+
+@pytest.mark.parametrize(
+    'meta',
+    [
+        {key: value for key, value in WRITER.items() if key != 'marcel/asks'},
+        {key: value for key, value in WRITER.items() if key != 'marcel/button'},
+        {**WRITER, 'marcel/asks': ['Request it?']},
+        {**WRITER, 'marcel/button': True},
+    ],
+    ids=['no question', 'no button', 'question not text', 'button not text'],
+)
+def test_a_writing_kit_tool_without_both_its_question_and_button_asks_in_the_libraries_words(
+    meta: dict[str, Any],
+) -> None:
+    declaration = declared(_tool(read_only=False, meta=meta), kit=True)
+
+    assert declaration.reads is False
+    assert declaration.approval({'title': 'Up'}) is None
+
+
+# Who may have it.
+
+ROLES: tuple[Role, ...] = ('owner', 'parent', 'member')
+
+
+@pytest.mark.parametrize(
+    ('audience', 'offered'),
+    [
+        ('everyone', {'owner', 'parent', 'member'}),
+        # Today every role is an adult. When ADR-014 adds a child, a child is left out of these two.
+        ('adults', {'owner', 'parent', 'member'}),
+        ('children-with-permission', {'owner', 'parent', 'member'}),
+        ('owner', {'owner'}),
+        ('the-owner', {'owner'}),
+        (None, {'owner'}),
+        (3, {'owner'}),
+    ],
+)
+def test_a_kit_tool_is_offered_to_the_roles_its_group_is_for(audience: object, offered: set[str]) -> None:
+    declaration = declared(_tool(read_only=True, meta={**READER, 'marcel/for': audience}), kit=True)
+
+    assert {role for role in ROLES if declaration.offered_to(role)} == offered
+
+
+def test_a_declaration_says_plainly_what_it_found() -> None:
+    assert declared(_tool(read_only=False, meta=WRITER), kit=True) == Declaration(
+        reads=False,
+        audience='everyone',
+        asks='Request {title}[ as a {kind}] for the family?',
+        button='Request',
+    )
+
+
+def test_the_connection_services_tools_are_found_by_search(tmp_path: Path) -> None:
+    toolset = connections_toolset('http://gateway.test/mcp', service='', notes=Notes.in_folder(tmp_path))
 
     assert isinstance(toolset, DeferredLoadingToolset)
-    guarded = toolset.wrapped
-    assert isinstance(guarded, ApprovalRequiredToolset)
-    assert guarded.approval_required_func is needs_approval
-    gateway = guarded.wrapped
-    assert isinstance(gateway, MCPToolset)
-    assert gateway.id == 'connections'
+    service = toolset.wrapped
+    assert isinstance(service, MCPToolset)
+    assert service.id == 'connections'
     # A failing tool is reported to the model as a failed result, so it can tell the member.
-    assert gateway.tool_error_behavior == 'failed'
+    assert service.tool_error_behavior == 'failed'

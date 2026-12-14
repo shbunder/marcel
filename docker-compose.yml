@@ -32,6 +32,9 @@ services:
       # server. marcel-conn takes over at http://marcel-conn:7430/mcp once the two are proven
       # together (story CONN-1).
       MARCEL_CONNECTIONS_URL: ${MARCEL_CONNECTIONS_URL:-http://host.docker.internal:7430/mcp}
+      # Only for a family's own service built with the connection kit: its name. Empty for Harry
+      # and marcel-conn, which get each member's own connections token instead.
+      MARCEL_CONNECTIONS_SERVICE: ${MARCEL_CONNECTIONS_SERVICE:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastmcp>=4.2.9",
     "pydantic>=2.14.4",
+    "pyjwt[crypto]>=2.15.1",
     "starlette>=1.10.0",
     "uvicorn>=0.56.0",
 ]

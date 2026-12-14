@@ -14,12 +14,13 @@ async def names_at(path: str) -> list[str]:
 
 
 async def test_the_address_for_everything_lists_every_tool() -> None:
-    assert await names_at('/mcp') == ['media_request', 'media_search', 'notes_add', 'notes_list']
+    assert await names_at('/mcp') == ['admin_status', 'media_request', 'media_search', 'notes_add', 'notes_list']
 
 
 async def test_each_group_has_its_own_address_with_only_its_tools() -> None:
     assert await names_at('/mcp/media') == ['media_request', 'media_search']
     assert await names_at('/mcp/notes') == ['notes_add', 'notes_list']
+    assert await names_at('/mcp/admin') == ['admin_status']
 
 
 async def test_a_group_address_describes_only_its_own_group() -> None:

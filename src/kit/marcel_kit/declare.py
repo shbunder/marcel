@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from starlette.applications import Starlette
 
 from marcel_kit import rules
+from marcel_kit.caller import Caller, Door
 
 F = typing.TypeVar('F', bound=Callable[..., Any])
 
@@ -43,6 +44,8 @@ class Declared:
     asks: str | None = None
     button: str | None = None
     may_stand: bool = False
+    caller: str | None = None
+    """The parameter the tool is handed its caller in, if it takes one."""
 
     @property
     def name(self) -> str:
@@ -109,7 +112,7 @@ class Group:
         """
 
         def declare(function: F) -> F:
-            arguments = set(inspect.signature(function).parameters)
+            arguments = set(inspect.signature(function).parameters) - {_caller_parameter(function)}
             _refuse(
                 f'{self.id}.{function.__name__}',
                 rules.asks_problems(asks, arguments) + rules.button_problems(button),
@@ -141,7 +144,21 @@ class Group:
         _refuse(where, problems)
         shape = _shape(function, where)
         self.service._claim(name, starts_loaded=declared.get('starts_loaded', False))
-        self.tools.append(Declared(function=function, shape=shape, title=title or _title(name), **declared))
+        self.tools.append(
+            Declared(
+                function=function,
+                shape=shape,
+                title=title or _title(name),
+                caller=_caller_parameter(function),
+                **declared,
+            )
+        )
+
+
+def _caller_parameter(function: Callable[..., Any]) -> str | None:
+    """The name of the parameter typed `Caller`, if the tool takes one: the kit fills it in."""
+    hints = typing.get_type_hints(function)
+    return next((name for name in inspect.signature(function).parameters if hints.get(name) is Caller), None)
 
 
 def _shape(function: Callable[..., Any], where: str) -> type:
@@ -192,8 +209,13 @@ class Service:
         if starts_loaded:
             self._starts_loaded = name
 
-    def app(self) -> Starlette:
-        """The service as one web app: /mcp, /mcp/<group> and /health. Hand it to uvicorn."""
-        from marcel_kit.app import build_app
+    def app(self, door: 'Door | None' = None) -> Starlette:
+        """The service as one web app: /mcp, /mcp/<group> and /health. Hand it to uvicorn.
 
-        return build_app(self)
+        `door` decides who may call it. Left out, it is set from the service's environment
+        (see caller.py), and without settings no one gets in.
+        """
+        from marcel_kit.app import build_app
+        from marcel_kit.caller import door as from_environment
+
+        return build_app(self, door or from_environment(self.name))

@@ -24,17 +24,18 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from marcel_kit.answers import checked
-from marcel_kit.caller import door
+from marcel_kit.caller import Door
 from marcel_kit.declare import Declared, Group, Service
 
 DESCRIPTION = 'marcel/kit'
 
 
-def build_app(service: Service) -> Starlette:
-    addresses = {'/mcp': _server(service, service.groups).http_app(path='/mcp')}
+def build_app(service: Service, door: Door) -> Starlette:
+    """Every MCP address checks its caller at the same door. /health answers anyone."""
+    addresses = {'/mcp': _server(service, service.groups, door).http_app(path='/mcp')}
     for group in service.groups:
         path = f'/mcp/{group.id}'
-        addresses[path] = _server(service, [group]).http_app(path=path)
+        addresses[path] = _server(service, [group], door).http_app(path=path)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncGenerator[None]:
@@ -51,8 +52,8 @@ async def _health(_: Request) -> JSONResponse:
     return JSONResponse({'status': 'ok'})
 
 
-def _server(service: Service, groups: Sequence[Group]) -> FastMCP:
-    server = FastMCP(service.name, auth=door(), experimental_capabilities={DESCRIPTION: description(service, groups)})
+def _server(service: Service, groups: Sequence[Group], door: Door) -> FastMCP:
+    server = FastMCP(service.name, auth=door, experimental_capabilities={DESCRIPTION: description(service, groups)})
     for group in groups:
         for tool in group.tools:
             server.add_tool(

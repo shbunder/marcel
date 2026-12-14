@@ -13,6 +13,7 @@ from marcel_agent.api import create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import connections_toolset
 from marcel_agent.family import FamilyFile
+from marcel_agent.notes import Notes
 
 
 @dataclass(frozen=True)
@@ -28,11 +29,15 @@ def build() -> FastAPI:
 def build_backend() -> Backend:
     """The backend as the server starts it, with the connections at the configured address."""
     settings = Settings()
-    return assemble(settings, toolsets=[connections_toolset(settings.connections_url)])
+    # Signs with the key assemble() makes at the start, in the same folder.
+    notes = Notes.in_folder(settings.data_dir)
+    connections = connections_toolset(settings.connections_url, service=settings.connections_service, notes=notes)
+    return assemble(settings, toolsets=[connections])
 
 
 def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]]) -> Backend:
-    """Everything kept on disk lives in the data folder: the family, conversations and memory."""
+    """Everything kept on disk lives in the data folder: the family, conversations, memory, and the
+    key marcel-agent signs its notes to connection services with."""
     data = settings.data_dir
     family_file = data / 'family.json'
     if not family_file.exists():
@@ -44,6 +49,9 @@ def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDep
     # Read once now, so that a family file that cannot be read stops the start. Otherwise the
     # backend would report itself healthy and then fail every member's request.
     family.members()
+    # The key is made now if there is none yet, and a key that cannot be read stops the start.
+    notes = Notes.in_folder(data)
+    notes.public_keys()
     agent = build_agent(
         settings,
         memory_store=SqliteMemoryStore(database=data / 'memory.sqlite'),
@@ -52,6 +60,7 @@ def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDep
     app = create_app(
         agent=agent,
         family=family,
+        notes=notes,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
         max_seconds_per_turn=settings.max_seconds_per_turn,
     )

@@ -39,16 +39,18 @@ one conversation per member. It knows no connection.
 
 | File | What it does | State |
 |---|---|---|
-| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far. `POST /pair` pairs a new phone. `GET /health`. | built |
+| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far. `POST /pair` pairs a new phone. `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. | built |
 | `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time. | built; kept in memory only |
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
 | `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, change a role or daily limit, give one a new link (cutting their old phone off), remove one. | built |
 | `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. It is told the day and the hour in the family's time zone, without changing the fixed instructions. | built |
-| `marcel_agent/connections.py` | The only place that knows a gateway exists. Opens it per turn with the member's own token. | built; proven against a real marcel-conn by a test |
+| `marcel_agent/connections.py` | The only place that knows a connection service exists. Opens it per turn as the member: marcel-conn with the member's own token, a kit service with a signed note per request. Reads a kit service's declarations cautiously: a tool runs without asking only if it is marked read-only and its declaration is whole; a writing tool asks with its own question (blanks filled from the call) and button; a group for the owner is offered to the owner only, `adults` and `children-with-permission` to adults (every role today). A server that does not describe itself as a kit service: asks unless read-only, offered to everyone. | built; proven against a real marcel-conn and a real kit service by tests |
+| `marcel_agent/notes.py` | The signed note for a kit service: a standard JWT signed with Ed25519, naming the member, their role and the service, valid one minute. The key is made at the first start and kept in the data folder (`caller-key.pem`, owner-only); its public half is published at `/.well-known/jwks.json`. | built |
+| `marcel_agent/errors.py` | What the app is told in words the member reads: a failed turn as one plain sentence and a code; a question in its tool's own words (the AG-UI interrupt's `message`, with the button in its `metadata`). | built |
 | `marcel_agent/files.py` | Each member's own folder (`members/<member id>/` in the data folder, with `inbox/`, `work/`, `outputs/`) and the AI's file tools on it: read, list, find, search everywhere in it; write, edit and make folders in `work/` and `outputs/` only. The folder is picked by who the turn runs for. The tools are the model library's own; they start no program on the server and none of them deletes. | built |
 | `marcel_agent/main.py` | Puts the pieces together from settings. | built |
 | `marcel_agent/config.py` | Settings from `MARCEL_*` environment variables. | built |
-| `marcel_agent/backup.py` | A command that copies the data folder, members' files included, into a dated folder and keeps the newest 14. Run nightly on the server. | built |
+| `marcel_agent/backup.py` | A command that copies the data folder (databases, family file, signing key, members' files) into a dated folder and keeps the newest 14. Run nightly on the server. | built |
 
 What the tests prove today, through the same endpoint the app will use:
 
@@ -58,6 +60,12 @@ What the tests prove today, through the same endpoint the app will use:
 - With a real marcel-conn started beside it: the member's own connections token arrives (a
   member whose token marcel-conn does not know gets nothing), a tool marked read-only runs
   without asking, and a tool that changes something pauses the turn.
+- With the connection kit's example service started beside it (`tests/pair/test_with_a_kit_service.py`):
+  a reading tool runs without asking; a writing tool pauses the turn and the app receives its
+  declared question, blanks filled and an unfilled optional part left out, with its button;
+  a group for the owner is not offered to a member and is to the owner; the service sees the
+  member marcel-agent's signed note names; a note signed for another service's name is refused;
+  the note never appears in anything the model is sent.
 - A tool that needs approval pauses the turn instead of running. It runs once the member
   says yes and not when they say no. A yes for something Marcel never asked, a yes after a
   no, and one member's yes for another member's question are all refused.

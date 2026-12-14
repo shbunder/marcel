@@ -19,8 +19,8 @@ from marcel_agent.config import Settings
 
 pytestmark = pytest.mark.anyio
 
-ANN = MemberDeps(member_id='ann', connections_token='ann-gateway', daily_budget_usd=Decimal('5'))
-BEN = MemberDeps(member_id='ben', connections_token='ben-gateway', daily_budget_usd=None)
+ANN = MemberDeps(member_id='ann', role='owner', connections_token='ann-gateway', daily_budget_usd=Decimal('5'))
+BEN = MemberDeps(member_id='ben', role='member', connections_token='ben-gateway', daily_budget_usd=None)
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ async def test_a_turn_that_uses_too_many_tokens_is_stopped() -> None:
 
 async def test_a_member_with_no_budget_left_is_stopped_before_the_model_is_called() -> None:
     agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
-    broke = MemberDeps(member_id='cas', connections_token='cas-gateway', daily_budget_usd=Decimal('0'))
+    broke = MemberDeps(member_id='cas', role='owner', connections_token='cas-gateway', daily_budget_usd=Decimal('0'))
 
     with agent.override(model=TestModel(call_tools=[])):
         with pytest.raises(SpendLimitExceeded, match="Budget 'daily' exhausted for this day"):

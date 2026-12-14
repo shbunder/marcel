@@ -99,12 +99,25 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
+def test_the_key_for_signing_notes_is_made_at_the_first_start_and_kept(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+
+    first = TestClient(build()).get('/.well-known/jwks.json').json()
+
+    assert (data_dir / 'caller-key.pem').stat().st_mode & 0o777 == 0o600
+    assert TestClient(build()).get('/.well-known/jwks.json').json() == first
+
+
 def test_starting_without_a_family_file_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
 
     with pytest.raises(FileNotFoundError) as stopped:
         build()
 
+    # Nothing is made in a folder that is not a family's.
+    assert list(tmp_path.iterdir()) == []
     assert str(stopped.value) == (
         f'{tmp_path / "family.json"} is missing. '
         'Add the first family member: python -m marcel_agent.members add "<name>"'

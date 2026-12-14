@@ -67,6 +67,20 @@ def test_a_backup_holds_every_database_and_the_family_file(data_dir: Path, tmp_p
     assert notes_in(target / 'memory.sqlite') == 5
 
 
+def test_the_key_marcel_signs_its_notes_with_is_in_the_backup_closed_to_others(data_dir: Path, tmp_path: Path) -> None:
+    # Without it, a Marcel put back from a backup would sign with a new key that no connection service knows.
+    key = data_dir / 'caller-key.pem'
+    key.write_text('the key')
+    key.chmod(0o600)
+
+    copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    copy = tmp_path / 'backups' / '2026-12-12' / 'caller-key.pem'
+    assert copy in copies
+    assert copy.read_text() == 'the key'
+    assert copy.stat().st_mode & 0o777 == 0o600
+
+
 def test_each_members_files_are_in_the_backup(data_dir: Path, tmp_path: Path) -> None:
     (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
     (data_dir / 'members' / 'ann' / 'work' / 'plan.txt').write_text('buy bread')

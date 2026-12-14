@@ -1,16 +1,23 @@
-"""What the app is told when a turn ends in an error: one plain sentence, and a code it can act on.
+"""What the app is told in words the member reads: when a turn ends in an error, and when Marcel asks.
 
-The error itself goes to the server's log. Its text is written for developers, and can hold
-things the member should not see.
+An error becomes one plain sentence and a code the app can act on. The error itself goes to the
+server's log: its text is written for developers, and can hold things the member should not see.
+
+A question for the member is the model library's AG-UI interrupt. Its `message` is the one
+standard place for the words the member is shown, so a tool's own question (see
+connections.py) goes there. The button has no standard place; it travels in the interrupt's
+`metadata`, beside a copy of the question, so the app can tell a declared question from the
+library's own "Approve tool(arguments)?".
 """
 
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent
+from ag_ui.core import BaseEvent, RunFinishedEvent
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
+from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 _log = logging.getLogger(__name__)
@@ -38,9 +45,27 @@ class _PlainEventStream(AGUIEventStream):
         async for event in super().on_error(Exception(sentence)):
             yield event.model_copy(update={'code': code})
 
+    async def after_stream(self) -> AsyncIterator[BaseEvent]:
+        async for event in super().after_stream():
+            yield _in_declared_words(event)
+
+
+def _in_declared_words(event: BaseEvent) -> BaseEvent:
+    """The last event of a turn, with each question in the words its tool declared, if it did."""
+    if not isinstance(event, RunFinishedEvent) or not isinstance(event.outcome, RunFinishedInterruptOutcome):
+        return event
+    interrupts = [_asked(interrupt) for interrupt in event.outcome.interrupts]
+    return event.model_copy(update={'outcome': event.outcome.model_copy(update={'interrupts': interrupts})})
+
+
+def _asked(interrupt: Interrupt) -> Interrupt:
+    question = (interrupt.metadata or {}).get('question')
+    return interrupt if question is None else interrupt.model_copy(update={'message': question})
+
 
 class PlainAdapter(AGUIAdapter):
-    """The model library's AG-UI handling, except that errors reach the app in plain words."""
+    """The model library's AG-UI handling, except that errors reach the app in plain words, and a
+    question in its tool's own words."""
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()

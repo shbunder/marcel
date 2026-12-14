@@ -12,6 +12,8 @@ def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     assert settings.fallback_model == 'anthropic:claude-opus-4-8'
     assert settings.data_dir == Path('data')
     assert settings.connections_url == 'http://localhost:7430/mcp'
+    # Empty: the service at that address is marcel-conn, which takes each member's own token.
+    assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
     assert settings.max_tokens_per_turn == 400_000
     assert settings.backup_dir == Path('backups')

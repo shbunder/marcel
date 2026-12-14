@@ -14,6 +14,7 @@ from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
+from marcel_agent.notes import Notes
 from marcel_agent.turns import Turns
 
 _bearer = HTTPBearer(auto_error=False)
@@ -26,11 +27,16 @@ class _PairingRequest(BaseModel):
 
 
 def create_app(
-    *, agent: MarcelAgent, family: FamilyFile, conversations: ConversationStore, max_seconds_per_turn: float
+    *,
+    agent: MarcelAgent,
+    family: FamilyFile,
+    notes: Notes,
+    conversations: ConversationStore,
+    max_seconds_per_turn: float,
 ) -> FastAPI:
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None)
-    app.include_router(_without_a_token(family))
+    app.include_router(_without_a_token(family, notes))
     app.include_router(_conversation(agent, family, conversations, max_seconds_per_turn))
     return app
 
@@ -44,9 +50,14 @@ def _took_too_long(_: RunCancelled) -> None:
     raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
 
 
-def _without_a_token(family: FamilyFile) -> APIRouter:
-    """The two things that answer a caller with no app token: the health check, and pairing."""
+def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
+    """What answers a caller with no app token: the health check, pairing, and the public key."""
     door = APIRouter()
+
+    @door.get('/.well-known/jwks.json')
+    async def public_keys() -> dict[str, object]:
+        """The key connection services check marcel-agent's notes with. Public by design."""
+        return notes.public_keys()
 
     @door.get('/health')
     async def health() -> dict[str, str]:
@@ -85,6 +96,7 @@ def _conversation(
             agent=agent,
             deps=MemberDeps(
                 member_id=member.id,
+                role=member.role,
                 connections_token=member.connections_token,
                 daily_budget_usd=member.daily_budget_usd,
             ),

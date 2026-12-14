@@ -9,6 +9,9 @@
 The check talks to the service the way a real client does: it starts the service's own web app
 in-process and lists the tools over MCP at each address. So it checks what a client actually
 receives, and a new tool is checked without anyone writing a test for it.
+
+The helpers call the service through its door, as the family's owner unless told otherwise:
+the service is given a personal token for that caller, and the client sends it.
 """
 
 import contextlib
@@ -24,11 +27,15 @@ from starlette.applications import Starlette
 
 from marcel_kit import rules
 from marcel_kit.app import DESCRIPTION
+from marcel_kit.caller import Caller, Door
+from marcel_kit.declare import Service
 
 HINTS = ('readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint')
 QUESTION = ('marcel/asks', 'marcel/button', 'marcel/mayStand')
 BASE = 'http://service.test'
 Mode = Literal['legacy', 'auto']
+OWNER = Caller('owner', 'owner')
+_TOKEN = 'the-test-callers-token'
 
 
 class Servable(Protocol):
@@ -49,25 +56,40 @@ def check(service: Servable) -> None:
 
 
 @contextlib.asynccontextmanager
-async def connect(service: Servable, path: str = '/mcp', mode: Mode = 'auto') -> AsyncGenerator[Client]:
-    """A real MCP client on one address of the service, running in-process. `mode='legacy'`
-    speaks the older handshake, as Claude's apps do today."""
-    app = service.app()
-    async with app.router.lifespan_context(app), _client(app, path, mode) as client:
+async def connect(
+    service: Servable, path: str = '/mcp', mode: Mode = 'auto', *, caller: Caller = OWNER
+) -> AsyncGenerator[Client]:
+    """A real MCP client on one address of the service, running in-process, calling as `caller`.
+    `mode='legacy'` speaks the older handshake, as Claude's apps do today."""
+    app = _app(service, caller)
+    async with app.router.lifespan_context(app), client_on(app, path, token=_TOKEN, mode=mode) as client:
         yield client
 
 
 @contextlib.asynccontextmanager
 async def running(service: Servable) -> AsyncGenerator[httpx2.AsyncClient]:
     """A plain web client on the service, running in-process."""
-    app = service.app()
+    app = _app(service, OWNER)
     async with app.router.lifespan_context(app), _web(app) as web:
         yield web
 
 
+@contextlib.asynccontextmanager
+async def client_on(app: Starlette, path: str, *, token: str | None, mode: Mode = 'auto') -> AsyncGenerator[Client]:
+    """A real MCP client on one address of a running app, sending `token` as its bearer, or nothing."""
+    async with _client(app, path, mode, token) as client:
+        yield client
+
+
+def _app(service: Servable, caller: Caller) -> Starlette:
+    if isinstance(service, Service):
+        return service.app(door=Door(service.name, personal_tokens={_TOKEN: caller}))
+    return service.app()
+
+
 async def find_problems(service: Servable) -> list[str]:
     """Every rule the service breaks, as a client sees it. Empty when all is well."""
-    app = service.app()
+    app = _app(service, OWNER)
     async with app.router.lifespan_context(app):
         described, tools = await _look(app, '/mcp')
         if described is None:
@@ -89,7 +111,7 @@ async def _web(app: Starlette, **settings: Any) -> AsyncGenerator[httpx2.AsyncCl
 
 
 @contextlib.asynccontextmanager
-async def _client(app: Starlette, path: str, mode: Mode) -> AsyncGenerator[Client]:
+async def _client(app: Starlette, path: str, mode: Mode, token: str | None = _TOKEN) -> AsyncGenerator[Client]:
     def in_process(
         headers: dict[str, str] | None = None,
         timeout: httpx2.Timeout | None = None,
@@ -99,7 +121,7 @@ async def _client(app: Starlette, path: str, mode: Mode) -> AsyncGenerator[Clien
         transport = httpx2.ASGITransport(app=app)
         return httpx2.AsyncClient(transport=transport, headers=headers, timeout=timeout, auth=auth, **settings)
 
-    transport = StreamableHttpTransport(BASE + path, httpx_client_factory=in_process)
+    transport = StreamableHttpTransport(BASE + path, httpx_client_factory=in_process, auth=token)
     async with Client(transport, mode=mode) as client:
         yield client
 

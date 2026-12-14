@@ -139,6 +139,10 @@ async def test_a_writing_tool_carries_its_question_and_button_in_meta() -> None:
     assert marcel_meta(tools['notes_add'])['marcel/for'] == 'adults'
 
 
+async def test_a_tool_of_an_owner_only_group_says_so() -> None:
+    assert marcel_meta((await listed())['admin_status'])['marcel/for'] == 'owner'
+
+
 async def test_yes_and_no_travel_as_json_booleans() -> None:
     for tool in (await listed()).values():
         flags = {
@@ -173,6 +177,13 @@ async def test_the_service_describes_itself_and_its_groups_in_either_protocol_er
                     'for': 'adults',
                     'main': False,
                     'optIn': True,
+                },
+                {
+                    'id': 'admin',
+                    'description': 'Looking after this service: what it holds',
+                    'for': 'owner',
+                    'main': False,
+                    'optIn': False,
                 },
             ],
         }

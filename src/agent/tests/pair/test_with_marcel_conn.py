@@ -140,6 +140,9 @@ def _finds_and_calls_a_tool(messages: list[ModelMessage], info: AgentInfo) -> Mo
     }
     if 'search_tools' not in answered:
         return ModelResponse(parts=[ToolCallPart('search_tools', {'queries': ['account', 'notes']})])
+    if 'notes_add' in answered:
+        # Reached only if the note was added without asking: say so once, instead of adding it again.
+        return ModelResponse(parts=[TextPart(f'Added without asking: {json.dumps(answered["notes_add"])}')])
     if 'account_whoami' not in answered:
         asked = (
             ' '.join(str(part.content) for part in messages[0].parts if isinstance(part, UserPromptPart))

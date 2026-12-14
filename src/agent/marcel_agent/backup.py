@@ -1,6 +1,7 @@
 """Copies everything Marcel keeps into a dated folder. Run it nightly:  python -m marcel_agent.backup
 
-That is the databases, the family file, and each member's folder of files.
+That is the databases, the family file, the key Marcel signs its notes to connection services
+with, and each member's folder of files.
 
 Databases are copied with SQLite's own backup, so a copy taken while Marcel is answering is
 still whole, and each copy is checked before it counts. A run that fails leaves the earlier
@@ -37,6 +38,7 @@ def back_up(data_dir: Path, backup_dir: Path, *, day: date, keep: int) -> list[P
     unfinished.mkdir(mode=0o700, parents=True)
     copies = [_copy_database(database, unfinished / database.name) for database in sorted(data_dir.glob('*.sqlite'))]
     copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.json'))]
+    copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.pem'))]
     copies += _copy_members_files(data_dir / MEMBERS, unfinished / MEMBERS)
     if not copies:
         raise BackupError(f'nothing to back up in {data_dir}')
