@@ -72,6 +72,27 @@ is finished with a task, when Marcel is not open")
   server, never in the repository. The notification says only "Marcel answered", not the reply:
   what is in it passes through Apple. No notification when the app is open. The daily cap and
   quiet hours stay with M5.
+  Built 2026-12-14: marcel-agent announces a turn that ends with no app following it (a turn the
+  app picks up again before the end is not announced); the app asks permission once and gives its
+  address at every start; an address from a relinked phone, or one Apple says is gone, is not used.
+  Still to show: the owner makes the key and puts it on the home server
+  (`docs/running-on-a-home-server.md`, "Notifications"), then a reply with the app closed shows
+  on the lock screen.
+
+**Context and memory** (owner, 2026-12-14: compact before the cache goes cold, keep the last
+messages, search what was compacted; plan and numbers in `project/design/context-and-memory.md`)
+- CTX-0 A cost report from the usage log: per member and day, tokens and dollars by kind, the
+  pauses between messages, how often the cache was cold, how big each conversation is. Sets the
+  numbers below.
+- CTX-1 Compact when the conversation goes quiet: after about 50 minutes without a message and
+  above about 25,000 tokens, Claude's on-demand compaction on the conversation's own model, with
+  the last six exchanges kept word for word and a fixed focus (open promises, people, dates). Needs
+  the 1-hour cache (AUDIT-3). For a 100,000-token conversation a pause then costs about $0.32
+  instead of $0.80.
+- CTX-2 `search_conversation`: Marcel searches the member's whole stored conversation for exact
+  words the summary lost (the model library's ready-made search).
+- CTX-3 Try Haiku or Sonnet for the summary (about $0.01 instead of $0.08), judged by the real-model
+  checks (EVAL-1).
 
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at

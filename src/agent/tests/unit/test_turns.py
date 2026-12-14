@@ -368,3 +368,30 @@ async def test_a_turn_replayed_later_holds_no_signs_of_life() -> None:
         await asyncio.sleep(0)
 
     assert [piece async for piece in turn.follow()] == ['data: first\n\n', 'data: last\n\n']
+
+
+def test_a_turn_still_followed_by_one_listener_when_another_leaves_is_not_unheard() -> None:
+    """PUSH-1: the app opened twice (or reopened) is still watching; only the last one leaving counts."""
+    unheard: list[str] = []
+
+    async def scenario() -> None:
+        go_on = asyncio.Event()
+
+        async def reply() -> AsyncIterator[str]:
+            yield 'first'
+            await go_on.wait()
+            yield 'last'
+
+        async def told() -> None:
+            unheard.append('told')
+
+        turn = Turn(reply(), media_type=None, when_unheard=told)
+        leaving, staying = turn.follow(), turn.follow()
+        assert await anext(leaving) == 'first'
+        await leaving.aclose()
+        go_on.set()
+        assert [piece async for piece in staying] == ['first', 'last']
+        await turn.ended()
+
+    asyncio.run(scenario())
+    assert unheard == []

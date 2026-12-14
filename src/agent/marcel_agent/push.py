@@ -1,0 +1,150 @@
+"""PUSH-1: a notification on the member's phone when Marcel's reply ends while nobody is watching.
+
+The phone gives its push address after pairing. When a turn ends and no app is following it, the
+member's phone is told through Apple's push service. The notification says only that the assistant
+answered, never what: what is in a notification passes through Apple.
+"""
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import httpx2
+import jwt
+
+from marcel_agent.family import Member
+
+_log = logging.getLogger(__name__)
+
+ANSWERED = 'Answered your message.'
+
+
+@dataclass(frozen=True)
+class PushAddress:
+    """Where Apple reaches one phone. `sandbox`: an app built from Xcode, reached at Apple's test address."""
+
+    address: str
+    sandbox: bool
+
+
+class Sender(Protocol):
+    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
+        """Show a notification. False when Apple says the address is gone for good."""
+        ...
+
+
+class PushAddresses:
+    """Each member's push address, with the phone it came from, in a file in the data folder."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+
+    def _read(self) -> dict[str, dict[str, object]]:
+        return json.loads(self._path.read_text()) if self._path.exists() else {}
+
+    def keep(self, member_id: str, to: PushAddress, *, token_sha256: str) -> None:
+        kept = self._read()
+        kept[member_id] = {'address': to.address, 'sandbox': to.sandbox, 'token_sha256': token_sha256}
+        self._path.write_text(json.dumps(kept))
+
+    def of(self, member_id: str, *, token_sha256: str) -> PushAddress | None:
+        """The address, only if it came from the phone the member uses now: a phone cut off is told nothing."""
+        record = self._read().get(member_id)
+        if record is None or record['token_sha256'] != token_sha256:
+            return None
+        return PushAddress(str(record['address']), sandbox=bool(record['sandbox']))
+
+    def forget(self, member_id: str, to: PushAddress) -> None:
+        kept = self._read()
+        record = kept.get(member_id)
+        if record is not None and record['address'] == to.address:
+            del kept[member_id]
+            self._path.write_text(json.dumps(kept))
+
+
+class Push:
+    """Tells a member's phone that their assistant answered."""
+
+    def __init__(self, addresses: PushAddresses, sender: Sender | None) -> None:
+        self.addresses = addresses
+        # None: no key from Apple yet, so nothing is sent; the addresses are kept all the same.
+        self.sender = sender
+
+    async def answered(self, member: Member) -> None:
+        to = self.addresses.of(member.id, token_sha256=member.token_sha256)
+        if self.sender is None or to is None:
+            return
+        if not await self.sender.send(to, title=member.assistant.name, body=ANSWERED):
+            self.addresses.forget(member.id, to)
+
+
+# Apple refuses a key that signs anew more often than every 20 minutes, and a signature older than an hour.
+_SIGN_AGAIN_AFTER = 40 * 60
+# What Apple answers for an address that will never work again.
+_GONE = {(410, 'Unregistered'), (400, 'BadDeviceToken')}
+
+
+class ApplePush:
+    """Apple's push service, signed with the family's key from the Apple developer account."""
+
+    def __init__(
+        self,
+        *,
+        key_pem: str,
+        key_id: str,
+        team_id: str,
+        topic: str,
+        client: httpx2.AsyncClient,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._key_pem = key_pem
+        self._key_id = key_id
+        self._team_id = team_id
+        self._topic = topic
+        self.client = client
+        self._clock = clock
+        self._signed: tuple[float, str] | None = None
+
+    def _signature(self) -> str:
+        now = self._clock()
+        if self._signed is None or now - self._signed[0] >= _SIGN_AGAIN_AFTER:
+            token = jwt.encode(
+                {'iss': self._team_id, 'iat': int(now)}, self._key_pem, algorithm='ES256', headers={'kid': self._key_id}
+            )
+            self._signed = (now, token)
+        return self._signed[1]
+
+    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
+        # Read without regard to letter case, so no test can tell 'API.PUSH.APPLE.COM' from it (PUSH-1).
+        host = 'api.sandbox.push.apple.com' if to.sandbox else 'api.push.apple.com'  # pragma: no mutate
+        try:
+            answer = await self.client.post(
+                f'https://{host}/3/device/{to.address}',
+                headers={
+                    'authorization': f'bearer {self._signature()}',
+                    'apns-topic': self._topic,
+                    'apns-push-type': 'alert',
+                },
+                json={'aps': {'alert': {'title': title, 'body': body}, 'sound': 'default'}},
+            )
+        except httpx2.HTTPError as error:
+            _log.warning("Apple's push service could not be reached: %s", error)
+            return True
+        if answer.status_code == 200:
+            return True
+        if _gone(answer):
+            return False
+        _log.warning('Apple refused a notification: %s %s', answer.status_code, answer.text)
+        return True
+
+
+def _gone(answer: httpx2.Response) -> bool:
+    try:
+        reason = answer.json().get('reason')
+    except ValueError:
+        return False
+    return (answer.status_code, reason) in _GONE

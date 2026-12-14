@@ -106,6 +106,8 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite` | Every member's conversation |
 | `memory.sqlite` | Each member's notes |
+| `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
+| `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here). Made the first time Marcel uses its file tools for that member, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 
 marcel-agent will not start without `family.json`; adding the first member creates it.
@@ -300,6 +302,33 @@ command first anyway.
 
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
+
+## Notifications
+
+When Marcel finishes a reply while the app is closed, the member's phone shows a notification:
+the assistant's name and "Answered your message.", never the reply itself (what is in a
+notification passes through Apple). Nothing is shown while the app is open. Each phone gives its
+address when the app starts; marcel-agent keeps it in `push.json`. A phone cut off with
+`members relink` is told nothing any more.
+
+This needs the paid Apple developer membership and a key from it, made once:
+
+1. At developer.apple.com, under Certificates, Identifiers & Profiles, then Keys, add a key with
+   "Apple Push Notifications service (APNs)" ticked. Download it: a file named
+   `AuthKey_<key id>.p8`. Apple lets you download it once only; keep a copy somewhere safe.
+2. Put it in the data volume as `apple-push-key.p8`, readable by the service user only:
+
+   ```sh
+   docker compose cp AuthKey_<key id>.p8 marcel-agent:/data/apple-push-key.p8
+   docker compose exec -u root marcel-agent sh -c 'chown marcel /data/apple-push-key.p8 && chmod 600 /data/apple-push-key.p8'
+   ```
+
+3. In `.env`, set `MARCEL_PUSH_KEY_ID` (the 10 characters in the file name) and
+   `MARCEL_PUSH_TEAM_ID` (your team's id, top right of the developer site), then
+   `docker compose up -d marcel-agent`.
+
+Without the key or either id, nothing is sent and everything else works as before. The key is in
+the data volume, so the nightly backup keeps a copy of it.
 
 ## What is not there yet
 

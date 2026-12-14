@@ -10,6 +10,7 @@ import SwiftUI
 /// screen again.
 struct RootView: View {
     private let start: AppStart
+    private let notifications: Notifications?
     @State private var backend: PairedBackend?
     @State private var chat: ChatModel?
     @State private var connections: ConnectionsModel?
@@ -17,8 +18,9 @@ struct RootView: View {
     @State private var saidFirst = false
     @Environment(\.scenePhase) private var scenePhase
 
-    init(start: AppStart) {
+    init(start: AppStart, notifications: Notifications? = nil) {
         self.start = start
+        self.notifications = notifications
         let lock = AppLock()
         if !start.locks { lock.signedIn() }
         _lock = State(initialValue: lock)
@@ -35,6 +37,7 @@ struct RootView: View {
             // The one place the member's colours are set; every screen reads them.
             .environment(\.memberLook, start.look)
             .onChange(of: scenePhase) { before, now in
+                if now == .active { notifications?.cleared() }
                 guard now == .active, before == .background, let chat else { return }
                 Task { await chat.reload() }
             }
@@ -45,6 +48,7 @@ struct RootView: View {
             ChatScreen(model: chat, phone: backend, connections: connections, showsSheet: start.showsSheet,
                        disconnect: forget)
                 .task {
+                    if let push = start.push { await notifications?.start(push(backend)) }
                     await chat.reload()
                     guard let first = start.firstMessage, !saidFirst else { return }
                     saidFirst = true

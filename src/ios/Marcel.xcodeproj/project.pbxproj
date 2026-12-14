@@ -226,11 +226,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Marcel-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Marcel;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Marcel uses the camera once, to read the pairing code.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Marcel asks for Face ID before it opens, so only you can read your chat.";
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
-				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -240,6 +240,7 @@
 				);
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.shbunder.marcel;
+				CODE_SIGN_ENTITLEMENTS = Marcel/Marcel.entitlements;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -260,11 +261,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Marcel-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Marcel;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Marcel uses the camera once, to read the pairing code.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Marcel asks for Face ID before it opens, so only you can read your chat.";
-				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
-				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -274,6 +275,7 @@
 				);
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.shbunder.marcel;
+				CODE_SIGN_ENTITLEMENTS = Marcel/Marcel.entitlements;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     # [{"url": "http://harry:7430/mcp", "service": "harry"}]. Leave "service" out for a gateway.
     # Read by connection_services(), which refuses a list it cannot use.
     connections: str = ''
+    # Apple's push service (PUSH-1): the key's id and the developer team's id, from the Apple developer
+    # account. The key itself is the file apple-push-key.p8 in the data folder. Empty: no notifications.
+    push_key_id: str = ''
+    push_team_id: str = ''
+    # The app, as Apple knows it: its bundle id.
+    push_topic: str = 'com.shbunder.marcel'
     # Older history is summarised once a conversation grows past this many tokens.
     compaction_token_threshold: int = 150_000
     # Stops one runaway turn, whatever the member's daily budget is.

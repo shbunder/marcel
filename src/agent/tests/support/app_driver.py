@@ -35,6 +35,7 @@ from marcel_agent.connections import KitService
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.members import pairing_link
 from marcel_agent.notes import Notes
+from marcel_agent.push import Push, PushAddress, PushAddresses
 
 FAMILY = (
     Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), 'ann-gateway-token', None),
@@ -100,6 +101,18 @@ ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
 
 
+class StandInApple:
+    """Apple's push service: keeps what it was asked to show, and answers that addresses it was told of are gone."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[PushAddress, str, str]] = []
+        self.gone: set[str] = set()
+
+    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
+        self.sent.append((to, title, body))
+        return to.address not in self.gone
+
+
 class Clock:
     """The time, as the backend sees it. A test can let time pass."""
 
@@ -125,6 +138,18 @@ class AppDriver:
     outbox: list[str]
     # What marcel-agent signs its notes to connection services with.
     notes: Notes
+    # Apple's push service, standing in: what it was asked to show on which phone.
+    apple: 'StandInApple'
+    # The app as create_app made it, before the test's own wrapping.
+    server: FastAPI
+
+    @property
+    def pushed(self) -> list[tuple[PushAddress, str, str]]:
+        return self.apple.sent
+
+    def apple_forgets(self, address: str) -> None:
+        """Apple no longer knows this phone's address, as when the app was deleted."""
+        self.apple.gone.add(address)
 
     def add_member(self, name: str) -> str:
         """What the owner does: add someone to the family. Returns the pairing link the command shows."""
@@ -191,14 +216,16 @@ class AppDriver:
         body = turn_body(text, thread=thread)
         return self.client.post('/agent', json=body, headers=headers)
 
-    def say_and_lose_the_connection(self, member: str, text: str, *, marcel_finishes: bool = True) -> str:
+    def say_and_lose_the_connection(
+        self, member: str, text: str, *, marcel_finishes: bool = True, token: str | None = None
+    ) -> str:
         """Send a message and hang up as soon as Marcel's first words arrive. Returns those words.
 
         Marcel is kept mid-sentence until the connection is gone, so the cut is always mid-reply.
         With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`.
         """
         self.model.hold()
-        headers = {'Authorization': f'Bearer {member}-app-token'}
+        headers = {'Authorization': f'Bearer {token or f"{member}-app-token"}'}
         arrived = ''
         with self.client.stream('POST', '/agent', json=turn_body(text), headers=headers) as response:
             assert response.status_code == 200, response.read()
@@ -216,9 +243,16 @@ class AppDriver:
         assert portal is not None
         portal.call(self.model.release)
 
-    def catch_up(self, member: str) -> str:
+    def wait_for_the_reply(self, member: str) -> None:
+        """Wait, as a phone in a pocket does, until Marcel's latest reply has ended, without asking for it."""
+        portal = self.client.portal
+        assert portal is not None
+        turn = self.server.state.turns.latest(member)
+        portal.call(turn.ended)
+
+    def catch_up(self, member: str, *, token: str | None = None) -> str:
         """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete."""
-        response = self.get_turn(token=f'{member}-app-token')
+        response = self.get_turn(token=token or f'{member}-app-token')
         assert response.status_code == 200, response.text
         return reply_text(response.text)
 
@@ -298,11 +332,13 @@ def start_marcel(
     family = FamilyFile(family_file(FAMILY), clock=clock)
     notes = Notes.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    apple = StandInApple()
     app = create_app(
         answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=side_chat_model),
         family=family,
         notes=notes,
         conversations=conversations,
+        push=Push(PushAddresses(Path(tempfile.mkdtemp()) / 'push.json'), apple),
         services=[make(notes) for make in ([] if kit is None else [kit]) + list(kits)],
     )
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
@@ -318,6 +354,8 @@ def start_marcel(
             clock=clock,
             outbox=outbox,
             notes=notes,
+            apple=apple,
+            server=app,
         )
 
 

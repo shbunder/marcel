@@ -5,7 +5,11 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx2
+import jwt
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -16,8 +20,9 @@ from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.family import hash_token
-from marcel_agent.main import assemble, build, build_backend
+from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
+from marcel_agent.push import ApplePush, PushAddress, PushAddresses
 from tests.support.app_driver import impatient, reply_text, turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}
@@ -274,3 +279,62 @@ def test_the_real_backend_writes_marcels_own_log_lines_once_with_their_level_and
     logging.getLogger('httpx').info('nor what other libraries say')
 
     assert capsys.readouterr().err == 'INFO marcel_agent.agent: model answered: test\n'
+
+
+def _apple_key(folder: Path) -> ec.EllipticCurvePrivateKey:
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    (folder / 'apple-push-key.p8').write_bytes(pem)
+    return key
+
+
+def test_with_the_familys_apple_key_and_its_two_ids_phones_are_told_through_apple(data_dir: Path) -> None:
+    key = _apple_key(data_dir)
+    settings = Settings(data_dir=data_dir, push_key_id='KEY1234567', push_team_id='TEAM123456')
+
+    backend = assemble(settings.model_copy(update={'fallback_model': ''}), toolsets=[])
+    apple = backend.push.sender if backend.push else None
+
+    assert isinstance(apple, ApplePush)
+    # Apple's push service speaks HTTP/2 only.
+    assert apple.client._transport._pool._http2 is True  # type: ignore[attr-defined]  # No public way to ask.
+    # Signed with the family's key, its id and the team's, for this app.
+    seen: list[httpx2.Request] = []
+    apple.client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda r: seen.append(r) or httpx2.Response(200)))
+    asyncio.run(apple.send(PushAddress('ab' * 32, sandbox=True), title='Marcel', body='Answered your message.'))
+    token = seen[0].headers['authorization'].removeprefix('bearer ')
+    assert jwt.get_unverified_header(token)['kid'] == 'KEY1234567'
+    assert (
+        jwt.decode(token, key.public_key(), algorithms=['ES256'], options={'verify_iat': False})['iss'] == 'TEAM123456'
+    )
+    assert seen[0].headers['apns-topic'] == 'com.shbunder.marcel'
+
+
+@pytest.mark.parametrize(
+    ('key', 'key_id', 'team_id'),
+    [(False, 'KEY1234567', 'TEAM123456'), (True, '', 'TEAM123456'), (True, 'KEY1234567', '')],
+)
+def test_without_the_key_or_either_id_no_phone_is_told(tmp_path: Path, key: bool, key_id: str, team_id: str) -> None:
+    if key:
+        _apple_key(tmp_path)
+
+    assert apple_push(Settings(data_dir=tmp_path, push_key_id=key_id, push_team_id=team_id)) is None
+
+
+def test_the_app_is_named_to_apple_by_its_bundle_id() -> None:
+    assert Settings().push_topic == 'com.shbunder.marcel'
+
+
+def test_a_phones_push_address_is_kept_in_the_data_folder_even_before_the_key_is_there(data_dir: Path) -> None:
+    """The owner may add Apple's key later; the phones have given their addresses by then."""
+    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+
+    response = TestClient(backend.app).put('/push', json={'address': 'ab' * 32, 'sandbox': True}, headers=ANN)
+
+    assert response.status_code == 204
+    # Exact name: the Mac's file system ignores letter case, the NUC's does not.
+    assert 'push.json' in {path.name for path in data_dir.iterdir()}
+    assert backend.push is not None and backend.push.sender is None
+    assert PushAddresses(data_dir / 'push.json').of('ann', token_sha256=hash_token('ann-token')) == PushAddress(
+        'ab' * 32, sandbox=True
+    )

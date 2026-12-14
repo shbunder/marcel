@@ -112,6 +112,13 @@ phone's time zone. Notes are searched but never sent. The first time, iOS asks p
 reminders separately; with neither, the answer says so. `PhoneCalendar` asks iOS, `CalendarPage` makes the answer,
 and `ThePhone` sends each question to the part of iOS that knows.
 
+**Notifications (PUSH-1).** Once paired, the app asks iOS once whether it may show notifications, and at every
+start gives marcel-agent the address Apple reaches the phone at (`BackendPush`, `PUT /push`). marcel-agent then
+announces a reply that ends while no app is following it: the assistant's name and "Answered your message.", never
+the reply. While the app is open nothing is shown, and opening it clears what was announced. A build from Xcode is
+reached at Apple's test address, one from TestFlight or the App Store at the main one. `Notifications` does the iOS
+side; the entitlement is in `Marcel/Marcel.entitlements`.
+
 **Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
 signing in again" when a sign-in stopped. Tapping it closes the sheet and opens Connections as a full screen. The app
 has no code for any one connection: every screen is drawn from the backend's `GET /connections` answer, so a

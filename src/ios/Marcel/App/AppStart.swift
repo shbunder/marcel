@@ -19,6 +19,8 @@ struct AppStart {
     var pairingLink: String?
     /// Opens the sheet behind the avatar at once.
     var showsSheet = false
+    /// Where this phone's push address goes (PUSH-1). Nil where no real backend is: the demo.
+    var push: ((PairedBackend) -> BackendPush)?
     /// The member's colours, for every screen. The pink giraffe's until "Create your Marcel" exists.
     var look = MemberLook.pinkGiraffe
 
@@ -29,7 +31,8 @@ struct AppStart {
             pairing: Pairing(service: BackendPairingService(), tokens: tokens),
             transport: { BackendTransport(address: $0.address, tokens: tokens, phone: ThePhone()) },
             connections: { BackendConnections(address: $0.address, tokens: tokens) },
-            unsent: UserDefaultsUnsentStore())
+            unsent: UserDefaultsUnsentStore(),
+            push: { BackendPush(address: $0.address, tokens: tokens) })
     }
 
     static var current: AppStart {

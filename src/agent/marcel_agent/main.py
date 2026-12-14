@@ -5,6 +5,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import httpx2
 from fastapi import FastAPI
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
@@ -16,6 +17,7 @@ from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
 from marcel_agent.family import FamilyFile
 from marcel_agent.notes import Notes
+from marcel_agent.push import ApplePush, Push, PushAddresses
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,7 @@ class Backend:
     app: FastAPI
     agent: MarcelAgent
     services: tuple[KitService, ...] = ()
+    push: Push | None = None
 
 
 def build() -> FastAPI:
@@ -65,6 +68,25 @@ def build_backend() -> Backend:
     return assemble(settings, toolsets=toolsets, services=services)
 
 
+APPLE_PUSH_KEY = 'apple-push-key.p8'
+
+
+def apple_push(settings: Settings) -> ApplePush | None:
+    """Apple's push service, when the family's key (`apple-push-key.p8` in the data folder) and its two
+    ids are there. Without them, no phone is told anything (PUSH-1)."""
+    key = settings.data_dir / APPLE_PUSH_KEY
+    if not (key.exists() and settings.push_key_id and settings.push_team_id):
+        return None
+    return ApplePush(
+        key_pem=key.read_text(),
+        key_id=settings.push_key_id,
+        team_id=settings.push_team_id,
+        topic=settings.push_topic,
+        # Apple's push service speaks HTTP/2 only.
+        client=httpx2.AsyncClient(http2=True),
+    )
+
+
 def assemble(
     settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]] = (), services: Sequence[KitService] = ()
 ) -> Backend:
@@ -92,11 +114,13 @@ def assemble(
         toolsets=toolsets,
         connections=[service.capability() for service in services],
     )
+    push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
     app = create_app(
         answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=settings.side_chat_model),
         family=family,
         notes=notes,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
         services=services,
+        push=push,
     )
-    return Backend(app=app, agent=agent, services=tuple(services))
+    return Backend(app=app, agent=agent, services=tuple(services), push=push)

@@ -21,6 +21,7 @@ from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitS
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.notes import Notes
+from marcel_agent.push import Push, PushAddress
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.turns import Turns
 
@@ -66,10 +67,13 @@ def create_app(
     notes: Notes,
     conversations: ConversationStore,
     services: Sequence[KitService] = (),
+    push: Push | None = None,
 ) -> FastAPI:
     """`services`: the family's connection services built with the kit, in the order they are listed.
     Each one's tools are read once when the server starts, before the first request is answered. The
-    app's connection screens are relayed to them all."""
+    app's connection screens are relayed to them all.
+
+    `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). None: never."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -81,7 +85,9 @@ def create_app(
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
     main_turns = Turns()
-    app.include_router(_conversation(answering, family, conversations, main_turns))
+    # Reachable from outside, so a test can wait for a turn the app no longer follows.
+    app.state.turns = main_turns
+    app.include_router(_conversation(answering, family, conversations, main_turns, push))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
@@ -185,8 +191,15 @@ def _deps(member: Member) -> MemberDeps:
     )
 
 
+class _PushAddressGiven(BaseModel):
+    # Apple's device token, as hex. Today's are 64 characters; Apple says they may grow.
+    address: Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{32,400}$')]
+    # True for an app built from Xcode, which Apple reaches at its test address.
+    sandbox: bool
+
+
 def _conversation(
-    answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns
+    answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns, push: Push | None
 ) -> APIRouter:
     door = APIRouter()
 
@@ -222,9 +235,21 @@ def _conversation(
             raise HTTPException(status_code=409, detail='Marcel is still answering your last message')
         # The turn runs on the server and this connection only listens to it. If the connection
         # drops, the turn still finishes and is saved, and the app can ask for it again below.
-        turn = turns.start(member.id, response.body_iterator, media_type=response.media_type)
+        # A reply that ends after the app hung up is announced on the phone (PUSH-1).
+        when_unheard = None if push is None else (lambda: push.answered(member))
+        turn = turns.start(member.id, response.body_iterator, media_type=response.media_type, when_unheard=when_unheard)
         response.body_iterator = turn.follow()
         return response
+
+    @door.put('/push', status_code=204)
+    async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
+        """Where Apple reaches this member's phone, kept with the phone it came from."""
+        member = member_for(credentials)
+        if push is not None:
+            push.addresses.keep(
+                member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
+            )
+        return Response(status_code=204)
 
     @door.get('/agent')
     async def latest_turn(credentials: _Credentials) -> Response:

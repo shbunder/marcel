@@ -9,8 +9,9 @@ and ends a turn that is still running.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterable, AsyncIterator, Generator
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Coroutine, Generator
 from contextlib import contextmanager
+from typing import Any
 
 type Piece = str | bytes | memoryview
 
@@ -27,12 +28,21 @@ class Turn:
     """One turn's reply, kept piece by piece as it is produced, for whoever listens now or later."""
 
     def __init__(
-        self, reply: AsyncIterable[Piece], *, media_type: str | None, sign_of_life_after: float = _SIGN_OF_LIFE_AFTER
+        self,
+        reply: AsyncIterable[Piece],
+        *,
+        media_type: str | None,
+        sign_of_life_after: float = _SIGN_OF_LIFE_AFTER,
+        when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
     ) -> None:
         self.media_type = media_type
         self._sign_of_life_after = sign_of_life_after
         self._pieces: list[Piece] = []
         self._news = asyncio.Event()
+        # Who follows the turn now. A turn that ends with nobody following calls `when_unheard` (PUSH-1).
+        self._listening = 0
+        self._when_unheard = when_unheard
+        self._telling: asyncio.Task[None] | None = None
         # A task of its own, so that the turn carries on when the request that asked for it is
         # gone. Kept here because asyncio itself does not hold on to a running task.
         self._recording = asyncio.create_task(self._record(reply))
@@ -55,13 +65,39 @@ class Turn:
             _log.error('A turn ended with an error; its reply is cut short', exc_info=error)
         # The last piece of news is that there is no more to come.
         self._tell_listeners()
+        if not recording.cancelled() and self._listening == 0 and self._when_unheard is not None:
+            # Kept, because asyncio itself does not hold on to a running task.
+            self._telling = asyncio.create_task(self._when_unheard())
 
     def _tell_listeners(self) -> None:
         self._news.set()
         self._news = asyncio.Event()
 
-    async def follow(self) -> AsyncIterator[Piece]:
-        """The whole reply from its first piece, waiting for whatever is still to come."""
+    async def ended(self) -> None:
+        """Wait for the turn to end, and for what its end set off."""
+        await asyncio.wait({self._recording})
+        if self._telling is not None:
+            await self._telling
+
+    def follow(self) -> AsyncGenerator[Piece]:
+        """The whole reply from its first piece, waiting for whatever is still to come.
+
+        Counts as listening from this call, before the first piece is read, until the listener leaves
+        before the end."""
+        self._listening += 1
+        return self._follow()
+
+    async def _follow(self) -> AsyncGenerator[Piece]:
+        try:
+            async for piece in self._pieces_as_they_come():
+                yield piece
+        except BaseException:
+            # Left before the end, as when the app is closed. One that read to the end has heard the
+            # turn, even if it is gone before the turn has finished ending.
+            self._listening -= 1
+            raise
+
+    async def _pieces_as_they_come(self) -> AsyncIterator[Piece]:
         heard = 0
         while True:
             # Taken before looking, so that news arriving while the pieces are handed on is not missed.
@@ -105,6 +141,13 @@ class Turns:
         finally:
             self._kept_busy.discard(member_id)
 
-    def start(self, member_id: str, reply: AsyncIterable[Piece], *, media_type: str | None) -> Turn:
-        turn = self._latest[member_id] = Turn(reply, media_type=media_type)
+    def start(
+        self,
+        member_id: str,
+        reply: AsyncIterable[Piece],
+        *,
+        media_type: str | None,
+        when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    ) -> Turn:
+        turn = self._latest[member_id] = Turn(reply, media_type=media_type, when_unheard=when_unheard)
         return turn
