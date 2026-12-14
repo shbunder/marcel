@@ -57,6 +57,15 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
   colours stand in. The brand rose in `project/design/palette.json` cannot carry a button (it
   fails 4.5:1 with dark and with white text), so it stays for the app icon only. The neutral
   colours come from that palette.
+- A member may give their assistant its own name, and that name is then used everywhere the app
+  speaks of it (the owner, 2026-12-14). "Marcel" stays the name of the app and of the family's
+  home server. How the assistant learns its name is board item ARCH-3.
+- The app icon keeps its giraffe and the name Marcel for everyone, and takes the member's two
+  avatar colours (the owner: "follow the colors if possible"). An iPhone lets an app switch only
+  between icons built into it, and shows a notice when it does, so this needs one built-in icon
+  per colour pair, 66 in all, made by a script. The name under the icon cannot change.
+- A home-screen widget shows the member's avatar and the name they gave it. An app cannot place
+  a widget itself, so the app shows how to add it.
 - The Swift avatar needs a dark-mode drawing, and a test that its outline stays visible on the
   dark background.
 - In version 1 the sheet holds only "This phone" and "Disconnect this phone". Places appear as
