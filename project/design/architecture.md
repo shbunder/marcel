@@ -39,11 +39,11 @@ one conversation per member. It knows no connection.
 
 | File | What it does | State |
 |---|---|---|
-| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far. `POST /pair` pairs a new phone. `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. | built |
+| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `GET /conversation` gives the newest part of the conversation so far, with the member's assistant's current name and tone. `POST /pair` pairs a new phone and says who it belongs to and what their assistant is called. `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. | built |
 | `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time. | built; kept in memory only |
-| `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit. Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
+| `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit, and their assistant's name (1 to 30 characters, Marcel unless given) and tone (plain, warm or playful). Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
 | `marcel_agent/members.py` | The owner's command for the family: add a member (prints the pairing link), list them, change a role or daily limit, give one a new link (cutting their old phone off), remove one. | built |
-| `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. It is told the day and the hour in the family's time zone, without changing the fixed instructions. | built |
+| `marcel_agent/agent.py` | The one agent: fixed instructions, memory per member, spending limits, summarising of old history, a fallback model. After the fixed instructions come two short blocks: the name and tone the member gave their assistant (ADR-018), and the day and hour in the family's time zone. When either changes mid-conversation, the change is added to the conversation as a line; what was already sent is never rewritten. | built |
 | `marcel_agent/connections.py` | The only place that knows a connection service exists. Opens it per turn as the member: marcel-conn with the member's own token, a kit service with a signed note per request. Reads a kit service's declarations cautiously: a tool runs without asking only if it is marked read-only and its declaration is whole; a writing tool asks with its own question (blanks filled from the call) and button; a group for the owner is offered to the owner only, `adults` and `children-with-permission` to adults (every role today). A server that does not describe itself as a kit service: asks unless read-only, offered to everyone. A kit service (`KitService`) is offered one group at a time: its groups and tools are read once when marcel-agent starts (and again at each message while it has not answered, and when a load finds a group's tools changed); the AI sees one line per group the member may have (`<service>/<group>: <description>`, in the service's order) and the tool marked to start loaded; it loads a group with the model library's own deferred capabilities (`load_capability`), and each group's tools are called at the group's own address (`/mcp/<group>`). Above 15 groups only names, with a `find_groups` tool. A service that does not answer is said to be unavailable in the answer to the load or call. marcel-conn, which has no groups, is still found by the library's tool search. One service today; several would each be one `KitService` in `main.py`. | built; proven against a real marcel-conn and a real kit service by tests |
 | `marcel_agent/notes.py` | The signed note for a kit service: a standard JWT signed with Ed25519, naming the member, their role and the service, valid one minute. The key is made at the first start and kept in the data folder (`caller-key.pem`, owner-only); its public half is published at `/.well-known/jwks.json`. | built |
 | `marcel_agent/errors.py` | What the app is told in words the member reads: a failed turn as one plain sentence and a code; a question in its tool's own words (the AG-UI interrupt's `message`, with the button in its `metadata`). | built |
@@ -133,7 +133,9 @@ server's files, one work folder per member. Anything outside goes through a conn
   `POST /pair` and gets the token back, once.
 - For each member marcel-agent holds that member's **connections token** and passes it on. The model
   never sees either token.
-- Planned for M2: joining with a one-time invite, creating your Marcel (name, avatar, tone),
+- Each member's assistant has its own name and tone **(built)**, set today by the owner's
+  command. "Marcel" stays the name of the app and of the home server (ADR-015, ADR-018).
+- Planned for M2: joining with a one-time invite, creating your Marcel (picking the name, avatar and tone in the app),
   and parents managing members and limits by asking their own Marcel. Those management
   actions are ordinary tools, offered only to parents and the owner, and each asks first.
 
@@ -141,7 +143,7 @@ server's files, one work folder per member. Anything outside goes through a conn
 
 Everything lives in one data folder on the home server (a Docker volume):
 
-- `family.json`: members, roles, limits.
+- `family.json`: members, roles, limits, each member's assistant name and tone.
 - `conversations.sqlite`: every member's conversation, in full. When a conversation grows
   large, Claude sees a summary of the older part; the full text stays here for search.
 - `memory.sqlite`: each member's notes, in separate spaces.

@@ -64,13 +64,17 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 **One core for every family; each family runs its own connection service** (ADR-016, decided
 by the owner; design in `design/core-and-family.md`)
 - KIT-3b Tool names from several services can clash (groups are already named per service);
-  the cached copy of a service's tools lives in memory only; `INSTRUCTIONS` still says "search
-  for a tool", which for a kit service now means loading a group (rewording resets the cache:
-  do it together with NAME-3, which changes INSTRUCTIONS anyway).
+  the cached copy of a service's tools lives in memory only.
 - KIT-2b The kit itself refuses a tool of a group the calling member may not have (today
   marcel-agent only leaves it out). And a question shows words the AI chose (the blanks), so a
   cleverly worded title reaches the approval card: belongs with SAFE-1.
-- KIT-4 Sign-ins per member in the kit (form first, OAuth later), and the app's form.
+- KIT-4b The rest of the sign-ins: marcel-agent relays the kit's three connection requests
+  (`GET /connections`, sign in, switch off) for the member with a fresh signed note, and passes
+  the kit's "not connected" answer on; the app's connection screens draw the form from the
+  fields (dots for secrets, the "how do I get one" link), show each state, a refusal, a stopped
+  sign-in with its date and reason, and offer "forget" when switching off. Still open in the
+  kit: changing the family's key later; two groups sharing one sign-in; groups without a
+  sign-in still do not refuse a member's tools themselves (KIT-2b).
 - KIT-5 The template and the guide: "Make your family's connection service".
 - KIT-6 The library rebuilt with the kit; the owner's own repository with the newspaper and the
   morning page; Harry switched off.
@@ -116,10 +120,11 @@ Before connections for the family (M3), and partly before M2:
   owner's to decide before a child is added: from what age, which safeguards Anthropic's
   rules for under-18s ask of us, and whether the fallback model should answer after the main
   model's safety filter stopped a reply. Until then the family holds adults only.
-- NAME-3 Each member names their own assistant (ADR-018, decided): the member record gets the
-  name (default "Marcel") and tone; the agent sends them in a block of their own after the
-  fixed instructions, which drop "You are Marcel"; a rename is announced in the conversation;
-  the app shows the name wherever it speaks of the member's assistant. Built after KIT-3.
+- NAME-3b The app shows the member's assistant's name: kept from the `assistant` field of
+  `POST /pair`, refreshed from `GET /conversation` on every load, used wherever the app speaks
+  of the member's own assistant ("Message Juno"); "Marcel" stays the app's name. Before members
+  choose their own name in the app (M2), refuse `<` and `>` in it, since it goes into their
+  assistant's instructions.
 - CONN-HARDEN Harden marcel-conn before it takes over from Harry: ten points in the review
   (how it runs, what answers without a token, what it will fetch or upload, pinned images).
 - GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and
@@ -233,4 +238,6 @@ conversation to ask something on the side)
 | **KIT-1b** | Marcel asks in the connection's own words | marcel-agent recognises a kit service and reads its declarations cautiously: anything missing or slightly off means "asks first". A paused writing tool reaches the app with the declared question, its blanks filled from the call (optional parts dropped when empty), and the declared button. A group for the owner is not offered to other members. Proven with the real example service started as its own program | 2026-12-13 |
 | **KIT-2** | Who is calling | marcel-agent signs a one-minute note for every call to a kit service (a standard JWT, Ed25519; key made at first start, in the data folder, in the backup; public key at `/.well-known/jwks.json`). The kit checks it before any tool runs; 16 kinds of bad note are refused with 401. A tool takes a `Caller` to know who asks. Personal tokens per member for Claude Code and Desktop. The note never reaches the model. 338 agent tests, 1,413 of 1,413 planted bugs caught; 170 kit tests | 2026-12-13 |
 | **KIT-1c** | The kit has marcel-agent's gates | CRAP score, four layering rules (each proven able to fail), mutation testing: 1,013 of 1,013 planted bugs caught, three lines exempt with their reasons. Found on the way: no test would have noticed if a group's own address lost its door; one now does. 198 tests, 100% coverage. In CI as kit-mutation | 2026-12-14 |
+| **NAME-3** | Each member names their own assistant (backend) | The family file keeps each member's assistant name (default Marcel, 1 to 30 characters, one line) and tone (plain, warm or playful); older files load as Marcel, plain. `members add` and `members change` take `--assistant-name` and `--tone`. The fixed instructions no longer say "You are Marcel" and now cover loading a group as well as searching (KIT-3b); the name and tone follow in a block of their own. A rename is added to the conversation as a line: proven with the scripted model that the instructions and earlier messages sent are byte for byte the same after a rename, and that the new name reaches the model once. `/pair` and `/conversation` answer `assistant: {name, tone}`. The app's part is NAME-3b | 2026-12-14 |
+| **KIT-4** | Each member's sign-ins, kept by the family's service (kit part) | A group declares its sign-in: none, a form (fields per member or per family, secret or not, a "how do I get one" link) or OAuth (declared only). The service keeps each member's values encrypted with the family's key (`MARCEL_KIT_SECRET_KEY`); a tool gets only the calling member's values, hidden from the AI; without them it answers "not connected" and calls nothing outside. Three web requests for the app, outside MCP and behind the signed note: list the member's connections with their state, sign in (checked, refused with a plain reason), switch off. Proven through a real web and MCP client against the example service: the file on disk holds no password, one member never gets another's, no answer ever contains a value a member gave; 287 kit tests, 1,830 of 1,830 planted bugs caught. The rest is KIT-4b | 2026-12-14 |
 | **KIT-3** | Marcel loads a family service's tools group by group | Before loading anything, the AI sees one line per group the member may have (the same, byte for byte, from turn to turn, so the prompt cache holds) and the one tool marked to start loaded. Loading a group offers exactly its tools, which are then called at the group's own address. The service's tool list is read once at start and kept; it is read again when a load finds it changed. A service that is down: Marcel still answers, and says so in one plain sentence. Above 15 groups, names only and a search. Proven against the real example service, 20 tests; 368 tests, 1,718 of 1,718 planted bugs caught | 2026-12-14 |

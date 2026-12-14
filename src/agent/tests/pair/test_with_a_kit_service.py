@@ -9,6 +9,7 @@ see what the model saw.
 """
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -44,7 +45,7 @@ from pydantic_ai.tools import ToolDefinition
 
 from marcel_agent.agent import MemberDeps
 from marcel_agent.connections import KitService, SignedNote
-from marcel_agent.family import hash_token
+from marcel_agent.family import Assistant, hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE, Notes
 from tests.support.app_driver import events_in, reply_text, turn_body
@@ -63,7 +64,15 @@ CALLS: dict[str, tuple[str, str, dict[str, Any]]] = {
     'How much does the service hold?': ('admin', 'admin_status', {}),
     'How much do the notes hold?': ('notes', 'admin_status', {}),
 }
-EVERY_TOOL = {'media_search', 'media_request', 'notes_list', 'notes_add', 'admin_status'}
+EVERY_TOOL = {
+    'media_search',
+    'media_request',
+    'notes_list',
+    'notes_add',
+    'admin_status',
+    'vault_list',
+    'vault_add',
+}
 """Every tool of the example service."""
 
 CATALOGUE = 'The following capabilities are deferred and can be loaded using the `load_capability` tool.'
@@ -97,7 +106,13 @@ class Running:
                 *('--port', str(self.port)),
             ],
             cwd=KIT,
-            env={**os.environ, 'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys())},
+            env={
+                **os.environ,
+                'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys()),
+                # The example keeps sign-ins, so it starts only with a family key and a folder.
+                'MARCEL_KIT_SECRET_KEY': base64.urlsafe_b64encode(os.urandom(32)).decode(),
+                'MARCEL_KIT_DATA': str(key.parent / 'kit-data'),
+            },
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -312,6 +327,7 @@ def _ask(marcel: Marcel, member: str, text: str) -> str:
 MEDIA = f'- {SERVICE}/media: Films and series: look one up, ask for one'
 NOTES = f'- {SERVICE}/notes: The family notes: read them, add a line'
 ADMIN = f'- {SERVICE}/admin: Looking after this service: what it holds'
+VAULT = f'- {SERVICE}/vault: A pretend outside vault, for trying sign-ins: one test password opens it'
 
 
 # What the model sees first.
@@ -323,7 +339,7 @@ def test_before_loading_the_model_sees_one_line_per_group_the_member_may_have_an
     _ask(marcel, 'ben', 'Is Up here?')
 
     first = SHOWN[0]
-    assert first.groups == [MEDIA, NOTES]
+    assert first.groups == [MEDIA, NOTES, VAULT]
     assert first.names & EVERY_TOOL == {'media_search'}
     assert 'load_capability' in first.names
 
@@ -331,7 +347,7 @@ def test_before_loading_the_model_sees_one_line_per_group_the_member_may_have_an
 def test_the_owner_sees_the_group_for_the_owner_as_well(marcel: Marcel) -> None:
     _ask(marcel, 'ann', 'Is Up here?')
 
-    assert SHOWN[0].groups == [MEDIA, NOTES, ADMIN]
+    assert SHOWN[0].groups == [MEDIA, NOTES, ADMIN, VAULT]
     assert SHOWN[0].names & EVERY_TOOL == {'media_search'}
 
 
@@ -354,7 +370,7 @@ def test_marcel_agent_reads_the_services_tools_when_it_starts(marcel: Marcel) ->
     [service] = marcel.services
 
     assert service.copy is not None
-    assert [group.id for group in service.copy.groups] == ['media', 'notes', 'admin']
+    assert [group.id for group in service.copy.groups] == ['media', 'notes', 'admin', 'vault']
     assert {tool.name for tool in service.copy.tools} == EVERY_TOOL
     # Read once, at the address for all groups, by marcel-agent itself as the owner, who may have every group.
     assert ADDRESSES and set(ADDRESSES) == {'/mcp'}
@@ -388,7 +404,7 @@ def test_a_tool_is_called_at_its_groups_own_address(marcel: Marcel) -> None:
 def test_a_group_for_the_owner_is_not_offered_to_a_member(marcel: Marcel) -> None:
     reply = _ask(marcel, 'ben', 'How much does the service hold?')
 
-    assert reply_text(reply) == f'No admin for me. Groups: {MEDIA} {NOTES}'
+    assert reply_text(reply) == f'No admin for me. Groups: {MEDIA} {NOTES} {VAULT}'
 
 
 def test_a_load_that_finds_the_services_tools_changed_reads_them_again(marcel: Marcel) -> None:
@@ -560,7 +576,7 @@ def test_a_service_that_comes_up_after_marcel_is_offered_from_the_next_message(
             running.stop()
 
         assert reply_text(while_down) == f'Loading said: {NOT_ANSWERING}'
-        assert SHOWN[0].groups == [MEDIA, NOTES]
+        assert SHOWN[0].groups == [MEDIA, NOTES, VAULT]
         assert reply_text(once_up).startswith('The service says: {"films": [{"title": "Up"')
 
 
@@ -568,13 +584,19 @@ def test_loading_the_line_of_a_service_that_came_up_meanwhile_says_its_groups_fo
     own_service: Running, marcels_key: Path
 ) -> None:
     service = KitService(own_service.address, service=SERVICE, notes=Notes(marcels_key))
-    ben = MemberDeps(member_id='ben', role='member', connections_token='', daily_budget_usd=None)
+    ben = MemberDeps(
+        member_id='ben',
+        role='member',
+        connections_token='',
+        daily_budget_usd=None,
+        assistant=Assistant(),
+    )
 
     said = asyncio.run(service.loaded(SERVICE, cast(RunContext[MemberDeps], type('Ctx', (), {'deps': ben})())))
 
     assert said == f'The {SERVICE} service is answering again. Its groups are offered from the next message.'
     assert service.copy is not None
-    assert [group.id for group in service.copy.groups] == ['media', 'notes', 'admin']
+    assert [group.id for group in service.copy.groups] == ['media', 'notes', 'admin', 'vault']
 
 
 def test_a_service_that_marcel_agent_signs_for_by_the_wrong_name_lets_nothing_in(

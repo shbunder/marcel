@@ -12,6 +12,7 @@ KIT = 1
 """The version of the kit's promise. A service says which one it was built for."""
 
 AUDIENCES = ('everyone', 'adults', 'owner', 'children-with-permission')
+PER = ('member', 'family')
 MAX_TOOLS_PER_GROUP = 10
 MAX_SUMMARY = 160
 MAX_ASKS = 200
@@ -109,6 +110,22 @@ def button_problems(button: object) -> list[str]:
     if NEGATIONS & set(words):
         problems.append(f'button {button!r} must say yes: not a negation')
     return problems
+
+
+def field_problems(name: object, label: object, help_: object, link: object, per: object) -> list[str]:
+    """One field of a sign-in form: a name like a group id, a one-line label and help, an https link if any."""
+    if not (isinstance(name, str) and GROUP_ID.fullmatch(name)):
+        return [f'field name {name!r} must be lowercase letters, digits and _, start with a letter, at most 32 long']
+    problems = one_line_problems(f'field {name!r}: label', label) + one_line_problems(f'field {name!r}: help', help_)
+    if link is not None:
+        problems += https_problems(f'field {name!r}: link', link)
+    if per not in PER:
+        problems.append(f'field {name!r}: per must be member or family')
+    return problems
+
+
+def https_problems(what: str, address: object) -> list[str]:
+    return [] if isinstance(address, str) and address.startswith('https://') else [f'{what} must start with https://']
 
 
 def flag_problems(meta: dict[str, Any], key: str) -> list[str]:

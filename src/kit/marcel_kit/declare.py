@@ -15,6 +15,8 @@ from starlette.applications import Starlette
 
 from marcel_kit import rules
 from marcel_kit.caller import Caller, Door
+from marcel_kit.kept import Keep
+from marcel_kit.signins import Form, OAuth, SignIn
 
 F = typing.TypeVar('F', bound=Callable[..., Any])
 
@@ -46,6 +48,8 @@ class Declared:
     may_stand: bool = False
     caller: str | None = None
     """The parameter the tool is handed its caller in, if it takes one."""
+    sign_in: str | None = None
+    """The parameter the tool is handed the caller's sign-in in, if it takes one."""
 
     @property
     def name(self) -> str:
@@ -66,6 +70,9 @@ class Group:
     for_: str
     main: bool = False
     opt_in: bool = False
+    name: str = ''
+    """What the member calls it, in the app and in "ben has not connected <name> yet"."""
+    sign_in: Form | OAuth | None = None
     tools: list[Declared] = field(default_factory=list)
 
     def reads(
@@ -112,7 +119,7 @@ class Group:
         """
 
         def declare(function: F) -> F:
-            arguments = set(inspect.signature(function).parameters) - {_caller_parameter(function)}
+            arguments = set(inspect.signature(function).parameters) - set(_hidden(function).values())
             _refuse(
                 f'{self.id}.{function.__name__}',
                 rules.asks_problems(asks, arguments) + rules.button_problems(button),
@@ -143,6 +150,9 @@ class Group:
             problems.append('needs a docstring: it is the description for the AI')
         if len(self.tools) >= rules.MAX_TOOLS_PER_GROUP:
             problems.append(f'group {self.id!r} may hold at most {rules.MAX_TOOLS_PER_GROUP} tools')
+        hidden = _hidden(function)
+        if hidden['sign_in'] is not None and not isinstance(self.sign_in, Form):
+            problems.append(f'takes a SignIn, but group {self.id!r} declares no form sign-in')
         _refuse(where, problems)
         shape = _shape(function, where)
         self.service._claim(name, starts_loaded=starts_loaded)
@@ -151,17 +161,39 @@ class Group:
                 function=function,
                 shape=shape,
                 title=title or _title(name),
-                caller=_caller_parameter(function),
                 starts_loaded=starts_loaded,
+                caller=hidden['caller'],
+                sign_in=hidden['sign_in'],
                 **declared,
             )
         )
 
 
-def _caller_parameter(function: Callable[..., Any]) -> str | None:
-    """The name of the parameter typed `Caller`, if the tool takes one: the kit fills it in."""
+def _hidden(function: Callable[..., Any]) -> dict[str, str | None]:
+    """The parameters the kit fills in, by what they are typed: the caller and their sign-in. The AI sees neither."""
     hints = typing.get_type_hints(function)
-    return next((name for name in inspect.signature(function).parameters if hints.get(name) is Caller), None)
+    names = inspect.signature(function).parameters
+
+    def typed(kind: type) -> str | None:
+        return next((name for name in names if hints.get(name) is kind), None)
+
+    return {'caller': typed(Caller), 'sign_in': typed(SignIn)}
+
+
+def _sign_in_problems(sign_in: object) -> list[str]:
+    if isinstance(sign_in, Form):
+        names = [field.name for field in sign_in.fields]
+        problems = [] if names else ['a form sign-in needs at least one field']
+        for field_ in sign_in.fields:
+            problems += rules.field_problems(field_.name, field_.label, field_.help, field_.link, field_.per)
+        return problems + [
+            f'two fields are named {name!r}' for name in sorted({n for n in names if names.count(n) > 1})
+        ]
+    if isinstance(sign_in, OAuth):
+        return rules.https_problems('authorize_url', sign_in.authorize_url) + rules.https_problems(
+            'token_url', sign_in.token_url
+        )
+    return [] if sign_in is None else ['sign_in must be Form(...), OAuth(...) or left out']
 
 
 def _shape(function: Callable[..., Any], where: str) -> type:
@@ -187,19 +219,35 @@ class Service:
         self._names: set[str] = set()
         self._starts_loaded: str | None = None
 
-    def group(self, group_id: str, description: str, *, for_: str, main: bool = False, opt_in: bool = False) -> Group:
-        """A group of tools. `for_`: everyone, adults, owner or children-with-permission."""
+    def group(  # noqa: PLR0913 -- each argument is a separate, named part of the declaration
+        self,
+        group_id: str,
+        description: str,
+        *,
+        for_: str,
+        main: bool = False,
+        opt_in: bool = False,
+        name: str | None = None,
+        sign_in: Form | OAuth | None = None,
+    ) -> Group:
+        """A group of tools. `for_`: everyone, adults, owner or children-with-permission.
+
+        `name`: what the member calls it, made from the id if left out. `sign_in`: what each member
+        signs in with, `Form(...)` or `OAuth(...)`; left out, the group needs no sign-in.
+        """
         problems = (
             rules.group_id_problems(group_id)
             + rules.one_line_problems('description', description)
+            + ([] if name is None else rules.one_line_problems('name', name))
             + rules.audience_problems(for_)
+            + _sign_in_problems(sign_in)
         )
         if any(group.id == group_id for group in self.groups):
             problems.append(f'the service already has a group {group_id!r}')
         if main and any(group.main for group in self.groups):
             problems.append('a service has at most one main group')
         _refuse(f'group {group_id!r}', problems)
-        group = Group(self, group_id, description, for_, main, opt_in)
+        group = Group(self, group_id, description, for_, main, opt_in, name or _title(group_id), sign_in)
         self.groups.append(group)
         return group
 
@@ -212,13 +260,18 @@ class Service:
         if starts_loaded:
             self._starts_loaded = name
 
-    def app(self, door: 'Door | None' = None) -> Starlette:
-        """The service as one web app: /mcp, /mcp/<group> and /health. Hand it to uvicorn.
+    def app(self, door: Door | None = None, keep: Keep | None = None) -> Starlette:
+        """The service as one web app: /mcp, /mcp/<group>, /connections and /health. Hand it to uvicorn.
 
         `door` decides who may call it. Left out, it is set from the service's environment
-        (see caller.py), and without settings no one gets in.
+        (see caller.py), and without settings no one gets in. `keep` is where the members'
+        sign-ins are kept. Left out, it is set from the environment too (see kept.py), and a
+        service with a form sign-in does not start without those settings.
         """
         from marcel_kit.app import build_app
-        from marcel_kit.caller import door as from_environment
+        from marcel_kit.caller import door as door_from_environment
+        from marcel_kit.kept import keep as keep_from_environment
 
-        return build_app(self, door or from_environment(self.name))
+        if keep is None and any(isinstance(group.sign_in, Form) for group in self.groups):
+            keep = keep_from_environment()
+        return build_app(self, door or door_from_environment(self.name), keep)

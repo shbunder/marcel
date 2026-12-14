@@ -8,12 +8,14 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import ModuleType
 from typing import Any, TypedDict
 
 import httpx2
 import jwt
 import pytest
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastmcp import Client
@@ -25,6 +27,14 @@ from marcel_kit.caller import door
 from marcel_kit.testing import client_on, connect
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(autouse=True)
+def sign_ins_kept(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The example service keeps sign-ins, so it needs their key and data folder to start."""
+    monkeypatch.setenv('MARCEL_KIT_SECRET_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('MARCEL_KIT_DATA', str(tmp_path))
+
 
 MARCEL = Ed25519PrivateKey.generate()
 SOMEONE_ELSE = Ed25519PrivateKey.generate()

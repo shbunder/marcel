@@ -32,6 +32,7 @@ inside the container.
 ```sh
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ben"
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Dee" --role parent --daily-budget 3.50
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Cas" --assistant-name Juno --tone playful
 ```
 
 - The command asks for that member's token for the connection service. What you type stays hidden.
@@ -40,6 +41,10 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 - The first member added is the owner. After that a new member is a plain member unless you
   say `--role parent` or `--role owner`.
 - `--daily-budget` is what they may spend per day, in US dollars. Leave it out for no limit.
+- Each member has their own assistant with its own name. `--assistant-name` sets it: 1 to 30
+  characters, on one line. Leave it out and it is called Marcel.
+- `--tone` is how their assistant speaks to them: `plain` (clear and to the point, the
+  default), `warm` (kind and encouraging) or `playful` (light, with a touch of humour).
 - No restart is needed; the running backend knows the new member at once.
 - `MARCEL_PUBLIC_URL` in `.env` must hold the address phones reach Marcel at, starting with
   `https://`, for example `https://marcel.example.org`. The link is built from it. After you
@@ -52,15 +57,19 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members list
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --role parent --daily-budget 4.50
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --assistant-name Juno --tone warm
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members remove ben
 ```
 
-- `list` shows every member: id, name, role, daily limit, and whether their phone is paired.
+- `list` shows every member: id, name, role, daily limit, whether their phone is paired, and
+  their assistant's name and tone.
 - `relink` cuts that member's phone off at once and prints a new pairing link. Use it for a
   lost or replaced phone, and for a link that ran out before it was used.
 - `change` sets a member's role (`--role`), daily limit (`--daily-budget`), or takes the limit
-  away (`--no-daily-limit`). What is not given stays as it was. The only owner cannot stop
-  being one.
+  away (`--no-daily-limit`), and renames their assistant (`--assistant-name`) or changes its
+  tone (`--tone`). What is not given stays as it was. The only owner cannot stop being one.
+  A new name reaches the assistant with the member's next message, and the app shows it the
+  next time it loads the conversation.
 - `remove` takes the member out of the family; their phone is let in no longer. Their
   conversation and what Marcel remembers about them stay on the server. The only owner
   cannot be removed.
@@ -78,7 +87,7 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 
 | File | What |
 |---|---|
-| `family.json` | Members, roles, daily limits. Written by the add-member command and by pairing |
+| `family.json` | Members, roles, daily limits, each member's assistant name and tone. Written by the add-member command and by pairing |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite` | Every member's conversation |
 | `memory.sqlite` | Each member's notes |

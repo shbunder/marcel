@@ -1,4 +1,5 @@
-"""The service as one web app: an MCP address per group, one for everything, and /health.
+"""The service as one web app: an MCP address per group, one for everything, the app's
+connection screens (/connections, see screens.py) and /health.
 
 Each address is its own FastMCP server over streamable HTTP, so a client that adds only
 `/mcp/media` sees only the media tools. What travels (see `meta` and `description` below):
@@ -23,17 +24,19 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from marcel_kit import screens
 from marcel_kit.answers import checked
 from marcel_kit.caller import Door
 from marcel_kit.declare import Declared, Group, Service
+from marcel_kit.kept import Keep
 
 DESCRIPTION = 'marcel/kit'
 
 
-def build_app(service: Service, door: Door) -> Starlette:
-    """Every MCP address checks its caller at the same door. /health answers anyone."""
+def build_app(service: Service, door: Door, keep: Keep | None = None) -> Starlette:
+    """Every MCP address and the connection screens check their caller at the same door. /health answers anyone."""
     served = {'/mcp': service.groups, **{f'/mcp/{group.id}': [group] for group in service.groups}}
-    addresses = {path: _server(service, groups, door).http_app(path=path) for path, groups in served.items()}
+    addresses = {path: _server(service, groups, door, keep).http_app(path=path) for path, groups in served.items()}
 
     @contextlib.asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncGenerator[None]:
@@ -42,7 +45,11 @@ def build_app(service: Service, door: Door) -> Starlette:
                 await stack.enter_async_context(address.router.lifespan_context(address))
             yield
 
-    routes = [Route('/health', _health), *(Route(path, address) for path, address in addresses.items())]
+    routes = [
+        Route('/health', _health),
+        *screens.routes(service, door, keep),
+        *(Route(path, address) for path, address in addresses.items()),
+    ]
     return Starlette(routes=routes, lifespan=lifespan)
 
 
@@ -50,13 +57,13 @@ async def _health(_: Request) -> JSONResponse:
     return JSONResponse({'status': 'ok'})
 
 
-def _server(service: Service, groups: Sequence[Group], door: Door) -> FastMCP:
+def _server(service: Service, groups: Sequence[Group], door: Door, keep: Keep | None) -> FastMCP:
     server = FastMCP(service.name, auth=door, experimental_capabilities={DESCRIPTION: description(service, groups)})
     for group in groups:
         for tool in group.tools:
             server.add_tool(
                 Tool.from_function(
-                    checked(tool),
+                    checked(group, tool, keep),
                     title=tool.title,
                     description=tool.description,
                     annotations=mt.ToolAnnotations(

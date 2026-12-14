@@ -78,6 +78,8 @@ If one needs to change, stop and say what and why. Never work around the block.
   later step.
 - The text in `marcel_agent/agent.py: INSTRUCTIONS` must stay fixed. Changing it per member or per
   day throws away the prompt cache and can make Claude reject the stored conversation.
+  What is a member's own (their assistant's name and tone) goes in its own block after it
+  (`AnnounceAssistant`), never into it.
 - The model library releases every few days and renames things. Versions are pinned. Check the
   installed code or the current docs before using an API from memory.
 - Commit with files named one by one. `git add -A` and `--no-verify` are blocked.

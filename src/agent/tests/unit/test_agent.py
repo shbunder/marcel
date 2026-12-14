@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import cast
@@ -14,13 +15,34 @@ from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 
-from marcel_agent.agent import INSTRUCTIONS, MarcelAgent, MemberDeps, build_agent, daily_budget, member_id
+from marcel_agent.agent import (
+    INSTRUCTIONS,
+    MarcelAgent,
+    MemberDeps,
+    assistant_block,
+    build_agent,
+    daily_budget,
+    member_id,
+)
 from marcel_agent.config import Settings
+from marcel_agent.family import Assistant
 
 pytestmark = pytest.mark.anyio
 
-ANN = MemberDeps(member_id='ann', role='owner', connections_token='ann-gateway', daily_budget_usd=Decimal('5'))
-BEN = MemberDeps(member_id='ben', role='member', connections_token='ben-gateway', daily_budget_usd=None)
+ANN = MemberDeps(
+    member_id='ann',
+    role='owner',
+    connections_token='ann-gateway',
+    daily_budget_usd=Decimal('5'),
+    assistant=Assistant(),
+)
+BEN = MemberDeps(
+    member_id='ben',
+    role='member',
+    connections_token='ben-gateway',
+    daily_budget_usd=None,
+    assistant=Assistant('Juno', 'playful'),
+)
 
 
 @pytest.fixture
@@ -74,7 +96,7 @@ async def test_a_turn_that_uses_too_many_tokens_is_stopped() -> None:
 
 async def test_a_member_with_no_budget_left_is_stopped_before_the_model_is_called() -> None:
     agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
-    broke = MemberDeps(member_id='cas', role='owner', connections_token='cas-gateway', daily_budget_usd=Decimal('0'))
+    broke = replace(ANN, member_id='cas', daily_budget_usd=Decimal('0'))
 
     with agent.override(model=TestModel(call_tools=[])):
         with pytest.raises(SpendLimitExceeded, match="Budget 'daily' exhausted for this day"):
@@ -200,6 +222,67 @@ def test_the_instructions_are_fixed_text_and_name_no_connection() -> None:
     assert '{' not in INSTRUCTIONS
     for service in ('gmail', 'google', 'outlook', 'slack', 'icloud', 'harry'):
         assert service not in INSTRUCTIONS.lower()
+
+
+def test_the_fixed_instructions_name_no_assistant_and_point_to_the_block_below() -> None:
+    # Each member names their own assistant (ADR-018): the name comes in a block of its own.
+    assert 'marcel' not in INSTRUCTIONS.lower()
+    assert 'Your name and your tone are given below.' in INSTRUCTIONS
+
+
+def test_the_fixed_instructions_cover_loading_a_group_of_a_family_service_as_well_as_searching() -> None:
+    # A kit service is offered one group at a time (KIT-3): the AI loads a group rather than searching.
+    assert 'search for it, or load the group of the family service that has it' in INSTRUCTIONS
+    assert 'Search for a tool when you need one.' not in INSTRUCTIONS
+
+
+@pytest.mark.parametrize(
+    ('tone', 'block'),
+    [
+        ('plain', 'Your name is Juno. Your tone is plain: clear and to the point, friendly without fuss.'),
+        ('warm', 'Your name is Juno. Your tone is warm: kind and encouraging, with a little extra warmth.'),
+        (
+            'playful',
+            'Your name is Juno. Your tone is playful: light and cheerful, with a touch of humour where it fits.',
+        ),
+    ],
+)
+def test_the_block_for_a_member_says_their_assistants_name_and_tone(tone: str, block: str) -> None:
+    assert assistant_block(Assistant('Juno', tone)) == block  # type: ignore[arg-type]  # the tones, given as text
+
+
+async def test_the_model_is_told_its_name_and_tone_after_the_fixed_text_and_before_the_hour() -> None:
+    seen: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions or '')
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = build_agent(Settings(timezone='Europe/Brussels'), memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('Who are you?', deps=BEN)
+
+    [told] = seen
+    block = assistant_block(Assistant('Juno', 'playful'))
+    assert told.index(INSTRUCTIONS.strip()) < told.index(block) < told.index('Europe/Brussels')
+
+
+async def test_each_member_is_told_the_name_of_their_own_assistant() -> None:
+    seen: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions or '')
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('Hi', deps=ANN)
+        await agent.run('Hi', deps=BEN)
+
+    assert assistant_block(Assistant()) in seen[0]
+    assert 'Juno' not in seen[0]
+    assert assistant_block(Assistant('Juno', 'playful')) in seen[1]
+    assert 'Marcel' not in seen[1]
 
 
 def _capability_names(agent: MarcelAgent) -> list[str]:

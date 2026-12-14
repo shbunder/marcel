@@ -1,0 +1,69 @@
+"""What a member signs in to a group with, and what a tool is handed of it.
+
+A group declares its sign-in: nothing (left out), a `Form` the app shows and sends past the AI,
+or `OAuth` (declared only, for now: the sign-in flow comes later). Each form field says whether
+it is the member's own or one setting for the whole family, which the owner gives.
+
+A tool that takes a parameter typed `SignIn` is handed the calling member's values (and the
+family's), as kept by the service. The AI never sees that parameter. A tool, or a form's check,
+raises `SignInRefused` when the outside does not accept the values.
+"""
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+from marcel_kit.caller import Caller
+
+
+class SignInRefused(Exception):  # noqa: N818 -- it reads as what happened: the sign-in was refused
+    """The outside did not accept the sign-in. The message is the reason, in plain words, for the member."""
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """The calling member's sign-in values, read like a mapping: `sign_in['password']`. Never shown in a repr."""
+
+    values: Mapping[str, str] = field(repr=False)
+
+    def __getitem__(self, name: str) -> str:
+        return self.values[name]
+
+
+@dataclass(frozen=True)
+class Field:
+    """One field of a form. `link`: a page on how to get one. `per`: the member's own, or one for the family."""
+
+    name: str
+    label: str
+    help: str
+    link: str | None = None
+    secret: bool = False
+    per: Literal['member', 'family'] = 'member'
+
+
+Check = Callable[[SignIn], Awaitable[None] | None]
+SwitchedOff = Callable[[Caller, bool], Awaitable[None] | None]
+
+
+@dataclass(frozen=True)
+class Form:
+    """A sign-in with fields the member fills in, in the app.
+
+    `check` is called with the values before they are kept, and raises `SignInRefused` with the
+    reason to refuse them. `switched_off` is called with the member and whether to forget what
+    was learned from the connection, after the member switches it off.
+    """
+
+    fields: Sequence[Field]
+    check: Check | None = None
+    switched_off: SwitchedOff | None = None
+
+
+@dataclass(frozen=True)
+class OAuth:
+    """A sign-in on the outside service's own page. Declared only, for now: its tools say "not connected"."""
+
+    authorize_url: str
+    token_url: str
+    scopes: Sequence[str] = ()

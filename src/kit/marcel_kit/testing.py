@@ -11,17 +11,21 @@ in-process and lists the tools over MCP at each address. So it checks what a cli
 receives, and a new tool is checked without anyone writing a test for it.
 
 The helpers call the service through its door, as the family's owner unless told otherwise:
-the service is given a personal token for that caller, and the client sends it.
+the service is given a personal token for that caller, and the client sends it. Sign-ins are
+kept in a fresh folder that is removed afterwards, unless a `Keep` is given, so a test can sign
+in on the connection screens and call a tool with the same sign-ins.
 """
 
 import contextlib
+import tempfile
 from collections import Counter
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 from typing import Any, Literal, Protocol
 
 import anyio
 import httpx2
 import mcp.types as mt
+from cryptography.fernet import Fernet
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from starlette.applications import Starlette
@@ -30,6 +34,7 @@ from marcel_kit import rules
 from marcel_kit.app import DESCRIPTION
 from marcel_kit.caller import Caller, Door
 from marcel_kit.declare import Service
+from marcel_kit.kept import Keep
 
 HINTS = ('readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint')
 QUESTION = ('marcel/asks', 'marcel/button', 'marcel/mayStand')
@@ -58,21 +63,25 @@ def check(service: Servable) -> None:
 
 @contextlib.asynccontextmanager
 async def connect(
-    service: Servable, path: str = '/mcp', mode: Mode = 'auto', *, caller: Caller = OWNER
+    service: Servable, path: str = '/mcp', mode: Mode = 'auto', *, caller: Caller = OWNER, keep: Keep | None = None
 ) -> AsyncGenerator[Client]:
     """A real MCP client on one address of the service, running in-process, calling as `caller`.
     `mode='legacy'` speaks the older handshake, as Claude's apps do today."""
-    app = _app(service, caller)
-    async with app.router.lifespan_context(app), client_on(app, path, token=_TOKEN, mode=mode) as client:
-        yield client
+    with _keeping(keep) as kept:
+        app = _app(service, caller, kept)
+        async with app.router.lifespan_context(app), client_on(app, path, token=_TOKEN, mode=mode) as client:
+            yield client
 
 
 @contextlib.asynccontextmanager
-async def running(service: Servable) -> AsyncGenerator[httpx2.AsyncClient]:
-    """A plain web client on the service, running in-process."""
-    app = _app(service, OWNER)
-    async with app.router.lifespan_context(app), _web(app) as web:
-        yield web
+async def running(
+    service: Servable, *, caller: Caller = OWNER, keep: Keep | None = None
+) -> AsyncGenerator[httpx2.AsyncClient]:
+    """A plain web client on the service, running in-process, sending `caller`'s token: for /connections."""
+    with _keeping(keep) as kept:
+        app = _app(service, caller, kept)
+        async with app.router.lifespan_context(app), _web(app, headers={'Authorization': f'Bearer {_TOKEN}'}) as web:
+            yield web
 
 
 @contextlib.asynccontextmanager
@@ -82,7 +91,17 @@ async def client_on(app: Starlette, path: str, *, token: str | None, mode: Mode 
         yield client
 
 
-def _app(service: Servable, caller: Caller) -> Starlette:
+@contextlib.contextmanager
+def _keeping(keep: Keep | None) -> Generator[Keep]:
+    """The keep given, or a fresh one in a folder that is removed afterwards."""
+    if keep is not None:
+        yield keep
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        yield Keep(folder, Fernet.generate_key())
+
+
+def _app(service: Servable, caller: Caller, keep: Keep) -> Starlette:
     if isinstance(service, Service):
         door = Door(
             # The test door lets in only its personal token and never reads the service's name, so
@@ -90,25 +109,31 @@ def _app(service: Servable, caller: Caller) -> Starlette:
             service.name,  # pragma: no mutate
             personal_tokens={_TOKEN: caller},
         )
-        return service.app(door=door)
+        return service.app(door=door, keep=keep)
     return service.app()
 
 
 async def find_problems(service: Servable) -> list[str]:
     """Every rule the service breaks, as a client sees it. Empty when all is well."""
-    app = _app(service, OWNER)
-    async with app.router.lifespan_context(app):
-        described, tools = await _look(app, '/mcp')
-        if described is None:
-            return [f'/mcp: the service does not describe itself: no {DESCRIPTION} in its experimental capability']
-        groups = {group.get('id'): group for group in described.get('groups', [])}
-        problems = rules.kit_problems(described.get('kit')) + _group_problems(list(groups.values()))
-        for tool in tools:
-            problems += [f'{tool["name"]}: {problem}' for problem in _tool_problems(tool, groups)]
-        problems += _service_wide_problems(tools)
-        for group in groups.values():
-            problems += await _address_problems(app, group, tools)
-        return problems + await _health_problems(app)
+    with _keeping(None) as keep:
+        app = _app(service, OWNER, keep)
+        async with app.router.lifespan_context(app):
+            return await _problems(app)
+
+
+async def _problems(app: Starlette) -> list[str]:
+    """Every rule the service breaks, read off the running app."""
+    described, tools = await _look(app, '/mcp')
+    if described is None:
+        return [f'/mcp: the service does not describe itself: no {DESCRIPTION} in its experimental capability']
+    groups = {group.get('id'): group for group in described.get('groups', [])}
+    problems = rules.kit_problems(described.get('kit')) + _group_problems(list(groups.values()))
+    for tool in tools:
+        problems += [f'{tool["name"]}: {problem}' for problem in _tool_problems(tool, groups)]
+    problems += _service_wide_problems(tools)
+    for group in groups.values():
+        problems += await _address_problems(app, group, tools)
+    return problems + await _health_problems(app)
 
 
 @contextlib.asynccontextmanager

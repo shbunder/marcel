@@ -6,8 +6,9 @@ an ordinary MCP server, so any MCP client can use it. Marcel's own needs ride al
 other clients ignore.
 
 What it does today: declare tools, serve them, check every answer, check a whole service
-(KIT-1), and let in only calls that say who is calling (KIT-2). Sign-ins (KIT-4) and the
-template (KIT-5) come later.
+(KIT-1), let in only calls that say who is calling (KIT-2), and keep each member's sign-ins,
+with a small web interface for the app's connection screens (KIT-4). The template (KIT-5)
+comes later.
 
 ## Declaring tools
 
@@ -68,6 +69,7 @@ The rules, checked the moment a tool is declared:
 
 - `/mcp`: every tool, over MCP (streamable HTTP), behind the door (below).
 - `/mcp/<group>`: only that group's tools. A Claude user adds just the groups they want.
+- `/connections`: the app's connection screens (see "Sign-ins" below). Not MCP, so the AI cannot reach it.
 - `/health`: answers `{"status": "ok"}`.
 
 ```
@@ -111,9 +113,144 @@ The kit fills it in for every call and leaves it out of what the AI sees, so the
 see nor choose it. The tool stays a plain function: in a family's own tests, pass a `Caller`
 like any other argument. A question may not use it as a blank.
 
-Not yet: the service itself refusing a tool of an owner-only group to a member (marcel-agent
-does not offer it, but the service does not check it), and sign-in by the MCP authorization
+Not yet: the service itself refusing a tool of an owner-only group to a member, when the group
+has no sign-in (marcel-agent does not offer it, but the service does not check it; a group with
+a sign-in does refuse, see "Sign-ins"), and sign-in by the MCP authorization
 standard for claude.ai (KIT-7).
+
+## Sign-ins
+
+A group can say what each member signs in to it with. The group is the connection: it already
+has the description and audience the app shows, and it is what a member or Claude adds.
+
+```python
+from marcel_kit import Field, Form, SignIn, SignInRefused
+
+
+def icloud_check(sign_in: SignIn) -> None:
+    if not icloud_accepts(sign_in['apple_id'], sign_in['password']):  # your own code
+        raise SignInRefused('iCloud did not accept that password')
+
+
+icloud = service.group(
+    'icloud',
+    'Your iCloud calendar and mail',
+    for_='adults',
+    name='iCloud',
+    sign_in=Form(
+        fields=[
+            Field('apple_id', 'Apple ID', 'The email you sign in to Apple with'),
+            Field(
+                'password',
+                'App password',
+                'Not your Apple password: one made for Marcel',
+                link='https://account.apple.com',
+                secret=True,
+            ),
+        ],
+        check=icloud_check,  # optional: tried before the values are kept
+        switched_off=icloud_forget,  # optional: called with (caller, forget) after switching off
+    ),
+)
+
+
+@icloud.reads(summary='I read your calendar')
+def icloud_calendar(day: str, sign_in: SignIn) -> Events:
+    """The member's events on one day."""
+    ...  # sign_in['apple_id'], sign_in['password']: this member's own
+```
+
+- **Kinds.** Left out: no sign-in. `Form(fields=[...])`: fields the member fills in, in the app.
+  `OAuth(authorize_url, token_url, scopes=[...])`: declared only, for now; its tools say "not connected".
+- **A field** has a `name` (lowercase letters, digits and `_`), a one-line `label` and `help`, an
+  optional `link` to a page on how to get one (`https://` only), `secret` (shown as dots, never
+  sent back) and `per`: `'member'` (each member's own, the default) or `'family'` (one setting for
+  the whole family, which only the owner gives).
+- **A group's `name`** is what the member calls it ("iCloud"). Left out, it is made from the id.
+- **A tool is handed the sign-in** by taking a parameter typed `SignIn`, the same way as `Caller`:
+  the AI never sees it. The values are the calling member's own and the family's settings. Only a
+  group with a form may have such a tool.
+- **Not connected.** When the member's connection is not on, no tool of the group runs. The
+  answer is an MCP error with a sentence the AI can pass on, ending "Nothing was done.", for
+  example `ben has not connected iCloud yet. They can switch it on in the Marcel app. Nothing was
+  done.` Its `_meta` holds `marcel/notConnected`: `{"connection": "icloud", "state": "off",
+  "stopped": null}`.
+- **Stopped working.** A tool raises `SignInRefused('the password was refused')` when the outside
+  refuses the values. The kit marks the member's sign-in as stopped, with the time and that
+  reason, and answers as above. Until the member signs in again, the group's tools do not run.
+
+### States
+
+| State | Means |
+|---|---|
+| `on` | No sign-in needed, or every field is given |
+| `off` | The member can switch it on by signing in (an OAuth connection is always `off`, for now) |
+| `stopped` | The member's sign-in stopped working; `stopped` says when and why |
+| `waiting-for-owner` | A family setting is not given yet, and only the owner gives it |
+| `owner-only` | The group is for the owner, and the caller is not |
+| `not-for-children` | The caller's role is `child`, and the group is for adults or for children with a parent's permission (asking a parent is not built yet) |
+
+### Where they are kept
+
+In the service's own data folder, under `sign-ins/`: one file per member, named by a SHA-256
+hash of the member's id, and one named `family` for the family settings. Each file is encrypted
+whole with Fernet (AES with a check that it was not changed, from the `cryptography` library),
+readable only by the service's own user. Nothing stays in memory between calls.
+
+| Setting | What it holds |
+|---|---|
+| `MARCEL_KIT_SECRET_KEY` | The family's key. Make one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and keep a copy: without it the kept sign-ins cannot be read, and everyone signs in again. |
+| `MARCEL_KIT_DATA` | The service's data folder, for example a volume mounted at `/data` |
+
+A service with a form sign-in does not start without both. A key that is not a Fernet key stops
+the start too.
+
+### The connection screens
+
+Plain web requests with JSON, outside MCP. marcel-agent relays them from the app with its signed
+note for the member; a member's own Claude can use their personal token. The note decides whose
+connections they are, never the request. Without a note or token the door accepts, the answer is
+401.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /connections` | | 200 `{"connections": [<connection>, ...]}`, in the order the groups are declared |
+| `POST /connections/<id>/sign-in` | `{"values": {"apple_id": "...", "password": "..."}}` | 200 `{"connection": <connection>}`, or 422 `{"refused": "iCloud did not accept that password"}` |
+| `POST /connections/<id>/switch-off` | `{"forget": true}` (`{}` means do not forget) | 200 `{"connection": <connection>}` |
+
+Every other refusal is `{"error": "<what is wrong>"}`: 400 for a body that does not fit (not a
+JSON object, values that are not text, fields missing or extra, a connection without a form),
+403 for a connection the member may not have, 404 for one that does not exist. The values must
+be exactly the fields the member is shown. The owner is also shown the family fields.
+
+A `<connection>`:
+
+```json
+{
+  "id": "icloud",
+  "name": "iCloud",
+  "description": "Your iCloud calendar and mail",
+  "for": "adults",
+  "state": "stopped",
+  "stopped": {"at": "2026-12-14T09:30:00+00:00", "reason": "the password was refused"},
+  "reads": [{"tool": "icloud_calendar", "summary": "I read your calendar"}],
+  "writes": [],
+  "signIn": {
+    "kind": "form",
+    "fields": [
+      {"name": "apple_id", "label": "Apple ID", "help": "The email you sign in to Apple with",
+       "link": null, "secret": false, "per": "member"}
+    ]
+  }
+}
+```
+
+`signIn` is `{"kind": "none"}`, `{"kind": "oauth"}` or the form as above. `stopped` is null
+unless the state is `stopped`. No answer ever holds a value a member gave.
+
+Switching off removes the member's values (the owner's removes the family settings too, which
+switches the connection off for everyone) and then calls `switched_off(caller, forget)` if the
+form has one. Signing in again replaces the values and clears a stop.
 
 ## What a client receives
 
@@ -143,7 +280,9 @@ client would, and checks every rule above on what arrives. A new tool is checked
 writing a test for it. `marcel_kit.testing.connect(service, '/mcp/media')` gives a real MCP
 client for tests of your own. Both call the service as its owner; `connect(..., caller=Caller('ben',
 'member'))` calls as someone else. The service is given a personal token for that caller, so
-the calls go through the real door.
+the calls go through the real door. `running(service, caller=...)` gives a web client for
+`/connections`, sending that caller's token. Sign-ins are kept in a fresh folder that is removed
+afterwards; pass the same `keep=Keep(folder, key)` to both to sign in and then call a tool.
 
 ## Working on the kit
 
@@ -152,7 +291,8 @@ the calls go through the real door.
 | `make install` | Install the pinned libraries |
 | `make check` | Format, lint, types, tests with branch coverage (at least 95%) |
 | `make fmt` | Format and auto-fix |
-| `make run-example` | Serve the example service at `http://127.0.0.1:7430/mcp` (set `MARCEL_KIT_AGENT_KEYS` or `MARCEL_KIT_PERSONAL_TOKENS` first, or it lets no one in) |
+| `make run-example` | Serve the example service at `http://127.0.0.1:7430/mcp` (set `MARCEL_KIT_AGENT_KEYS` or `MARCEL_KIT_PERSONAL_TOKENS` first, or it lets no one in, and `MARCEL_KIT_SECRET_KEY` and `MARCEL_KIT_DATA` for its vault) |
 
 `example/service.py` is a tiny family service (two groups for the family, a reading and a
-writing tool each, and an owner-only group whose tool says who asked; nothing outside). The kit's tests run against it, and it seeds the template later.
+writing tool each, an owner-only group whose tool says who asked, and a vault each member signs
+in to with a form: a pretend outside service that accepts one test password; nothing outside). The kit's tests run against it, and it seeds the template later.

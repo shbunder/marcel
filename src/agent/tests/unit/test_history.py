@@ -39,7 +39,12 @@ def test_before_the_first_message_there_is_nothing_to_show(marcel: AppDriver) ->
     response = marcel.client.get('/conversation', headers=ANN)
 
     assert response.status_code == 200
-    assert response.json() == {'messages': [], 'times': {}, 'running': False}
+    assert response.json() == {
+        'messages': [],
+        'times': {},
+        'running': False,
+        'assistant': {'name': 'Marcel', 'tone': 'plain'},
+    }
 
 
 def test_each_member_is_given_their_own_conversation_only(marcel: AppDriver) -> None:
@@ -183,3 +188,30 @@ def test_the_app_is_told_whether_marcel_is_still_answering(marcel: AppDriver) ->
     marcel.let_marcel_finish()
     marcel.catch_up('ann')
     assert marcel.client.get('/conversation', headers=ANN).json()['running'] is False
+
+
+def test_the_app_is_given_the_current_name_and_tone_of_the_members_assistant(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    before = marcel.client.get('/conversation', headers=ANN).json()
+
+    marcel.family.change('ann', assistant_name='Juno', tone='warm')
+    marcel.say('ann', 'Renamed')
+
+    after = marcel.client.get('/conversation', headers=ANN).json()
+    assert before['assistant'] == {'name': 'Marcel', 'tone': 'plain'}
+    assert after['assistant'] == {'name': 'Juno', 'tone': 'warm'}
+    assert marcel.client.get('/conversation', headers=BEN).json()['assistant'] == {'name': 'Marcel', 'tone': 'plain'}
+
+
+def test_the_line_that_announces_a_rename_is_not_shown_to_the_member(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    marcel.family.change('ann', assistant_name='Juno')
+
+    marcel.say('ann', 'Renamed')
+
+    assert said(marcel) == [
+        ('user', 'Hello'),
+        ('assistant', 'Heard 1. Last: Hello'),
+        ('user', 'Renamed'),
+        ('assistant', 'Heard 2. Last: Renamed'),
+    ]

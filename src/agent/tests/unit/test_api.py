@@ -1,7 +1,9 @@
 import asyncio
 
+from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.models.test import TestModel
 
+from marcel_agent.family import Assistant
 from tests.support.app_driver import AppDriver, events_in
 
 
@@ -61,7 +63,11 @@ def test_a_phone_that_pairs_is_told_who_it_belongs_to(marcel: AppDriver) -> None
 
     assert response.status_code == 200
     answer = response.json()
-    assert answer == {'token': answer['token'], 'member': {'id': 'cas', 'name': 'Cas', 'role': 'member'}}
+    assert answer == {
+        'token': answer['token'],
+        'member': {'id': 'cas', 'name': 'Cas', 'role': 'member'},
+        'assistant': {'name': 'Marcel', 'tone': 'plain'},
+    }
     # A conversation of its own: Ann and Ben have each been heard once already.
     assert marcel.say_with(answer['token'], 'Hello') == 'Heard 1. Last: Hello'
     assert marcel.say_with(answer['token'], 'Again') == 'Heard 2. Last: Again'
@@ -136,3 +142,68 @@ def test_the_public_key_connection_services_check_notes_with_is_published(marcel
     assert response.json() == marcel.notes.public_keys()
     [key] = response.json()['keys']
     assert 'd' not in key
+
+
+def test_a_phone_that_pairs_is_told_the_name_and_tone_of_its_members_assistant(marcel: AppDriver) -> None:
+    code = marcel.family.add(name='Cas', connections_token='cas-gateway', assistant=Assistant('Juno', 'warm'))
+
+    answer = marcel.client.post('/pair', json={'code': code}).json()
+
+    assert answer['assistant'] == {'name': 'Juno', 'tone': 'warm'}
+
+
+def _stored(marcel: AppDriver, member: str) -> bytes:
+    """The member's conversation exactly as the server keeps it."""
+    conversation = asyncio.run(marcel.conversations.load(member, scope=member))
+    assert conversation is not None
+    return ModelMessagesTypeAdapter.dump_json(conversation.messages)
+
+
+def test_a_rename_is_announced_in_the_conversation_and_what_was_sent_before_is_not_rewritten(
+    marcel: AppDriver,
+) -> None:
+    """The prompt cache holds, and Claude accepts the stored conversation, only if what was sent stays as it was."""
+    marcel.say('ann', 'Hello')
+    marcel.say('ann', 'Who are you?')
+    stored_before = _stored(marcel, 'ann')
+    instructions_before, sent_before = marcel.model.sent[-1]
+    assert 'Your name is Marcel. Your tone is plain:' in (instructions_before or '')
+
+    marcel.family.change('ann', assistant_name='Juno', tone='playful')
+    assert marcel.say('ann', 'And now?') == 'Heard 3. Last: And now?'
+
+    instructions_after, sent_after = marcel.model.sent[-1]
+    # The start of every request, the part the prompt cache holds, is byte for byte what it was.
+    assert instructions_after == instructions_before
+    assert ModelMessagesTypeAdapter.dump_json(sent_after[: len(sent_before)]) == ModelMessagesTypeAdapter.dump_json(
+        sent_before
+    )
+    # So is the conversation as the server keeps it.
+    assert _stored(marcel, 'ann').startswith(stored_before[:-1])
+    # The new name reaches the model as a line added to the conversation, in the newest request only.
+    newest = ModelMessagesTypeAdapter.dump_json(sent_after[-1:]).decode()
+    assert 'Your name is Juno. Your tone is playful:' in newest
+    assert 'Juno' not in ModelMessagesTypeAdapter.dump_json(sent_after[:-1]).decode()
+
+
+def test_after_a_rename_the_new_name_is_announced_once_and_not_again(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    marcel.family.change('ann', assistant_name='Juno')
+    marcel.say('ann', 'Renamed')
+
+    marcel.say('ann', 'Still Juno?')
+
+    _, sent = marcel.model.sent[-1]
+    said = ModelMessagesTypeAdapter.dump_json(sent).decode()
+    assert said.count('Your name is Juno.') == 1
+
+
+def test_a_rename_in_one_members_conversation_leaves_anothers_alone(marcel: AppDriver) -> None:
+    marcel.say('ben', 'Hello')
+    marcel.family.change('ann', assistant_name='Juno')
+
+    marcel.say('ben', 'Still Marcel?')
+
+    instructions, sent = marcel.model.sent[-1]
+    assert 'Your name is Marcel.' in (instructions or '')
+    assert 'Juno' not in (instructions or '') + ModelMessagesTypeAdapter.dump_json(sent).decode()

@@ -1,9 +1,10 @@
 """A tiny family service, built with the kit.
 
-Two groups for the family, each with a tool that reads and a tool that writes, and one group for
-the owner alone. Nothing here reaches outside: the films are a fixed list and the notes live in
-memory. It is what the kit's own tests run
-against, and the seed of the template a family starts from.
+Two groups for the family, each with a tool that reads and a tool that writes, one group for the
+owner alone, and a vault each member signs in to with a form. Nothing here reaches outside: the
+films are a fixed list, the notes live in memory, and the vault is a pretend outside service that
+accepts one test password. It is what the kit's own tests run against, and the seed of the
+template a family starts from.
 
 Run it with:  uv run uvicorn --factory example.service:service.app
 """
@@ -12,13 +13,58 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel
 
-from marcel_kit import Caller, Service
+from marcel_kit import Caller, Field, Form, Service, SignIn, SignInRefused
+
+ACCEPTED = {'password': 'open-sesame'}
+"""The one password the pretend vault accepts, for any username. A test may change it."""
+OUTSIDE: list[str] = []
+"""Every call to the pretend vault, by username, so a test can see whether it was called."""
+VAULTS: dict[str, list[str]] = {}
+SWITCHED_OFF: list[tuple[str, bool]] = []
+
+
+def open_vault(sign_in: SignIn) -> list[str]:
+    """The pretend outside service: the items in this username's vault, if it accepts the password."""
+    OUTSIDE.append(sign_in['username'])
+    if sign_in['password'] != ACCEPTED['password']:
+        raise SignInRefused('the vault did not accept that password')
+    return VAULTS.setdefault(sign_in['username'], [])
+
+
+def vault_check(sign_in: SignIn) -> None:
+    """Tried once before a member's sign-in is kept: the vault says whether it accepts it."""
+    open_vault(sign_in)
+
+
+def vault_switched_off(caller: Caller, forget: bool) -> None:
+    SWITCHED_OFF.append((caller.member, forget))
+
 
 service = Service('example-family', kit=1)
 
 media = service.group('media', 'Films and series: look one up, ask for one', for_='everyone', main=True)
 notes = service.group('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True)
 admin = service.group('admin', 'Looking after this service: what it holds', for_='owner')
+vault = service.group(
+    'vault',
+    'A pretend outside vault, for trying sign-ins: one test password opens it',
+    for_='adults',
+    name='Vault',
+    sign_in=Form(
+        fields=[
+            Field('username', 'Username', 'The name you use at the vault'),
+            Field(
+                'password',
+                'App password',
+                'Not your own password: an app password made for Marcel',
+                link='https://vault.example/app-passwords',
+                secret=True,
+            ),
+        ],
+        check=vault_check,
+        switched_off=vault_switched_off,
+    ),
+)
 
 
 class Status(TypedDict):
@@ -115,3 +161,27 @@ def notes_add(line: str) -> Added:
 def admin_status(caller: Caller) -> Status:
     """How many films and how many lines of notes this service holds, and who asked. For the owner only."""
     return {'films': len(FILMS), 'notes': len(NOTES), 'asked_by': caller.member}
+
+
+class Items(TypedDict):
+    username: str
+    items: list[str]
+
+
+class Put(TypedDict):
+    item: str
+    count: int
+
+
+@vault.reads(summary='I look at what is in your vault')
+def vault_list(sign_in: SignIn) -> Items:
+    """What is in the member's own vault."""
+    return {'username': sign_in['username'], 'items': list(open_vault(sign_in))}
+
+
+@vault.writes(summary='I put an item in your vault', asks='Put "{item}" in your vault?', button='Put it in')
+def vault_add(item: str, sign_in: SignIn) -> Put:
+    """Put one item in the member's own vault."""
+    items = open_vault(sign_in)
+    items.append(item)
+    return {'item': item, 'count': len(items)}

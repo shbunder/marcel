@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -26,6 +26,20 @@ _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
 class _PairingRequest(BaseModel):
     # Anyone on the internet can send this. A real code is 43 characters.
     code: str = Field(max_length=200)
+
+
+class _AssistantShown(TypedDict):
+    name: str
+    tone: str
+
+
+class _ConversationSoFar(history.SoFar):
+    # The member's own assistant as it is now, which the app shows wherever it speaks of it.
+    assistant: _AssistantShown
+
+
+def _assistant(member: Member) -> _AssistantShown:
+    return {'name': member.assistant.name, 'tone': member.assistant.tone}
 
 
 def create_app(
@@ -81,7 +95,11 @@ def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
         if paired is None:
             raise HTTPException(status_code=404, detail='unknown, used or expired pairing code')
         member, app_token = paired
-        return {'token': app_token, 'member': {'id': member.id, 'name': member.name, 'role': member.role}}
+        return {
+            'token': app_token,
+            'member': {'id': member.id, 'name': member.name, 'role': member.role},
+            'assistant': _assistant(member),
+        }
 
     return door
 
@@ -110,6 +128,7 @@ def _conversation(
                 role=member.role,
                 connections_token=member.connections_token,
                 daily_budget_usd=member.daily_budget_usd,
+                assistant=member.assistant,
             ),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
@@ -150,13 +169,15 @@ def _conversation(
     @door.get('/conversation')
     async def conversation_so_far(
         credentials: _Credentials, limit: Annotated[int, Query(ge=1, le=200)] = 50
-    ) -> history.SoFar:
+    ) -> _ConversationSoFar:
         """The newest part of the member's conversation, for an app that is starting or has been away.
 
         Nothing is asked of the model. `limit` counts stored messages, newest last.
         """
         member = member_for(credentials)
         entries = await conversations.load_entries(member.id, scope=member.id, limit=limit)
-        return history.for_the_app(entries or [], running=turns.running(member.id))
+        so_far = history.for_the_app(entries or [], running=turns.running(member.id))
+        # Read again on every load, so the app shows a new name as soon as the owner has changed it.
+        return {**so_far, 'assistant': _assistant(member)}
 
     return door

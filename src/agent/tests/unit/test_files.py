@@ -29,13 +29,26 @@ from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.config import Settings
+from marcel_agent.family import Assistant
 from marcel_agent.files import MemberFolder
 from tests.support.app_driver import start_marcel
 
 pytestmark = pytest.mark.anyio
 
-ANN = MemberDeps(member_id='ann', role='owner', connections_token='ann-gateway', daily_budget_usd=Decimal('5'))
-BEN = MemberDeps(member_id='ben', role='member', connections_token='ben-gateway', daily_budget_usd=None)
+ANN = MemberDeps(
+    member_id='ann',
+    role='owner',
+    connections_token='ann-gateway',
+    daily_budget_usd=Decimal('5'),
+    assistant=Assistant(),
+)
+BEN = MemberDeps(
+    member_id='ben',
+    role='member',
+    connections_token='ben-gateway',
+    daily_budget_usd=None,
+    assistant=Assistant(),
+)
 
 type Call = tuple[str, dict[str, Any]]
 
@@ -360,7 +373,13 @@ async def test_guessing_another_members_id_finds_nothing(data_dir: Path) -> None
 @pytest.mark.parametrize('member_id', ['..', '.', '', 'ann/../ben', '/etc'])
 async def test_a_member_id_that_is_not_a_plain_name_gets_no_folder(data_dir: Path, member_id: str) -> None:
     """Ids come from the family file, not the model; this guards against a bad entry in it."""
-    odd = MemberDeps(member_id=member_id, role='member', connections_token='odd-gateway', daily_budget_usd=None)
+    odd = MemberDeps(
+        member_id=member_id,
+        role='member',
+        connections_token='odd-gateway',
+        daily_budget_usd=None,
+        assistant=Assistant(),
+    )
     agent = marcel_with_files(data_dir)
 
     with agent.override(model=calling(read('work/diary.txt'))), pytest.raises(ValueError, match='member id'):

@@ -49,6 +49,8 @@ class ScriptedModel:
         self._holds_next_reply: asyncio.Event | None = None
         self.stopped_mid_reply = False
         self._breaks_next_reply = False
+        # What each request handed the model: its instructions and the messages, as the model got them.
+        self.sent: list[tuple[str | None, list[ModelMessage]]] = []
 
     def break_next_reply(self) -> None:
         """Make the next reply fail after its first words, as when the model's service goes down."""
@@ -64,6 +66,7 @@ class ScriptedModel:
             self._held = None
 
     async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        self.sent.append((info.instructions, list(messages)))
         heard = [
             part.content
             for message in messages

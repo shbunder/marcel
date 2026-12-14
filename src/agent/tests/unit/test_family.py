@@ -13,7 +13,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from marcel_agent.family import Family, FamilyFile, Member, hash_token
+from marcel_agent.family import Assistant, Family, FamilyFile, Member, hash_token
 
 ANN = Member('ann', 'Ann', 'owner', hash_token('ann-token'), 'ann-gateway', None)
 BEN = Member('ben', 'Ben', 'member', hash_token('ben-token'), 'ben-gateway', Decimal('2.50'))
@@ -252,6 +252,7 @@ def test_a_member_waiting_for_their_phone_is_kept_on_file_like_this(tmp_path: Pa
             'connections_token': 'cas-gateway',
             'daily_budget_usd': None,
             'pairing': {'code_sha256': hash_token(code), 'expires': '2026-12-14T12:00:00+00:00'},
+            'assistant': {'name': 'Marcel', 'tone': 'plain'},
         }
     ]
 
@@ -591,3 +592,122 @@ def test_a_daily_limit_can_be_set_to_nothing_at_all(tmp_path: Path) -> None:
     family.change('ann', daily_budget_usd=Decimal('0'))
 
     assert family.members()[0].daily_budget_usd == Decimal('0')
+
+
+# ---- the member's own assistant: its name and tone ------------------------------------------
+
+
+def test_a_family_file_from_before_assistants_had_names_still_loads_with_marcel_in_a_plain_tone() -> None:
+    [member] = _load([_record()])
+
+    assert (member.assistant.name, member.assistant.tone) == ('Marcel', 'plain')
+
+
+def test_the_assistants_name_and_tone_are_loaded_from_the_file() -> None:
+    [member] = _load([{**_record(), 'assistant': {'name': 'Juno', 'tone': 'playful'}}])
+
+    assert (member.assistant.name, member.assistant.tone) == ('Juno', 'playful')
+
+
+def test_an_unknown_tone_in_the_file_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown tone 'grumpy': use plain, warm or playful"):
+        _load([{**_record(), 'assistant': {'tone': 'grumpy'}}])
+
+
+def test_an_assistants_name_in_the_file_is_held_to_the_same_rules() -> None:
+    with pytest.raises(ValueError, match="an assistant's name is one line"):
+        _load([{**_record(), 'assistant': {'name': 'Ju\nno'}}])
+
+
+def test_a_member_is_added_with_their_assistants_name_and_tone(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    family.add(name='Ann', connections_token='x', assistant=Assistant('  Juno ', 'warm'))
+    family.add(name='Ben', connections_token='y')
+
+    ann, ben = family.members()
+    assert (ann.assistant.name, ann.assistant.tone) == ('Juno', 'warm')
+    assert (ben.assistant.name, ben.assistant.tone) == ('Marcel', 'plain')
+
+
+@pytest.mark.parametrize('name', ['J', 'Juno', 'x' * 30, 'Zoë the 2nd 🤖', ' ' + 'x' * 30 + ' '])
+def test_an_assistants_name_is_one_to_thirty_characters_on_one_line(tmp_path: Path, name: str) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    family.add(name='Ann', connections_token='x', assistant=Assistant(name))
+
+    assert family.members()[0].assistant.name == name.strip()
+
+
+@pytest.mark.parametrize(
+    ('name', 'refusal'),
+    [
+        ('', 'an assistant needs a name'),
+        ('   ', 'an assistant needs a name'),
+        ('x' * 31, "an assistant's name is at most 30 characters"),
+        ('Ju\nno', "an assistant's name is one line of plain text"),
+        ('Ju\rno', "an assistant's name is one line of plain text"),
+        ('Ju\tno', "an assistant's name is one line of plain text"),
+        ('Ju\u2028no', "an assistant's name is one line of plain text"),
+        ('Ju\x00no', "an assistant's name is one line of plain text"),
+    ],
+)
+def test_an_assistants_name_that_breaks_the_rules_is_refused_and_nobody_is_added(
+    tmp_path: Path, name: str, refusal: str
+) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+
+    with pytest.raises(ValueError, match=f'^{refusal}$'):
+        family.add(name='Ann', connections_token='x', assistant=Assistant(name))
+
+    assert family.members() == ()
+
+
+def test_a_members_assistant_can_be_renamed_and_given_another_tone(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    ben = family.pair(family.add(name='Ben', connections_token='y', daily_budget_usd=Decimal('2')))
+    assert ben is not None
+
+    family.change('ben', assistant_name=' Juno ')
+    changed = family.change('ben', tone='playful')
+
+    assert (changed.assistant.name, changed.assistant.tone) == ('Juno', 'playful')
+    assert (changed.role, changed.daily_budget_usd) == ('member', Decimal('2')), 'the rest stays as it was'
+    assert family.authenticate(ben[1]) == changed, 'their phone is still let in'
+    assert family.members()[0].assistant.name == 'Marcel', 'another member was changed too'
+
+
+def test_changing_the_role_leaves_the_assistant_as_it_was(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    family.add(name='Ben', connections_token='y', assistant=Assistant('Juno', 'warm'))
+
+    changed = family.change('ben', role='parent')
+
+    assert (changed.assistant.name, changed.assistant.tone) == ('Juno', 'warm')
+
+
+def test_a_rename_that_breaks_the_rules_is_refused_and_changes_nothing(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x', assistant=Assistant('Juno'))
+
+    with pytest.raises(ValueError, match="an assistant's name is at most 30 characters"):
+        family.change('ann', assistant_name='x' * 31, tone='warm')
+
+    assert (family.members()[0].assistant.name, family.members()[0].assistant.tone) == ('Juno', 'plain')
+
+
+def test_the_assistants_name_and_tone_are_kept_on_file_and_read_back(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+    FamilyFile(path).add(name='Ann', connections_token='x', assistant=Assistant('Juno', 'playful'))
+
+    [record] = json.loads(path.read_text())
+
+    assert record['assistant'] == {'name': 'Juno', 'tone': 'playful'}
+    assert FamilyFile(path).members()[0].assistant.tone == 'playful'
+
+
+def test_an_assistant_with_an_unknown_tone_cannot_be_made() -> None:
+    with pytest.raises(ValueError, match="unknown tone 'grumpy': use plain, warm or playful"):
+        Assistant('Juno', 'grumpy')  # type: ignore[arg-type]  # what the type checker would refuse, checked at run time too

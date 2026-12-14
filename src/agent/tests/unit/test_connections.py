@@ -30,12 +30,18 @@ from marcel_agent.connections import (
     declared,
     members_token,
 )
-from marcel_agent.family import Role
+from marcel_agent.family import Assistant, Role
 from marcel_agent.notes import Notes
 
 
 def _ctx(token: str = 'ann-gateway', member: str = 'ann', role: Role = 'owner') -> RunContext[MemberDeps]:
-    deps = MemberDeps(member_id=member, role=role, connections_token=token, daily_budget_usd=Decimal('1'))
+    deps = MemberDeps(
+        member_id=member,
+        role=role,
+        connections_token=token,
+        daily_budget_usd=Decimal('1'),
+        assistant=Assistant(),
+    )
     # Only .deps is read by the code under test.
     return cast(RunContext[MemberDeps], type('Ctx', (), {'deps': deps})())
 
@@ -401,7 +407,13 @@ def _offered(kit: KitService, role: Role, *calls: tuple[str, dict[str, Any]]) ->
         deps_type=MemberDeps,
         capabilities=[kit.capability()],
     )
-    deps = MemberDeps(member_id='ben', role=role, connections_token='', daily_budget_usd=None)
+    deps = MemberDeps(
+        member_id='ben',
+        role=role,
+        connections_token='',
+        daily_budget_usd=None,
+        assistant=Assistant(),
+    )
     agent.run_sync('hello', deps=deps)
     return seen
 

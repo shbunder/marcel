@@ -214,6 +214,13 @@ async def test_the_service_describes_itself_and_its_groups_in_either_protocol_er
                     'main': False,
                     'optIn': False,
                 },
+                {
+                    'id': 'vault',
+                    'description': 'A pretend outside vault, for trying sign-ins: one test password opens it',
+                    'for': 'adults',
+                    'main': False,
+                    'optIn': False,
+                },
             ],
         }
     }

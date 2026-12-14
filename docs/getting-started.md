@@ -61,7 +61,9 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    ```
 
    The answer holds the app token. It is shown this once; the backend keeps only its hash.
-   The link works once, and for 24 hours.
+   The link works once, and for 24 hours. It also says who the phone belongs to and what they
+   call their assistant:
+   `{"token": "...", "member": {"id": "ann", "name": "Ann", "role": "owner"}, "assistant": {"name": "Marcel", "tone": "plain"}}`.
 
 4. Send a message, as the app would.
 
@@ -102,7 +104,9 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    curl -s "http://127.0.0.1:7420/conversation?limit=50" -H "Authorization: Bearer <the app token>"
    ```
 
-   - The answer is `{"messages": [...], "times": {...}, "running": false}`. `messages` are AG-UI
+   - The answer is `{"messages": [...], "times": {...}, "running": false, "assistant": {...}}`.
+     `assistant` is the member's own assistant as it is now, `{"name": "Marcel", "tone": "plain"}`
+     until someone renames it; the app shows that name. `messages` are AG-UI
      messages, oldest first: what the member typed, Marcel's replies, and its tool steps. `times`
      gives the time each was said, by message id. `running` says whether Marcel is still
      answering; if so, follow the reply with `GET /agent`. A reply still being written is not

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import unicodedata
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -20,6 +21,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 Role = Literal['owner', 'parent', 'member']
+
+# How the member's assistant speaks to them. The member picks it, with its name.
+Tone = Literal['plain', 'warm', 'playful']
+
+_LONGEST_ASSISTANT_NAME = 30
+# Control characters, and the two Unicode characters that end a line or a paragraph.
+_NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
 
 _MANAGING_ROLES: frozenset[Role] = frozenset({'owner', 'parent'})
 
@@ -41,6 +49,40 @@ class Pairing:
     expires: datetime
 
 
+def _assistant_name(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise ValueError('an assistant needs a name')
+    if len(name) > _LONGEST_ASSISTANT_NAME:
+        raise ValueError(f"an assistant's name is at most {_LONGEST_ASSISTANT_NAME} characters")
+    if any(unicodedata.category(character) in _NOT_IN_A_NAME for character in name):
+        raise ValueError("an assistant's name is one line of plain text")
+    return name
+
+
+def _tone(value: str) -> Tone:
+    if value == 'plain' or value == 'warm' or value == 'playful':
+        return value
+    raise ValueError(f'unknown tone {value!r}: use plain, warm or playful')
+
+
+@dataclass(frozen=True)
+class Assistant:
+    """A member's own assistant: what they call it and how it speaks to them (ADR-018).
+
+    The name goes into what the assistant is told on every turn, so it is checked here, wherever it
+    comes from: trimmed, 1 to 30 characters, on one line.
+    """
+
+    name: str = 'Marcel'
+    tone: Tone = 'plain'
+
+    def __post_init__(self) -> None:
+        # Frozen, so the trimmed name is put in place the way the dataclass itself does it.
+        object.__setattr__(self, 'name', _assistant_name(self.name))
+        _tone(self.tone)
+
+
 @dataclass(frozen=True)
 class Member:
     id: str
@@ -54,6 +96,8 @@ class Member:
     daily_budget_usd: Decimal | None = None
     # Waiting for this member's phone. None once it has paired.
     pairing: Pairing | None = None
+    # What this member calls their own assistant, and how it speaks to them (ADR-018).
+    assistant: Assistant = Assistant()
 
     @property
     def can_manage_family(self) -> bool:
@@ -105,6 +149,7 @@ class FamilyFile:
         role: Role | None = None,
         daily_budget_usd: Decimal | None = None,
         member_id: str | None = None,
+        assistant: Assistant = Assistant(),
     ) -> str:
         """Add a member and return the code that pairs their phone. The code is shown this once.
 
@@ -128,6 +173,7 @@ class FamilyFile:
                 connections_token=connections_token,
                 daily_budget_usd=daily_budget_usd,
                 pairing=waiting,
+                assistant=assistant,
             )
             self._write((*members, member))
         return code
@@ -168,14 +214,22 @@ class FamilyFile:
         role: Role | None = None,
         daily_budget_usd: Decimal | None = None,
         no_daily_limit: bool = False,
+        assistant_name: str | None = None,
+        tone: Tone | None = None,
     ) -> Member:
-        """Change a member's role or daily limit. What is not given stays as it was."""
+        """Change a member's role, daily limit, or their assistant's name or tone. What is not given stays as it was.
+
+        A new name reaches the assistant on the member's next turn, as a line added to the conversation.
+        """
         with self._changing() as members:
             member = _named(members, member_id)
             changed = replace(
                 member,
                 role=role or member.role,
                 daily_budget_usd=None if no_daily_limit else _given_or(daily_budget_usd, member.daily_budget_usd),
+                assistant=Assistant(
+                    member.assistant.name if assistant_name is None else assistant_name, tone or member.assistant.tone
+                ),
             )
             _keep_an_owner(member, changed, members)
             self._write(tuple(changed if other is member else other for other in members))
@@ -247,6 +301,11 @@ def _id_from(name: str) -> str:
     return made
 
 
+def _assistant_from(record: dict[str, str]) -> Assistant:
+    default = Assistant()
+    return Assistant(record.get('name', default.name), _tone(record.get('tone', default.tone)))
+
+
 def _member_from_record(record: dict[str, Any]) -> Member:
     budget = record.get('daily_budget_usd')
     waiting = record.get('pairing')
@@ -260,6 +319,8 @@ def _member_from_record(record: dict[str, Any]) -> Member:
         pairing=None
         if waiting is None
         else Pairing(waiting['code_sha256'], datetime.fromisoformat(waiting['expires'])),
+        # A family file from before assistants had names: each member's is Marcel, in a plain tone.
+        assistant=_assistant_from(record.get('assistant') or {}),
     )
 
 
@@ -275,6 +336,7 @@ def _record_from_member(member: Member) -> dict[str, Any]:
         'pairing': None
         if waiting is None
         else {'code_sha256': waiting.code_sha256, 'expires': waiting.expires.isoformat()},
+        'assistant': {'name': member.assistant.name, 'tone': member.assistant.tone},
     }
 
 

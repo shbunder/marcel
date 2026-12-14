@@ -20,6 +20,8 @@ async def test_the_address_for_everything_lists_every_tool(service: Service) -> 
         'media_search',
         'notes_add',
         'notes_list',
+        'vault_add',
+        'vault_list',
     ]
 
 
@@ -27,6 +29,7 @@ async def test_each_group_has_its_own_address_with_only_its_tools(service: Servi
     assert await names_at(service, '/mcp/media') == ['media_request', 'media_search']
     assert await names_at(service, '/mcp/notes') == ['notes_add', 'notes_list']
     assert await names_at(service, '/mcp/admin') == ['admin_status']
+    assert await names_at(service, '/mcp/vault') == ['vault_add', 'vault_list']
 
 
 async def test_a_group_address_describes_only_its_own_group(service: Service) -> None:

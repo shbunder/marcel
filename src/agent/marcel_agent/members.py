@@ -3,9 +3,14 @@
     python -m marcel_agent.members add "Cas"
     python -m marcel_agent.members add "Dee de Vos" --role parent --daily-budget 3.50 --id dee
     python -m marcel_agent.members list
+    python -m marcel_agent.members add "Cas" --assistant-name Juno --tone warm
     python -m marcel_agent.members change cas --role parent --daily-budget 4.50   (or --no-daily-limit)
+    python -m marcel_agent.members change cas --assistant-name Juno --tone playful
     python -m marcel_agent.members relink cas      a new pairing link; their old phone is cut off
     python -m marcel_agent.members remove cas
+
+Each member's assistant has its own name (1 to 30 characters, Marcel unless given) and tone
+(plain, warm or playful; plain unless given).
 
 Adding asks for the member's connections token without showing it, and prints a link that
 pairs their phone. A link works once and for 24 hours. Nobody edits `family.json` by hand.
@@ -18,7 +23,7 @@ from collections.abc import Callable, Sequence
 from decimal import Decimal, InvalidOperation
 
 from marcel_agent.config import Settings
-from marcel_agent.family import FamilyFile, Member
+from marcel_agent.family import Assistant, FamilyFile, Member
 
 _AS = {'owner': 'the owner', 'parent': 'a parent', 'member': 'a member'}
 
@@ -56,6 +61,8 @@ def main(argv: Sequence[str] | None = None, *, ask: Callable[[str], str] = getpa
     parser.add_argument('--daily-budget', type=_amount)
     parser.add_argument('--no-daily-limit', action='store_true')
     parser.add_argument('--id')
+    parser.add_argument('--assistant-name')
+    parser.add_argument('--tone', choices=['plain', 'warm', 'playful'])
     wanted = parser.parse_args(argv)
 
     settings = Settings()
@@ -85,9 +92,14 @@ def _check(parser: argparse.ArgumentParser, wanted: argparse.Namespace) -> None:
         parser.error(f'say who: {wanted.action} <name or id>')
     if wanted.daily_budget is not None and wanted.no_daily_limit:
         parser.error('a daily limit, or no daily limit: not both')
-    changes = wanted.role or wanted.daily_budget is not None or wanted.no_daily_limit
-    if wanted.action == 'change' and not changes:
-        parser.error('say what changes: --role, --daily-budget or --no-daily-limit')
+    if wanted.action == 'change' and not _says_what_changes(wanted):
+        parser.error('say what changes: --role, --daily-budget, --no-daily-limit, --assistant-name or --tone')
+
+
+def _says_what_changes(wanted: argparse.Namespace) -> bool:
+    # An empty name is a change too: one to refuse, with the reason, not to take for no change.
+    given = (wanted.role, wanted.tone, wanted.no_daily_limit)
+    return any(given) or wanted.daily_budget is not None or wanted.assistant_name is not None
 
 
 def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str, ask: Callable[[str], str]) -> None:
@@ -101,6 +113,7 @@ def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str, ask: C
             daily_budget_usd=wanted.daily_budget,
             member_id=wanted.id,
             connections_token=connections_token,
+            assistant=_assistant_wanted(wanted),
         )
     except ValueError as problem:
         sys.exit(f'Not added: {problem}')
@@ -129,15 +142,31 @@ def _relink(family: FamilyFile, member_id: str, public_url: str) -> None:
 def _change(family: FamilyFile, wanted: argparse.Namespace) -> None:
     try:
         changed = family.change(
-            wanted.who, role=wanted.role, daily_budget_usd=wanted.daily_budget, no_daily_limit=wanted.no_daily_limit
+            wanted.who,
+            role=wanted.role,
+            daily_budget_usd=wanted.daily_budget,
+            no_daily_limit=wanted.no_daily_limit,
+            assistant_name=wanted.assistant_name,
+            tone=wanted.tone,
         )
     except ValueError as problem:
         sys.exit(f'Not changed: {problem}')
-    print(f'{changed.name} is now {_AS[changed.role]}, {_limit(changed)}.')  # noqa: T201
+    print(f'{changed.name} is now {_AS[changed.role]}, {_limit(changed)}, {_assistant(changed)}.')  # noqa: T201
 
 
 def _limit(member: Member) -> str:
     return 'no daily limit' if member.daily_budget_usd is None else f'${member.daily_budget_usd} a day'
+
+
+def _assistant(member: Member) -> str:
+    return f'assistant {member.assistant.name} ({member.assistant.tone})'
+
+
+def _assistant_wanted(wanted: argparse.Namespace) -> Assistant:
+    """The new member's assistant: Marcel, in a plain tone, unless the command says otherwise."""
+    default = Assistant()
+    name = default.name if wanted.assistant_name is None else wanted.assistant_name
+    return Assistant(name, wanted.tone or default.tone)
 
 
 def _remove(family: FamilyFile, member_id: str) -> None:
@@ -156,7 +185,7 @@ def _list(family: FamilyFile) -> None:
         print('Nobody yet. Add the first member: python -m marcel_agent.members add "<name>"')  # noqa: T201
     for member in members:
         phone = 'phone paired' if member.token_sha256 else 'waiting for their phone'
-        print(f'{member.id}: {member.name}, {member.role}, {_limit(member)}, {phone}')  # noqa: T201
+        print(f'{member.id}: {member.name}, {member.role}, {_limit(member)}, {phone}, {_assistant(member)}')  # noqa: T201
 
 
 # Not covered: this line only runs when the file is started as a program, and the tests call main().

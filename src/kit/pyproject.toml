@@ -94,13 +94,15 @@ root_packages = ["marcel_kit"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The kit is built in layers: the checks, then the web app, then answering, then declaring, then the door and the rules"
+name = "The kit is built in layers: the checks, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door and the rules"
 type = "layers"
 layers = [
     "marcel_kit.testing",
     "marcel_kit.app",
-    "marcel_kit.answers",
+    "marcel_kit.answers | marcel_kit.screens",
+    "marcel_kit.connections",
     "marcel_kit.declare",
+    "marcel_kit.signins | marcel_kit.kept",
     "marcel_kit.caller | marcel_kit.rules",
 ]
 # Service.app() is the one handle a family gives uvicorn. It imports the web app only when it is

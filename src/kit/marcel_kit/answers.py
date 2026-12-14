@@ -5,6 +5,13 @@ door let it in (caller.py). That parameter is taken out of what the AI sees, so 
 neither see nor choose it. Called directly, as in a family's own tests, the tool is an ordinary
 function: pass a `Caller` like any other argument.
 
+A tool of a group with a sign-in runs only when the calling member's connection is on, and is
+handed their sign-in in a parameter typed `SignIn`, hidden from the AI in the same way. When the
+connection is not on, the tool does not run: the answer is an error with a sentence the AI can
+pass on ("ben has not connected Vault yet"), and in its `_meta`, under `marcel/notConnected`, the
+connection, its state and, if it stopped, when and why. A tool that raises `SignInRefused` marks
+the member's sign-in as stopped, and is answered the same way.
+
 Every answer is checked against the tool's declared shape. A wrong answer becomes an error that
 names only the place that is wrong, never the value: the value may be a member's private data,
 and the error is read by the AI and may be logged.
@@ -16,43 +23,83 @@ from collections.abc import Callable
 from typing import Any
 
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError, to_json
 
 from marcel_kit.caller import calling
-from marcel_kit.declare import Declared
+from marcel_kit.connections import Look, look, sentence, stop
+from marcel_kit.declare import Declared, Group
+from marcel_kit.kept import Keep
+from marcel_kit.signins import Form, SignIn, SignInRefused
 
 
-def checked(tool: Declared) -> Callable[..., Any]:
-    """The tool's function as served: same name and docstring, its caller handed in, its answer checked."""
+def checked(group: Group, tool: Declared, keep: Keep | None) -> Callable[..., Any]:
+    """The tool's function as served: same name and docstring, its caller and sign-in handed in, its answer checked."""
     shape = TypeAdapter(tool.shape)
     function = tool.function
-
-    def handed(kwargs: dict[str, Any]) -> dict[str, Any]:
-        return kwargs if tool.caller is None else {**kwargs, tool.caller: calling()}
 
     if inspect.iscoroutinefunction(function):
 
         @functools.wraps(function)
         async def answer_async(**kwargs: Any) -> Any:
-            return _check(tool, shape, await function(**handed(kwargs)))
+            handed = _hand(group, tool, keep, kwargs)
+            if isinstance(handed, ToolResult):
+                return handed
+            try:
+                result = await function(**handed)
+            except SignInRefused as refused:
+                return _stopped(group, tool, keep, refused)
+            return _check(tool, shape, result)
 
-        return _without_caller(answer_async, tool.caller)
+        return _without_hidden(answer_async, tool)
 
     @functools.wraps(function)
     def answer(**kwargs: Any) -> Any:
-        return _check(tool, shape, function(**handed(kwargs)))
+        handed = _hand(group, tool, keep, kwargs)
+        if isinstance(handed, ToolResult):
+            return handed
+        try:
+            result = function(**handed)
+        except SignInRefused as refused:
+            return _stopped(group, tool, keep, refused)
+        return _check(tool, shape, result)
 
-    return _without_caller(answer, tool.caller)
+    return _without_hidden(answer, tool)
 
 
-def _without_caller(served: Callable[..., Any], caller: str | None) -> Callable[..., Any]:
-    """What the AI sees of the tool's arguments: all of them but the caller."""
+def _hand(group: Group, tool: Declared, keep: Keep | None, kwargs: dict[str, Any]) -> dict[str, Any] | ToolResult:
+    """The arguments the tool runs with, or, when the member's connection is not on, the answer instead."""
+    caller = calling()
+    seen = Look('on') if group.sign_in is None else look(group, caller, keep)
+    if seen.state != 'on':
+        return _not_connected(group, seen, sentence(group, caller, seen))
+    hidden = {tool.caller: caller, tool.sign_in: SignIn(seen.values)}
+    return {**kwargs, **{name: value for name, value in hidden.items() if name is not None}}
+
+
+def _stopped(group: Group, tool: Declared, keep: Keep | None, refused: SignInRefused) -> ToolResult:
+    if not isinstance(group.sign_in, Form):
+        raise ToolError(f'{tool.name} said a sign-in was refused, but {group.name} has no sign-in: {refused}')
+    caller = calling()
+    stop(group, caller, keep, str(refused))
+    seen = look(group, caller, keep)
+    return _not_connected(group, seen, sentence(group, caller, seen))
+
+
+def _not_connected(group: Group, seen: Look, said: str) -> ToolResult:
+    connection = {'connection': group.id, 'state': seen.state, 'stopped': seen.stopped}
+    return ToolResult(f'{said} Nothing was done.', meta={'marcel/notConnected': connection}, is_error=True)
+
+
+def _without_hidden(served: Callable[..., Any], tool: Declared) -> Callable[..., Any]:
+    """What the AI sees of the tool's arguments: all of them but the caller and the sign-in."""
+    hidden = {tool.caller, tool.sign_in}
     signature = inspect.signature(served)
     served.__signature__ = signature.replace(  # type: ignore[attr-defined]
-        parameters=[parameter for name, parameter in signature.parameters.items() if name != caller]
+        parameters=[parameter for name, parameter in signature.parameters.items() if name not in hidden]
     )
-    served.__annotations__ = {name: hint for name, hint in served.__annotations__.items() if name != caller}
+    served.__annotations__ = {name: hint for name, hint in served.__annotations__.items() if name not in hidden}
     return served
 
 

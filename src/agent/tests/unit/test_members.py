@@ -246,8 +246,8 @@ def test_listing_the_family(data_dir: Path, capsys: pytest.CaptureFixture[str]) 
     main(['list'])
 
     assert capsys.readouterr().out.splitlines() == [
-        'ann: Ann, owner, no daily limit, phone paired',
-        'dee: Dee de Vos, parent, $3.50 a day, waiting for their phone',
+        'ann: Ann, owner, no daily limit, phone paired, assistant Marcel (plain)',
+        'dee: Dee de Vos, parent, $3.50 a day, waiting for their phone, assistant Marcel (plain)',
     ]
 
 
@@ -326,7 +326,7 @@ def test_changing_a_members_role_and_limit(data_dir: Path, capsys: pytest.Captur
 
     main(['change', 'ben', '--role', 'parent', '--daily-budget', '4.50'])
 
-    assert capsys.readouterr().out == 'Ben is now a parent, $4.50 a day.\n'
+    assert capsys.readouterr().out == 'Ben is now a parent, $4.50 a day, assistant Marcel (plain).\n'
     ben = FamilyFile(data_dir / 'family.json').members()[1]
     assert (ben.role, str(ben.daily_budget_usd)) == ('parent', '4.50')
 
@@ -337,7 +337,7 @@ def test_taking_a_limit_away(data_dir: Path, capsys: pytest.CaptureFixture[str])
 
     main(['change', 'ann', '--no-daily-limit'])
 
-    assert capsys.readouterr().out == 'Ann is now the owner, no daily limit.\n'
+    assert capsys.readouterr().out == 'Ann is now the owner, no daily limit, assistant Marcel (plain).\n'
 
 
 def test_a_change_must_say_what_changes(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -346,7 +346,9 @@ def test_a_change_must_say_what_changes(data_dir: Path, capsys: pytest.CaptureFi
     with pytest.raises(SystemExit):
         main(['change', 'ann'])
 
-    assert capsys.readouterr().err.endswith(': error: say what changes: --role, --daily-budget or --no-daily-limit\n')
+    assert capsys.readouterr().err.endswith(
+        ': error: say what changes: --role, --daily-budget, --no-daily-limit, --assistant-name or --tone\n'
+    )
 
 
 def test_a_limit_and_no_limit_at_once_is_refused(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -375,3 +377,64 @@ def test_changing_needs_no_public_address(data_dir: Path, monkeypatch: pytest.Mo
     main(['change', 'ann', '--daily-budget', '1'])
 
     assert str(FamilyFile(data_dir / 'family.json').members()[0].daily_budget_usd) == '1'
+
+
+def test_the_command_takes_the_name_and_tone_of_the_members_assistant(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['add', 'Ann', '--assistant-name', 'Juno', '--tone', 'warm'], ask=asked([]))
+    capsys.readouterr()
+
+    main(['list'])
+
+    assert (
+        capsys.readouterr().out == 'ann: Ann, owner, no daily limit, waiting for their phone, assistant Juno (warm)\n'
+    )
+
+
+def test_renaming_a_members_assistant(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Ann', '--daily-budget', '2'], ask=asked([]))
+    capsys.readouterr()
+
+    main(['change', 'ann', '--assistant-name', 'Juno'])
+    main(['change', 'ann', '--tone', 'playful'])
+
+    assert capsys.readouterr().out.splitlines() == [
+        'Ann is now the owner, $2 a day, assistant Juno (plain).',
+        'Ann is now the owner, $2 a day, assistant Juno (playful).',
+    ]
+
+
+@pytest.mark.parametrize('tone', ['plain', 'warm', 'playful'])
+def test_every_tone_can_be_asked_for(data_dir: Path, tone: str) -> None:
+    main(['add', 'Ann', '--tone', tone], ask=asked([]))
+
+    assert FamilyFile(data_dir / 'family.json').members()[0].assistant.tone == tone
+
+
+def test_a_tone_that_does_not_exist_is_refused(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(['add', 'Ann', '--tone', 'grumpy'], ask=asked([]))
+
+    assert "invalid choice: 'grumpy'" in capsys.readouterr().err
+    assert FamilyFile(data_dir / 'family.json').members() == ()
+
+
+def test_an_assistants_name_that_breaks_the_rules_is_explained_in_one_line(data_dir: Path) -> None:
+    with pytest.raises(SystemExit) as not_added:
+        main(['add', 'Ann', '--assistant-name', 'x' * 31], ask=asked([]))
+    main(['add', 'Ann'], ask=asked([]))
+    with pytest.raises(SystemExit) as not_changed:
+        main(['change', 'ann', '--assistant-name', ' '])
+
+    assert str(not_added.value) == "Not added: an assistant's name is at most 30 characters"
+    assert str(not_changed.value) == 'Not changed: an assistant needs a name'
+
+
+def test_an_empty_assistants_name_counts_as_a_change_to_refuse_not_as_no_change(data_dir: Path) -> None:
+    main(['add', 'Ann'], ask=asked([]))
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['change', 'ann', '--assistant-name', ''])
+
+    assert str(stopped.value) == 'Not changed: an assistant needs a name'
