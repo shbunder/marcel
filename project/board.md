@@ -66,6 +66,9 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 by the owner; design in `design/core-and-family.md`)
 - KIT-3b Tool names from several services can clash (groups are already named per service);
   the cached copy of a service's tools lives in memory only.
+- KIT-4c When the family's key cannot open a member's kept sign-ins, the error a tool gives
+  names the server's full folder path, and it reaches the model. Say it plainly without the path
+  ("this service's key changed; the owner must sign in again"), and log the path instead.
 - KIT-2b The kit itself refuses a tool of a group the calling member may not have (today
   marcel-agent only leaves it out). And a question shows words the AI chose (the blanks), so a
   cleverly worded title reaches the approval card: belongs with SAFE-1.
