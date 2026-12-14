@@ -5,7 +5,7 @@ public key given to the service as a key set), but by the test, so the kit is ch
 """
 
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -144,31 +144,37 @@ async def test_the_tool_sees_the_member_and_role_the_note_names() -> None:
 
 
 @pytest.mark.parametrize(
-    'token',
+    'make',
     [
-        pytest.param(note(exp=datetime.now(UTC) - timedelta(seconds=1)), id='expired'),
-        pytest.param(note(aud='another-family'), id='for another service'),
-        pytest.param(note(aud=None), id='for no service'),
-        pytest.param(note(key=SOMEONE_ELSE), id='signed with another key'),
-        pytest.param(note(key=SOMEONE_ELSE, kid='someone-elses-key'), id='signed with a key the service does not know'),
-        pytest.param(note(iss='someone-else'), id='from someone else'),
-        pytest.param(note(iss=None), id='from nobody'),
-        pytest.param(note(exp=None), id='without an expiry'),
-        pytest.param(note(sub=None), id='naming no member'),
-        pytest.param(note(role=None), id='naming no role'),
-        pytest.param(note(role=['owner']), id='a role that is not text'),
-        pytest.param(note(sub=7), id='a member that is not text'),
-        pytest.param(note()[:-4] + 'AAAA', id='changed after signing'),
+        pytest.param(lambda: note(exp=datetime.now(UTC) - timedelta(seconds=1)), id='expired'),
+        pytest.param(lambda: note(aud='another-family'), id='for another service'),
+        pytest.param(lambda: note(aud=None), id='for no service'),
+        pytest.param(lambda: note(key=SOMEONE_ELSE), id='signed with another key'),
         pytest.param(
-            jwt.encode({'iss': 'marcel-agent', 'sub': 'ann', 'role': 'owner', 'aud': 'example-family'}, '', 'none'),
+            lambda: note(key=SOMEONE_ELSE, kid='someone-elses-key'), id='signed with a key the service does not know'
+        ),
+        pytest.param(lambda: note(iss='someone-else'), id='from someone else'),
+        pytest.param(lambda: note(iss=None), id='from nobody'),
+        pytest.param(lambda: note(exp=None), id='without an expiry'),
+        pytest.param(lambda: note(sub=None), id='naming no member'),
+        pytest.param(lambda: note(role=None), id='naming no role'),
+        pytest.param(lambda: note(role=['owner']), id='a role that is not text'),
+        pytest.param(lambda: note(sub=7), id='a member that is not text'),
+        pytest.param(lambda: note()[:-4] + 'AAAA', id='changed after signing'),
+        pytest.param(
+            lambda: jwt.encode(
+                {'iss': 'marcel-agent', 'sub': 'ann', 'role': 'owner', 'aud': 'example-family'}, '', 'none'
+            ),
             id='not signed at all',
         ),
-        pytest.param('not-a-note', id='nonsense'),
-        pytest.param('', id='empty'),
+        pytest.param(lambda: 'not-a-note', id='nonsense'),
+        pytest.param(lambda: '', id='empty'),
     ],
 )
-async def test_a_wrong_note_is_refused_through_a_real_mcp_client(service: Service, token: str) -> None:
-    assert await refused(service, token) == 401
+async def test_a_wrong_note_is_refused_through_a_real_mcp_client(service: Service, make: Callable[[], str]) -> None:
+    # Each note is made as its test runs: one made when the file loads expires during a long run
+    # (mutation testing), and would then be refused for its age rather than for what is wrong with it.
+    assert await refused(service, make()) == 401
 
 
 async def test_only_ed25519_notes_get_in_even_when_the_key_set_holds_another_kind_of_key(service: Service) -> None:
