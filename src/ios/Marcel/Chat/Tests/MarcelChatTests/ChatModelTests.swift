@@ -381,6 +381,51 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.unsent.first?.reason, TransportError.busy.localizedDescription)
     }
 
+    // MARK: Going away (PUSH-1)
+
+    func testGoingAwayLetsGoOfTheReplySoTheBackendKnowsNobodyIsWatching() async {
+        // Without this the phone keeps the connection open in the background, the backend counts the
+        // reply as seen, and no notification is sent.
+        let turn = await send("Tell me a story")
+        transport.say("Once upon")
+        await until("the reply shows") { texts().count == 2 }
+
+        model.wentAway()
+        await turn?.value
+
+        XCTAssertTrue(transport.letGo, "the connection to the backend is closed")
+        XCTAssertEqual(model.unsent, [], "the turn goes on at the backend: nothing is lost")
+        XCTAssertEqual(model.status, .here)
+        XCTAssertTrue(model.canRetry, "nothing runs on the phone any more")
+    }
+
+    func testBackFromAwayTheReplyIsLoadedAsTheBackendFinishedIt() async {
+        let turn = await send("Tell me a story")
+        transport.say("Once upon")
+        await until("the reply shows") { texts().count == 2 }
+        model.wentAway()
+        await turn?.value
+        let done = [ChatMessage(id: "msg-1", author: .member, text: "Tell me a story"),
+                    ChatMessage(id: "01.0", author: .marcel, text: "Once upon a time.")]
+        transport.conversationIs(done)
+
+        await model.reload()
+
+        XCTAssertEqual(model.messages, done)
+    }
+
+    func testGoingAwayBetweenRepliesChangesNothing() async {
+        let turn = await send("Hi")
+        transport.say("Hello")
+        transport.finish()
+        await turn?.value
+
+        model.wentAway()
+
+        XCTAssertFalse(transport.letGo)
+        XCTAssertEqual(texts(), ["Hi", "Hello"])
+    }
+
     func testTryAgainIsOfferedOnlyBetweenReplies() async {
         XCTAssertTrue(model.canRetry)
         let turn = await send("Hi")

@@ -70,10 +70,16 @@ is finished with a task, when Marcel is not open")
   Built 2026-12-14: marcel-agent announces a turn that ends with no app following it (a turn the
   app picks up again before the end is not announced); the app asks permission once and gives its
   address at every start; an address from a relinked phone, or one Apple says is gone, is not used.
+  2026-12-15: the first try showed nothing. The app kept its connection open in the background, so the
+  backend counted a short reply as seen. The app now closes it when it goes to the background, and
+  the server logs each notification Apple takes.
   Shown 2026-12-14: the owner's phone gave its address to the home server. Its file there is now
   readable by Marcel only. Still to show: the owner makes the key and puts it on the home server
   (`docs/running-on-a-home-server.md`, "Notifications"), then a reply with the app closed shows
   on the lock screen.
+
+- PUSH-2 When Marcel needs the phone (calendar, location) while the app is closed, the turn waits
+  silently until the app is opened. A notification should say "Open Marcel to go on" instead.
 
 **Context and memory** (owner, 2026-12-14: compact before the cache goes cold, keep the last
 messages, search what was compacted; plan and numbers in `project/design/context-and-memory.md`)

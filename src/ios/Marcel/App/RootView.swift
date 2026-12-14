@@ -38,6 +38,8 @@ struct RootView: View {
             .environment(\.memberLook, start.look)
             .onChange(of: scenePhase) { before, now in
                 if now == .active { notifications?.cleared() }
+                // Closing the connection tells the backend nobody is watching, so it announces the reply (PUSH-1).
+                if now == .background { chat?.wentAway() }
                 guard now == .active, before == .background, let chat else { return }
                 Task { await chat.reload() }
             }

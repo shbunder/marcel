@@ -13,11 +13,14 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     private var history: [Result<Conversation, Error>] = [.success(Conversation(messages: [], running: false))]
     private var loads = 0
     private var followed: [TurnUpdate] = []
+    private var stoppedListening = false
 
     /// Every text sent, in order.
     var sent: [String] { lock.withLock { texts } }
     /// How often the conversation was loaded.
     var conversationLoads: Int { lock.withLock { loads } }
+    /// The app stopped listening to the reply before it was over: the backend sees its connection close.
+    var letGo: Bool { lock.withLock { stoppedListening } }
 
     /// What `conversation()` answers from now on.
     func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil) {
@@ -38,6 +41,10 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
         let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
+        continuation.onTermination = { [weak self] ending in
+            guard case .cancelled = ending, let self else { return }
+            lock.withLock { stoppedListening = true }
+        }
         lock.withLock {
             texts.append(text)
             turn = continuation

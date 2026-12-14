@@ -1,6 +1,7 @@
 """PUSH-1: a notification on the member's phone when Marcel's reply ends while nobody is watching."""
 
 import json
+import logging
 from pathlib import Path
 
 import httpx2
@@ -211,13 +212,19 @@ async def test_a_notification_is_sent_to_the_phones_address_signed_with_the_fami
 
 
 @pytest.mark.anyio
-async def test_a_notification_apple_takes_is_not_logged(
+async def test_a_notification_apple_takes_is_logged_without_the_address(
     key: ec.EllipticCurvePrivateKey, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # Without this line the server log cannot tell a notification sent from one never tried.
+    caplog.set_level(logging.INFO, logger='marcel_agent.push')
     apple = _apple(key, httpx2.Response(200), [], [1_790_000_000.0])
 
     assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is True
-    assert [r for r in caplog.records if r.name == 'marcel_agent.push'] == []
+    assert await apple.send(PushAddress('c3' * 32, sandbox=False), title='Marcel', body='Answered your message.')
+    assert [(r.levelname, r.getMessage()) for r in caplog.records if r.name == 'marcel_agent.push'] == [
+        ('INFO', "Apple took a notification for Apple's test service"),
+        ('INFO', 'Apple took a notification'),
+    ]
 
 
 @pytest.mark.anyio

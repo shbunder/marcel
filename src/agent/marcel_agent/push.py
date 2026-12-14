@@ -144,6 +144,10 @@ class ApplePush:
             _log.warning("Apple's push service could not be reached: %s", error)
             return True
         if answer.status_code == 200:
+            # Never the address: it says which phone is whose.
+            _log.info(
+                "Apple took a notification for Apple's test service" if to.sandbox else 'Apple took a notification'
+            )
             return True
         if _gone(answer):
             return False

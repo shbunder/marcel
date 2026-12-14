@@ -33,6 +33,8 @@ public final class ChatModel {
     /// The reply of the turn that is running, for the avatar. Nil between turns.
     private var current: Reply?
     private var answering = false
+    /// What is listening to the backend's reply right now, so going away can stop it.
+    @ObservationIgnored private var listening: Task<Void, Never>?
 
     /// The name the member gave their assistant (ADR-018), as last heard from the backend; Marcel until it says.
     public private(set) var assistantName: String
@@ -123,7 +125,19 @@ public final class ChatModel {
         answering = true
         current = nil
         status = .answering
-        return Task { await run(text, asked: asked.id) }
+        let task = Task { await run(text, asked: asked.id) }
+        listening = task
+        return task
+    }
+
+    // MARK: Going away
+
+    /// The app went to the background. Stops listening to the reply, which closes the connection, so the backend
+    /// knows nobody is watching: it finishes the turn on its own and announces it on the phone (PUSH-1). Without
+    /// this the phone keeps the connection open for a while, and a short reply counts as seen. Nothing is lost:
+    /// `reload` on return shows the reply as the backend finished it.
+    public func wentAway() {
+        listening?.cancel()
     }
 
     private func run(_ text: String, asked: String) async {
@@ -139,12 +153,15 @@ public final class ChatModel {
                     show(reply, as: replyId, started: started)
                 }
             }
+            if Task.isCancelled { return leftTheTurnToTheBackend() }
             switch current?.outcome {
             case .failed(let why, let code):
                 keep(text, asked: asked, reply: replyId, reason: why, code: code, status: .problem)
             case .finished, .needsApproval: status = .here
             case nil: keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.lost), status: .problem)
             }
+        } catch _ where Task.isCancelled {
+            return leftTheTurnToTheBackend()
         } catch TransportError.signedOut {
             signedOut = true
         } catch TransportError.busy {
@@ -159,6 +176,13 @@ public final class ChatModel {
         }
         answering = false
         current = nil
+    }
+
+    /// The app stopped listening; the turn goes on at the backend, and its reply is loaded on return.
+    private func leftTheTurnToTheBackend() {
+        answering = false
+        current = nil
+        status = .here
     }
 
     /// What went wrong, naming the assistant where it is the one that did not answer.
@@ -221,11 +245,13 @@ public final class ChatModel {
             if loaded.running {
                 answering = true
                 status = .answering
-                await followTheRunningTurn()
+                let following = Task { await followTheRunningTurn() }
+                listening = following
+                await following.value
                 answering = false
                 current = nil
                 status = .here
-                await reload()
+                if !following.isCancelled { await reload() }
             }
         } catch TransportError.signedOut {
             signedOut = true
