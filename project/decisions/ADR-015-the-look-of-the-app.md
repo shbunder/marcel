@@ -67,6 +67,10 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
   The ground is the member's main colour, the eyes are that avatar's dark outline colour, the
   light stays white. Cheeks in the second colour were drawn and set aside: the owner leans to
   the eyes alone. It keeps the name Marcel for everyone. One built-in icon per main colour: 22.
+- Every avatar has that same eye, so the icon is true for all of them (the owner: "make sure
+  all avatars have those eyes"). Six of the nine already had it. In the avatar prototype the
+  frog's eye lost a pixel of height, the axolotl's small eye became the full one, and the
+  crocodile lost its coloured eyelid.
 - The icon is the same in dark mode as in light mode. A separate dark version was drawn and the
   owner found it creepy. The app gives the iPhone the same picture for both, so the iPhone does
   not make a dark one of its own.
