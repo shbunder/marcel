@@ -32,7 +32,10 @@ class SignIn:
 
 @dataclass(frozen=True)
 class Field:
-    """One field of a form. `link`: a page on how to get one. `per`: the member's own, or one for the family."""
+    """One field of a form. `link`: a page on how to get one. `per`: the member's own, or one for the family.
+
+    `example`: greyed text the empty field shows, such as "name@icloud.com". Never on a secret field.
+    """
 
     name: str
     label: str
@@ -40,6 +43,7 @@ class Field:
     link: str | None = None
     secret: bool = False
     per: Literal['member', 'family'] = 'member'
+    example: str | None = None
 
 
 Check = Callable[[SignIn], Awaitable[None] | None]

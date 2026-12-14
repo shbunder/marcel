@@ -114,6 +114,7 @@ VAULT_OFF = {
     'name': 'Vault',
     'description': 'A pretend outside vault, for trying sign-ins: one test password opens it',
     'for': 'adults',
+    'icon': 'lock',
     'state': 'off',
     'stopped': None,
     'reads': [{'tool': 'vault_list', 'summary': 'I look at what is in your vault'}],
@@ -125,6 +126,7 @@ VAULT_OFF = {
                 'name': 'username',
                 'label': 'Username',
                 'help': 'The name you use at the vault',
+                'example': 'name@vault.example',
                 'link': None,
                 'secret': False,
                 'per': 'member',
@@ -133,6 +135,7 @@ VAULT_OFF = {
                 'name': 'password',
                 'label': 'App password',
                 'help': 'Not your own password: an app password made for Marcel',
+                'example': None,
                 'link': 'https://vault.example/app-passwords',
                 'secret': True,
                 'per': 'member',
@@ -157,6 +160,7 @@ async def test_the_app_lists_every_connection_with_its_state_what_it_reads_and_w
         'name': 'Media',
         'description': 'Films and series: look one up, ask for one',
         'for': 'everyone',
+        'icon': 'film',
         'state': 'on',
         'stopped': None,
         'reads': [{'tool': 'media_search', 'summary': 'I look up which films and series are here or on their way'}],
@@ -164,6 +168,24 @@ async def test_the_app_lists_every_connection_with_its_state_what_it_reads_and_w
         'signIn': {'kind': 'none'},
     }
     assert connections['admin']['state'] == 'on'
+    assert {name: shown['icon'] for name, shown in connections.items()} == {
+        'media': 'film',
+        'notes': 'note.text',
+        'admin': 'gearshape',
+        'vault': 'lock',
+    }
+
+
+async def test_a_connection_without_an_icon_and_a_field_without_an_example_show_null_for_them(keep: Keep) -> None:
+    family = Service('example-family', kit=1)
+    family.group('mail', 'Mail', for_='everyone', sign_in=Form(fields=[Field('code', 'Code', 'A')]))
+
+    shown = (await listing(family, keep, 'ann-token'))['mail']
+
+    assert shown['icon'] is None
+    assert shown['signIn']['fields'] == [
+        {'name': 'code', 'label': 'Code', 'help': 'A', 'example': None, 'link': None, 'secret': False, 'per': 'member'}
+    ]
 
 
 async def test_a_connection_for_the_owner_shows_as_owner_only_to_anyone_else(service: Service, keep: Keep) -> None:

@@ -73,6 +73,8 @@ class Group:
     name: str = ''
     """What the member calls it, in the app and in "ben has not connected <name> yet"."""
     sign_in: Form | OAuth | None = None
+    icon: str | None = None
+    """The Apple SF Symbol the app shows for it, such as "calendar". None: the app shows a plain plug."""
     tools: list[Declared] = field(default_factory=list)
 
     def reads(
@@ -186,6 +188,7 @@ def _sign_in_problems(sign_in: object) -> list[str]:
         problems = [] if names else ['a form sign-in needs at least one field']
         for field_ in sign_in.fields:
             problems += rules.field_problems(field_.name, field_.label, field_.help, field_.link, field_.per)
+            problems += rules.example_problems(field_.name, field_.example, field_.secret)
         return problems + [
             f'two fields are named {name!r}' for name in sorted({n for n in names if names.count(n) > 1})
         ]
@@ -229,17 +232,20 @@ class Service:
         opt_in: bool = False,
         name: str | None = None,
         sign_in: Form | OAuth | None = None,
+        icon: str | None = None,
     ) -> Group:
         """A group of tools. `for_`: everyone, adults, owner or children-with-permission.
 
         `name`: what the member calls it, made from the id if left out. `sign_in`: what each member
-        signs in with, `Form(...)` or `OAuth(...)`; left out, the group needs no sign-in.
+        signs in with, `Form(...)` or `OAuth(...)`; left out, the group needs no sign-in. `icon`: the
+        name of the Apple SF Symbol the app shows for it, such as "calendar"; left out, a plain plug.
         """
         problems = (
             rules.group_id_problems(group_id)
             + rules.one_line_problems('description', description)
             + ([] if name is None else rules.one_line_problems('name', name))
             + rules.audience_problems(for_)
+            + rules.icon_problems(icon)
             + _sign_in_problems(sign_in)
         )
         if any(group.id == group_id for group in self.groups):
@@ -247,7 +253,7 @@ class Service:
         if main and any(group.main for group in self.groups):
             problems.append('a service has at most one main group')
         _refuse(f'group {group_id!r}', problems)
-        group = Group(self, group_id, description, for_, main, opt_in, name or _title(group_id), sign_in)
+        group = Group(self, group_id, description, for_, main, opt_in, name or _title(group_id), sign_in, icon=icon)
         self.groups.append(group)
         return group
 

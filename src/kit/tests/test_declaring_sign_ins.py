@@ -22,10 +22,10 @@ def a_form(*fields: Field) -> Form:
     return Form(fields=list(fields) or [Field('password', 'Password', 'The one you chose')])
 
 
-def test_a_field_is_a_member_setting_that_is_not_secret_and_has_no_link_unless_it_says_so() -> None:
+def test_a_field_is_a_member_setting_that_is_not_secret_and_has_no_link_or_example_unless_it_says_so() -> None:
     field = Field('username', 'Username', 'The name you sign in with')
 
-    assert (field.link, field.secret, field.per) == (None, False, 'member')
+    assert (field.link, field.secret, field.per, field.example) == (None, False, 'member', None)
 
 
 def test_a_group_keeps_its_sign_in_and_its_name() -> None:
@@ -108,6 +108,26 @@ def test_an_oauth_sign_in_is_declared_with_its_addresses_and_scopes() -> None:
             id='a token address that is not https',
         ),
         pytest.param('form', 'sign_in must be Form(...), OAuth(...) or left out', id='not a sign-in'),
+        pytest.param(
+            a_form(Field('email', 'Email', 'Yours', example='name@\nicloud.com')),
+            "field 'email': example must be one line that is not empty",
+            id='an example of two lines',
+        ),
+        pytest.param(
+            a_form(Field('email', 'Email', 'Yours', example=' ')),
+            "field 'email': example must be one line that is not empty",
+            id='an empty example',
+        ),
+        pytest.param(
+            a_form(Field('email', 'Email', 'Yours', example='e' * 81)),
+            "field 'email': example must be at most 80 characters, it has 81",
+            id='an example that is too long',
+        ),
+        pytest.param(
+            a_form(Field('password', 'Password', 'Make one', secret=True, example='hunter2')),
+            "field 'password': a secret field may not have an example: an example of a secret invites a real one",
+            id='an example on a secret field',
+        ),
     ],
 )
 def test_a_sign_in_that_breaks_a_rule_is_refused_saying_which(sign_in: Any, message: str) -> None:
@@ -123,6 +143,42 @@ def test_a_group_name_must_be_one_line() -> None:
 
     assert refusal(lambda: family.group('vault', 'A vault', for_='adults', name='The\nvault')) == (
         "group 'vault': name must be one line that is not empty"
+    )
+
+
+def test_a_field_example_of_one_line_up_to_80_characters_is_accepted() -> None:
+    form = a_form(Field('email', 'Email', 'Yours', example='e' * 80), Field('pin', 'Pin', 'Yours', example='1234'))
+
+    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults', sign_in=form).sign_in == form
+
+
+def test_a_group_has_no_icon_unless_it_says_so() -> None:
+    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults').icon is None
+
+
+@pytest.mark.parametrize('icon', ['calendar', 'envelope.badge', 'person.2.fill', 'a' * 64])
+def test_a_group_keeps_its_icon_the_name_of_an_sf_symbol(icon: str) -> None:
+    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults', icon=icon).icon == icon
+
+
+@pytest.mark.parametrize(
+    'icon',
+    [
+        pytest.param('Calendar', id='a capital'),
+        pytest.param('lock fill', id='two words'),
+        pytest.param('lock_fill', id='an underscore'),
+        pytest.param('', id='empty'),
+        pytest.param('lock\n', id='a new line'),
+        pytest.param('a' * 65, id='too long'),
+        pytest.param(7, id='not text'),
+    ],
+)
+def test_an_icon_that_is_not_an_sf_symbol_name_is_refused_saying_why(icon: Any) -> None:
+    family = Service('test-family', kit=1)
+
+    assert refusal(lambda: family.group('vault', 'A vault', for_='adults', icon=icon)) == (
+        f"group 'vault': icon {icon!r} must be the name of an SF Symbol: lowercase letters, digits and dots, "
+        'at most 64 long'
     )
 
 

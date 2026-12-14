@@ -42,17 +42,18 @@ def vault_switched_off(caller: Caller, forget: bool) -> None:
 
 service = Service('example-family', kit=1)
 
-media = service.group('media', 'Films and series: look one up, ask for one', for_='everyone', main=True)
-notes = service.group('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True)
-admin = service.group('admin', 'Looking after this service: what it holds', for_='owner')
+media = service.group('media', 'Films and series: look one up, ask for one', for_='everyone', main=True, icon='film')
+notes = service.group('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True, icon='note.text')
+admin = service.group('admin', 'Looking after this service: what it holds', for_='owner', icon='gearshape')
 vault = service.group(
     'vault',
     'A pretend outside vault, for trying sign-ins: one test password opens it',
     for_='adults',
     name='Vault',
+    icon='lock',
     sign_in=Form(
         fields=[
-            Field('username', 'Username', 'The name you use at the vault'),
+            Field('username', 'Username', 'The name you use at the vault', example='name@vault.example'),
             Field(
                 'password',
                 'App password',

@@ -137,9 +137,10 @@ icloud = service.group(
     'Your iCloud calendar and mail',
     for_='adults',
     name='iCloud',
+    icon='calendar',
     sign_in=Form(
         fields=[
-            Field('apple_id', 'Apple ID', 'The email you sign in to Apple with'),
+            Field('apple_id', 'Apple ID', 'The email you sign in to Apple with', example='name@icloud.com'),
             Field(
                 'password',
                 'App password',
@@ -166,7 +167,13 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
   optional `link` to a page on how to get one (`https://` only), `secret` (shown as dots, never
   sent back) and `per`: `'member'` (each member's own, the default) or `'family'` (one setting for
   the whole family, which only the owner gives).
+- **A field's `example`** is optional greyed text the empty field shows ("name@icloud.com"): one
+  line, at most 80 characters. A secret field may not have one: an example of a secret invites a
+  real one.
 - **A group's `name`** is what the member calls it ("iCloud"). Left out, it is made from the id.
+- **A group's `icon`** is optional: the name of an Apple SF Symbol the app shows for it
+  ("calendar", "envelope.badge"). Lowercase letters, digits and dots, at most 64 long. The kit does
+  not check that Apple has the symbol; for a missing or unknown one the app shows a plain plug.
 - **A tool is handed the sign-in** by taking a parameter typed `SignIn`, the same way as `Caller`:
   the AI never sees it. The values are the calling member's own and the family's settings. Only a
   group with a form may have such a tool.
@@ -231,6 +238,7 @@ A `<connection>`:
   "name": "iCloud",
   "description": "Your iCloud calendar and mail",
   "for": "adults",
+  "icon": "calendar",
   "state": "stopped",
   "stopped": {"at": "2026-12-14T09:30:00+00:00", "reason": "the password was refused"},
   "reads": [{"tool": "icloud_calendar", "summary": "I read your calendar"}],
@@ -239,14 +247,14 @@ A `<connection>`:
     "kind": "form",
     "fields": [
       {"name": "apple_id", "label": "Apple ID", "help": "The email you sign in to Apple with",
-       "link": null, "secret": false, "per": "member"}
+       "example": "name@icloud.com", "link": null, "secret": false, "per": "member"}
     ]
   }
 }
 ```
 
 `signIn` is `{"kind": "none"}`, `{"kind": "oauth"}` or the form as above. `stopped` is null
-unless the state is `stopped`. No answer ever holds a value a member gave.
+unless the state is `stopped`. `icon` and a field's `example` are null when not declared. No answer ever holds a value a member gave.
 
 Switching off removes the member's values (the owner's removes the family settings too, which
 switches the connection off for everyone) and then calls `switched_off(caller, forget)` if the

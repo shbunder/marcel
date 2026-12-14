@@ -18,9 +18,12 @@ MAX_SUMMARY = 160
 MAX_ASKS = 200
 MAX_BUTTON_WORDS = 3
 MAX_BUTTON = 24
+MAX_EXAMPLE = 80
 NEGATIONS = frozenset({'no', 'not', 'never', "don't", 'dont', 'cancel', 'nope'})
 
 GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
+ICON = re.compile(r'[a-z0-9.]{1,64}')
+"""An Apple SF Symbol name, such as envelope.badge. Whether Apple has it is the app's to find out."""
 VERB = re.compile(r'[a-z][a-z0-9_]*')
 BLANK = re.compile(r'\{([^{}]*)\}')
 
@@ -33,6 +36,12 @@ def group_id_problems(group_id: object) -> list[str]:
     if isinstance(group_id, str) and GROUP_ID.fullmatch(group_id):
         return []
     return [f'group id {group_id!r} must be lowercase letters, digits and _, start with a letter, at most 32 long']
+
+
+def icon_problems(icon: object) -> list[str]:
+    if icon is None or (isinstance(icon, str) and ICON.fullmatch(icon)):
+        return []
+    return [f'icon {icon!r} must be the name of an SF Symbol: lowercase letters, digits and dots, at most 64 long']
 
 
 def audience_problems(audience: object) -> list[str]:
@@ -121,6 +130,18 @@ def field_problems(name: object, label: object, help_: object, link: object, per
         problems += https_problems(f'field {name!r}: link', link)
     if per not in PER:
         problems.append(f'field {name!r}: per must be member or family')
+    return problems
+
+
+def example_problems(name: str, example: object, secret: object) -> list[str]:
+    """The greyed text an empty field shows: one short line, and never on a secret field."""
+    if example is None:
+        return []
+    if secret:
+        return [f'field {name!r}: a secret field may not have an example: an example of a secret invites a real one']
+    problems = one_line_problems(f'field {name!r}: example', example)
+    if isinstance(example, str) and len(example) > MAX_EXAMPLE:
+        problems.append(f'field {name!r}: example must be at most {MAX_EXAMPLE} characters, it has {len(example)}')
     return problems
 
 
