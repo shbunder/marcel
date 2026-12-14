@@ -141,11 +141,16 @@ Before connections for the family (M3), and partly before M2:
   the owner on 2026-12-13, from the app design session.)
 - Family management tools for parents: members, daily limits, cost report.
 - A member who hits their limit can ask a parent for more.
-- APP-ICON The app icon is two square eyes, like the avatar's, on the member's main colour, with a
-  white light in each eye and a cheek under each eye in the second colour; the same picture in
-  light and dark mode; named Marcel for everyone (ADR-015, owner, 2026-12-14; the exact 20 by 20
-  pixel drawing is in ADR-015). One bundled icon per colour pair, 66 in all, made by a script
-  when the app is built, switched when the avatar's colours change (iOS shows its own notice).
+- APP-ICON The app icon is two square eyes alone, like the avatar's, on the member's main colour,
+  with a white light in each eye; no cheeks; the same picture in light and dark mode; named
+  Marcel for everyone (ADR-015, owner, 2026-12-14; the exact 20 by 20 pixel drawing is in
+  ADR-015). One bundled icon per main colour, 22 in all, made by a script when the app is built,
+  switched when the avatar's colours change (iOS shows its own notice). Already in the app: the
+  single icon in the default pink giraffe's colours, which replaced the bow tie.
+- APP-WELCOME-QUIET Welcome matches the wireframes: "Scan the code" and "Paste the link" as two
+  buttons, then "Connect" after pasting (not "Sign in"); one thing on screen at a time instead of
+  the camera box, paste field, button and two explanations together. From the UI session's
+  comparison, 2026-12-14.
 - APP-WIDGET A home-screen widget with the member's avatar in its colours and "Ask <name>",
   opening the conversation; it follows a rename or a new avatar. A short screen in Settings
   shows how to add it. Owner, 2026-12-14.
