@@ -51,6 +51,8 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 - EVAL-1 A small set of checks against the real Claude model, run on demand.
 - OPS-2 Tracing with OpenTelemetry, kept on the home server.
 - OPS-3 A copy of the backups on another machine. Needs the owner to name the place.
+- OPS-5 The nightly backup also covers the new Harry's sign-ins (the `harry-kit-data` volume).
+  Its key is kept on the server beside Marcel's backups; the volume is not yet backed up.
 - OPS-4 The owner is told when a night's backup fails (fits with M5, Marcel speaks first).
 - IOS-GATES The same quality gates for the Swift code (lint, tests, coverage, CRAP, mutation).
 
