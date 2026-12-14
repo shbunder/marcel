@@ -60,15 +60,15 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
 - A member may give their assistant its own name, and that name is then used everywhere the app
   speaks of it (the owner, 2026-12-14). "Marcel" stays the name of the app and of the family's
   home server. How the assistant learns its name is board item ARCH-3.
-- The app icon is not an avatar (the owner). After the bow tie of the earlier app and ten other
-  ideas, the owner narrowed it to a face made of the avatar's own eye: two eyes, or a wink. It
-  is drawn on a 20 by 20 pixel grid, which an iPhone can draw exactly at every size, and the
-  light in the eye takes the member's second colour. Which of the three faces in the wireframes
-  is still open. It keeps the name Marcel for everyone and takes the member's two avatar
-  colours (the owner: "follow the colors if possible").
+- The app icon is not an avatar. It is two square eyes, "like the real avatar" (the owner,
+  2026-12-14): the avatar's own eye, two pixels wide and three tall with a white light at the
+  top right, drawn twice as large on a 20 by 20 pixel grid (across 3, 4, 6, 4, 3; down 7, 6, 7).
+  Twenty, because an iPhone draws the icon at 60, 120 and 180 pixels and 20 divides all three.
+  The ground is the member's main colour, the eyes are that avatar's dark outline colour, the
+  light stays white. It keeps the name Marcel for everyone. The second colour is not in the
+  icon, so one built-in icon per main colour is enough: 22, where 66 were counted before.
   An iPhone lets an app switch only between icons built into it, and shows a notice when it
-  does, so this needs one built-in icon per colour pair, 66 in all, made by a script. The name
-  under the icon cannot change.
+  does, so the icons are made by a script and built in. The name under the icon cannot change.
 - A home-screen widget shows the member's avatar and the name they gave it. An app cannot place
   a widget itself, so the app shows how to add it.
 - The Swift avatar needs a dark-mode drawing, and a test that its outline stays visible on the
