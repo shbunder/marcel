@@ -43,7 +43,7 @@ from pydantic_ai.messages import InstructionPart, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
-from marcel_agent.agent import MemberDeps
+from marcel_agent.agent import MARCELS_OWN_TOOLS, MemberDeps
 from marcel_agent.family import Role
 from marcel_agent.notes import ISSUER, Notes
 
@@ -235,7 +235,9 @@ class _Gateway(_ConnectionService):
         held = _held_by(self._kits)
         for name in tools.keys() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
-        return {name: tool for name, tool in tools.items() if name not in held}
+        for name in tools.keys() & MARCELS_OWN_TOOLS:
+            _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
+        return {name: tool for name, tool in tools.items() if name not in held and name not in MARCELS_OWN_TOOLS}
 
 
 def gateway_not_answering(url: str) -> str:
@@ -253,6 +255,14 @@ def _held_by(kits: Sequence['KitService']) -> dict[str, str]:
         for name in kit.names():
             held.setdefault(name, kit.service)
     return held
+
+
+def _tell_marcels_own(told: set[str], name: str, who: str) -> None:
+    """Logs, once, that a service offers a tool named like one of Marcel's own, which is kept (KIT-8b)."""
+    if f'own {name}' in told:
+        return
+    told.add(f'own {name}')
+    _log.warning("%s offers a tool named %s, like one of Marcel's own: that tool is left out.", who, name)
 
 
 def _tell_clash(told: set[str], what: str, name: str, *, kept: str, left_out: str) -> None:
@@ -457,9 +467,13 @@ class KitService:
         held = _held_by(self._earlier)
         for name in self.names() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=self.service)
+        for name in self.names() & MARCELS_OWN_TOOLS:
+            _tell_marcels_own(self._told, name, f'The connection service {self.service}')
 
         def own(group: str) -> list[mcp_types.Tool]:
-            return [tool for tool in copy.tools_of(group) if tool.name not in held]
+            return [
+                tool for tool in copy.tools_of(group) if tool.name not in held and tool.name not in MARCELS_OWN_TOOLS
+            ]
 
         first: list[AbstractToolset[MemberDeps]] = [FunctionToolset([_finder(self.service, groups)])] if many else []
         first += [self._toolset(group.id, own(group.id), note, starting=True) for group in groups]

@@ -157,6 +157,33 @@ class LogUsage(AbstractCapability[MemberDeps]):
         return response
 
 
+MARCELS_OWN_TOOLS = frozenset(
+    {
+        # Memory.
+        'read_memory',
+        'write_memory',
+        'delete_memory',
+        'search_memory',
+        # The member's files.
+        'read_file',
+        'write_file',
+        'edit_file',
+        'list_directory',
+        'search_files',
+        'find_files',
+        'create_directory',
+        'file_info',
+        # The time, and where the phone is.
+        'current_time',
+        PHONE_LOCATION.name,
+        # The model library's, for loading a group of a connection service.
+        'load_capability',
+    }
+)
+"""The names of the tools Marcel has of its own. A connection service's tool by one of these names is
+left out: two tools of one name would stop every message (KIT-8b). A test keeps this list exact."""
+
+
 TURN_BUDGET = 'turn'
 """The per-turn token budget's name. The library names a budget only in its error's text."""
 

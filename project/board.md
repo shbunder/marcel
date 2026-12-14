@@ -35,6 +35,18 @@ the phone, its own GPS")
   here?" asks permission once and answers for where the phone is (needs the weather tool to take a
   place: KIT-6).
 
+**Cards and charts in the conversation** (owner, 2026-12-14: "agui / a2ui like graphs are not working yet")
+- CARDS-1 Marcel can show a card in the conversation, not only text: A2UI (ADR-005), sent inside
+  the AG-UI stream. Marcel gets one broad tool, `show`, that takes an A2UI description; the app
+  draws A2UI's basic parts (text, image, rows and columns, a list, a button) in the app's own
+  look. Today Marcel can only write a file (it drew a week's weather as a picture in its own
+  folder, which the phone cannot open).
+- CARDS-2 Charts: a line and bar chart part for A2UI cards (A2UI's basic parts have none), drawn
+  by the app with Swift Charts in the app's colours: a week's weather, spending, anything with
+  numbers over time.
+- CARDS-3 A picture Marcel made (a chart, a drawing) is shown in the conversation and can be
+  saved or shared from there.
+
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
   its new lower default (`medium`) and the fallback model at its own. Needs a small real-model
@@ -138,8 +150,6 @@ by the owner; design in `design/core-and-family.md`)
   owner's iPhone: Connections listed the new Harry's four connections, and "what's the weather"
   was answered by the new Harry (the old one was asked for its tool list only); no errors. Each
   turn logs a warning for the three tools both offer, until the old Harry's are switched off.
-- KIT-8b A tool from a connection service named like one of Marcel's own tools (e.g.
-  `read_file`) still breaks every message; refuse or rename it at start.
 - KIT-9 Optional form fields (the app now requires every field), and several values for one field
   (old Harry read several published calendars).
 - WS-2 The offline sandbox per member, with the document libraries.
@@ -259,6 +269,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **KIT-8b** | A connection's tool named like one of Marcel's own no longer breaks every message | A connection service or the gateway offering, say, `read_file` made every message fail. Such a tool is now left out, once logged, and the service's other tools keep working. A test checks the list of Marcel's own tool names against the tools it is really given, so the list cannot fall behind. 609 tests, 2,582 of 2,582 planted bugs caught | 2026-12-14 |
 | **AUDIT-0** | Two fixes from the harness audit | A message stopped by the per-message token cap was reported to the app as "today's spending limit", which also takes away "try again"; it now says the message needed too much work, and can be tried again (test through the app's endpoint). Each model answer is logged with its tokens by how they are billed and why it stopped, counts only, never content. 606 tests, 2,553 of 2,553 planted bugs caught | 2026-12-14 |
 | **TIME-2** | Marcel can look up the exact time | Asked "what time is it?" on the real phone, Marcel could only give the hour. It now has a `current_time` tool: the date and the time to the minute in the family's time zone. The instructions still carry only the hour, so the prompt cache holds; the tool has a fixed id, because a pair test showed a changing one made what the model is sent differ every turn. 600 tests, 2,524 of 2,524 planted bugs caught | 2026-12-14 |
 | **APP-4b** | A softer, shorter blur at the top | Owner, on the real phone: the blur started too low. The band is now 112 points from the top of the safe area (was 142) and fades out over its last 48 (was 26), so more of the conversation stays sharp. The last two build warnings are gone (a deprecated light/dark hook, two badge colour lookups). 313 app tests in the simulator; installed on the owner's phone | 2026-12-14 |

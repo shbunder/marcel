@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
 from pydantic_ai import DeferredToolRequests, RunContext
-from pydantic_ai.capabilities import ModelFallback
+from pydantic_ai.capabilities import Capability, ModelFallback
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -18,6 +18,7 @@ from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 
 from marcel_agent.agent import (
     INSTRUCTIONS,
+    MARCELS_OWN_TOOLS,
     MarcelAgent,
     MemberDeps,
     assistant_block,
@@ -339,3 +340,25 @@ async def test_each_model_answer_is_logged_with_its_tokens_by_how_they_are_bille
         'model answered: model=function:reply: finish=stop member=ann '
         'input=1200 cache_write=200 cache_read=900 output=40'
     ]
+
+
+async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_given() -> None:
+    """A connection service's tool by one of these names is left out (KIT-8b), so the list must not fall behind."""
+    offered: set[str] = set()
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        offered.update(tool.name for tool in info.function_tools)
+        return ModelResponse(parts=[TextPart('ok')])
+
+    def a_tool() -> str:
+        """A connection's tool, in a group that loads on request: it brings the library's loading tool."""
+        return 'x'
+
+    group = Capability[MemberDeps](id='service/group', description='A group', toolsets=[FunctionToolset([a_tool])])
+    agent = build_agent(
+        Settings(), memory_store=InMemoryMemoryStore(), toolsets=[], connections=[replace(group, defer_loading=True)]
+    )
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('Hi', deps=ANN)
+
+    assert offered == MARCELS_OWN_TOOLS

@@ -22,8 +22,10 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import ToolAnnotations, ToolDefinition
 from pydantic_ai.toolsets import DeferredLoadingToolset
+from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import MemberDeps
+from marcel_agent.agent import MemberDeps, build_agent
+from marcel_agent.config import Settings
 from marcel_agent.connections import (
     KIT,
     MANY_GROUPS,
@@ -740,8 +742,8 @@ def test_a_gateway_that_fails_for_another_reason_than_not_being_reached_still_en
 
 
 class StandInGateway:
-    """A gateway, the outside world here: a real MCP server in this process, with one read-only tool,
-    weather_forecast. It can be stopped."""
+    """A gateway, the outside world here: a real MCP server in this process, with two read-only tools,
+    weather_forecast and read_file. It can be stopped."""
 
     def __init__(self) -> None:
         server = MCPServer('gateway')
@@ -750,6 +752,11 @@ class StandInGateway:
         def weather_forecast() -> str:
             """The weather where the family lives."""
             return 'sunny, says the gateway'
+
+        @server.tool(annotations=mcp_types.ToolAnnotations(read_only_hint=True))
+        def read_file(path: str) -> str:
+            """A file, as the gateway reads it: named like one of Marcel's own tools (KIT-8b)."""
+            return 'a file, says the gateway'
 
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
@@ -841,3 +848,50 @@ def test_without_a_clash_the_gateways_tool_is_found_and_called(gateway: StandInG
     )
 
     assert 'sunny, says the gateway' in str(seen.answers)
+
+
+def test_a_tool_named_like_one_of_marcels_own_is_left_out_and_the_rest_of_the_service_works(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two tools of one name stop every message, so the service's read_file gives way to Marcel's (KIT-8b)."""
+    kit = _weather('harry', tmp_path / 'key.pem', 'weather_forecast', 'read_file')
+    shown: list[list[str]] = []
+    script = [('load_capability', {'id': 'harry/weather'}), ('weather_forecast', {})]
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        shown.append([tool.name for tool in info.function_tools])
+        return ModelResponse(parts=[ToolCallPart(*script.pop(0))] if script else [TextPart('done')])
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[], connections=[kit.capability()])
+    with agent.override(model=FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset()))):
+        agent.run_sync('hello', deps=_ctx(member='ben', role='member').deps)
+
+    assert shown[-1].count('read_file') == 1
+    assert 'weather_forecast' in shown[-1]
+    left_out = [record.getMessage() for record in caplog.records if 'one of Marcel' in record.getMessage()]
+    assert left_out == [
+        "The connection service harry offers a tool named read_file, like one of Marcel's own: that tool is left out."
+    ]
+
+
+def test_a_gateway_tool_named_like_one_of_marcels_own_is_left_out_and_logged_once(
+    gateway: StandInGateway, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = [('search_tools', {'queries': ['file']}), ('read_file', {'path': 'notes.md'})]
+    answers: list[str] = []
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        answers.extend(str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart))
+        return ModelResponse(parts=[ToolCallPart(*script.pop(0))] if script else [TextPart('done')])
+
+    settings = Settings(data_dir=tmp_path)
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[connections_toolset(gateway.url)])
+    with agent.override(model=FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset()))):
+        agent.run_sync('hello', deps=_ctx().deps)
+        agent.run_sync('hello again', deps=_ctx().deps)
+
+    assert 'a file, says the gateway' not in str(answers)
+    left_out = [record.getMessage() for record in caplog.records if 'one of Marcel' in record.getMessage()]
+    assert left_out == [
+        f"The gateway at {gateway.url} offers a tool named read_file, like one of Marcel's own: that tool is left out."
+    ]
