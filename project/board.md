@@ -28,8 +28,12 @@ the phone, its own GPS")
   the prompt cache holds); when Marcel calls it the turn ends with the call, and the app's answer,
   sent as the next turn's message, lets Marcel carry on. An app that does not answer breaks
   nothing: the next message is answered as usual. `current_time` stays on the server, so the time
-  works without the phone. Still to do: the app answers it (iOS asks permission the first time;
-  the town, the position to about a kilometre, the time zone; nothing kept on the phone).
+  works without the phone. App side built the same day: the app answers it (iOS asks permission
+  the first time; the town, the position to about a kilometre, the time zone; nothing kept on the
+  phone; "not allowed" or "does not know" otherwise) and posts the answer as the next turn, so the
+  member sees one reply. 323 app tests. Still to show: on the owner's phone, "what's the weather
+  here?" asks permission once and answers for where the phone is (needs the weather tool to take a
+  place: KIT-6).
 
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at

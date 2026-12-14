@@ -27,7 +27,7 @@ struct AppStart {
         let tokens = KeychainTokenStore()
         return AppStart(
             pairing: Pairing(service: BackendPairingService(), tokens: tokens),
-            transport: { BackendTransport(address: $0.address, tokens: tokens) },
+            transport: { BackendTransport(address: $0.address, tokens: tokens, phone: PhoneLocator()) },
             connections: { BackendConnections(address: $0.address, tokens: tokens) },
             unsent: UserDefaultsUnsentStore())
     }

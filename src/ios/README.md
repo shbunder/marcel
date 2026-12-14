@@ -97,6 +97,13 @@ new link to connect again"). The rows that open something have a chevron. Discon
 token and the address and goes back to the welcome screen. The app
 also goes back there by itself when the backend no longer knows the phone's token.
 
+**Where the phone is (LOC-1).** Marcel can ask the phone where it is, when a question needs it ("the weather
+here"). The turn ends with that question; the app asks iOS (the first time, iOS asks the member's permission), and
+sends the answer as the next turn, so the member sees one reply. The answer is the town, the position to about a
+kilometre and the time zone, never the street; nothing is kept on the phone and nothing is watched in the background.
+Without permission, or without a position within 10 seconds, the answer says so. `PhoneLocator` asks iOS;
+`BackendTransport` answers and carries the reply on.
+
 **Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
 signing in again" when a sign-in stopped. Tapping it closes the sheet and opens Connections as a full screen. The app
 has no code for any one connection: every screen is drawn from the backend's `GET /connections` answer, so a

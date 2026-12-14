@@ -122,6 +122,20 @@ public struct Reply: Equatable, Sendable {
     /// What the member reads: the text, and for an approval the sentence that stands in for it (for Marcel).
     public var shownText: String { shownText(assistant: Assistant.marcel.name) }
 
+    /// What Marcel asked the phone, once the turn has ended waiting for the phone's answer (LOC-1).
+    public var questionsForThePhone: [Step] {
+        guard outcome == .finished else { return [] }
+        return steps.filter { !$0.done && PhoneAnswer.tools.contains($0.name) }
+    }
+
+    /// The same reply, going on in the turn that carries the phone's answers: its questions count as answered.
+    mutating func carryingOn() {
+        let asked = Set(questionsForThePhone.map(\.id))
+        for at in steps.indices where asked.contains(steps[at].id) { steps[at].done = true }
+        outcome = nil
+        runId = nil
+    }
+
     /// True while a tool is running: Marcel is working, not writing.
     public var isUsingATool: Bool { steps.contains { !$0.done } && outcome == nil }
 

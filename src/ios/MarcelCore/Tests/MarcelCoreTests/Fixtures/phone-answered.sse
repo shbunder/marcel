@@ -1,0 +1,12 @@
+data: {"type":"RUN_STARTED","timestamp":1797271401495,"threadId":"from-the-app","runId":"run-8","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797271401504,"messageId":"936d9e43-cbf7-4fac-8a16-0b3f5a5bd8ba","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797271401504,"messageId":"936d9e43-cbf7-4fac-8a16-0b3f5a5bd8ba","delta":"In Gent it is 6 degrees and dry."}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797271401505,"messageId":"936d9e43-cbf7-4fac-8a16-0b3f5a5bd8ba"}
+
+data: {"type":"CUSTOM","name":"pydantic_ai_conversation_saved","value":{"conversation_id":"ann","entry_ids":["01a275b9-3423-7747-8ba1-423e1dda3ef9","01a275b9-3423-7747-8ba1-423f473aac32"]}}
+
+data: {"type":"RUN_FINISHED","timestamp":1797271401507,"threadId":"from-the-app","runId":"run-8","outcome":{"type":"success"}}
+

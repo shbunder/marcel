@@ -137,6 +137,49 @@ final class BackendTransportTests: XCTestCase {
 
     // MARK: Refusals
 
+    // MARK: Questions for the phone (LOC-1)
+
+    func testWhenMarcelAsksThePhoneItsAnswerIsSentAndTheReplyCarriesOn() async throws {
+        let phone = FakePhone(answer: .located(place: "Gent, Belgium", latitude: 51.05, longitude: 3.72,
+                                               timeZone: "Europe/Brussels"))
+        transport = BackendTransport(address: address, tokens: tokens, session: server.session,
+                                     retryDelays: [.zero], phone: phone)
+        var turns = 0
+        server.on("POST /agent") { [unowned self] request in
+            turns += 1
+            let runId = request.json?["runId"] as? String ?? "?"
+            let name = turns == 1 ? "phone-question.sse" : "phone-answered.sse"
+            return .stream(try! recorded(name, runId: runId))
+        }
+
+        let all = replies(try await updates(transport.send("What is the weather here?")))
+
+        XCTAssertEqual(phone.questions, ["phone_location"])
+        let posted = server.requests.filter { $0.method == "POST" }
+        XCTAssertEqual(posted.count, 2)
+        let answer = try XCTUnwrap((posted[1].json?["messages"] as? [[String: Any]])?.first)
+        XCTAssertEqual(answer["role"] as? String, "tool")
+        XCTAssertEqual(answer["toolCallId"] as? String, "pyd_ai_tool_call_id__phone_location")
+        XCTAssertEqual(answer["content"] as? String, phone.answer.json)
+        XCTAssertFalse((answer["id"] as? String ?? "").isEmpty)
+        XCTAssertNotEqual(posted[0].json?["runId"] as? String, posted[1].json?["runId"] as? String)
+        let last = try XCTUnwrap(all.last)
+        XCTAssertEqual(last.text, "In Gent it is 6 degrees and dry.")
+        XCTAssertEqual(last.outcome, .finished)
+        XCTAssertEqual(last.steps, [Reply.Step(id: "pyd_ai_tool_call_id__phone_location", name: "phone_location",
+                                               done: true)])
+        XCTAssertFalse(all.dropLast().contains { $0.outcome != nil }, "the member sees one turn, not two")
+    }
+
+    func testWithoutAPhoneThatAnswersTheTurnEndsWithTheQuestion() async throws {
+        answerTurns(with: "phone-question.sse")
+
+        let all = replies(try await updates(transport.send("What is the weather here?")))
+
+        XCTAssertEqual(server.requests.filter { $0.method == "POST" }.count, 1)
+        XCTAssertEqual(all.last?.outcome, .finished)
+    }
+
     func testAPhoneTheBackendNoLongerKnowsIsSignedOut() async {
         server.on("POST /agent", .status(401, #"{"detail":"unknown or missing app token"}"#))
 
