@@ -60,10 +60,12 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
 - A member may give their assistant its own name, and that name is then used everywhere the app
   speaks of it (the owner, 2026-12-14). "Marcel" stays the name of the app and of the family's
   home server. How the assistant learns its name is board item ARCH-3.
-- The app icon is not an avatar (the owner). It is a bow tie, as the earlier app's icon was: the
-  default giraffe still wears one. It keeps the name Marcel for everyone and takes the member's
-  two avatar colours (the owner: "follow the colors if possible"). Which bow is open: the earlier
-  app's bow tie tiling, or one bow drawn in pixels like the avatars; both are in the wireframes.
+- The app icon is not an avatar (the owner). After the bow tie of the earlier app and ten other
+  ideas, the owner narrowed it to a face made of the avatar's own eye: two eyes, or a wink. It
+  is drawn on a 20 by 20 pixel grid, which an iPhone can draw exactly at every size, and the
+  light in the eye takes the member's second colour. Which of the three faces in the wireframes
+  is still open. It keeps the name Marcel for everyone and takes the member's two avatar
+  colours (the owner: "follow the colors if possible").
   An iPhone lets an app switch only between icons built into it, and shows a notice when it
   does, so this needs one built-in icon per colour pair, 66 in all, made by a script. The name
   under the icon cannot change.
