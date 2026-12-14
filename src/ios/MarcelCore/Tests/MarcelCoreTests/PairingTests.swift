@@ -157,9 +157,9 @@ final class FakePairingService: PairingService, @unchecked Sendable {
 
     var asked: [PairingLink] { lock.withLock { links } }
 
-    func token(for link: PairingLink) async throws -> String {
+    func answer(for link: PairingLink) async throws -> PairingAnswer {
         lock.withLock { links.append(link) }
         if refuse { throw Refused() }
-        return answer
+        return PairingAnswer(token: answer)
     }
 }

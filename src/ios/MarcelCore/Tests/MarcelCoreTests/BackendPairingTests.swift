@@ -20,7 +20,7 @@ final class BackendPairingTests: XCTestCase {
     func testTheCodeIsPostedAndTheTokenComesBack() async throws {
         server.on("POST /pair", .status(200, #"{"token": "new-app-token", "member": {"id": "ben", "name": "Ben"}}"#))
 
-        let token = try await service.token(for: try link())
+        let token = try await service.answer(for: try link()).token
 
         XCTAssertEqual(token, "new-app-token")
         let request = try XCTUnwrap(server.requests.first)
@@ -34,7 +34,7 @@ final class BackendPairingTests: XCTestCase {
     func testALocalBackendIsAskedOnItsOwnPort() async throws {
         server.on("POST /pair", .status(200, #"{"token": "t"}"#))
 
-        _ = try await service.token(for: try link("http://127.0.0.1:7499/pair#code"))
+        _ = try await service.answer(for: try link("http://127.0.0.1:7499/pair#code"))
 
         XCTAssertEqual(server.requests.first?.path, "/pair")
     }
@@ -43,7 +43,7 @@ final class BackendPairingTests: XCTestCase {
         server.on("POST /pair", .status(404, #"{"detail":"unknown, used or expired pairing code"}"#))
 
         do {
-            _ = try await service.token(for: try link())
+            _ = try await service.answer(for: try link())
             XCTFail("should have been refused")
         } catch {
             XCTAssertEqual(error as? PairingError, .linkNoLongerWorks)
@@ -54,7 +54,7 @@ final class BackendPairingTests: XCTestCase {
     func testABackendOutOfReachOrAnsweringStrangelySaysSo() async throws {
         server.on("POST /pair", .offline)
         do {
-            _ = try await service.token(for: try link())
+            _ = try await service.answer(for: try link())
             XCTFail("should have failed")
         } catch {
             XCTAssertEqual(error as? PairingError, .unreachable)
@@ -62,7 +62,7 @@ final class BackendPairingTests: XCTestCase {
 
         server.on("POST /pair", .status(500, "oops"))
         do {
-            _ = try await service.token(for: try link())
+            _ = try await service.answer(for: try link())
             XCTFail("should have failed")
         } catch {
             XCTAssertEqual(error as? PairingError, .refused(500))
@@ -70,7 +70,7 @@ final class BackendPairingTests: XCTestCase {
 
         server.on("POST /pair", .status(200, #"{"no": "token"}"#))
         do {
-            _ = try await service.token(for: try link())
+            _ = try await service.answer(for: try link())
             XCTFail("should have failed")
         } catch {
             XCTAssertEqual(error as? PairingError, .refused(200))

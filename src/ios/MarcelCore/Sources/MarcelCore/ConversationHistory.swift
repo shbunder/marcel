@@ -7,10 +7,13 @@ import Foundation
 public struct Conversation: Equatable, Sendable {
     public var messages: [ChatMessage]
     public var running: Bool
+    /// The member's assistant as it is now. Nil from an older backend that does not say.
+    public var assistant: Assistant?
 
-    public init(messages: [ChatMessage], running: Bool) {
+    public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil) {
         self.messages = messages
         self.running = running
+        self.assistant = assistant
     }
 }
 
@@ -18,16 +21,19 @@ public enum ConversationHistory {
     public static func conversation(from data: Data) throws -> Conversation {
         struct Running: Decodable { var running: Bool? }
         let running = try JSONDecoder().decode(Running.self, from: data).running ?? false
-        return Conversation(messages: try messages(from: data), running: running)
+        let assistant = Assistant.read(from: data)
+        return Conversation(messages: try messages(from: data, assistant: (assistant ?? .marcel).name),
+                            running: running, assistant: assistant)
     }
 
-    public static func messages(from data: Data) throws -> [ChatMessage] {
+    /// The rows; `assistant` is the name in the sentence that stands in for an approval.
+    public static func messages(from data: Data, assistant: String = Assistant.marcel.name) throws -> [ChatMessage] {
         let soFar = try JSONDecoder().decode(SoFar.self, from: data)
         var rows: [ChatMessage] = []
         var reply: ReplySoFar?
         var asked: Date?
         func endReply() {
-            if let done = reply?.row { rows.append(done) }
+            if let done = reply?.row(assistant: assistant) { rows.append(done) }
             reply = nil
         }
         for message in soFar.messages {
@@ -87,9 +93,9 @@ private struct ReplySoFar {
         last = time ?? last
     }
 
-    var row: ChatMessage {
+    func row(assistant: String) -> ChatMessage {
         // A tool call nobody answered is one that waits for the member's say-so.
-        let shown = waiting.isEmpty ? paragraphs : paragraphs + [Reply.approvalsComeLater]
+        let shown = waiting.isEmpty ? paragraphs : paragraphs + [Reply.approvalsComeLater(assistant: assistant)]
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work)
     }

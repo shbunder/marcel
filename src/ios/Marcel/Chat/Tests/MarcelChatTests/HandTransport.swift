@@ -20,8 +20,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     var conversationLoads: Int { lock.withLock { loads } }
 
     /// What `conversation()` answers from now on.
-    func conversationIs(_ rows: [ChatMessage], running: Bool = false) {
-        lock.withLock { history = [.success(Conversation(messages: rows, running: running))] }
+    func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil) {
+        lock.withLock { history = [.success(Conversation(messages: rows, running: running, assistant: assistant))] }
     }
     /// Answers these, one load after the other.
     func conversationsAre(_ answers: [Conversation]) { lock.withLock { history = answers.map { .success($0) } } }

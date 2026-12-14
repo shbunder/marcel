@@ -80,6 +80,11 @@ steps. A small grey word under the avatar shows only when Marcel is not simply t
 "ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
 day. While a reply is arriving you can type the next message but not send it.
 
+The member's assistant has the name they gave it (ADR-018): "Message Juno…" in the empty field, "Juno" for
+VoiceOver on the avatar, "Juno is out of reach" when a message was not answered. Until the backend says otherwise
+it is Marcel. "Marcel" stays the name of the app and of the family's home server: the welcome and lock screens,
+"the person who runs Marcel at home", "Marcel's server".
+
 Tapping the avatar opens a sheet with "This phone" (the backend's address, and since when it is paired) and
 "Disconnect this phone", which forgets the token and the address and goes back to the welcome screen. The app
 also goes back there by itself when the backend no longer knows the phone's token.
@@ -92,11 +97,13 @@ away. A phone without a passcode is never locked.
 All of it is in `MarcelCore`, with URLSession only.
 
 - **Pairing.** `POST <backend>/pair` with the code after the `#`. The token that comes back goes to the Keychain;
-  the backend's address and the time of pairing go to the app's settings. A used or old link shows "This link no
+  the backend's address, the time of pairing and the member's assistant (`assistant: {name, tone}`) go to the app's
+  settings. A backend that does not send `assistant` means Marcel. A used or old link shows "This link no
   longer works. Ask for a new one."
 - **The conversation so far.** `GET /conversation?limit=50` when the app starts and whenever it comes back from the
   background. What it loads replaces what is shown, because the backend's message ids differ from the ones used
-  while a reply streamed in.
+  while a reply streamed in. It also brings the assistant's current name and tone (`assistant`); a new name shows at
+  once and is kept with the pairing for the next start. The app keeps the tone but does not use it yet.
 - **A message.** `POST /agent`, read as AG-UI events (`AGUI.swift`). The reader is a plain function over the
   event lines and is tested on streams recorded from a real marcel-agent (`MarcelCore/Tests/MarcelCoreTests/Fixtures`).
 - **A dropped connection.** When the stream stops before the turn is over, the app asks `GET /agent`, which replays
@@ -134,14 +141,14 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 205 tests in five packages:
+`make -C src/ios test` runs 225 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 30 | Animation timing, states, sharp pixels, the avatar's look, no frame drawn to its edge |
-| MarcelCore | 85 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages |
-| MarcelChat | 32 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line |
+| MarcelCore | 98 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name |
+| MarcelChat | 39 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name |
 | MarcelWelcome | 9 | The lock, and the look of the welcome and lock screens |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator

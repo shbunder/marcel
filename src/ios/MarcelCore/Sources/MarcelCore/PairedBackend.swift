@@ -5,11 +5,18 @@ public struct PairedBackend: Codable, Equatable, Sendable {
     public var address: URL
     /// When this phone was paired. Nil for a pairing kept before this was recorded.
     public var pairedAt: Date?
+    /// The member's assistant as last heard from the backend. Nil for an older backend, or a pairing kept before this
+    /// was recorded.
+    public var assistant: Assistant?
 
-    public init(address: URL, pairedAt: Date? = nil) {
+    public init(address: URL, pairedAt: Date? = nil, assistant: Assistant? = nil) {
         self.address = address
         self.pairedAt = pairedAt
+        self.assistant = assistant
     }
+
+    /// The assistant's name, Marcel when the backend never said.
+    public var assistantName: String { (assistant ?? .marcel).name }
 }
 
 public protocol PairedBackendStore: Sendable {

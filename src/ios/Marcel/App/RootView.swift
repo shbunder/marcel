@@ -23,7 +23,7 @@ struct RootView: View {
         _lock = State(initialValue: lock)
         let backend = start.pairing.backend
         _backend = State(initialValue: backend)
-        _chat = State(initialValue: backend.map { ChatModel(transport: start.transport($0), unsent: start.unsent) })
+        _chat = State(initialValue: backend.map { Self.chat(for: $0, start) })
     }
 
     var body: some View {
@@ -62,8 +62,15 @@ struct RootView: View {
         let paired = try await start.pairing.pair(text)
         // No lock straight after signing in.
         lock.signedIn()
-        chat = ChatModel(transport: start.transport(paired), unsent: start.unsent)
+        chat = Self.chat(for: paired, start)
         backend = paired
+    }
+
+    /// The conversation for a paired phone. It starts with the assistant's name kept with the pairing, so it shows at
+    /// once, and keeps the name every load of the conversation brings (ADR-018).
+    private static func chat(for backend: PairedBackend, _ start: AppStart) -> ChatModel {
+        ChatModel(transport: start.transport(backend), unsent: start.unsent, assistant: backend.assistant,
+                  remember: { [pairing = start.pairing] in pairing.remember($0) })
     }
 
     /// "Disconnect this phone", or the backend no longer knows it: the token, the address and the unsent messages go.

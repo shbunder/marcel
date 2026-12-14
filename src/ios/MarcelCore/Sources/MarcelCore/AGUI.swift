@@ -66,8 +66,13 @@ public struct Reply: Equatable, Sendable {
         public var done: Bool
     }
 
-    /// Shown in place of an approval until approvals are built.
-    public static let approvalsComeLater = "Marcel wants to do something; approvals come later."
+    /// Shown in place of an approval until approvals are built, with the assistant's own name.
+    public static func approvalsComeLater(assistant name: String) -> String {
+        "\(name) wants to do something; approvals come later."
+    }
+
+    /// The same, for an assistant called Marcel.
+    public static let approvalsComeLater = approvalsComeLater(assistant: Assistant.marcel.name)
 
     /// The turn this is, from its first event.
     public private(set) var runId: String?
@@ -107,11 +112,15 @@ public struct Reply: Equatable, Sendable {
         return reply
     }
 
-    /// What the member reads: the text, and for an approval the sentence that stands in for it.
-    public var shownText: String {
+    /// What the member reads, with the assistant's own name in the sentence that stands in for an approval.
+    public func shownText(assistant name: String) -> String {
         guard outcome == .needsApproval else { return text }
-        return text.isEmpty ? Self.approvalsComeLater : text + "\n\n" + Self.approvalsComeLater
+        let sentence = Self.approvalsComeLater(assistant: name)
+        return text.isEmpty ? sentence : text + "\n\n" + sentence
     }
+
+    /// What the member reads: the text, and for an approval the sentence that stands in for it (for Marcel).
+    public var shownText: String { shownText(assistant: Assistant.marcel.name) }
 
     /// True while a tool is running: Marcel is working, not writing.
     public var isUsingATool: Bool { steps.contains { !$0.done } && outcome == nil }

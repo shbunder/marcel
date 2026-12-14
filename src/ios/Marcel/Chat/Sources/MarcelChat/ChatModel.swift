@@ -34,18 +34,33 @@ public final class ChatModel {
     private var current: Reply?
     private var answering = false
 
+    /// The name the member gave their assistant (ADR-018), as last heard from the backend; Marcel until it says.
+    public private(set) var assistantName: String
+
     @ObservationIgnored private let transport: any ChatTransport
     @ObservationIgnored private let store: any UnsentStore
+    @ObservationIgnored private let remember: (Assistant) -> Void
     @ObservationIgnored private let now: () -> Date
 
+    /// `assistant` is what pairing kept (nil: Marcel); `remember` keeps a new name the backend gives on a load, so it
+    /// shows at once after a restart.
     public init(transport: any ChatTransport, unsent: any UnsentStore = MemoryUnsentStore(),
+                assistant: Assistant? = nil, remember: @escaping (Assistant) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init, messages: [ChatMessage] = []) {
         self.transport = transport
         self.store = unsent
+        self.assistantName = (assistant ?? .marcel).name
+        self.remember = remember
         self.now = now
         self.messages = messages
         self.unsent = unsent.load()
     }
+
+    /// What the empty message field says: "Message Juno…".
+    public var placeholder: String { "Message \(assistantName)…" }
+
+    /// What VoiceOver reads for the message field.
+    public var fieldLabel: String { "Message to \(assistantName)" }
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -128,23 +143,27 @@ public final class ChatModel {
             case .failed(let why, let code):
                 keep(text, asked: asked, reply: replyId, reason: why, code: code, status: .problem)
             case .finished, .needsApproval: status = .here
-            case nil: keep(text, asked: asked, reply: replyId, reason: TransportError.lost.localizedDescription,
-                           status: .problem)
+            case nil: keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.lost), status: .problem)
             }
         } catch TransportError.signedOut {
             signedOut = true
         } catch TransportError.busy {
-            keep(text, asked: asked, reply: replyId, reason: TransportError.busy.localizedDescription, status: .problem)
+            keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.busy), status: .problem)
             await followTheRunningTurn()
             answering = false
             await reload()
         } catch {
             let away = (error as? TransportError) == .unreachable
-            keep(text, asked: asked, reply: replyId, reason: error.localizedDescription,
+            keep(text, asked: asked, reply: replyId, reason: sentence(error),
                  status: away ? .outOfReach : .problem)
         }
         answering = false
         current = nil
+    }
+
+    /// What went wrong, naming the assistant where it is the one that did not answer.
+    private func sentence(_ error: Error) -> String {
+        (error as? TransportError)?.sentence(assistant: assistantName) ?? error.localizedDescription
     }
 
     /// Puts the reply so far on screen, in place of what was shown of it.
@@ -159,8 +178,8 @@ public final class ChatModel {
         let over = reply.outcome != nil
         let work = reply.steps.isEmpty
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
-        let row = ChatMessage(id: id, author: .marcel, text: reply.shownText, isArriving: !over, time: started,
-                              work: work)
+        let row = ChatMessage(id: id, author: .marcel, text: reply.shownText(assistant: assistantName),
+                              isArriving: !over, time: started, work: work)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 
@@ -194,6 +213,10 @@ public final class ChatModel {
             let loaded = try await transport.conversation()
             guard !answering else { return }
             messages = loaded.messages
+            if let assistant = loaded.assistant {
+                assistantName = assistant.name
+                remember(assistant)
+            }
             if status == .outOfReach { status = .here }
             if loaded.running {
                 answering = true

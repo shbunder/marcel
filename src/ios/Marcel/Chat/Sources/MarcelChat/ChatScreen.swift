@@ -7,7 +7,6 @@ import SwiftUI
 /// A plain background, no lines, one accent colour (the member's). Older messages run up under the avatar.
 public struct ChatScreen: View {
     @Bindable var model: ChatModel
-    var name: String
     /// This phone's pairing, for the sheet behind the avatar.
     var phone: PairedBackend?
     var disconnect: () -> Void
@@ -20,10 +19,9 @@ public struct ChatScreen: View {
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
 
-    public init(model: ChatModel, name: String = "Marcel", phone: PairedBackend? = nil, showsSheet: Bool = false,
+    public init(model: ChatModel, phone: PairedBackend? = nil, showsSheet: Bool = false,
                 disconnect: @escaping () -> Void = {}) {
         self.model = model
-        self.name = name
         self.phone = phone
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
@@ -32,11 +30,11 @@ public struct ChatScreen: View {
     public var body: some View {
         feed
             .safeAreaInset(edge: .top, spacing: 0) {
-                ChatAvatarButton(name: name, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
+                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Never disabled for typing; only the send button waits for the reply to finish.
-                ChatComposerField(text: $model.draft, placeholder: "Message \(name)…", fieldLabel: "Message to \(name)",
+                ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
                                   focused: $typing, sendEnabled: model.canSend, look: look) { model.send() }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())

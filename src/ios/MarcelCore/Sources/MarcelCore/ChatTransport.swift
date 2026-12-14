@@ -37,16 +37,20 @@ public enum TransportError: Error, LocalizedError, Equatable {
     /// The backend answered with a status the app does not expect.
     case refused(Int)
 
-    public var errorDescription: String? {
+    /// What went wrong, naming the member's assistant where it is the one that did not answer. The home server stays
+    /// "Marcel".
+    public func sentence(assistant name: String) -> String {
         switch self {
         case .signedOut: "This phone is no longer connected to Marcel. Ask for a new link to connect it again."
-        case .busy: "Marcel was still answering an earlier message, so this one was not sent."
-        case .unreachable: "Marcel is out of reach. Check that this phone is online, then try again."
-        case .lost: "The connection broke and Marcel's answer was lost."
-        case .notDelivered: "This message did not reach Marcel."
+        case .busy: "\(name) was still answering an earlier message, so this one was not sent."
+        case .unreachable: "\(name) is out of reach. Check that this phone is online, then try again."
+        case .lost: "The connection broke and \(name)'s answer was lost."
+        case .notDelivered: "This message did not reach \(name)."
         case .refused(let status): "Marcel's server could not take this (error \(status))."
         }
     }
+
+    public var errorDescription: String? { sentence(assistant: Assistant.marcel.name) }
 }
 
 /// A stand-in for the backend: answers every message with the same canned text, word by word, with no network.

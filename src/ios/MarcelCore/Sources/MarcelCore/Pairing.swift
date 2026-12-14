@@ -1,8 +1,20 @@
 import Foundation
 
-/// Trades a pairing link's one-time code for the app token this phone uses from then on.
+/// What the backend gives for a pairing link's one-time code: the app token this phone uses from then on, and the
+/// member's assistant (nil from an older backend that does not say).
+public struct PairingAnswer: Equatable, Sendable {
+    public var token: String
+    public var assistant: Assistant?
+
+    public init(token: String, assistant: Assistant? = nil) {
+        self.token = token
+        self.assistant = assistant
+    }
+}
+
+/// Trades a pairing link's one-time code for the app token and the member's assistant.
 public protocol PairingService: Sendable {
-    func token(for link: PairingLink) async throws -> String
+    func answer(for link: PairingLink) async throws -> PairingAnswer
 }
 
 /// The real one: `POST <backend>/pair` with the link's code; the backend answers with the app token, once.
@@ -13,7 +25,7 @@ public struct BackendPairingService: PairingService {
         self.session = session
     }
 
-    public func token(for link: PairingLink) async throws -> String {
+    public func answer(for link: PairingLink) async throws -> PairingAnswer {
         var request = URLRequest(url: link.backend.appending(path: "pair"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -31,7 +43,7 @@ public struct BackendPairingService: PairingService {
             guard let paired = try? JSONDecoder().decode(Paired.self, from: data) else {
                 throw PairingError.refused(status)
             }
-            return paired.token
+            return PairingAnswer(token: paired.token, assistant: Assistant.read(from: data))
         case 404: throw PairingError.linkNoLongerWorks
         default: throw PairingError.refused(status)
         }
@@ -93,11 +105,20 @@ public struct Pairing: Sendable {
     @discardableResult
     public func pair(_ text: String) async throws -> PairedBackend {
         let link = try PairingLink(text)
-        let token = try await service.token(for: link)
+        let answer = try await service.answer(for: link)
         // The token first: an address is only remembered once its token is safely kept.
-        try tokens.save(token)
-        let backend = PairedBackend(address: link.backend, pairedAt: clock())
+        try tokens.save(answer.token)
+        let backend = PairedBackend(address: link.backend, pairedAt: clock(), assistant: answer.assistant)
         try backends.save(backend)
         return backend
+    }
+
+    /// Keeps the assistant's current name with the pairing, so it shows at once after a restart. Does nothing when
+    /// the phone is not paired.
+    public func remember(_ assistant: Assistant) {
+        guard var backend = backends.load(), backend.assistant != assistant else { return }
+        backend.assistant = assistant
+        // Only the name shown at the next start is at stake; the next load of the conversation brings it again.
+        try? backends.save(backend)
     }
 }
