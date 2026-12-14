@@ -17,7 +17,7 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
-| **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. Needs an Apple signing team. |
+| **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. Signing team set; the owner signs Xcode in to the Apple account (Settings, Accounts), then installs from Xcode. |
 
 ## Later
 
