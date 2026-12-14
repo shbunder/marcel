@@ -2,28 +2,36 @@
 
 The kit's own example service (`src/kit/example/service.py`) is started as its own program, on
 a free port, given marcel-agent's public key as the family would give it. marcel-agent is
-assembled the way the server starts it and pointed at it. Only the model is a stand-in: it
-searches for the tool the member's message names, calls it if it was found, and says what came
-back. It keeps every message it is sent, so a test can see what the model saw.
+assembled the way the server starts it and pointed at it. Only the model is a stand-in: it calls
+the tool the member's message names if it is offered, and otherwise loads the tool's group from
+the list it was shown, then says what came back. It keeps everything it is shown, so a test can
+see what the model saw.
 """
 
+import asyncio
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import time
 import urllib.request
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Generator, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+import httpx2
+import jwt
 import pytest
 from fastapi.testclient import TestClient
+from pydantic_ai import RunContext
 from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
+    ModelRequestPart,
     ModelResponse,
     TextPart,
     ToolCallPart,
@@ -32,7 +40,10 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
+from pydantic_ai.tools import ToolDefinition
 
+from marcel_agent.agent import MemberDeps
+from marcel_agent.connections import KitService, SignedNote
 from marcel_agent.family import hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE, Notes
@@ -40,14 +51,23 @@ from tests.support.app_driver import events_in, reply_text, turn_body
 
 # Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
 KIT = next(folder / 'src' / 'kit' for folder in Path(__file__).parents if (folder / 'src' / 'kit').is_dir())
+SERVICE = 'example-family'
 
-# What the stand-in model does for each message: the call it makes, and the words it searches with.
-CALLS: dict[str, tuple[str, dict[str, Any], str]] = {
-    'Is Up here?': ('media_search', {'title': 'up'}, 'find a film'),
-    'Ask for Up, the series': ('media_request', {'title': 'Up', 'kind': 'series'}, 'ask for a film'),
-    'Ask for Up': ('media_request', {'title': 'Up'}, 'ask for a film'),
-    'How much does the service hold?': ('admin_status', {}, 'how many films and notes'),
+# What the stand-in model does for each message: the group it loads, and the call it makes.
+CALLS: dict[str, tuple[str, str, dict[str, Any]]] = {
+    'Is Up here?': ('media', 'media_search', {'title': 'up'}),
+    'Ask for Up, the series': ('media', 'media_request', {'title': 'Up', 'kind': 'series'}),
+    'Ask for Up': ('media', 'media_request', {'title': 'Up'}),
+    'What do the notes say?': ('notes', 'notes_list', {}),
+    'Add milk to the notes': ('notes', 'notes_add', {'line': 'milk'}),
+    'How much does the service hold?': ('admin', 'admin_status', {}),
+    'How much do the notes hold?': ('notes', 'admin_status', {}),
 }
+EVERY_TOOL = {'media_search', 'media_request', 'notes_list', 'notes_add', 'admin_status'}
+"""Every tool of the example service."""
+
+CATALOGUE = 'The following capabilities are deferred and can be loaded using the `load_capability` tool.'
+"""How the model library starts the list of groups it shows the model."""
 
 
 def _free_port() -> int:
@@ -64,59 +84,130 @@ def marcels_key(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return folder / KEY_FILE
 
 
+class Running:
+    """The kit's example service, running as its own program, knowing marcel-agent's public key."""
+
+    def __init__(self, key: Path, port: int | None = None) -> None:
+        self.port = port or _free_port()
+        self.address = f'http://127.0.0.1:{self.port}/mcp'
+        self._started = subprocess.Popen(
+            [
+                *('uv', 'run', '--quiet', '--project', str(KIT)),
+                *('uvicorn', '--factory', 'example.service:service.app', '--host', '127.0.0.1'),
+                *('--port', str(self.port)),
+            ],
+            cwd=KIT,
+            env={**os.environ, 'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys())},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            self._wait_until_up()
+        except BaseException:
+            self.stop()
+            raise
+
+    def _wait_until_up(self) -> None:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            assert self._started.poll() is None, 'the kit service stopped while starting'
+            try:
+                with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/health', timeout=1) as answer:
+                    if json.load(answer)['status'] == 'ok':
+                        return
+            except OSError:
+                time.sleep(0.2)
+        pytest.fail('the kit service did not come up within a minute')
+
+    def stop(self) -> None:
+        self._started.terminate()
+        self._started.wait(timeout=10)
+
+
 @pytest.fixture(scope='module')
 def kit_service(marcels_key: Path) -> Generator[str]:
-    """The kit's example service, running as its own program, knowing marcel-agent's public key.
-    Gives its address for MCP."""
-    port = _free_port()
-    public_keys = Notes(marcels_key).public_keys()
-    started = subprocess.Popen(
-        [
-            *('uv', 'run', '--quiet', '--project', str(KIT)),
-            *('uvicorn', '--factory', 'example.service:service.app', '--host', '127.0.0.1', '--port', str(port)),
-        ],
-        cwd=KIT,
-        env={**os.environ, 'MARCEL_KIT_AGENT_KEYS': json.dumps(public_keys)},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    """The example service, for every test of this file that does not stop it. Gives its address for MCP."""
+    running = Running(marcels_key)
     try:
-        _wait_until_up(f'http://127.0.0.1:{port}/health', started)
-        yield f'http://127.0.0.1:{port}/mcp'
+        yield running.address
     finally:
-        started.terminate()
-        started.wait(timeout=10)
+        running.stop()
 
 
-def _wait_until_up(health: str, started: subprocess.Popen[bytes]) -> None:
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        assert started.poll() is None, 'the kit service stopped while starting'
-        try:
-            with urllib.request.urlopen(health, timeout=1) as answer:
-                if json.load(answer)['status'] == 'ok':
-                    return
-        except OSError:
-            time.sleep(0.2)
-    pytest.fail('the kit service did not come up within a minute')
+@pytest.fixture
+def own_service(marcels_key: Path) -> Generator[Running]:
+    """An example service of the test's own, which the test may stop."""
+    running = Running(marcels_key)
+    try:
+        yield running
+    finally:
+        running.stop()
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What the model was shown for one answer: its instructions and the tools it was offered.
+    `since`: what the model library added to the conversation since, in its own voice, such as a
+    changed list of groups. It leaves the instructions as they were, so the prompt cache holds."""
+
+    instructions: str
+    tools: tuple[ToolDefinition, ...]
+    since: str = field(default='', compare=False)
+
+    @property
+    def names(self) -> set[str]:
+        return {tool.name for tool in self.tools}
+
+    @property
+    def groups(self) -> list[str]:
+        """The latest list of groups, one line each, as the model library wrote it."""
+        found = re.findall(re.escape(CATALOGUE) + r'[^\n]*\n((?:- [^\n]*\n?)*)', f'{self.instructions}\n{self.since}')
+        return found[-1].splitlines() if found else []
 
 
 SEEN: list[ModelMessage] = []
 """Every message the stand-in model was sent, in this test."""
+SHOWN: list[Shown] = []
+"""What the stand-in model was shown for each answer, in this test."""
+ADDRESSES: list[str] = []
+"""The path of every request marcel-agent sent the service, in order."""
+CALLERS: list[tuple[str, str]] = []
+"""Who the note on each of those requests named: the member and their role."""
+
+
+@pytest.fixture(autouse=True)
+def addresses_are_noted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request to a kit service carries a signed note, so the note's signer sees its address."""
+    signs = SignedNote.auth_flow
+
+    def noting(self: SignedNote, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
+        signed = next(signs(self, request))
+        claims = jwt.decode(
+            signed.headers['Authorization'].removeprefix('Bearer '), options={'verify_signature': False}
+        )
+        ADDRESSES.append(signed.url.path)
+        CALLERS.append((claims['sub'], claims['role']))
+        yield signed
+
+    ADDRESSES.clear()
+    CALLERS.clear()
+    monkeypatch.setattr(SignedNote, 'auth_flow', noting)
+
+
+@dataclass
+class Marcel:
+    client: TestClient
+    services: tuple[KitService, ...]
 
 
 @pytest.fixture
-def marcel(
-    kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Generator[TestClient]:
+def marcel(kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Marcel]:
     """marcel-agent, assembled the way the server starts it, pointed at the running kit service by
     its address and its name. Ann is the family's owner, Ben a member."""
-    yield from _marcel(kit_service, 'example-family', marcels_key, tmp_path, monkeypatch)
+    yield from _marcel(kit_service, SERVICE, marcels_key, tmp_path, monkeypatch)
 
 
-def _marcel(
-    address: str, service: str, key: Path, data: Path, monkeypatch: pytest.MonkeyPatch
-) -> Generator[TestClient]:
+def _marcel(address: str, service: str, key: Path, data: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Marcel]:
     family = [_member('ann', 'owner'), _member('ben', 'member')]
     (data / 'family.json').write_text(json.dumps(family))
     shutil.copy2(key, data / KEY_FILE)
@@ -125,13 +216,14 @@ def _marcel(
     monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', service)
     monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
     SEEN.clear()
+    SHOWN.clear()
     backend = build_backend()
-    # A model that cannot search for tools by itself, so it uses the search marcel-agent offers.
+    # A model that cannot search for tools by itself, as a model without the provider's own search.
     stand_in = FunctionModel(
         stream_function=_streams_its_answer, profile=ModelProfile(supported_native_tools=frozenset())
     )
     with backend.agent.override(model=stand_in), TestClient(backend.app) as client:
-        yield client
+        yield Marcel(client, backend.services)
 
 
 def _member(member_id: str, role: str) -> dict[str, str]:
@@ -147,7 +239,16 @@ def _member(member_id: str, role: str) -> dict[str, str]:
 async def _streams_its_answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
     """The same answer, streamed the way the app's endpoint asks for it."""
     SEEN.extend(messages)
-    [part] = _finds_and_calls_the_tool(messages).parts
+    since = '\n'.join(
+        part.content
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, UserPromptPart) and isinstance(part.content, str) and part.content.startswith('<system>')
+    )
+    shown = Shown(info.instructions or '', tuple(info.function_tools), since)
+    SHOWN.append(shown)
+    [part] = _loads_and_calls_the_tool(messages, shown).parts
     if isinstance(part, TextPart):
         yield part.content
     else:
@@ -155,43 +256,195 @@ async def _streams_its_answer(messages: list[ModelMessage], info: AgentInfo) -> 
         yield {0: DeltaToolCall(name=part.tool_name, json_args=part.args_as_json_str())}
 
 
-def _finds_and_calls_the_tool(messages: list[ModelMessage]) -> ModelResponse:
-    first = messages[0]
-    assert isinstance(first, ModelRequest)
-    [asked] = [part.content for part in first.parts if type(part) is UserPromptPart]
-    tool, arguments, words = CALLS[str(asked)]
+def _loads_and_calls_the_tool(messages: list[ModelMessage], shown: Shown) -> ModelResponse:
+    """Calls the tool if it is offered. If not, loads its group, or else the service, if either is
+    in the list. Then says what came back."""
+    this_turn = _since_the_last_message_of_the_member(messages)
+    [asked] = [
+        part.content for part in this_turn[0].parts if isinstance(part, UserPromptPart) and _from_the_member(part)
+    ]
+    group, tool, arguments = CALLS[str(asked)]
     answered = {
         part.tool_name: part.content
-        for message in messages
+        for message in this_turn
         if isinstance(message, ModelRequest)
         for part in message.parts
         if isinstance(part, ToolReturnPart)
     }
-    if 'search_tools' not in answered:
-        return ModelResponse(parts=[ToolCallPart('search_tools', {'queries': [words]})])
-    searched: dict[str, Any] = answered['search_tools']  # pyrefly: ignore[bad-assignment]  (a search returns a dict)
-    found = [match['name'] for match in searched['discovered_tools']]
-    if tool not in found:
-        return ModelResponse(parts=[TextPart(f'No {tool} for me. Found: {", ".join(sorted(found))}')])
-    if tool not in answered:
+    loaded: dict[str, str] | None = answered.get('load_capability')  # pyrefly: ignore[bad-assignment]  (a load answers a dict)
+    if tool in answered:
+        return ModelResponse(parts=[TextPart(f'The service says: {json.dumps(answered[tool])}')])
+    if loaded is not None and not loaded['message'].startswith("Capability '"):
+        return ModelResponse(parts=[TextPart(f'Loading said: {loaded["message"]}')])
+    if tool in shown.names:
         return ModelResponse(parts=[ToolCallPart(tool, arguments)])
-    return ModelResponse(parts=[TextPart(f'The service says: {json.dumps(answered[tool])}')])
+    if loaded is not None:
+        return ModelResponse(parts=[TextPart(f'No {tool} after loading.')])
+    for line in shown.groups:
+        name = line[2:].split(':')[0]
+        # The tool's group, or a service shown as one line because its groups could not be read.
+        if name == f'{SERVICE}/{group}' or '/' not in name:
+            return ModelResponse(parts=[ToolCallPart('load_capability', {'id': name})])
+    return ModelResponse(parts=[TextPart(f'No {group} for me. Groups: {" ".join(shown.groups)}')])
 
 
-def _ask(marcel: TestClient, member: str, text: str) -> str:
-    reply = marcel.post('/agent', json=turn_body(text), headers={'Authorization': f'Bearer {member}-app'})
+def _since_the_last_message_of_the_member(messages: list[ModelMessage]) -> list[ModelMessage]:
+    starts = max(
+        index
+        for index, message in enumerate(messages)
+        if isinstance(message, ModelRequest) and any(_from_the_member(part) for part in message.parts)
+    )
+    return messages[starts:]
+
+
+def _from_the_member(part: ModelRequestPart) -> bool:
+    """A message of the member's, not one the model library writes in the user's place, such as
+    `<system>The following tool(s) are now available ...` after a load."""
+    return type(part) is UserPromptPart and not str(part.content).startswith('<system>')
+
+
+def _ask(marcel: Marcel, member: str, text: str) -> str:
+    reply = marcel.client.post('/agent', json=turn_body(text), headers={'Authorization': f'Bearer {member}-app'})
     assert reply.status_code == 200, reply.text
     return reply.text
 
 
-def test_a_tool_that_reads_runs_without_asking(marcel: TestClient) -> None:
+MEDIA = f'- {SERVICE}/media: Films and series: look one up, ask for one'
+NOTES = f'- {SERVICE}/notes: The family notes: read them, add a line'
+ADMIN = f'- {SERVICE}/admin: Looking after this service: what it holds'
+
+
+# What the model sees first.
+
+
+def test_before_loading_the_model_sees_one_line_per_group_the_member_may_have_and_the_tool_that_starts_loaded(
+    marcel: Marcel,
+) -> None:
+    _ask(marcel, 'ben', 'Is Up here?')
+
+    first = SHOWN[0]
+    assert first.groups == [MEDIA, NOTES]
+    assert first.names & EVERY_TOOL == {'media_search'}
+    assert 'load_capability' in first.names
+
+
+def test_the_owner_sees_the_group_for_the_owner_as_well(marcel: Marcel) -> None:
+    _ask(marcel, 'ann', 'Is Up here?')
+
+    assert SHOWN[0].groups == [MEDIA, NOTES, ADMIN]
+    assert SHOWN[0].names & EVERY_TOOL == {'media_search'}
+
+
+def test_what_the_model_sees_first_is_the_same_from_one_turn_to_the_next_and_needs_no_call_to_the_service(
+    marcel: Marcel,
+) -> None:
+    ADDRESSES.clear()  # The copy of the service's tools was read when marcel-agent started.
+
+    _ask(marcel, 'ben', 'Is Up here?')
+    first_turn = SHOWN[0]
+    SHOWN.clear()
+    _ask(marcel, 'ben', 'Is Up here?')
+
+    assert SHOWN[0] == first_turn
+    # Only the two calls of media_search reached the service; nothing was asked to show the model its tools.
+    assert set(ADDRESSES) == {'/mcp/media'}
+
+
+def test_marcel_agent_reads_the_services_tools_when_it_starts(marcel: Marcel) -> None:
+    [service] = marcel.services
+
+    assert service.copy is not None
+    assert [group.id for group in service.copy.groups] == ['media', 'notes', 'admin']
+    assert {tool.name for tool in service.copy.tools} == EVERY_TOOL
+    # Read once, at the address for all groups, by marcel-agent itself as the owner, who may have every group.
+    assert ADDRESSES and set(ADDRESSES) == {'/mcp'}
+    assert set(CALLERS) == {('marcel-agent', 'owner')}
+
+
+# Loading a group.
+
+
+def test_loading_a_group_offers_exactly_that_groups_tools(marcel: Marcel) -> None:
+    _ask(marcel, 'ben', 'What do the notes say?')
+
+    before, after = SHOWN[0], SHOWN[1]
+    assert after.names - before.names == {'notes_list', 'notes_add'}
+    assert after.groups == before.groups
+
+
+def test_a_tool_is_called_at_its_groups_own_address(marcel: Marcel) -> None:
+    ADDRESSES.clear()
+    CALLERS.clear()
+
+    reply = _ask(marcel, 'ann', 'How much does the service hold?')
+
+    # The service names Ann: marcel-agent's note for her arrived and was accepted.
+    assert reply_text(reply) == 'The service says: {"films": 3, "notes": 0, "asked_by": "ann"}'
+    # Loading the group checked its tools there, and the call went there, for Ann.
+    assert set(ADDRESSES) == {'/mcp/admin'}
+    assert set(CALLERS) == {('ann', 'owner')}
+
+
+def test_a_group_for_the_owner_is_not_offered_to_a_member(marcel: Marcel) -> None:
+    reply = _ask(marcel, 'ben', 'How much does the service hold?')
+
+    assert reply_text(reply) == f'No admin for me. Groups: {MEDIA} {NOTES}'
+
+
+def test_a_load_that_finds_the_services_tools_changed_reads_them_again(marcel: Marcel) -> None:
+    [service] = marcel.services
+    assert service.copy is not None
+    # As if the service had added notes_add since marcel-agent read its tools.
+    service.copy = type(service.copy)(
+        service.copy.groups, tuple(tool for tool in service.copy.tools if tool.name != 'notes_add')
+    )
+
+    first = _ask(marcel, 'ann', 'Add milk to the notes')
+    second = _ask(marcel, 'ann', 'Add milk to the notes')
+
+    assert reply_text(first) == 'No notes_add after loading.'
+    assert {tool.name for tool in service.copy.tools} == EVERY_TOOL
+    [question] = events_in(second)[-1]['outcome']['interrupts']
+    assert question['message'] == 'Add "milk" to the family notes?'
+
+
+def test_a_groups_address_answers_only_for_that_groups_tools(marcel: Marcel) -> None:
+    [service] = marcel.services
+    assert service.copy is not None
+    # As if marcel-agent's copy put admin_status in the notes group: it is then called at /mcp/notes.
+    moved = [
+        tool.model_copy(update={'meta': {**(tool.meta or {}), 'marcel/group': 'notes'}})
+        if tool.name == 'admin_status'
+        else tool
+        for tool in service.copy.tools
+    ]
+    service.copy = type(service.copy)(service.copy.groups, tuple(moved))
+
+    reply = _ask(marcel, 'ann', 'How much do the notes hold?')
+
+    # The failure reaches the model as a failed result, which it can tell the member about.
+    assert reply_text(reply) == 'The service says: "Unknown tool: \'admin_status\'"'
+    [answer] = [
+        part
+        for message in SEEN
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'admin_status'
+    ][-1:]
+    assert answer.outcome == 'failed'
+
+
+# Asking first, and who is calling.
+
+
+def test_a_tool_that_reads_runs_without_asking(marcel: Marcel) -> None:
     reply = _ask(marcel, 'ben', 'Is Up here?')
 
     assert reply_text(reply) == ('The service says: {"films": [{"title": "Up", "year": 2009, "status": "available"}]}')
     assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
 
 
-def test_a_tool_that_writes_asks_in_its_declared_words_with_its_button(marcel: TestClient) -> None:
+def test_a_tool_that_writes_asks_in_its_declared_words_with_its_button(marcel: Marcel) -> None:
     reply = _ask(marcel, 'ben', 'Ask for Up, the series')
 
     outcome = events_in(reply)[-1]['outcome']
@@ -201,26 +454,29 @@ def test_a_tool_that_writes_asks_in_its_declared_words_with_its_button(marcel: T
     assert question['metadata'] == {'question': 'Request Up as a series for the family?', 'button': 'Request'}
 
 
-def test_an_optional_part_of_the_question_is_left_out_when_the_call_does_not_fill_it(marcel: TestClient) -> None:
+def test_an_optional_part_of_the_question_is_left_out_when_the_call_does_not_fill_it(marcel: Marcel) -> None:
     [question] = events_in(_ask(marcel, 'ben', 'Ask for Up'))[-1]['outcome']['interrupts']
 
     assert question['message'] == 'Request Up for the family?'
 
 
-def test_a_group_for_the_owner_is_not_offered_to_a_member(marcel: TestClient) -> None:
-    reply = _ask(marcel, 'ben', 'How much does the service hold?')
+def test_a_writing_tool_of_a_loaded_group_runs_at_its_groups_address_once_the_member_says_yes(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        [question] = events_in(_ask(marcel, 'ann', 'Add milk to the notes'))[-1]['outcome']['interrupts']
+        ADDRESSES.clear()
+        body = turn_body('')
+        body['messages'] = []
+        body['resume'] = [{'interruptId': question['id'], 'status': 'resolved', 'payload': {'approved': True}}]
 
-    assert reply_text(reply) == 'No admin_status for me. Found: media_search, notes_add, notes_list'
+        reply = marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ann-app'})
+
+        assert reply_text(reply.text) == 'The service says: {"line": "milk", "count": 1}'
+        assert set(ADDRESSES) == {'/mcp/notes'}
 
 
-def test_a_group_for_the_owner_is_offered_to_the_owner_and_the_tool_sees_who_is_calling(marcel: TestClient) -> None:
-    reply = _ask(marcel, 'ann', 'How much does the service hold?')
-
-    # The service names Ann: marcel-agent's note for her arrived and was accepted.
-    assert reply_text(reply) == 'The service says: {"films": 3, "notes": 0, "asked_by": "ann"}'
-
-
-def test_the_note_never_reaches_the_model(marcel: TestClient) -> None:
+def test_the_note_never_reaches_the_model(marcel: Marcel) -> None:
     _ask(marcel, 'ann', 'How much does the service hold?')
 
     seen = ModelMessagesTypeAdapter.dump_json(SEEN).decode()
@@ -230,11 +486,103 @@ def test_the_note_never_reaches_the_model(marcel: TestClient) -> None:
     assert 'ann-connections' not in seen
 
 
+# A service that does not answer.
+
+NOT_ANSWERING = (
+    f'The {SERVICE} service is not answering, so its tools cannot be used right now. '
+    'Nothing was done. Tell the person, and try again later.'
+)
+
+
+def test_a_service_that_stopped_leaves_marcel_answering_and_a_load_says_so_plainly(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        own_service.stop()
+
+        reply = _ask(marcel, 'ben', 'What do the notes say?')
+
+        assert reply_text(reply) == f'Loading said: {NOT_ANSWERING}'
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+
+
+def test_a_service_that_stopped_after_a_group_was_loaded_fails_the_call_with_a_plain_sentence(
+    own_service: Running,
+    marcels_key: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        _ask(marcel, 'ben', 'What do the notes say?')
+        own_service.stop()
+        caplog.clear()
+
+        reply = _ask(marcel, 'ben', 'What do the notes say?')
+
+        assert reply_text(reply) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+        [logged] = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+        assert logged.getMessage() == f'notes_list could not be reached at {own_service.address}/notes'
+        assert logged.exc_info is not None
+
+
+def test_a_service_that_is_down_when_marcel_starts_shows_one_line_and_loading_it_says_so_plainly(
+    marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    nobody = f'http://127.0.0.1:{_free_port()}/mcp'
+    for marcel in _marcel(nobody, SERVICE, marcels_key, tmp_path, monkeypatch):
+        reply = _ask(marcel, 'ben', 'Is Up here?')
+
+        assert SHOWN[0].groups == [f'- {SERVICE}: Not answering right now. Load it to try again.']
+        assert SHOWN[0].names & EVERY_TOOL == set()
+        assert reply_text(reply) == f'Loading said: {NOT_ANSWERING}'
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+        logged = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+        # At the start, at the start of the turn, and when the AI loaded the service's line.
+        assert [record.getMessage() for record in logged] == [
+            f'The tools of {SERVICE} could not be read at {nobody}'
+        ] * 3
+        assert all(record.exc_info is not None for record in logged)
+
+
+def test_a_service_that_comes_up_after_marcel_is_offered_from_the_next_message(
+    marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port = _free_port()
+    for marcel in _marcel(f'http://127.0.0.1:{port}/mcp', SERVICE, marcels_key, tmp_path, monkeypatch):
+        while_down = _ask(marcel, 'ben', 'Is Up here?')
+        running = Running(marcels_key, port)
+        try:
+            SHOWN.clear()
+            once_up = _ask(marcel, 'ben', 'Is Up here?')
+        finally:
+            running.stop()
+
+        assert reply_text(while_down) == f'Loading said: {NOT_ANSWERING}'
+        assert SHOWN[0].groups == [MEDIA, NOTES]
+        assert reply_text(once_up).startswith('The service says: {"films": [{"title": "Up"')
+
+
+def test_loading_the_line_of_a_service_that_came_up_meanwhile_says_its_groups_follow(
+    own_service: Running, marcels_key: Path
+) -> None:
+    service = KitService(own_service.address, service=SERVICE, notes=Notes(marcels_key))
+    ben = MemberDeps(member_id='ben', role='member', connections_token='', daily_budget_usd=None)
+
+    said = asyncio.run(service.loaded(SERVICE, cast(RunContext[MemberDeps], type('Ctx', (), {'deps': ben})())))
+
+    assert said == f'The {SERVICE} service is answering again. Its groups are offered from the next message.'
+    assert service.copy is not None
+    assert [group.id for group in service.copy.groups] == ['media', 'notes', 'admin']
+
+
 def test_a_service_that_marcel_agent_signs_for_by_the_wrong_name_lets_nothing_in(
     kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for marcel in _marcel(kit_service, 'another-family', marcels_key, tmp_path, monkeypatch):
         reply = _ask(marcel, 'ann', 'Is Up here?')
 
-        assert events_in(reply)[-1]['type'] == 'RUN_ERROR'
+        assert marcel.services[0].copy is None
         assert 'The service says' not in reply_text(reply)
+        assert 'another-family service is not answering' in reply_text(reply)

@@ -63,7 +63,10 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 
 **One core for every family; each family runs its own connection service** (ADR-016, decided
 by the owner; design in `design/core-and-family.md`)
-- KIT-3 Groups and step-by-step loading in marcel-agent.
+- KIT-3b Tool names from several services can clash (groups are already named per service);
+  the cached copy of a service's tools lives in memory only; `INSTRUCTIONS` still says "search
+  for a tool", which for a kit service now means loading a group (rewording resets the cache:
+  do it together with NAME-3, which changes INSTRUCTIONS anyway).
 - KIT-2b The kit itself refuses a tool of a group the calling member may not have (today
   marcel-agent only leaves it out). And a question shows words the AI chose (the blanks), so a
   cleverly worded title reaches the approval card: belongs with SAFE-1.
@@ -139,10 +142,10 @@ Before connections for the family (M3), and partly before M2:
 - Family management tools for parents: members, daily limits, cost report.
 - A member who hits their limit can ask a parent for more.
 - APP-ICON The app icon is two square eyes, like the avatar's, on the member's main colour, with a
-  white light in each eye; named Marcel for everyone (ADR-015, owner, 2026-12-14; the exact
-  20 by 20 pixel drawing and the dark version are in ADR-015). One bundled icon per main colour,
-  22 in all, made by a script when the app is built, switched when the avatar's colour changes
-  (iOS shows its own notice).
+  white light in each eye and a cheek under each eye in the second colour; the same picture in
+  light and dark mode; named Marcel for everyone (ADR-015, owner, 2026-12-14; the exact 20 by 20
+  pixel drawing is in ADR-015). One bundled icon per colour pair, 66 in all, made by a script
+  when the app is built, switched when the avatar's colours change (iOS shows its own notice).
 - APP-WIDGET A home-screen widget with the member's avatar in its colours and "Ask <name>",
   opening the conversation; it follows a rename or a new avatar. A short screen in Settings
   shows how to add it. Owner, 2026-12-14.
@@ -216,3 +219,4 @@ conversation to ask something on the side)
 | **KIT-1b** | Marcel asks in the connection's own words | marcel-agent recognises a kit service and reads its declarations cautiously: anything missing or slightly off means "asks first". A paused writing tool reaches the app with the declared question, its blanks filled from the call (optional parts dropped when empty), and the declared button. A group for the owner is not offered to other members. Proven with the real example service started as its own program | 2026-12-13 |
 | **KIT-2** | Who is calling | marcel-agent signs a one-minute note for every call to a kit service (a standard JWT, Ed25519; key made at first start, in the data folder, in the backup; public key at `/.well-known/jwks.json`). The kit checks it before any tool runs; 16 kinds of bad note are refused with 401. A tool takes a `Caller` to know who asks. Personal tokens per member for Claude Code and Desktop. The note never reaches the model. 338 agent tests, 1,413 of 1,413 planted bugs caught; 170 kit tests | 2026-12-13 |
 | **KIT-1c** | The kit has marcel-agent's gates | CRAP score, four layering rules (each proven able to fail), mutation testing: 1,013 of 1,013 planted bugs caught, three lines exempt with their reasons. Found on the way: no test would have noticed if a group's own address lost its door; one now does. 198 tests, 100% coverage. In CI as kit-mutation | 2026-12-14 |
+| **KIT-3** | Marcel loads a family service's tools group by group | Before loading anything, the AI sees one line per group the member may have (the same, byte for byte, from turn to turn, so the prompt cache holds) and the one tool marked to start loaded. Loading a group offers exactly its tools, which are then called at the group's own address. The service's tool list is read once at start and kept; it is read again when a load finds it changed. A service that is down: Marcel still answers, and says so in one plain sentence. Above 15 groups, names only and a search. Proven against the real example service, 20 tests; 368 tests, 1,718 of 1,718 planted bugs caught | 2026-12-14 |

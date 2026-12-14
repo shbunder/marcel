@@ -53,7 +53,9 @@ def build_agent(
     *,
     memory_store: MemoryStore,
     toolsets: Sequence[AbstractToolset[MemberDeps]],
+    connections: Sequence[AbstractCapability[MemberDeps]] = (),
 ) -> MarcelAgent:
+    """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities."""
     capabilities: list[AbstractCapability[MemberDeps]] = [
         Memory(memory_store, namespace=member_id),
         SpendLimits(
@@ -73,6 +75,7 @@ def build_agent(
     ]
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))
+    capabilities.extend(connections)
     return Agent(
         settings.model,
         deps_type=MemberDeps,

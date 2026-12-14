@@ -11,7 +11,7 @@ from pydantic_ai_harness.memory import SqliteMemoryStore
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import create_app
 from marcel_agent.config import Settings
-from marcel_agent.connections import connections_toolset
+from marcel_agent.connections import KitService, connections_toolset
 from marcel_agent.family import FamilyFile
 from marcel_agent.notes import Notes
 
@@ -20,6 +20,7 @@ from marcel_agent.notes import Notes
 class Backend:
     app: FastAPI
     agent: MarcelAgent
+    services: tuple[KitService, ...] = ()
 
 
 def build() -> FastAPI:
@@ -29,15 +30,23 @@ def build() -> FastAPI:
 def build_backend() -> Backend:
     """The backend as the server starts it, with the connections at the configured address."""
     settings = Settings()
+    if not settings.connections_service:
+        return assemble(settings, toolsets=[connections_toolset(settings.connections_url)])
     # Signs with the key assemble() makes at the start, in the same folder.
     notes = Notes.in_folder(settings.data_dir)
-    connections = connections_toolset(settings.connections_url, service=settings.connections_service, notes=notes)
-    return assemble(settings, toolsets=[connections])
+    # One kit service today. Several would each be one KitService in this list, each with its own
+    # address and name; the AI sees every group as `<service>/<group>`, so their groups never clash.
+    services = [KitService(settings.connections_url, service=settings.connections_service, notes=notes)]
+    return assemble(settings, services=services)
 
 
-def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]]) -> Backend:
+def assemble(
+    settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]] = (), services: Sequence[KitService] = ()
+) -> Backend:
     """Everything kept on disk lives in the data folder: the family, conversations, memory, and the
-    key marcel-agent signs its notes to connection services with."""
+    key marcel-agent signs its notes to connection services with.
+
+    `services`: kit services. Each one's tools are read when the server starts."""
     data = settings.data_dir
     family_file = data / 'family.json'
     if not family_file.exists():
@@ -56,6 +65,7 @@ def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDep
         settings,
         memory_store=SqliteMemoryStore(database=data / 'memory.sqlite'),
         toolsets=toolsets,
+        connections=[service.capability() for service in services],
     )
     app = create_app(
         agent=agent,
@@ -63,5 +73,6 @@ def assemble(settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDep
         notes=notes,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
         max_seconds_per_turn=settings.max_seconds_per_turn,
+        starting=[service.refresh for service in services],
     )
-    return Backend(app=app, agent=agent)
+    return Backend(app=app, agent=agent, services=tuple(services))

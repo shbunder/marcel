@@ -1,5 +1,7 @@
 """What the app talks to."""
 
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
@@ -33,9 +35,18 @@ def create_app(
     notes: Notes,
     conversations: ConversationStore,
     max_seconds_per_turn: float,
+    starting: Sequence[Callable[[], Awaitable[object]]] = (),
 ) -> FastAPI:
+    """`starting`: what to do once when the server starts, before the first request is answered."""
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
+        for start in starting:
+            await start()
+        yield
+
     # No generated API pages: this address is reachable from the internet through the tunnel.
-    app = FastAPI(openapi_url=None)
+    app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_conversation(agent, family, conversations, max_seconds_per_turn))
     return app

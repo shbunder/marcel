@@ -1,3 +1,5 @@
+import asyncio
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -5,14 +7,29 @@ from typing import Any, cast
 
 import httpx2
 import jwt
+import mcp.types as mcp_types
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.mcp import MCPToolset
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import ToolAnnotations, ToolDefinition
 from pydantic_ai.toolsets import DeferredLoadingToolset
 
 from marcel_agent.agent import MemberDeps
-from marcel_agent.connections import Declaration, SignedNote, caller, connections_toolset, declared
+from marcel_agent.connections import (
+    KIT,
+    MANY_GROUPS,
+    Copy,
+    Declaration,
+    Group,
+    KitService,
+    SignedNote,
+    connections_toolset,
+    declared,
+    members_token,
+)
 from marcel_agent.family import Role
 from marcel_agent.notes import Notes
 
@@ -46,20 +63,16 @@ def _tool(*, read_only: bool | None = None, meta: dict[str, Any] | None = None) 
     return ToolDefinition(name='media_request', annotations=annotations, metadata={'meta': meta})
 
 
-def test_marcel_conn_is_called_with_the_members_own_token(tmp_path: Path) -> None:
-    assert caller(service='', notes=Notes.in_folder(tmp_path))(_ctx('ben-gateway')) == 'ben-gateway'
+def test_marcel_conn_is_called_with_the_members_own_token() -> None:
+    assert members_token(_ctx('ben-gateway')) == 'ben-gateway'
 
 
-def test_a_kit_service_is_called_with_a_note_signed_for_the_member_and_the_service(tmp_path: Path) -> None:
+def test_a_note_names_the_member_their_role_and_the_service(tmp_path: Path) -> None:
     notes = Notes.in_folder(tmp_path)
 
-    auth = caller(service='our-family', notes=notes)(_ctx('ben-gateway', member='ben', role='member'))
-
-    assert isinstance(auth, SignedNote)
-    note = _bearer(auth)
+    note = _bearer(SignedNote(notes, member='ben', role='member', audience='our-family'))
     claims = jwt.decode(note, _public_key(notes), algorithms=['EdDSA'], audience='our-family')
     assert (claims['sub'], claims['role'], claims['aud']) == ('ben', 'member', 'our-family')
-    assert 'ben-gateway' not in note
 
 
 def test_every_request_gets_a_note_made_at_that_moment(tmp_path: Path) -> None:
@@ -272,8 +285,8 @@ def test_a_declaration_says_plainly_what_it_found() -> None:
     )
 
 
-def test_the_connection_services_tools_are_found_by_search(tmp_path: Path) -> None:
-    toolset = connections_toolset('http://gateway.test/mcp', service='', notes=Notes.in_folder(tmp_path))
+def test_marcel_conns_tools_are_found_by_search() -> None:
+    toolset = connections_toolset('http://gateway.test/mcp')
 
     assert isinstance(toolset, DeferredLoadingToolset)
     service = toolset.wrapped
@@ -281,3 +294,239 @@ def test_the_connection_services_tools_are_found_by_search(tmp_path: Path) -> No
     assert service.id == 'connections'
     # A failing tool is reported to the model as a failed result, so it can tell the member.
     assert service.tool_error_behavior == 'failed'
+
+
+# A kit service, one group at a time. The pair tests prove it against the real example service;
+# these show what the AI is offered for copies the example service cannot make.
+
+NOBODY = 'http://127.0.0.1:9/mcp'
+"""An address where nothing answers."""
+
+
+def _kit_tool(name: str, group: str, *, audience: str = 'everyone', starts_loaded: object = False) -> mcp_types.Tool:
+    meta = {**READER, 'marcel/group': group, 'marcel/for': audience, 'marcel/startsLoaded': starts_loaded}
+    return mcp_types.Tool(
+        name=name,
+        description=f'{name}, for the AI',
+        input_schema={'type': 'object'},
+        meta=meta,
+        annotations=mcp_types.ToolAnnotations(read_only_hint=True),
+    )
+
+
+def _described(*groups: object) -> dict[str, object]:
+    return {KIT: {'kit': 1, 'groups': list(groups)}}
+
+
+def _entry(group: str, audience: object = 'everyone', description: object = None) -> dict[str, object]:
+    return {'id': group, 'description': description or f'The {group} group', 'for': audience}
+
+
+def test_a_copy_keeps_the_services_groups_in_its_own_order() -> None:
+    copy = Copy.of(_described(_entry('media'), _entry('admin', 'owner')), [_kit_tool('media_search', 'media')])
+
+    assert copy.groups == (
+        Group(id='media', description='The media group', audience='everyone'),
+        Group(id='admin', description='The admin group', audience='owner'),
+    )
+    assert [tool.name for tool in copy.tools] == ['media_search']
+
+
+def test_a_copy_leaves_out_every_group_that_is_not_exactly_as_the_kit_writes_it() -> None:
+    copy = Copy.of(
+        _described(
+            'media',
+            {'description': 'no id'},
+            {'id': 3},
+            _entry('Media'),
+            _entry('9lives'),
+            _entry('a' * 33),
+            _entry('notes/admin'),
+            _entry('a' * 32),
+            _entry('notes', description=7),
+            _entry('notes', description='a second notes'),
+            _entry('odd', audience='the-owner'),
+        ),
+        [],
+    )
+
+    assert copy.groups == (
+        Group(id='a' * 32, description=f'The {"a" * 32} group', audience='everyone'),
+        Group(id='notes', description=None, audience='everyone'),
+        Group(id='odd', description='The odd group', audience='owner'),
+    )
+
+
+@pytest.mark.parametrize(
+    'experimental',
+    [None, [], {}, {KIT: None}, {KIT: {'groups': {'id': 'media'}}}, {'marcel/other': {'groups': [_entry('media')]}}],
+    ids=['nothing', 'a list', 'empty', 'kit is empty', 'groups not a list', 'another key'],
+)
+def test_a_service_that_does_not_describe_its_groups_has_none(experimental: object) -> None:
+    assert Copy.of(experimental, [_kit_tool('media_search', 'media')]).groups == ()
+
+
+def test_a_copy_gives_the_tools_of_one_group() -> None:
+    tools = [_kit_tool('media_search', 'media'), _kit_tool('notes_list', 'notes'), _kit_tool('media_request', 'media')]
+
+    assert [tool.name for tool in Copy.of(None, tools).tools_of('media')] == ['media_search', 'media_request']
+
+
+@dataclass
+class Seen:
+    instructions: list[str] = field(default_factory=list[str])
+    offered: list[set[str]] = field(default_factory=list[set[str]])
+    answers: list[object] = field(default_factory=list[object])
+
+
+def _offered(kit: KitService, role: Role, *calls: tuple[str, dict[str, Any]]) -> Seen:
+    """Runs one turn for a member with this role. The model makes these calls in turn, then ends."""
+    seen = Seen()
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.instructions.append(info.instructions or '')
+        seen.offered.append({tool.name for tool in info.function_tools})
+        seen.answers.extend(
+            part.content
+            for part in getattr(messages[-1], 'parts', [])
+            if isinstance(part, ToolReturnPart) and part.tool_name != 'load_capability'
+        )
+        step = len(seen.offered) - 1
+        if step < len(calls):
+            return ModelResponse(parts=[ToolCallPart(*calls[step])])
+        return ModelResponse(parts=[TextPart('done')])
+
+    agent = Agent(
+        FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset())),
+        deps_type=MemberDeps,
+        capabilities=[kit.capability()],
+    )
+    deps = MemberDeps(member_id='ben', role=role, connections_token='', daily_budget_usd=None)
+    agent.run_sync('hello', deps=deps)
+    return seen
+
+
+def _kit(copy: Copy, key: Path) -> KitService:
+    kit = KitService(NOBODY, service='fam', notes=Notes(key))
+    kit.copy = copy
+    return kit
+
+
+def _lines(instructions: str) -> list[str]:
+    return [line for line in instructions.splitlines() if line.startswith('- fam')]
+
+
+def test_a_member_is_shown_only_the_groups_for_them_and_a_tool_marked_exactly_to_start_loaded(tmp_path: Path) -> None:
+    copy = Copy.of(
+        _described(_entry('media'), _entry('admin', 'owner'), _entry('notes')),
+        [
+            _kit_tool('media_search', 'media', starts_loaded=True),
+            _kit_tool('media_request', 'media'),
+            _kit_tool('admin_status', 'admin', audience='everyone', starts_loaded=True),
+            _kit_tool('notes_list', 'notes', starts_loaded='yes'),
+        ],
+    )
+
+    seen = _offered(_kit(copy, tmp_path / 'key.pem'), 'member')
+
+    assert _lines(seen.instructions[0]) == ['- fam/media: The media group', '- fam/notes: The notes group']
+    assert seen.offered[0] == {'load_capability', 'media_search'}
+
+
+def test_a_tool_for_the_owner_in_a_group_for_everyone_is_not_offered_to_a_member_even_when_loaded(
+    tmp_path: Path,
+) -> None:
+    copy = Copy.of(
+        _described(_entry('notes')),
+        [_kit_tool('notes_list', 'notes'), _kit_tool('notes_wipe', 'notes', audience='owner')],
+    )
+
+    seen = _offered(_kit(copy, tmp_path / 'key.pem'), 'member', ('load_capability', {'id': 'fam/notes'}))
+
+    assert seen.offered[1] == {'load_capability', 'notes_list'}
+
+
+def test_a_tool_whose_group_the_service_did_not_describe_is_never_offered(tmp_path: Path) -> None:
+    copy = Copy.of(_described(_entry('media')), [_kit_tool('media_search', 'media'), _kit_tool('loose_end', 'loose')])
+
+    seen = _offered(_kit(copy, tmp_path / 'key.pem'), 'owner', ('load_capability', {'id': 'fam/media'}))
+
+    assert seen.offered[1] == {'load_capability', 'media_search'}
+
+
+def _groups(count: int) -> Copy:
+    names = [f'group{number:02}' for number in range(count)]
+    return Copy.of(_described(*(_entry(name) for name in names)), [_kit_tool(f'{name}_look', name) for name in names])
+
+
+def test_up_to_fifteen_groups_are_shown_with_their_description_and_no_search(tmp_path: Path) -> None:
+    seen = _offered(_kit(_groups(MANY_GROUPS), tmp_path / 'key.pem'), 'member')
+
+    assert _lines(seen.instructions[0])[-1] == '- fam/group14: The group14 group'
+    assert len(_lines(seen.instructions[0])) == 15
+    assert seen.offered[0] == {'load_capability'}
+
+
+def test_above_fifteen_groups_only_their_names_are_shown_and_the_ai_can_search_them(tmp_path: Path) -> None:
+    copy = _groups(MANY_GROUPS + 1)
+    last = (
+        Group(id='group14', description=None, audience='everyone'),
+        Group(id='group15', description='Films and Series', audience='everyone'),
+    )
+    copy = Copy((*copy.groups[:-2], *last), copy.tools)
+
+    seen = _offered(
+        _kit(copy, tmp_path / 'key.pem'),
+        'member',
+        ('find_groups', {'words': 'series BOOKS'}),
+        ('find_groups', {'words': 'group01'}),
+        ('find_groups', {'words': ''}),
+        ('find_groups', {'words': 'xx'}),
+    )
+
+    assert _lines(seen.instructions[0])[:2] == ['- fam/group00', '- fam/group01']
+    assert len(_lines(seen.instructions[0])) == 16
+    assert seen.offered[0] == {'load_capability', 'find_groups'}
+    films, group01, every, nothing = seen.answers
+    assert films == [{'id': 'fam/group15', 'description': 'Films and Series'}]
+    assert group01 == [{'id': 'fam/group01', 'description': 'The group01 group'}]
+    assert len(every) == 16  # pyrefly: ignore[bad-argument-type]  (a list of groups)
+    assert nothing == []
+
+
+def test_the_groups_a_member_may_not_have_do_not_count_towards_the_fifteen(tmp_path: Path) -> None:
+    copy = _groups(MANY_GROUPS)
+    copy = Copy((*copy.groups, Group(id='admin', description='Admin', audience='owner')), copy.tools)
+
+    seen = _offered(_kit(copy, tmp_path / 'key.pem'), 'member')
+
+    assert seen.offered[0] == {'load_capability'}
+
+
+def test_loading_a_capability_that_is_not_one_of_the_services_groups_asks_the_service_nothing(tmp_path: Path) -> None:
+    kit = _kit(Copy.of(_described(_entry('media')), []), tmp_path / 'key.pem')
+    ben = _ctx(member='ben', role='member')
+
+    assert asyncio.run(kit.loaded('memory', ben)) is None
+    assert asyncio.run(kit.loaded('fam/notes', ben)) is None
+    assert asyncio.run(kit.loaded(None, ben)) is None
+    kit.copy = None
+    assert asyncio.run(kit.loaded('fam/media', ben)) is None
+
+
+def test_a_group_whose_service_does_not_answer_says_so_when_it_is_loaded_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    # Only the slash at the end of the address is dropped.
+    kit = KitService('http://127.0.0.1:9/X/', service='fam', notes=Notes(tmp_path / 'key.pem'))
+    kit.copy = Copy.of(_described(_entry('media')), [])
+
+    said = asyncio.run(kit.loaded('fam/media', _ctx(member='ben', role='member')))
+
+    assert said == (
+        'The fam service is not answering, so its tools cannot be used right now. '
+        'Nothing was done. Tell the person, and try again later.'
+    )
+    assert caplog.messages == ['The tools of fam/media could not be read at http://127.0.0.1:9/X/media']
+    assert caplog.records[0].exc_info is not None

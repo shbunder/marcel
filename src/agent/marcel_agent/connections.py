@@ -12,28 +12,42 @@ A kit service says more about each tool than plain MCP does, in the tool's `_met
 Those are read here, cautiously: whatever is missing or not exactly right counts as "changes
 something, asks first". A server that does not describe itself as a kit service is treated as
 plain MCP: a tool asks first unless it carries the standard read-only hint.
+
+A kit service is offered to the AI one group at a time (`KitService`): one line per group the
+member may have, loaded when the AI asks for it, from a copy of the service's tools read when
+marcel-agent starts. marcel-conn, which has no groups, is offered through the library's tool search.
 """
 
+import dataclasses
 import functools
 import json
+import logging
 import re
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import httpx2
-from pydantic_ai import ApprovalRequired, RunContext
+import mcp.types as mcp_types
+from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
+from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.toolsets import AbstractToolset, ToolsetTool
+from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
 from marcel_agent.agent import MemberDeps
 from marcel_agent.family import Role
-from marcel_agent.notes import Notes
+from marcel_agent.notes import ISSUER, Notes
 
 KIT = 'marcel/kit'
 """Where a kit service describes itself: a key of MCP's `experimental` capability."""
+
+MANY_GROUPS = 15
+"""Above this many groups for one member, the AI is shown only their names, and a tool to search them."""
+
+_log = logging.getLogger(__name__)
 
 _ADULTS: frozenset[Role] = frozenset({'owner', 'parent', 'member'})
 # Who may have the tools of a group, by what the group is for. Every role today is an adult.
@@ -50,6 +64,8 @@ _WRITER_KEYS = ('marcel/asks', 'marcel/button', 'marcel/mayStand')
 
 # Header names ignore letter case, so a change of case is the same header to every reader. KIT-2.
 _AUTHORIZATION = 'Authorization'  # pragma: no mutate
+# A group id as the kit allows it. Anything else is left out: it names a capability and an address.
+_GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
 _PART = re.compile(r'\[([^\[\]]*)\]')
 _BLANK = re.compile(r'\{([^{}]*)\}')
 
@@ -155,33 +171,19 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
 
 
-def connections_toolset(url: str, *, service: str, notes: Notes) -> AbstractToolset[MemberDeps]:
-    """Tools from the connection service, opened per turn as the member the turn runs for.
+def connections_toolset(url: str) -> AbstractToolset[MemberDeps]:
+    """Tools from marcel-conn, opened per turn with the member's own connections token.
 
-    `service`: the name of the kit service at `url`, or empty for marcel-conn (see `caller`).
     Tools are found by search instead of being listed up front, so the list sent to the model
     stays the same whatever a member has connected.
     """
-    connected = _ConnectionService(
-        url, id='connections', auth=caller(service=service, notes=notes), tool_error_behavior='failed'
-    )
+    connected = _ConnectionService(url, id='connections', auth=members_token, tool_error_behavior='failed')
     return connected.defer_loading()
 
 
-def caller(*, service: str, notes: Notes) -> Callable[[RunContext[MemberDeps]], str | httpx2.Auth]:
-    """How each turn tells the connection service who is calling.
-
-    A kit service gets a note signed for the member and for that service, made fresh for every
-    request. marcel-conn gets the member's own connections token. Either way it travels in the
-    request's header, and the model never sees it.
-    """
-
-    def for_the_turn(ctx: RunContext[MemberDeps]) -> str | httpx2.Auth:
-        if not service:
-            return ctx.deps.connections_token
-        return SignedNote(notes, member=ctx.deps.member_id, role=ctx.deps.role, audience=service)
-
-    return for_the_turn
+def members_token(ctx: RunContext[MemberDeps]) -> str:
+    """How each turn tells marcel-conn who is calling: in the request's header, never through the model."""
+    return ctx.deps.connections_token
 
 
 class SignedNote(httpx2.Auth):
@@ -203,3 +205,247 @@ class SignedNote(httpx2.Auth):
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
         request.headers[_AUTHORIZATION] = f'Bearer {self._sign(now=self._clock())}'
         yield request
+
+
+# A kit service, one group at a time.
+
+
+@dataclass(frozen=True)
+class Group:
+    """One group of a kit service, as the service describes it: its id, its one line for the AI,
+    and who may have it."""
+
+    id: str
+    description: str | None
+    audience: str
+
+    def offered_to(self, role: Role) -> bool:
+        return role in _OFFERED_TO[self.audience]
+
+
+@dataclass(frozen=True)
+class Copy:
+    """What marcel-agent last read of a kit service: its groups, in its own order, and its tools."""
+
+    groups: tuple[Group, ...]
+    tools: tuple[mcp_types.Tool, ...]
+
+    @classmethod
+    def of(cls, experimental: object, tools: Sequence[mcp_types.Tool]) -> 'Copy':
+        """Read cautiously from what the service sent. A group that is not exactly as the kit writes
+        it is left out, and so is a second group with the same id."""
+        described = experimental.get(KIT) if isinstance(experimental, dict) else None
+        listed = described.get('groups') if isinstance(described, dict) else None
+        groups: dict[str, Group] = {}
+        for entry in listed if isinstance(listed, list) else []:
+            group = _group(entry)
+            if group is not None:
+                groups.setdefault(group.id, group)
+        return cls(tuple(groups.values()), tuple(tools))
+
+    def tools_of(self, group: str) -> list[mcp_types.Tool]:
+        return [tool for tool in self.tools if (tool.meta or {}).get('marcel/group') == group]
+
+
+def _group(entry: object) -> Group | None:
+    if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not _GROUP_ID.fullmatch(entry['id']):
+        return None
+    return Group(id=entry['id'], description=_text(entry.get('description')), audience=_audience(entry.get('for')))
+
+
+def _starts_loaded(tool: mcp_types.Tool) -> bool:
+    return (tool.meta or {}).get('marcel/startsLoaded') is True
+
+
+class _Group(_ConnectionService):
+    """One group of a kit service, at the group's own address, built from the copy without connecting.
+    The service is opened at the first call."""
+
+    def __init__(self, url: str, *, service: str, **settings: Any) -> None:
+        super().__init__(url, **settings)
+        self._url = url
+        self._service = service
+
+    def _is_kit(self) -> bool:
+        return True
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
+    ) -> Any:
+        try:
+            return await super().call_tool(name, tool_args, ctx, tool)
+        except (RuntimeError, httpx2.HTTPError) as error:
+            # The library reports a service it cannot reach as a RuntimeError, caused by the HTTP error.
+            _log.warning('%s could not be reached at %s', name, self._url, exc_info=error)
+            raise ToolFailed(not_answering(self._service)) from error
+
+
+def not_answering(service: str) -> str:
+    """What the AI is told when a kit service does not answer."""
+    return (
+        f'The {service} service is not answering, so its tools cannot be used right now. '
+        'Nothing was done. Tell the person, and try again later.'
+    )
+
+
+def answering_again(service: str) -> str:
+    return f'The {service} service is answering again. Its groups are offered from the next message.'
+
+
+NOT_ANSWERING_LINE = 'Not answering right now. Load it to try again.'
+"""The one line the AI is shown for a kit service whose tools marcel-agent could not read."""
+
+
+class KitService:
+    """A family's connection service built with the kit, offered one group at a time.
+
+    The AI is shown one line per group the member may have, in the service's own order, and the
+    tools marked to start loaded. It loads a group when it needs it (the library's deferred
+    capabilities and its `load_capability` tool); then that group's tools are offered, at the
+    group's own address. All of it comes from `copy`, read when marcel-agent starts, so showing
+    the AI its tools needs no call to the service, and what is sent stays the same from turn to turn.
+
+    The copy is read again when there is none (the service was down) and when a load finds the
+    group's tools changed. A service that does not answer is said to be unavailable, plainly, in
+    the answer to the load or the call.
+    """
+
+    def __init__(self, url: str, *, service: str, notes: Notes) -> None:
+        self.url = url.rstrip('/')
+        self.service = service
+        self._notes = notes
+        self.copy: Copy | None = None
+
+    def _note(self, member: str, role: str) -> 'SignedNote':
+        return SignedNote(self._notes, member=member, role=role, audience=self.service)
+
+    async def refresh(self) -> bool:
+        """Read the service's groups and tools at its address for all groups. False if it did not answer;
+        the last copy is kept then. Read as the owner, who may have every group; the copy is filtered
+        per member."""
+        # A service that does not answer within the library's five seconds counts as down.
+        reader = MCPToolset(self.url, auth=self._note(ISSUER, 'owner'))
+        try:
+            async with reader:
+                # The library types this as possibly missing; it is set once the session is open,
+                # which entering it ensures.
+                described = reader.client.server_capabilities.experimental  # pyrefly: ignore[missing-attribute]
+                tools = await reader.list_tools()
+        except Exception as error:  # Whatever went wrong, Marcel answers without this service's tools.
+            _log.warning('The tools of %s could not be read at %s', self.service, self.url, exc_info=error)
+            return False
+        self.copy = Copy.of(described, tools)
+        return True
+
+    def capability(self) -> AbstractCapability[MemberDeps]:
+        """What the agent is given: built anew for each turn, for the member it runs for."""
+        return DynamicCapability(self._for_turn)
+
+    async def _for_turn(self, ctx: RunContext[MemberDeps]) -> AbstractCapability[MemberDeps]:
+        if self.copy is None:
+            await self.refresh()
+        if self.copy is None:
+            # One line for the whole service, so the AI can say it is unavailable when asked for it.
+            line = Capability[MemberDeps](id=self.service, description=NOT_ANSWERING_LINE, defer_loading=True)
+            return CombinedCapability([_Loads(self), line])
+        return self._offered(self.copy, ctx.deps)
+
+    def _offered(self, copy: Copy, member: MemberDeps) -> AbstractCapability[MemberDeps]:
+        """The member's groups, one deferred capability each, and the tools that start loaded."""
+        note = self._note(member.member_id, member.role)
+        groups = [group for group in copy.groups if group.offered_to(member.role)]
+        many = len(groups) > MANY_GROUPS
+        first: list[AbstractToolset[MemberDeps]] = [FunctionToolset([_finder(self.service, groups)])] if many else []
+        first += [self._toolset(group.id, copy.tools_of(group.id), note, starting=True) for group in groups]
+        deferred = [
+            Capability[MemberDeps](
+                id=self._id(group.id),
+                description=None if many else group.description,
+                toolsets=[self._toolset(group.id, copy.tools_of(group.id), note, starting=False)],
+                defer_loading=True,
+            )
+            for group in groups
+        ]
+        return CombinedCapability([_Loads(self, first), *deferred])
+
+    def _id(self, group: str) -> str:
+        """The group's name as the AI sees it: the service's name and the group's, so two services
+        (or a group named like one of Marcel's own capabilities) never clash."""
+        return f'{self.service}/{group}'
+
+    def _toolset(self, group: str, tools: list[mcp_types.Tool], note: 'SignedNote', *, starting: bool) -> _Group:
+        """The group's tools that start loaded, or the others, at the group's own address."""
+        return _Group(
+            f'{self.url}/{group}',
+            service=self.service,
+            auth=note,
+            tools=[tool for tool in tools if _starts_loaded(tool) is starting],
+            tool_error_behavior='failed',
+        )
+
+    async def loaded(self, capability: object, ctx: RunContext[MemberDeps]) -> str | None:
+        """Called when the AI loaded a capability. What to tell it instead of the library's words, if anything."""
+        if capability == self.service:
+            return answering_again(self.service) if await self.refresh() else not_answering(self.service)
+        copy = self.copy
+        if copy is None:
+            return None
+        group = next((group.id for group in copy.groups if self._id(group.id) == capability), None)
+        if group is None:
+            return None
+        address = f'{self.url}/{group}'
+        checker = MCPToolset(address, auth=self._note(ctx.deps.member_id, ctx.deps.role))
+        try:
+            async with checker:
+                listed = await checker.list_tools()
+        except Exception as error:  # Whatever went wrong, the AI is told the service is not answering.
+            _log.warning('The tools of %s could not be read at %s', capability, address, exc_info=error)
+            return not_answering(self.service)
+        if listed != copy.tools_of(group):
+            await self.refresh()
+        return None
+
+
+class _Loads(AbstractCapability[MemberDeps]):
+    """The part of a kit service that is always there: the tools that start loaded, and a word on
+    every load of one of its groups."""
+
+    def __init__(self, kit: KitService, toolsets: Sequence[AbstractToolset[MemberDeps]] = ()) -> None:
+        # A fixed id, so its tools are described the same way every turn. A group id has no dot.
+        super().__init__()
+        self.id = f'{kit.service}.always'
+        self._kit = kit
+        self._toolsets = list(toolsets)
+
+    def get_toolset(self) -> AbstractToolset[MemberDeps]:
+        return CombinedToolset(self._toolsets)
+
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[MemberDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        result: Any,
+    ) -> Any:
+        if tool_def.name != 'load_capability':
+            return result
+        said = await self._kit.loaded(args.get('id'), ctx)
+        if said is None:
+            return result
+        # The library's answer also says which tools the load revealed; that part is kept.
+        return dataclasses.replace(result, return_value={'message': said})
+
+
+def _finder(service: str, groups: Sequence[Group]) -> Callable[[str], list[dict[str, str | None]]]:
+    def find_groups(words: str) -> list[dict[str, str | None]]:
+        """Find the groups you can load whose name or description holds any of these words. Empty: all of them."""
+        wanted = words.lower().split()
+        return [
+            {'id': f'{service}/{group.id}', 'description': group.description}
+            for group in groups
+            if not wanted or any(word in f'{group.id} {group.description or ""}'.lower() for word in wanted)
+        ]
+
+    return find_groups

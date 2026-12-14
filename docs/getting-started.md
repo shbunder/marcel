@@ -45,7 +45,8 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    ```
 
    The connection service is expected at `http://localhost:7430/mcp`. Today marcel-agent needs
-   it to be reachable to answer a message; set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
+   marcel-conn to be reachable to answer a message (a service built with the kit need not be);
+   set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
    To start marcel-conn on your machine: `make run-conn` in a second terminal. It answers on
    port 7430 and refuses every call until `HARRY_API_TOKEN` is set in `src/conn/.env.local`;
    see [docs/conn/](conn/index.md).
@@ -157,6 +158,24 @@ marcel-agent then signs a note for every call: the member, their role, the servi
 valid for one minute. The service lets nothing else in. A writing tool's question and button
 reach the app with the approval request; a group for the owner is not offered to anyone else.
 
+What the AI sees of a kit service:
+
+- **When marcel-agent starts**, it reads the service's groups and tools once, at `/mcp`, and
+  keeps a copy in memory. Showing the AI its tools never calls the service after that.
+- **At first, one line per group** the member may have, as `<service>/<group>: <description>`,
+  in the service's own order, plus the one tool marked to start loaded (in the example,
+  `media_search`). The list is the same from one message to the next, so Claude's prompt cache
+  holds. Above 15 groups the lines show names only, and the AI gets a `find_groups` tool.
+- **The AI loads a group when it needs one** (the model library's `load_capability` tool).
+  Then that group's tools are offered. Loading checks the group's tools at its own address,
+  `/mcp/<group>`, and reads the copy again if they changed; the new tools are offered from the
+  next message. Every call goes to the group's own address too.
+- **A service that is down**: Marcel still answers. If it was down when marcel-agent started,
+  the AI sees one line for the whole service ("Not answering right now"), and marcel-agent tries
+  again at every message until it answers. Loading a group, or calling a tool, while the
+  service is down gives the AI one plain sentence: the service is not answering, nothing was
+  done, try again later.
+
 ## Where the code is
 
 ```
@@ -168,7 +187,7 @@ src/agent/
     family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
     members.py       the owner's command for adding a member
     agent.py         the one agent
-    connections.py   the only place that knows a connection service exists; reads a kit service's declarations
+    connections.py   the only place that knows a connection service exists; reads a kit service's declarations and offers its groups one at a time
     notes.py         the signed note that tells a kit service who is calling, and the key it is signed with
     errors.py        a failed turn in plain words; a question in its tool's own words
     files.py         each member's own folder, and Marcel's file tools on it
