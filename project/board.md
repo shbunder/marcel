@@ -12,6 +12,10 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
+| **SIDE-1** (backend) | Side chats in marcel-agent (ADR-017) | Kept, several, deleted; same tools and memory; its own model setting; "send this to the conversation" leaves what the main conversation sent byte for byte the same; another member reaches none of it |
+| **KIT-5** | The template and the guide "Make your family's connection service", and personal tokens | The template, copied fresh, passes its own checks against the kit |
+| **APP-LABELS, APP-SHEET, APP-WELCOME-QUIET, APP-4** | Four small look fixes from comparing the app with the wireframes | Pictures in light and dark match the wireframes |
+| **KIT-6** (review) | Review of Harry and a plan to move its connections onto the kit | A plan the owner can say yes to |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
