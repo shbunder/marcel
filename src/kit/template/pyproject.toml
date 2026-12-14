@@ -1,0 +1,40 @@
+[project]
+name = "our-family-connections"
+version = "0.1.0"
+description = "Our family's connection service for Marcel, built with Marcel's connection kit."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Marcel's connection kit. Where it comes from is set under [tool.uv.sources] below.
+    "marcel-kit",
+    # Add the libraries your own connections need here, with `uv add <library>`.
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.uv]
+# A service, not a library: nothing to build or publish.
+package = false
+
+[tool.uv.sources]
+# The kit, from Marcel's own repository on GitHub, in its src/kit folder, at one named version.
+# To move to a newer kit: change the tag, run `uv lock`, run the tests.
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.1.0" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers --strict-config -q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "W", "I", "N", "RUF", "SIM", "UP"]

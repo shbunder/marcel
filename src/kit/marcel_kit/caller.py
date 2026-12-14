@@ -106,7 +106,12 @@ def _agent_keys() -> dict[str, Any] | None:
 
 
 def _personal_tokens() -> dict[str, Caller]:
-    written = json.loads(os.environ.get(PERSONAL_TOKENS) or '{}')
+    return personal_tokens(os.environ.get(PERSONAL_TOKENS))
+
+
+def personal_tokens(setting: str | None) -> dict[str, Caller]:
+    """The personal tokens the setting `MARCEL_KIT_PERSONAL_TOKENS` holds, each with its member. Empty: none."""
+    written = json.loads(setting or '{}')
     try:
         return {token: Caller(member=named['member'], role=named['role']) for token, named in written.items()}
     except (AttributeError, KeyError, TypeError):

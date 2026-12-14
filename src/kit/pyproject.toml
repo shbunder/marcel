@@ -94,10 +94,10 @@ root_packages = ["marcel_kit"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The kit is built in layers: the checks, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door and the rules"
+name = "The kit is built in layers: the checks and the tokens command, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door and the rules"
 type = "layers"
 layers = [
-    "marcel_kit.testing",
+    "marcel_kit.testing | marcel_kit.tokens",
     "marcel_kit.app",
     "marcel_kit.answers | marcel_kit.screens",
     "marcel_kit.connections",
@@ -132,8 +132,16 @@ forbidden_modules = ["marcel_agent", "marcel_conn"]
 
 [tool.mutmut]
 source_paths = ["marcel_kit"]
-# The kit's tests run against the example service, so it is copied beside the planted bugs.
-also_copy = ["example"]
+# The kit's tests run against the example service, so it is copied beside the planted bugs. The
+# template is copied too, for the tests that read its files (KIT-5).
+also_copy = ["example", "template"]
+# One test is left out of these runs: it installs the template, in a separate program, against the
+# kit's own folder. Beside the planted bugs that folder holds the planted copy, which cannot be
+# installed, and a separate program could never see a planted bug anyway. `make check` runs it (KIT-5).
+pytest_add_cli_args = [
+    "--deselect",
+    "tests/test_template.py::test_the_templates_own_tests_pass_when_installed_against_this_kit",
+]
 # The tests start web apps in-process, with threads. Forking a process that has threads is
 # unreliable on a Mac, so each planted bug runs in a worker forked from a clean helper process.
 process_isolation = "forkserver"

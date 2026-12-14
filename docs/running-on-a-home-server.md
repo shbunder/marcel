@@ -199,7 +199,8 @@ the two are proven together (story CONN-1 on the board). To start or update only
 
 ### A service built with the connection kit
 
-A family can run its own connection service, built with the kit in `src/kit` (see its README).
+A family can run its own connection service, built with the kit in `src/kit`. How to make one
+and run it here: [Make your family's connection service](make-your-family-service.md).
 Point marcel-agent at it with two settings in `.env`:
 
 | Setting | What it holds |

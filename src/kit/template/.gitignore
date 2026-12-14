@@ -1,0 +1,11 @@
+# Secrets: the family's key, the personal tokens, marcel-agent's key set. settings.env IS in git.
+.env.local
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store

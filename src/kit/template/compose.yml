@@ -1,0 +1,41 @@
+# Our family's connection service, beside Marcel on the home server.   docker compose up -d --build
+#
+# It joins Marcel's own network (made by Marcel's `docker compose up`), so marcel-agent reaches it
+# by name at http://family-kit:7430/mcp. Start Marcel first.
+
+name: our-family
+
+services:
+  family-kit:
+    container_name: family-kit
+    build: .
+    restart: unless-stopped
+    env_file:
+      - path: settings.env
+      # The secrets: the family's key, the personal tokens, marcel-agent's key set. Not in git.
+      - path: .env.local
+        required: false
+    # Reachable from the server itself only, for a member's own Claude Code (see the guide). Port
+    # 7430 on the server may already be taken (by Harry, on the owner's server), so it is 7440 there.
+    ports:
+      - "127.0.0.1:${FAMILY_KIT_HOST_PORT:-7440}:7430"
+    volumes:
+      # Each member's sign-ins, encrypted with the family's key. Back this up.
+      - family-kit-data:/data
+    networks:
+      - marcel
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7430/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  marcel:
+    # Marcel's compose project is named "marcel", so its network is marcel_default.
+    name: marcel_default
+    external: true
+
+volumes:
+  family-kit-data:
+    name: family-kit-data

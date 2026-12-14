@@ -7,8 +7,12 @@ other clients ignore.
 
 What it does today: declare tools, serve them, check every answer, check a whole service
 (KIT-1), let in only calls that say who is calling (KIT-2), and keep each member's sign-ins,
-with a small web interface for the app's connection screens (KIT-4). The template (KIT-5)
-comes later.
+with a small web interface for the app's connection screens (KIT-4), and a template a family
+copies to start its own service, with personal tokens for Claude Code (KIT-5).
+
+**Making your family's own service?** Start with the guide:
+[Make your family's connection service](../../docs/make-your-family-service.md). It copies
+`template/`, a small working service with its own tests, `Dockerfile` and `compose.yml`.
 
 ## Declaring tools
 
@@ -119,6 +123,19 @@ a child (asking a parent is not built yet). The tool does not run, and the answe
 plain refusal as for a connection that is not on (see "Not connected" below), for example `Admin
 is for the owner only. Nothing was done.` The tool list still shows every tool to everyone:
 marcel-agent leaves out the ones a member may not have, and a refused call does nothing.
+
+**Personal tokens** are made, listed and removed with a command, run where the service's
+settings are (in its container: `docker compose exec family-kit /app/.venv/bin/python -m ...`):
+
+| Command | What it does |
+|---|---|
+| `python -m marcel_kit.tokens new <member> <role>` | Makes a random token (32 bytes) and prints it once, with the whole new `MARCEL_KIT_PERSONAL_TOKENS='...'` line to put in `.env.local` in place of the old one |
+| `python -m marcel_kit.tokens list` | Each token's member, role and fingerprint (the first 8 characters of its SHA-256), never the token |
+| `python -m marcel_kit.tokens remove <member>` | Prints the line without any of that member's tokens |
+
+It writes no file; restart the service after changing the line. The setting holds the tokens
+themselves, because that is what the door compares a caller's token with. `<member>` is the id
+marcel-agent's `members list` shows; `<role>` is `owner`, `parent`, `member` or `child`.
 
 Not yet: sign-in by the MCP authorization standard for claude.ai (KIT-7).
 
@@ -316,4 +333,10 @@ afterwards; pass the same `keep=Keep(folder, key)` to both to sign in and then c
 
 `example/service.py` is a tiny family service (two groups for the family, a reading and a
 writing tool each, an owner-only group whose tool says who asked, and a vault each member signs
-in to with a form: a pretend outside service that accepts one test password; nothing outside). The kit's tests run against it, and it seeds the template later.
+in to with a form: a pretend outside service that accepts one test password; nothing outside). The kit's tests run against it.
+
+`template/` is what a family copies: its own project, with a `pyproject.toml` that takes the kit
+from this repository by git tag. It is not part of the kit's package or its gates, apart from
+formatting and lint. `tests/test_template.py` copies it to a fresh folder, points its kit at this
+folder, installs it with `uv sync --offline` and runs its own tests (about 5 seconds). That one test
+is left out of mutation testing: it runs in a separate program, so it could never see a planted bug.
