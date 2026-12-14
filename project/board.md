@@ -139,6 +139,12 @@ Before connections for the family (M3), and partly before M2:
   the owner on 2026-12-13, from the app design session.)
 - Family management tools for parents: members, daily limits, cost report.
 - A member who hits their limit can ask a parent for more.
+- APP-ICON The app icon takes the member's two avatar colours (the giraffe and the name Marcel
+  stay): 66 icons, one per colour pair, made by a script from the avatar drawing when the app
+  is built, switched when the avatar's colours change (iOS shows its own notice). Owner, 2026-12-14.
+- APP-WIDGET A home-screen widget with the member's avatar in its colours and "Ask <name>",
+  opening the conversation; it follows a rename or a new avatar. A short screen in Settings
+  shows how to add it. Owner, 2026-12-14.
 
 **M3 Connections** (needs marcel-conn to serve every member; see `design/architecture.md`)
 - Connect an account from a card in the conversation.
