@@ -7,6 +7,7 @@ answered, never what: what is in a notification passes through Apple.
 
 import json
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -49,7 +50,15 @@ class PushAddresses:
     def keep(self, member_id: str, to: PushAddress, *, token_sha256: str) -> None:
         kept = self._read()
         kept[member_id] = {'address': to.address, 'sandbox': to.sandbox, 'token_sha256': token_sha256}
-        self._path.write_text(json.dumps(kept))
+        self._write(kept)
+
+    def _write(self, kept: dict[str, dict[str, object]]) -> None:
+        # Closed to everyone but Marcel from the moment it exists: it says whose phone is whose.
+        fresh = self._path.with_name(f'{self._path.name}.new')
+        fresh.unlink(missing_ok=True)
+        with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as file:
+            json.dump(kept, file)
+        fresh.replace(self._path)
 
     def of(self, member_id: str, *, token_sha256: str) -> PushAddress | None:
         """The address, only if it came from the phone the member uses now: a phone cut off is told nothing."""
@@ -63,7 +72,7 @@ class PushAddresses:
         record = kept.get(member_id)
         if record is not None and record['address'] == to.address:
             del kept[member_id]
-            self._path.write_text(json.dumps(kept))
+            self._write(kept)
 
 
 class Push:

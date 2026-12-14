@@ -126,6 +126,21 @@ def test_an_address_is_kept_across_a_restart_with_the_phone_it_came_from(tmp_pat
     assert PushAddresses(tmp_path / 'push.json').of('bob', token_sha256='t1') is None
 
 
+def test_the_addresses_are_closed_to_everyone_but_marcel(tmp_path: Path) -> None:
+    # They say which phone belongs to which member, so other accounts on the server may not read them.
+    path = tmp_path / 'push.json'
+    path.write_text('{}')
+    path.chmod(0o644)
+    addresses = PushAddresses(path)
+
+    addresses.keep('ann', SANDBOX, token_sha256='t1')
+    assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)
+    addresses.forget('ann', SANDBOX)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert addresses.of('ann', token_sha256='t1') is None
+
+
 def test_forgetting_an_address_leaves_a_newer_one_alone(tmp_path: Path) -> None:
     addresses = PushAddresses(tmp_path / 'push.json')
     newer = PushAddress('b2' * 32, sandbox=False)

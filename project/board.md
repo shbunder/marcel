@@ -49,11 +49,6 @@ the phone, its own GPS")
 
 **The phone as a connection** (owner, 2026-12-14: "contacts, calendar, etc."; plan and order in
 `project/design/the-phone-as-a-connection.md`; each works like LOC-1: the phone answers the tool)
-- PHONE-1 `phone_calendar`: events and reminders from every calendar on the phone, for a date
-  range or a word. Read only. Built 2026-12-14: marcel-agent declares the tool (fixed wording, one
-  fixed id with `phone_location`); the app reads the phone's calendar and reminders and answers it.
-  Still to show: on the owner's phone, "what do I have tomorrow?" asks permission once and answers
-  from the phone's own calendar.
 - PHONE-2 `phone_contacts` and `phone_hand_off`: find a person; open a filled-in message, mail,
   call or route for the member to send or start. Marcel never sends on its own.
 - PHONE-3 `phone_calendar_change`: add or move an event, add or finish a reminder. The phone shows
@@ -75,7 +70,8 @@ is finished with a task, when Marcel is not open")
   Built 2026-12-14: marcel-agent announces a turn that ends with no app following it (a turn the
   app picks up again before the end is not announced); the app asks permission once and gives its
   address at every start; an address from a relinked phone, or one Apple says is gone, is not used.
-  Still to show: the owner makes the key and puts it on the home server
+  Shown 2026-12-14: the owner's phone gave its address to the home server. Its file there is now
+  readable by Marcel only. Still to show: the owner makes the key and puts it on the home server
   (`docs/running-on-a-home-server.md`, "Notifications"), then a reply with the app closed shows
   on the lock screen.
 
@@ -316,6 +312,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **PHONE-1** | Marcel can read the phone's calendar and reminders | Marcel has a `phone_calendar` tool that the phone answers: events and open reminders for a few days, or matching a word, from every account on the phone. Notes never leave the phone. Shown on the owner's iPhone: a question about the calendar went to the phone, came back, and was answered in one reply, with no errors on the home server. 646 tests | 2026-12-14 |
 | **LOG-1** | Marcel's own log lines reach the server's log | The home server found the usage line ("model answered: ...") from AUDIT-0 never showed: nothing set up marcel-agent's logging, so Python printed warnings only, with no level or source. The server now writes marcel-agent's own lines from INFO up as `INFO marcel_agent.agent: ...`, once each, and other libraries' lines stay out. 612 tests, 2,599 of 2,599 planted bugs caught | 2026-12-14 |
 | **KIT-8b** | A connection's tool named like one of Marcel's own no longer breaks every message | A connection service or the gateway offering, say, `read_file` made every message fail. Such a tool is now left out, once logged, and the service's other tools keep working. A test checks the list of Marcel's own tool names against the tools it is really given, so the list cannot fall behind. 609 tests, 2,582 of 2,582 planted bugs caught | 2026-12-14 |
 | **AUDIT-0** | Two fixes from the harness audit | A message stopped by the per-message token cap was reported to the app as "today's spending limit", which also takes away "try again"; it now says the message needed too much work, and can be tried again (test through the app's endpoint). Each model answer is logged with its tokens by how they are billed and why it stopped, counts only, never content. 606 tests, 2,553 of 2,553 planted bugs caught | 2026-12-14 |
