@@ -15,7 +15,6 @@ without asking first. In progress:
 | **SIDE-1** (backend) | Side chats in marcel-agent (ADR-017) | Kept, several, deleted; same tools and memory; its own model setting; "send this to the conversation" leaves what the main conversation sent byte for byte the same; another member reaches none of it |
 | **KIT-5** | The template and the guide "Make your family's connection service", and personal tokens | The template, copied fresh, passes its own checks against the kit |
 | **APP-LABELS, APP-SHEET, APP-WELCOME-QUIET, APP-4** | Four small look fixes from comparing the app with the wireframes | Pictures in light and dark match the wireframes |
-| **KIT-6** (review) | Review of Harry and a plan to move its connections onto the kit | A plan the owner can say yes to |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -77,8 +76,17 @@ by the owner; design in `design/core-and-family.md`)
   Keychain; asking a parent (screen 11's "Ask"); still open in the kit: changing the family's
   key later, two groups sharing one sign-in.
 - KIT-5 The template and the guide: "Make your family's connection service".
-- KIT-6 The library rebuilt with the kit; the owner's own repository with the newspaper and the
-  morning page; Harry switched off.
+- KIT-6 Harry rebuilt with the kit, in the Harry repository, made private by the owner's choice
+  on 2026-12-14. Harry runs as the family's connection service beside marcel-agent;
+  marcel-agent finds it through `MARCEL_CONNECTIONS_URL`; Claude Code and Desktop reach it with
+  a personal token (KIT-5), claude.ai later (KIT-7); a new connection or tool reaches the app
+  without an app update. Order, from the review (kept on the laptop, not in git): weather,
+  news, calendar, then point Marcel at it; reMarkable; Slack; then a kit story for scheduled
+  jobs and failure messages and for one tool using another connection's sign-in, before the
+  newspaper and its 06:30 job run beside old Harry for a week; then switch and stop old Harry.
+  Risks: the morning page during the switch; every member signs in again in the app; losing
+  the family's key means signing in again; the newspaper may take longer than a turn allows.
+  The four marcel-conn items (CONN-SWITCH, CONN-HARDEN, CONN-GATES, NAME-2) end with it.
 - WS-2 The offline sandbox per member, with the document libraries.
 - WS-1b Loose ends of the members' folders: a refused path shows the model the server's full
   folder path; two refused paths in a row end the turn (the library's retry limit); big tool
