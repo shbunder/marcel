@@ -114,15 +114,10 @@ Before connections for the family (M3), and partly before M2:
   owner's to decide before a child is added: from what age, which safeguards Anthropic's
   rules for under-18s ask of us, and whether the fallback model should answer after the main
   model's safety filter stopped a reply. Until then the family holds adults only.
-- ARCH-3 "Create your Marcel": each member names their own assistant (owner, 2026-12-13: "really
-  make it yours ... the agent should know its own name"). The name is used everywhere the app
-  speaks of the member's own assistant; "Marcel" stays the name of the app and of the family's
-  home server (the design session's reading, to confirm). Proposed for the backend: the fixed
-  instructions stop saying "You are Marcel"; the member's name and tone go in a short block of
-  their own after the fixed text, the same for that member on every turn, so each member's
-  prompt cache holds. A rename later is announced as a line in the conversation (as the time
-  is), never by rewriting what was already sent. Needs the owner's yes, because it changes
-  `INSTRUCTIONS`, which today must stay fixed.
+- NAME-3 Each member names their own assistant (ADR-018, decided): the member record gets the
+  name (default "Marcel") and tone; the agent sends them in a block of their own after the
+  fixed instructions, which drop "You are Marcel"; a rename is announced in the conversation;
+  the app shows the name wherever it speaks of the member's assistant. Built after KIT-3.
 - CONN-HARDEN Harden marcel-conn before it takes over from Harry: ten points in the review
   (how it runs, what answers without a token, what it will fetch or upload, pinned images).
 - GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and

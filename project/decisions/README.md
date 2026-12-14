@@ -22,3 +22,4 @@ new file; the old one is marked "replaced by".
 | [015](ADR-015-the-look-of-the-app.md) | The app is one clean conversation, coloured by the member's own avatar | decided on wireframes; not built |
 | [016](ADR-016-core-library-and-family-connections.md) | One core for every family; each family runs its own connection service, built with Marcel's kit | decided; kit details proposed |
 | [017](ADR-017-side-chats-behind-the-swipe.md) | Side chats, kept, behind a swipe; the main conversation stays one (amends 002) | decided; details open |
+| [018](ADR-018-each-member-names-their-assistant.md) | Each member names their own assistant; the fixed instructions no longer say "Marcel" | decided |
