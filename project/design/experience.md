@@ -107,14 +107,128 @@ to switch it between read-only and read-and-write, or to disconnect. Disconnecti
 forget what Marcel learned from it.
 
 The app has no screen for any one connection (owner, 2026-12-14). It asks the home server which
-connections there are (`GET /connections`, see `src/kit/README.md`) and draws every screen from
-that answer with one template: the name, the description, the state, what each tool does in
-its own words, and the sign-in form field by field (label, help line, link, hidden or not, the
-member's own or one for the whole family). A connection added on the home server shows up in
-the app without an app update. Wireframes: page "M3 Connections", screen 0 shows the answer
-the screens are drawn from. Proposed additions to that answer, not built: an `icon` (the name of
-an Apple symbol, which every iPhone has; without one, or one the phone does not know, a plain
-plug) and an `example` per field, shown greyed in the empty field.
+connections there are and draws every screen from that answer with one template, so a
+connection added on the home server shows up without an app update. Never write code for one
+connection id. Wireframes: page "M3 Connections" (screen 0 shows the answer they are drawn from).
+
+#### Building the connection screens (KIT-4b)
+
+**Where the data comes from.** `GET /connections`, `POST /connections/<id>/sign-in` and
+`POST /connections/<id>/switch-off` on marcel-agent, with the member's app token. The shapes are
+in `src/kit/README.md`, "The connection screens". Use the answer's words as they are: `name`,
+`description`, each tool's `summary`, each field's `label`, `help`, `example`, and the
+`refused` sentence. A state or a sign-in kind the app does not know: show the row greyed with
+its description, and on its screen "This version of the app cannot switch it on yet."
+
+**How to get there.** The sheet behind the avatar gets a row above "This phone": a link sign,
+"Connections", and under it in grey "Your sign-ins", or, when any connection is stopped,
+"1 needs signing in again" (the number counts). Tapping it closes the sheet and opens
+Connections as a full screen. Every screen below has a round back button top left; from
+Connections it goes back to the conversation.
+
+**Every screen, the same frame.** Plain background. Back button, then the title (large, bold),
+then a grey line under it. Group labels are small, grey, in the pixel font (Silkscreen), in
+capitals. Rows sit in rounded cards with a thin line between rows. Buttons that matter stand at
+the bottom, full width.
+
+**Colours.** The avatar's second colour fills the one button that matters on each screen, with
+dark text `#262425` in light and dark mode: "Switch on and sign in", "Connect", "Try again",
+"Set up for the family", "Sign in" in a stopped row, "Sign in again" on a stopped connection,
+"Back to the conversation", and "Keep it on" in the switch-off sheet. Every other button is
+the neutral surface colour with normal text. The main colour is not used on these screens.
+Warnings use a soft amber box: background `#fdf0d5`, text `#7d5200` (dark mode `#3f3210`,
+`#f8c55a`). The "Needs you" label has a small amber square `#f6aa1c` before it.
+
+**Connections (the list).** Title "Connections", grey line "Only your Marcel uses your
+sign-ins." Then groups, in this order, each only when it has a connection, rows in the order the
+answer gives:
+
+| Group label | State | Second line of the row | Right side |
+|---|---|---|---|
+| Needs you | `stopped` | "Stopped on 12 December" (the date of `stopped.at`) | small "Sign in" button |
+| On | `on` | the description; "No sign-in needed" when `signIn.kind` is `none` | chevron |
+| Switch on | `off` | the description | chevron |
+| Waiting for the owner | `waiting-for-owner` | "The owner sets it up for the family first" | chevron |
+| Only for the owner | `owner-only` | "For the person who runs Marcel at home" | nothing |
+| Not for children | `not-for-children` | "For the adults in the family" | nothing |
+
+A row: the icon (the SF Symbol named by `icon`; `powerplug` when it is null or the phone does
+not have it), the name in semibold, the second line in grey. The last two groups are shown at
+60% strength and cannot be tapped; VoiceOver says "not available". While loading: the title and
+a small spinner. No connections: "No connections yet. The person who runs Marcel at home adds
+them." Out of reach (503 or no network): the amber box "Your family's Marcel at home is out of
+reach. Try again in a moment." and a "Try again" button. The list loads each time it opens and
+on pull down.
+
+**A connection, off.** Title: the name. Grey line: the description. Label "What it does", then
+a card with one row per tool: the summary on the left, on the right "Without asking" for each
+of `reads` and "Asks you first" for each of `writes` (no card when both are empty). Label
+"Signing in", then one row:
+- a form: "You fill in", and under it in grey the labels of the fields the member fills in,
+  joined "Apple ID and App password" ("A, B and C" for three or more);
+- OAuth: "At <name> itself", under it "In a secure window. Marcel never sees your password".
+
+Under the card, with a small lock: "Your sign-in goes straight to your family's Marcel at home
+and is kept locked there. The AI never sees it." At the bottom: "Switch on and sign in", which
+opens the form. For the owner, when the form has family fields: "Set up for the family". For
+OAuth the button reads "Switch on and continue to <name>" but is greyed and cannot be tapped,
+with the grey line "Signing in at <name> comes in a later version." above it: the home server
+cannot do OAuth yet.
+
+**The form.** Title "Sign in to <name>", grey line: the description. For the owner with family
+fields, title "Set up <name>", grey line "Once, for the whole family". When the owner fills in
+both kinds, family fields come first under the label "For the whole family", then the member's
+own under "Just for you". Each field, top to bottom: its `label` (small, grey), the input
+(52 points tall, rounded, surface colour, the `example` as greyed text when empty, dots when
+`secret`, no autocorrect, no capitals), then the `help` line (small, grey) when it is not empty.
+When the field has a `link`: an underlined text button "Where do I get the <label in lower
+case>?", which opens the page in Safari inside the app. Under the fields, with the lock: the
+sentence above, or for family fields "You give this once, for everyone. It is kept locked at
+your family's Marcel at home. The AI never sees it." At the bottom: "Connect" (family: "Set up
+for the family"), greyed until every field has text. While it is sending: a spinner on the
+button, fields locked. Only the fields shown are sent, all of them.
+
+**Refused** (422). The same form, with at the top the amber box: the `refused` sentence in bold
+with a full stop, then "Check what you filled in and try again." Secret fields are emptied and
+get a 2-point amber outline (`#7d5200`, dark `#f8c55a`); other fields keep what was typed. The
+button reads "Try again". Any other refusal (400, 403, 404): the amber box with the answer's
+`error` sentence. Out of reach: the out-of-reach box above; nothing is cleared.
+
+**Switched on.** The avatar large (126 points) in its hello animation, centred, then "<name> is
+on" (bold), then in grey "Marcel can use it from now on." At the bottom: "Back to the
+conversation".
+
+**A connection, on.** Title: the name, grey line: the description. "What it does" as above.
+Then label "Signed in with": one row per field the member filled in, the label on the left and
+on the right "Given" or, for a secret, "Kept locked". The owner also sees label "Set up by you,
+for everyone" with the family fields the same way. The values themselves never come back, so
+they are never shown. Then two neutral buttons side by side: "Sign in again" ("Change" when the
+form has only family fields), which opens the form, and "Switch off". A connection without a
+sign-in has no buttons: it is always on.
+
+**Stopped.** Title: the name. Grey line "Stopped on 12 December". The amber box: in bold "<name>
+stopped working: <stopped.reason>." then "That happens when a password was changed or
+withdrawn." Under it: "Until you sign in again, Marcel cannot use <name>. Nothing was lost." At
+the bottom: "Sign in again" (opens the form), and under it a neutral "Switch off".
+
+**Switch off** (a sheet over the dimmed screen, with a close button). Title "Switch off
+<name>?". Text: "Marcel stops using <name>, and your sign-in is removed from your family's
+Marcel." Buttons: "Keep it on" (closes the sheet), "Switch off" (sends `{}`), "Switch off and
+forget what Marcel learned" (sends `{"forget": true}`). For the owner on a connection with
+family fields, the text is "You set this up for the whole family. Switching it off switches it
+off for everyone, and removes what you filled in from your family's Marcel." and the buttons
+are "Keep it on" and "Switch off for everyone" (sends `{}`). After switching off, the screen
+shows the connection as the answer now has it.
+
+**Waiting for the owner.** Title: the name, grey line "Not set up yet". Text: "<name> is not set
+up for your family yet. The owner does that once, for everyone. After that you can switch it on
+here." Then "What it does", then with the lock: "There is nothing for you to fill in." No button.
+
+**Not now.** Asking a parent for a connection (a child sees "Not for children" for now). "On
+since <date>" (the answer has no date). Marcel asking to switch a connection on from inside the
+conversation (wireframe 9: needs a card from the agent). Signing in with OAuth. Switching a
+connection between read-only and read-and-write, "don't ask again" rules, and "this week"
+counts. A badge on the avatar for a stopped connection.
 
 ### Family (parents and the owner only)
 Members, their role, today's and this month's cost per person, and each person's daily limit.
