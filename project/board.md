@@ -70,7 +70,13 @@ by the owner; design in `design/core-and-family.md`)
   cleverly worded title reaches the approval card: belongs with SAFE-1.
 - KIT-4b The rest of the sign-ins: marcel-agent relays the kit's three connection requests
   (`GET /connections`, sign in, switch off) for the member with a fresh signed note, and passes
-  the kit's "not connected" answer on; the app's connection screens draw the form from the
+  the kit's "not connected" answer on. Owner's rule (experience.md, 2026-12-14): no connection
+  is coded in the app; a new connection appears without an app update, because the app builds
+  every connection screen at runtime from the `GET /connections` answer. Proposed by the UI
+  session, not yet decided by the owner: an `icon` on a group (an Apple SF Symbol name, a plain
+  plug sign when missing or unknown) and an `example` on a field (greyed text in the empty
+  field). A connection without a sign-in is always on, with no switch. The app's connection
+  screens draw the form from the
   fields (dots for secrets, the "how do I get one" link), show each state, a refusal, a stopped
   sign-in with its date and reason, and offer "forget" when switching off. Every state is drawn
   on the wireframe canvas, page "M3 Connections", screens 2 to 15; the "Ask" button on screen 11
