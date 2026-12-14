@@ -138,10 +138,11 @@ Before connections for the family (M3), and partly before M2:
   the owner on 2026-12-13, from the app design session.)
 - Family management tools for parents: members, daily limits, cost report.
 - A member who hits their limit can ask a parent for more.
-- APP-ICON The app icon is a bow tie in the member's two avatar colours, named Marcel for
-  everyone (not the avatar): 66 icons, one per colour pair, made by a script when the app is
-  built, switched when the avatar's colours change (iOS shows its own notice). Which bow (the
-  earlier app's bow-tie tiling, or one pixel bow) is open with the owner. Owner, 2026-12-14.
+- APP-ICON The app icon is two square eyes, like the avatar's, on the member's main colour, with a
+  white light in each eye; named Marcel for everyone (ADR-015, owner, 2026-12-14; the exact
+  20 by 20 pixel drawing and the dark version are in ADR-015). One bundled icon per main colour,
+  22 in all, made by a script when the app is built, switched when the avatar's colour changes
+  (iOS shows its own notice).
 - APP-WIDGET A home-screen widget with the member's avatar in its colours and "Ask <name>",
   opening the conversation; it follows a rename or a new avatar. A short screen in Settings
   shows how to add it. Owner, 2026-12-14.
