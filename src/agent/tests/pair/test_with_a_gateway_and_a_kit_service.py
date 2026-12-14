@@ -1,9 +1,9 @@
-"""marcel-agent with a gateway and a kit service at once, both real (KIT-8).
+"""marcel-agent with a gateway and a kit service at once, each its own running program (KIT-8).
 
-As during the move from the older Harry to the one built with the kit: marcel-conn stands in for
+As during the move from the older Harry to the one built with the kit: a stand-in gateway plays
 the older Harry (a gateway, reached with each member's own token, in the two older settings) and
 the kit's example service for the new one (in MARCEL_CONNECTIONS). Both offer a tool named
-notes_add. Only the model is a stand-in.
+notes_add. The model and the gateway are the stand-ins.
 """
 
 import json
@@ -21,11 +21,11 @@ from pydantic_ai.profiles import ModelProfile
 from marcel_agent.family import hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE
+from tests.pair.test_with_a_gateway import CONN_TOKEN, gateway
 from tests.pair.test_with_a_kit_service import CATALOGUE, _free_port, kit_service, marcels_key
-from tests.pair.test_with_marcel_conn import CONN_TOKEN, marcel_conn
 from tests.support.app_driver import events_in, reply_text, turn_body
 
-__all__ = ['kit_service', 'marcel_conn', 'marcels_key']  # Fixtures, used by name.
+__all__ = ['gateway', 'kit_service', 'marcels_key']  # Fixtures, used by name.
 
 SERVICE = 'example-family'
 
@@ -88,9 +88,9 @@ def _marcel(gateway: str, kit: str, key: Path, data: Path, monkeypatch: pytest.M
 
 @pytest.fixture
 def marcel(
-    marcel_conn: str, kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    gateway: str, kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
-    yield from _marcel(marcel_conn, kit_service, marcels_key, tmp_path, monkeypatch)
+    yield from _marcel(gateway, kit_service, marcels_key, tmp_path, monkeypatch)
 
 
 def _ask(marcel: TestClient, text: str) -> str:

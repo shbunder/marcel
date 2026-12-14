@@ -78,7 +78,7 @@ def _tool(*, read_only: bool | None = None, meta: dict[str, Any] | None = None) 
     return ToolDefinition(name='media_request', annotations=annotations, metadata={'meta': meta})
 
 
-def test_marcel_conn_is_called_with_the_members_own_token() -> None:
+def test_a_gateway_is_called_with_the_members_own_token() -> None:
     assert members_token(_ctx('ben-gateway')) == 'ben-gateway'
 
 
@@ -300,7 +300,7 @@ def test_a_declaration_says_plainly_what_it_found() -> None:
     )
 
 
-def test_marcel_conns_tools_are_found_by_search() -> None:
+def test_a_gateways_tools_are_found_by_search() -> None:
     toolset = connections_toolset('http://gateway.test/mcp')
 
     assert isinstance(toolset, DeferredLoadingToolset)

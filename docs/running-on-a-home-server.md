@@ -2,9 +2,7 @@
 
 One home server is one family. The family's technical member installs Marcel once; everyone
 else only needs the app and the server's address. This page covers `marcel-agent`, the AI
-service, and what starting it does to `marcel-conn`, the connection service. Operating
-marcel-conn itself (credentials, the morning page, alerts) is in
-[conn/operating.md](conn/operating.md).
+service, and how it reaches the family's connection service.
 
 ## Start it
 
@@ -16,16 +14,8 @@ mkdir -p -m 700 ~/marcel-backups   # where the nightly copies go; see "Backups" 
 docker compose build
 docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"
 docker compose up -d
-docker compose ps            # marcel-agent, marcel-conn and marcel-conn-browser should say "healthy"
+docker compose ps            # marcel-agent should say "healthy"
 ```
-
-The first build takes several minutes: marcel-conn's image carries a browser.
-
-**marcel-conn needs Claude Code installed on the server**, at `~/.local/bin/claude` for the
-user who runs `docker compose`. Its `claude-code` connection runs that program to build the
-morning page, and Docker refuses to start marcel-conn (and with it `docker compose up`) when
-the file is missing. It has to be the Linux program: on a Mac the file is there but cannot run
-inside the container.
 
 ## Adding a family member
 
@@ -199,19 +189,9 @@ docker compose start marcel-agent
 Marcel reaches every outside service through a connection service. Each member's own token
 for it goes in `family.json`.
 
-`docker compose up` starts **marcel-conn** next to marcel-agent, with a locked-down browser
-container it reads one newspaper with. As it arrives:
-
-- It holds no credentials, so only the sources that need none (weather, news) work.
-- Its clock is off: it builds no morning page and reports no missed one. Turn it on with
-  `MARCEL_CONN_SCHEDULER_ENABLED=true` in `.env`.
-- It is published on the server itself only, at `127.0.0.1:7432`
-  (`MARCEL_CONN_HOST_PORT` in `.env` changes that).
-
-**marcel-agent does not use it yet.** By default the agent still looks for the connection
-service on the server at port 7430 (`MARCEL_CONNECTIONS_URL`), which on the owner's server is
-the older Harry. Pointing the agent at marcel-conn, `http://marcel-conn:7430/mcp`, comes when
-the two are proven together (story CONN-1 on the board). To start or update only the agent:
+`docker compose up` starts marcel-agent only. The connection service runs on its own, and
+marcel-agent reaches it at `MARCEL_CONNECTIONS_URL`. By default that is port 7430 on the
+server, which on the owner's server is the older Harry. To start or update only the agent:
 `docker compose up -d --build marcel-agent`.
 
 ### A service built with the connection kit

@@ -1,14 +1,11 @@
 # Marcel on the home server.   docker compose up -d --build
 # One backend is one family. The iPhone app is given this backend's address when it first starts.
 #
-# Two services: marcel-agent (the AI, below) and marcel-conn (the connections, in its own file).
+# marcel-agent (the AI) is the only service here. The connections run in the family's own
+# connection service, built with the connection kit from the family's own repository.
 
 # Pinned, so the volumes carry the same name whatever folder this is started from.
 name: marcel
-
-include:
-  # marcel-conn and the locked-down browser it reads one newspaper with.
-  - src/conn/docker-compose.yml
 
 services:
   marcel-agent:
@@ -30,12 +27,11 @@ services:
       MARCEL_TIMEZONE: ${MARCEL_TIMEZONE:-UTC}
       # A turn still not finished after this many seconds is ended.
       MARCEL_MAX_SECONDS_PER_TURN: ${MARCEL_MAX_SECONDS_PER_TURN:-900}
-      # Where the connections are. Today still Harry, which runs next to Marcel on the owner's
-      # server. marcel-conn takes over at http://marcel-conn:7430/mcp once the two are proven
-      # together (story CONN-1).
+      # Where the connections are: the family's connection service. The default is a service
+      # on the server itself, outside Docker, at port 7430.
       MARCEL_CONNECTIONS_URL: ${MARCEL_CONNECTIONS_URL:-http://host.docker.internal:7430/mcp}
-      # Only for a family's own service built with the connection kit: its name. Empty for Harry
-      # and marcel-conn, which get each member's own connections token instead.
+      # Only for a family's own service built with the connection kit: its name. Empty for an
+      # older gateway such as the first Harry, which gets each member's own connections token instead.
       MARCEL_CONNECTIONS_SERVICE: ${MARCEL_CONNECTIONS_SERVICE:-}
       # Further connection services used beside the one above, such as a new Harry during a move:
       # a JSON list of {"url": ..., "service": ...}. Empty: only the one above.

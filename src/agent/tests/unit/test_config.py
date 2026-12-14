@@ -14,7 +14,7 @@ def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     assert settings.fallback_model == 'anthropic:claude-opus-4-8'
     assert settings.data_dir == Path('data')
     assert settings.connections_url == 'http://localhost:7430/mcp'
-    # Empty: the service at that address is marcel-conn, which takes each member's own token.
+    # Empty: the service at that address is a gateway, which takes each member's own token.
     assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
     assert settings.max_tokens_per_turn == 400_000
@@ -189,14 +189,14 @@ def test_two_kit_services_with_the_same_name_stop_the_start(monkeypatch: pytest.
 
 def test_two_services_without_a_name_stop_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://old-harry:7430/mcp')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', f'[{HARRY}, {{"url": "http://marcel-conn:7430/mcp"}}]')
+    monkeypatch.setenv('MARCEL_CONNECTIONS', f'[{HARRY}, {{"url": "http://second-gateway:7430/mcp"}}]')
 
     with pytest.raises(ValueError) as refused:
         Settings().connection_services()
 
     assert str(refused.value) == (
         "Marcel can use one connection service without a name (reached with each member's own connections "
-        'token), and both http://old-harry:7430/mcp and http://marcel-conn:7430/mcp have none.'
+        'token), and both http://old-harry:7430/mcp and http://second-gateway:7430/mcp have none.'
     )
 
 
@@ -210,7 +210,8 @@ def test_the_two_old_settings_are_taken_as_they_always_were(monkeypatch: pytest.
 def test_every_setting_the_owner_can_put_in_env_reaches_marcel_agent() -> None:
     # Compose reads .env only to fill in docker-compose.yml: a setting with no line there never
     # reaches the container. PUSH-1's two ids were missed this way on the home server.
-    repo = Path(__file__).resolve().parents[4]
+    # Looked for upwards, because mutation testing runs the tests from a copy one folder deeper.
+    repo = next(folder for folder in Path(__file__).resolve().parents if (folder / 'env.example').is_file())
     offered = set(re.findall(r'^#? ?(MARCEL_[A-Z_]+)=', (repo / 'env.example').read_text(), re.MULTILINE))
     marcel_agents = {f'MARCEL_{name.upper()}' for name in Settings.model_fields}
     compose = (repo / 'docker-compose.yml').read_text()

@@ -1,11 +1,11 @@
 """The door to the outside world.
 
-Every connection (mail, calendar, ...) lives in a connection service: marcel-conn today, or a
-family's own service built with the connection kit (`src/kit`). This module is the only place
+Every connection (mail, calendar, ...) lives in a connection service: a family's own service built
+with the connection kit (`src/kit`), or an older gateway such as the first Harry. This module is the only place
 that knows such a service exists. The agent just receives a set of tools.
 
 Who is calling travels in each request's header, never through the model: a kit service gets a
-note signed for the member and the service (notes.py), marcel-conn the member's own token.
+note signed for the member and the service (notes.py), a gateway the member's own token.
 
 A kit service says more about each tool than plain MCP does, in the tool's `_meta` under
 `marcel/`: the question a writing tool asks and the words on its button, and who may have it.
@@ -15,10 +15,10 @@ plain MCP: a tool asks first unless it carries the standard read-only hint.
 
 A kit service is offered to the AI one group at a time (`KitService`): one line per group the
 member may have, loaded when the AI asks for it, from a copy of the service's tools read when
-marcel-agent starts. marcel-conn, which has no groups, is offered through the library's tool search.
+marcel-agent starts. A gateway, which has no groups, is offered through the library's tool search.
 
 Several services can be used at once (KIT-8): kit services, and at most one gateway such as
-marcel-conn. A tool name two of them share is offered once: a kit service's before the gateway's,
+the first Harry. A tool name two of them share is offered once: a kit service's before the gateway's,
 and the kit service listed first before the others.
 """
 
@@ -180,7 +180,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
 
 
 def connections_toolset(url: str, *, kits: Sequence['KitService'] = ()) -> AbstractToolset[MemberDeps]:
-    """Tools from marcel-conn, opened per turn with the member's own connections token.
+    """Tools from a gateway, opened per turn with the member's own connections token.
 
     Tools are found by search instead of being listed up front, so the list sent to the model
     stays the same whatever a member has connected.
@@ -193,7 +193,7 @@ def connections_toolset(url: str, *, kits: Sequence['KitService'] = ()) -> Abstr
 
 
 class _Gateway(_ConnectionService):
-    """A gateway such as marcel-conn, as one turn uses it. One that cannot be reached leaves the turn
+    """A gateway such as the first Harry, as one turn uses it. One that cannot be reached leaves the turn
     going without its tools, and the AI is told so."""
 
     def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
@@ -274,7 +274,7 @@ def _tell_clash(told: set[str], what: str, name: str, *, kept: str, left_out: st
 
 
 def members_token(ctx: RunContext[MemberDeps]) -> str:
-    """How each turn tells marcel-conn who is calling: in the request's header, never through the model."""
+    """How each turn tells a gateway who is calling: in the request's header, never through the model."""
     return ctx.deps.connections_token
 
 

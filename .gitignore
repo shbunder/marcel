@@ -11,15 +11,8 @@ data/
 *.sqlite-wal
 *.sqlite-shm
 
-# marcel-conn's settings templates ARE committed: every setting with its default, and every
-# secret left empty. A test checks they stay that way. The real values go in the `.env.local`
-# beside each one, which the lines above keep out.
-!src/conn/.env
-!src/conn/.harry/**/.env
-
-# marcel-conn: a logged-in browser session, and pages it built on this machine.
+# A logged-in browser session: it can act as the account it belongs to.
 storage-state*.json
-src/conn/out/
 
 # Python
 .venv/

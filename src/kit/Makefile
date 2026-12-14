@@ -28,7 +28,7 @@ test:  ## All tests, with branch coverage (floor: 95%, set in pyproject.toml)
 crap: test  ## No function may be both complicated and poorly tested
 	uv run python $(FACTORY)/crap.py .quality/coverage.json --max 10
 
-arch:  ## The layering rules: the kit's shape, and nothing from marcel-agent or marcel-conn
+arch:  ## The layering rules: the kit's shape, and nothing from marcel-agent
 	uv run lint-imports --no-cache
 
 check: lint types crap arch  ## The fast gate: run before every commit

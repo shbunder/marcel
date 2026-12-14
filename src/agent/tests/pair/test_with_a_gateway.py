@@ -1,14 +1,15 @@
-"""marcel-agent and a real marcel-conn, proven together. Nothing stands in for either service.
+"""marcel-agent and a gateway like the older Harry, reached with each member's own token.
 
-marcel-conn is started as its own program, on a free port, with two small tools of its own
-(in `capabilities/` beside this file): one that only reads and tells who is asking, and one
-that changes something. Only the model is a stand-in, so the test costs nothing.
+The gateway (`gateway.py` beside this file) is started as its own program, on a free port, with
+two small tools: one that only reads and tells who is asking, and one that changes something.
+It and the model are the only stand-ins, so the test costs nothing.
 """
 
 import json
 import os
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 from collections.abc import AsyncIterator, Generator
@@ -32,10 +33,10 @@ from marcel_agent.family import hash_token
 from marcel_agent.main import build_backend
 from tests.support.app_driver import events_in, reply_text, turn_body
 
-# Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
-CONN = next(folder / 'src' / 'conn' for folder in Path(__file__).parents if (folder / 'src' / 'conn').is_dir())
-CAPABILITIES = Path(__file__).parent / 'capabilities'
-CONN_TOKEN = 'ann-token-for-marcel-conn'
+# The folder `tests` is in, found upwards, because mutation testing runs these tests from a copy.
+AGENT = Path(__file__).parents[2]
+
+CONN_TOKEN = 'ann-token-for-the-gateway'
 
 
 def _free_port() -> int:
@@ -45,23 +46,13 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope='module')
-def marcel_conn(tmp_path_factory: pytest.TempPathFactory) -> Generator[str]:
-    """A running marcel-conn that lets in one token, CONN_TOKEN. Gives its address for MCP."""
-    port, data = _free_port(), tmp_path_factory.mktemp('conn')
-    (data / 'settings').mkdir()
-    settings = {
-        'HARRY_PORT': str(port),
-        'HARRY_API_TOKEN': CONN_TOKEN,
-        'HARRY_DATA_DIR': str(data / 'data'),
-        'HARRY_CAPABILITIES_DIR': str(CAPABILITIES),
-        # An empty folder: none of the real connections' sign-ins on this machine are read.
-        'HARRY_CAPABILITY_SETTINGS_DIR': str(data / 'settings'),
-        'HARRY_SCHEDULER_ENABLED': 'false',
-    }
+def gateway() -> Generator[str]:
+    """A running gateway that lets in one token, CONN_TOKEN. Gives its address for MCP."""
+    port = _free_port()
     started = subprocess.Popen(
-        ['uv', 'run', '--quiet', '--project', str(CONN), 'python', '-m', 'marcel_conn'],
-        cwd=CONN,
-        env={**os.environ, **settings},
+        [sys.executable, '-m', 'tests.pair.gateway'],
+        cwd=AGENT,
+        env={**os.environ, 'GATEWAY_PORT': str(port), 'GATEWAY_TOKEN': CONN_TOKEN},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -76,29 +67,29 @@ def marcel_conn(tmp_path_factory: pytest.TempPathFactory) -> Generator[str]:
 def _wait_until_up(health: str, started: subprocess.Popen[bytes]) -> None:
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
-        assert started.poll() is None, 'marcel-conn stopped while starting'
+        assert started.poll() is None, 'the gateway stopped while starting'
         try:
             with urllib.request.urlopen(health, timeout=1) as answer:
                 if json.load(answer)['status'] == 'ok':
                     return
         except OSError:
             time.sleep(0.2)
-    pytest.fail('marcel-conn did not come up within a minute')
+    pytest.fail('the gateway did not come up within a minute')
 
 
 @pytest.fixture
-def marcel(marcel_conn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
-    """marcel-agent, assembled the way the server starts it, pointed at the running marcel-conn.
+def marcel(gateway: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    """marcel-agent, assembled the way the server starts it, pointed at the running gateway.
 
-    Ann's connections token is the one marcel-conn lets in. Ben's is not.
+    Ann's connections token is the one the gateway lets in. Ben's is not.
     """
     family = [
         _member('ann', 'owner', CONN_TOKEN),
-        _member('ben', 'member', 'not-a-token-marcel-conn-knows'),
+        _member('ben', 'member', 'not-a-token-the-gateway-knows'),
     ]
     (tmp_path / 'family.json').write_text(json.dumps(family))
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', marcel_conn)
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', gateway)
     monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
     backend = build_backend()
     # A model that cannot search for tools by itself, so it uses the search marcel-agent offers.
@@ -130,7 +121,7 @@ async def _streams_its_answer(messages: list[ModelMessage], info: AgentInfo) -> 
 
 
 def _finds_and_calls_a_tool(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    """Searches for marcel-conn's tools, calls the one the member asked for, then says what came back."""
+    """Searches for the gateway's tools, calls the one the member asked for, then says what came back."""
     answered = {
         part.tool_name: part.content
         for message in messages
@@ -152,17 +143,17 @@ def _finds_and_calls_a_tool(messages: list[ModelMessage], info: AgentInfo) -> Mo
         if 'note' in asked:
             return ModelResponse(parts=[ToolCallPart('notes_add', {'line': 'milk'})])
         return ModelResponse(parts=[ToolCallPart('account_whoami', {})])
-    return ModelResponse(parts=[TextPart(f'marcel-conn says: {json.dumps(answered["account_whoami"])}')])
+    return ModelResponse(parts=[TextPart(f'the gateway says: {json.dumps(answered["account_whoami"])}')])
 
 
 def test_a_tool_that_only_reads_runs_without_asking_with_the_members_own_token(marcel: TestClient) -> None:
     reply = marcel.post(
-        '/agent', json=turn_body('Who am I to marcel-conn?'), headers={'Authorization': 'Bearer ann-app'}
+        '/agent', json=turn_body('Who am I to the gateway?'), headers={'Authorization': 'Bearer ann-app'}
     )
 
     assert reply.status_code == 200, reply.text
-    # marcel-conn answered as whoever its one token belongs to, so Ann's own token arrived.
-    assert reply_text(reply.text) == 'marcel-conn says: {"id": "owner", "name": "the owner"}'
+    # The gateway answered as whoever its one token belongs to, so Ann's own token arrived.
+    assert reply_text(reply.text) == 'the gateway says: {"id": "owner", "name": "the owner"}'
     assert events_in(reply.text)[-1]['outcome'] == {'type': 'success'}
 
 
@@ -175,10 +166,10 @@ def test_a_tool_that_changes_something_pauses_the_turn_to_ask_the_member(marcel:
     assert question['message'].startswith('Approve notes_add(')
 
 
-def test_a_member_whose_token_marcel_conn_does_not_know_gets_nothing_from_it(marcel: TestClient) -> None:
+def test_a_member_whose_token_the_gateway_does_not_know_gets_nothing_from_it(marcel: TestClient) -> None:
     reply = marcel.post(
-        '/agent', json=turn_body('Who am I to marcel-conn?'), headers={'Authorization': 'Bearer ben-app'}
+        '/agent', json=turn_body('Who am I to the gateway?'), headers={'Authorization': 'Bearer ben-app'}
     )
 
     assert events_in(reply.text)[-1]['type'] == 'RUN_ERROR'
-    assert 'marcel-conn says' not in reply_text(reply.text)
+    assert 'the gateway says' not in reply_text(reply.text)

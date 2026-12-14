@@ -28,26 +28,7 @@ reason. It runs marcel-agent's CRAP and mutation-gate scripts from `src/agent/fa
 `make check-kit` runs the fast five in seconds; `make -C src/kit check-all` adds mutation
 testing.
 
-### marcel-conn comes in at its own bar
-
-The connection service arrived as a separate project with lighter gates
-([ADR-011](../project/decisions/ADR-011-two-services-agent-and-conn.md)). `make check-conn`
-runs them, in about 8 minutes on a laptop (most of it is drawing test pages while coverage is measured):
-
-| Gate | Bar |
-|---|---|
-| **Lint and format** (Ruff) | No findings. Complexity per function at most 12 |
-| **Types** (Pyright) | No errors |
-| **Two guards on the capabilities** | Every capability folder is well formed, and every committed settings template matches its declaration |
-| **Tests with coverage** (pytest) | All pass. At least 85%, measured over its core (`marcel_conn/`) and `scripts/` only |
-
-The connections themselves, in `src/conn/.harry/`, are **not** in that coverage number,
-although that is where everything touches the outside world: their tests run a copy of each
-folder, which the measurement does not follow. They are tested, about 700 tests' worth, but
-no number says how fully.
-
-No CRAP score, layering rules or mutation testing there yet. The bar is raised story by
-story. `make check` runs both services' fast gates.
+`make check` runs the fast gates of both marcel-agent and the kit.
 
 ### Why coverage is not enough
 
@@ -114,7 +95,7 @@ enforced by hooks, small scripts Claude Code runs automatically, in `.claude/hoo
 | Before any file edit | `protect-files.sh` | Blocks edits to the owner's files: the acceptance tests, the gate numbers in `pyproject.toml`, the Makefiles, the hooks, CI. Blocks any edit under `refs/`. |
 | Before any shell command | `guard-bash.sh` | Blocks staging everything at once, committing past the gate, and force pushes. |
 | After any file edit | `format-and-lint.sh` | Formats the file and sends lint problems straight back. |
-| When Claude wants to finish | `definition-of-done.sh` | Runs the fast gate of each service whose code changed: `make check-agent`, `make check-conn` (also when `docs/conn/` changed, because marcel-conn's tests read those pages). A failure sends Claude back to work with the reason. |
+| When Claude wants to finish | `definition-of-done.sh` | Runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
 
 Also in `.claude/`:
 

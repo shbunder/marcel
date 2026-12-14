@@ -23,7 +23,7 @@ built unless it says **(built)**.
 | Part | What it is | Whose | Where |
 |---|---|---|---|
 | **marcel-agent** | The core: the AI, conversation, memory, asking first, family and pairing, each member's files, the code workspace, and finding and loading the tools of the connection services | Marcel's | This repository, `src/agent` |
-| **The connection kit** | A Python package to build a connection service: tool declarations, groups, who may use what, the caller's identity, per-user sign-ins, checks on every answer, a test kit, a template | Marcel's | This repository, `src/kit` (grown from today's marcel-conn engine) |
+| **The connection kit** | A Python package to build a connection service: tool declarations, groups, who may use what, the caller's identity, per-user sign-ins, checks on every answer, a test kit, a template | Marcel's | This repository, `src/kit` (grown from the older Harry's engine) |
 | **The library** | Ready connections built with the kit: weather, news feeds, web search and fetch, calendars, mail, Slack, reMarkable, Plex and Overseerr, the owner's Claude | Marcel's; families may offer theirs | This repository, part of the kit |
 | **The family's connection service** | A small program: the kit, the library connections the family switched on with its settings, and the family's own connections and jobs | The family's | The family's own private git repository, run as its own container on the home server |
 
@@ -184,9 +184,9 @@ every rule above, so a new tool is checked without anyone writing a test for it.
 
 ## What moves where, from today
 
-marcel-conn today is Harry's engine: one service with every connection inside it, built once
-at start with one person's sign-ins. It becomes the kit; its connections become the library or
-the owner's own.
+The older Harry is one service with every connection inside it, built once at start with one
+person's sign-ins. Its engine becomes the kit; its connections become the library or the
+owner's own.
 
 | Today | Goes to |
 |---|---|

@@ -96,9 +96,6 @@ skip_covered = true
 
 [tool.pyrefly]
 project-includes = ["marcel_agent", "factory", "tests"]
-# Two small tools written for marcel-conn, which loads and runs them there. They import
-# marcel-conn's own library, which this project does not have.
-project-excludes = ["tests/pair/capabilities"]
 
 [tool.importlinter]
 root_packages = ["marcel_agent"]

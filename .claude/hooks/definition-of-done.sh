@@ -2,8 +2,6 @@
 # Runs every time Claude wants to finish a turn. If code in a service changed, that service's
 # fast gate must pass first. A failure sends Claude back to work with the reason.
 #   src/agent  ->  make check-agent   lint, types, tests with coverage, CRAP score, layering rules
-#   src/conn   ->  make check-conn    lint, types, tests with coverage (about 8 minutes)
-#                                     also when docs/conn changed: marcel-conn's tests read those pages
 #   src/kit    ->  make check-kit     lint, types, tests with coverage, CRAP score, layering rules (seconds)
 #                                     also when src/agent/factory changed: the kit runs those scripts
 # Mutation testing is slower and runs in `make check-all` and CI.
@@ -13,10 +11,9 @@ cd "$root" || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 mkdir -p .claude/.cache
 
-for service in agent conn kit; do
+for service in agent kit; do
     # Fingerprint of every changed or new file in this service. Nothing changed: nothing to check.
     paths="src/$service"
-    [ "$service" = conn ] && paths="src/conn docs/conn"
     [ "$service" = kit ] && paths="src/kit src/agent/factory"
     # shellcheck disable=SC2086  # two paths on purpose
     changed=$(git ls-files -mo --exclude-standard -- $paths)

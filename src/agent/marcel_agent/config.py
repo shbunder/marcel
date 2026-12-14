@@ -16,7 +16,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 @dataclass(frozen=True)
 class ConnectionService:
     """One connection service Marcel uses: its MCP address, and its name if it is built with the
-    connection kit. Without a name it is a gateway such as marcel-conn or the older Harry, which
+    connection kit. Without a name it is a gateway such as the older Harry, which
     gets each member's own connections token instead of a signed note."""
 
     url: str
@@ -43,12 +43,12 @@ class Settings(BaseSettings):
     # The address phones reach this backend at, for example https://marcel.example.org.
     # Needed to make a pairing link when a member is added.
     public_url: str = ''
-    # The connection service: marcel-conn, or a family's own service built with the connection kit.
+    # The connection service: a family's own service built with the connection kit, or an older gateway.
     # Marcel knows this address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'
     # The name of the kit service at that address (the name it was made with: Service('<name>', ...)).
     # Set, Marcel sends it a signed note naming the member on every call. Empty, the service is
-    # marcel-conn, and Marcel sends it the member's own connections token instead.
+    # a gateway, and Marcel sends it the member's own connections token instead.
     connections_service: str = ''
     # Further connection services, used beside the one above, as a JSON list:
     # [{"url": "http://harry:7430/mcp", "service": "harry"}]. Leave "service" out for a gateway.

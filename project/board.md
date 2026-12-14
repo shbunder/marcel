@@ -144,7 +144,7 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 
 **M1 follow-ups**
 - BE-4 Daily spending counts survive a restart (they are kept in memory today).
-- BE-5 Marcel still answers when marcel-conn is down, and says connections are unavailable.
+- BE-5 Marcel still answers when the connection service is down, and says connections are unavailable.
 - BE-7 A turn survives a restart of marcel-agent, or at least the member is told it was cut off.
 - BE-9 The member can stop a turn that is still running. Since BE-2, hanging up no longer
   stops it, so it keeps spending until it ends.
@@ -160,27 +160,8 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   Its key is kept on the server beside Marcel's backups; the volume is not yet backed up.
 - OPS-4 The owner is told when a night's backup fails (fits with M5, Marcel speaks first).
 - IOS-GATES The same quality gates for the Swift code (lint, tests, coverage, CRAP, mutation).
-
-**marcel-conn, after the move**
-- CONN-CLI marcel-conn refuses to start without Claude Code installed on the server (it mounts
-  the program for its `claude-code` connection), so a family without Claude Code cannot run
-  Marcel at all. Make that connection optional. The owner's to decide with ADR-013's open
-  point on how it pays (subscription or API key).
-- CONN-SWITCH The home server switches from the old Harry to marcel-conn: credentials copied
-  over, clock turned on, the owner's Claude pointed at it, the old one turned off. After CONN-1.
-- CONN-GATES Raise marcel-conn's bar towards marcel-agent's: CRAP score, layering rules,
-  mutation testing, coverage of the capabilities in `.harry/`. And make its gate faster: it
-  takes about 8 minutes on a laptop, against 20 seconds for marcel-agent.
-- NAME-2 The names that still say Harry inside marcel-conn: `HARRY_` settings, the `.harry/`
-  folder, the MCP server and its two built-in tools, its messages. Changes what the server's
-  settings files and the owner's scheduled Claude task must say, so it goes with or after CONN-SWITCH.
-- CONN-DOCS Rewrite `docs/conn/` in this repository's plain style, and bring over or rewrite
-  the decisions and rules of Harry's that its comments still cite.
 - OPS-5 Named versions and going back one (`make deploy`, `make rollback` in Harry) for the
   whole of Marcel. Left behind in the move.
-- CONN-ENV Five of marcel-conn's tests skip themselves when `src/conn/.env` (the committed
-  settings template) is missing. They should fail instead: without that file the whole
-  `docker compose up` fails.
 
 **One core for every family; each family runs its own connection service** (ADR-016, decided
 by the owner; design in `design/core-and-family.md`)
@@ -207,7 +188,6 @@ by the owner; design in `design/core-and-family.md`)
   newspaper and its 06:30 job run beside old Harry for a week; then switch and stop old Harry.
   Risks: the morning page during the switch; every member signs in again in the app; losing
   the family's key means signing in again; the newspaper may take longer than a turn allows.
-  The four marcel-conn items (CONN-SWITCH, CONN-HARDEN, CONN-GATES, NAME-2) end with it.
   Steps 1 to 3 built on 2026-12-14, on the Harry branch `kit`, folder `family/`: weather and news
   (for everyone, no sign-in), calendar (adults: iCloud with an app password, or a published link),
   80 tests. Proven on the laptop in Docker, with a fake model key: marcel-agent paired a phone;
@@ -249,11 +229,10 @@ Before a second person joins:
   the model library, which owns the format of conversations and memory.
 
 Before connections for the family (M3), and partly before M2:
-- ARCH-1 How marcel-conn becomes a service for each user. **Direction decided on 2026-12-13
-  (ADR-013):** every user signs in to every connection themselves, and the owner's own Claude
-  is one of the users, separate from Marcel. Today every connection is built once at start-up
-  with one set of sign-ins, so it is a rewire of all connections and tools, in the six steps
-  the decision lists. Still the owner's to decide: what M2 does while a second member cannot
+- ARCH-1 How the family's connection service serves each user. **Direction decided on
+  2026-12-13 (ADR-013):** every user signs in to every connection themselves, and the owner's
+  own Claude is one of the users, separate from Marcel. The kit already keeps each member's own
+  sign-ins (KIT-2, KIT-4). Still the owner's to decide: what M2 does while a second member cannot
   have connections of their own, and whether the `claude-code` connection pays with the
   subscription or an API key.
 - SAFE-1 A defence against instructions hidden in fetched text (mail, invites, news, web).
@@ -267,8 +246,6 @@ Before connections for the family (M3), and partly before M2:
   model's safety filter stopped a reply. Until then the family holds adults only.
 - NAME-3c Before members choose their assistant's name in the app (M2), refuse `<` and `>` in
   it, since it goes into their assistant's instructions.
-- CONN-HARDEN Harden marcel-conn before it takes over from Harry: ten points in the review
-  (how it runs, what answers without a token, what it will fetch or upload, pinned images).
 - GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and
   the CI job that flags changed protected files runs on pull requests only and has never run.
 
@@ -295,7 +272,7 @@ Before connections for the family (M3), and partly before M2:
   opening the conversation; it follows a rename or a new avatar. A short screen in Settings
   shows how to add it. Owner, 2026-12-14.
 
-**M3 Connections** (needs marcel-conn to serve every member; see `design/architecture.md`)
+**M3 Connections** (needs the family's connection service to serve every member; see `design/architecture.md`)
 - Connect an account from a card in the conversation.
 - Connections screen with status and plain-word permissions.
 - Approval cards: do it, change it, don't; "don't ask again for this kind".
@@ -340,6 +317,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **CLEAN-1** | `src/conn` removed | The copy of the older Harry's engine (marcel-conn) was never switched on: the family's own service built with the kit took its place (ADR-016). Removed with its compose part, gates, CI job and docs; `make check` no longer spends about 8 minutes on it. The two tests that started it now use a small stand-in gateway, like the older Harry. The older Harry's own code stays in its own repository | 2026-12-14 |
 | **PHONE-1** | Marcel can read the phone's calendar and reminders | Marcel has a `phone_calendar` tool that the phone answers: events and open reminders for a few days, or matching a word, from every account on the phone. Notes never leave the phone. Shown on the owner's iPhone: a question about the calendar went to the phone, came back, and was answered in one reply, with no errors on the home server. 646 tests | 2026-12-14 |
 | **LOG-1** | Marcel's own log lines reach the server's log | The home server found the usage line ("model answered: ...") from AUDIT-0 never showed: nothing set up marcel-agent's logging, so Python printed warnings only, with no level or source. The server now writes marcel-agent's own lines from INFO up as `INFO marcel_agent.agent: ...`, once each, and other libraries' lines stay out. 612 tests, 2,599 of 2,599 planted bugs caught | 2026-12-14 |
 | **KIT-8b** | A connection's tool named like one of Marcel's own no longer breaks every message | A connection service or the gateway offering, say, `read_file` made every message fail. Such a tool is now left out, once logged, and the service's other tools keep working. A test checks the list of Marcel's own tool names against the tools it is really given, so the list cannot fall behind. 609 tests, 2,582 of 2,582 planted bugs caught | 2026-12-14 |

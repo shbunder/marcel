@@ -4,7 +4,8 @@ A personal AI assistant a family runs for itself. The iPhone app is the screen; 
 runs on the family's own home server. One backend is one family. Each member has their own
 Marcel: one continuous conversation, their own memory, their own connections.
 
-The backend is two services: `marcel-agent` (the AI) and `marcel-conn` (the connections).
+The backend is `marcel-agent` (the AI). Connections run in the family's own connection service,
+built with Marcel's connection kit from the family's own repository (ADR-016).
 
 Where things are decided: `project/design/` (what and why), `project/decisions/` (one file
 per decision), `project/board.md` (what is being built now). Read the board before starting.
@@ -13,7 +14,7 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 
 - **One Marcel per person.** One agent, one continuous conversation. No chat list.
 - **The agent knows no connection.** Mail, calendar, files, Claude sessions: all of it arrives
-  as tools from `marcel-conn` (which arrived as "Harry" and still uses that name inside).
+  as tools from the family's connection service (the owner's is called Harry).
   `marcel-agent` never imports a service library.
 - **Sandbox, then connections.** Marcel runs code only in a sandbox. Anything outside it,
   including files on the home server, is reached through a named connection.
@@ -27,8 +28,7 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 ## Where things go
 
 - `src/` — all code. `src/agent/` is the AI service (Python package `marcel_agent`, Docker
-  service `marcel-agent`). `src/conn/` is the connection service (Python package `marcel_conn`,
-  Docker service `marcel-conn`), which becomes the connection kit over time. `src/kit/` is the
+  service `marcel-agent`). `src/kit/` is the
   connection kit (package `marcel_kit`): what a family builds its own connection service with
   (ADR-016). `src/ios/` is the iPhone app (SwiftUI; `make -C src/ios check` builds it and runs its tests in the simulator).
 - `docs/` — for a developer who wants to install, run or change Marcel.
@@ -43,15 +43,14 @@ Run from the repo root.
 
 | Command | What it does |
 |---|---|
-| `make check` | Fast gates of both services |
+| `make check` | Fast gates of marcel-agent and the kit |
 | `make check-agent` | marcel-agent only, about 20 seconds: lint, types, tests with coverage, CRAP score, layering rules |
-| `make check-conn` | marcel-conn only, about 8 minutes: lint, types, tests with coverage |
 | `make check-all` | Everything, including mutation testing. Required before a story is done |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
 | `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |
 | `cd src/agent && uv add <library>` | Add a library (do not edit `pyproject.toml` by hand) |
-| `cd src/conn && make test ARGS=tests/test_store.py` | One test file of marcel-conn |
+| `make check-kit` | The connection kit only, seconds |
 
 ## How work is done here
 
@@ -66,8 +65,8 @@ code, a hook runs the fast gate of each service you changed, and blocks edits to
 ## Protected files
 
 The acceptance tests in `src/agent/tests/acceptance/`, the gate numbers in
-`src/agent/pyproject.toml` and `src/conn/pyproject.toml`, the three Makefiles (top level,
-`src/agent`, `src/conn`), `.claude/hooks/`, `.claude/settings.json`,
+`src/agent/pyproject.toml` and `src/kit/pyproject.toml`, the three Makefiles (top level,
+`src/agent`, `src/kit`), `.claude/hooks/`, `.claude/settings.json`,
 `.githooks/` and `.github/workflows/` belong to the owner. A hook blocks edits to them.
 If one needs to change, stop and say what and why. Never work around the block.
 

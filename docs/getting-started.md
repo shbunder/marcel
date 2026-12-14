@@ -6,20 +6,18 @@
 - [uv](https://docs.astral.sh/uv/) (it installs the right Python, 3.12, by itself)
 - `make`, `git` and `jq`
 - An Anthropic API key, only for talking to the real model. The checks need none.
-- For marcel-conn's tests, the library its pages are drawn with: `brew install pango` on a
-  Mac, `sudo apt-get install libpango-1.0-0 libpangoft2-1.0-0 libcairo2` on Linux.
 
 ## Install and check
 
 ```sh
 make install     # installs the pinned libraries and turns on the git hook
-make check       # the fast gates of both services
-make check-all   # the above plus mutation testing of marcel-agent
+make check       # the fast gates of marcel-agent and the connection kit
+make check-all   # the above plus mutation testing
 ```
 
 `make check` is two parts you can run on their own: `make check-agent` (lint, types, tests
-with coverage, CRAP score, layering rules; about 20 seconds) and `make check-conn` (format,
-lint, types, tests with coverage; about 8 minutes, most of it drawing test pages).
+with coverage, CRAP score, layering rules; about 20 seconds) and `make check-kit` (the same
+gates for the connection kit in `src/kit`).
 
 If `make check` passes, your setup works. Nothing in the checks calls a real model or costs money.
 
@@ -44,14 +42,12 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    make run                       # http://127.0.0.1:7420
    ```
 
-   The connection service is expected at `http://localhost:7430/mcp`. Today marcel-agent needs
-   marcel-conn to be reachable to answer a message (a service built with the kit need not be);
-   set `MARCEL_CONNECTIONS_URL` if yours is elsewhere.
-   To start marcel-conn on your machine: `make run-conn` in a second terminal. It answers on
-   port 7430 and refuses every call until `HARRY_API_TOKEN` is set in `src/conn/.env.local`;
-   see [docs/conn/](conn/index.md).
+   The connection service is expected at `http://localhost:7430/mcp`; set
+   `MARCEL_CONNECTIONS_URL` if yours is elsewhere. Today marcel-agent needs an older-style
+   service, one that takes each member's own connections token, to be reachable to answer a
+   message (a service built with the kit need not be).
 
-   Or use the connection kit's example service instead: see "A service built with the kit"
+   To try it with the connection kit's example service, see "A service built with the kit"
    below.
 
 3. Pair, as a new phone would. The code is the part of the link after the `#`.
@@ -134,8 +130,8 @@ All settings are environment variables. Defaults in brackets.
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
-| `MARCEL_CONNECTIONS_URL` | The connection service's address: marcel-conn, or a family's own service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
-| `MARCEL_CONNECTIONS_SERVICE` | For a kit service: its name, as written in `Service('<name>', ...)`. Then every call carries a note signed by marcel-agent naming the member and that service. Leave it empty for marcel-conn, which gets each member's own connections token instead [empty] |
+| `MARCEL_CONNECTIONS_URL` | The connection service's address: a family's own service built with the connection kit (`src/kit`), or an older-style service such as the older Harry [`http://localhost:7430/mcp`] |
+| `MARCEL_CONNECTIONS_SERVICE` | For a kit service: its name, as written in `Service('<name>', ...)`. Then every call carries a note signed by marcel-agent naming the member and that service. Leave it empty for an older-style service, which gets each member's own connections token instead [empty] |
 | `MARCEL_CONNECTIONS` | Further connection services, used beside the one above, as a JSON list: `[{"url": "http://harry:7430/mcp", "service": "harry"}]`. Leave `"service"` out for one reached with each member's own token (at most one such service). See [running on a home server](running-on-a-home-server.md#two-connection-services-side-by-side) [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
@@ -202,7 +198,7 @@ src/agent/
   factory/         tools that guard quality (CRAP score, mutation gate); not part of the product
   tests/
     acceptance/      what Marcel must do, seen from the phone. Owned by the project owner.
-    pair/            marcel-agent beside a real marcel-conn, and beside the kit's example service, each started as its own program
+    pair/            marcel-agent beside a small stand-in gateway (`gateway.py`), and beside the kit's example service, each started as its own program
     unit/            everything else
     support/         the scripted stand-in model and the app driver used by tests
 ```
@@ -212,9 +208,7 @@ src/agent/
 - Write the failing test first. Run one file with
   `cd src/agent && uv run pytest tests/unit/test_family.py -q`.
 - Add a library with `cd src/agent && uv add <name>`, never by editing `pyproject.toml`.
-- Before you commit, `make check` must pass; the git hook runs the gate of each service you
+- Before you commit, `make check` must pass; the git hook runs the gate of each part you
   changed.
-- marcel-conn has its own commands and its own, lighter bar: see
-  [src/conn/README.md](../src/conn/README.md).
 - The model library is pinned to an exact version and changes fast. Upgrade it on purpose,
   both packages together, and run `make check-all` afterwards.

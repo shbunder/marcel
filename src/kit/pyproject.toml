@@ -125,10 +125,10 @@ source_modules = ["marcel_kit.rules"]
 forbidden_modules = ["fastmcp", "mcp", "starlette", "pydantic", "jwt", "httpx2", "uvicorn"]
 
 [[tool.importlinter.contracts]]
-name = "The kit stands on its own: nothing in it comes from marcel-agent or marcel-conn"
+name = "The kit stands on its own: nothing in it comes from marcel-agent"
 type = "forbidden"
 source_modules = ["marcel_kit"]
-forbidden_modules = ["marcel_agent", "marcel_conn"]
+forbidden_modules = ["marcel_agent"]
 
 [tool.mutmut]
 source_paths = ["marcel_kit"]

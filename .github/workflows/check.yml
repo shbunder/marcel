@@ -18,8 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: make -C src/agent install
-      # Tests in tests/pair start a real marcel-conn and a real kit service, so both are installed.
-      - run: make -C src/conn install
+      # Tests in tests/pair start a real kit service, so the kit is installed.
       - run: make -C src/kit install
       - run: make -C src/agent check
 
@@ -31,22 +30,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: make -C src/agent install
-      - run: make -C src/conn install
       - run: make -C src/kit install
       - run: make -C src/agent mutation
-
-  conn-fast:
-    name: marcel-conn, fast gate
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      # The page marcel-conn builds is drawn through these three libraries. Without them its
-      # tests fail on "cannot load library", and nothing is wrong with the code. The font is
-      # the one its Docker image draws with.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libcairo2 fonts-dejavu-core
-      - run: make -C src/conn install
-      - run: make -C src/conn check
 
   kit-fast:
     name: connection kit, fast gate
@@ -79,7 +64,7 @@ jobs:
         run: |
           changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- \
             src/agent/tests/acceptance src/agent/pyproject.toml src/agent/Makefile Makefile \
-            src/conn/pyproject.toml src/conn/Makefile src/kit/pyproject.toml src/kit/Makefile \
+            src/kit/pyproject.toml src/kit/Makefile \
             .claude/hooks .claude/settings.json .github/workflows .githooks)
           if [ -n "$changed" ]; then
             echo "::warning::These protected files changed and need the owner's eyes:"

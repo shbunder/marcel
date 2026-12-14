@@ -1,6 +1,6 @@
 # ADR-011: Two services, marcel-agent and marcel-conn; Harry moves here and becomes marcel-conn
 
-Date: 2026-12-12 · Status: decided by the owner; the rename is done; the move (story CONN-0) was made on 2026-12-13 from Harry's commit `3c1cc0a`, the copy on the owner's server
+Date: 2026-12-12 · Status: superseded by ADR-016; `src/conn` was removed on 2026-12-14. Before that: decided by the owner; the rename was done; the move (story CONN-0) was made on 2026-12-13 from Harry's commit `3c1cc0a`, the copy on the owner's server
 
 ## Decision
 Marcel is two services with two clear names:
