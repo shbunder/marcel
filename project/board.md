@@ -12,6 +12,7 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
+| **KIT-4b** (app) | The app's connection screens, built at runtime from `GET /connections` (wireframes approved by the owner on 2026-12-14; build spec in `design/experience.md`) | In the simulator against the real backend: the list, a form sign-in, a refusal, switching off; an unknown state or kind shows greyed |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
