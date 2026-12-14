@@ -87,6 +87,20 @@ by the owner; design in `design/core-and-family.md`)
   Risks: the morning page during the switch; every member signs in again in the app; losing
   the family's key means signing in again; the newspaper may take longer than a turn allows.
   The four marcel-conn items (CONN-SWITCH, CONN-HARDEN, CONN-GATES, NAME-2) end with it.
+  Steps 1 to 3 built on 2026-12-14, on the Harry branch `kit`, folder `family/`: weather and news
+  (for everyone, no sign-in), calendar (adults: iCloud with an app password, or a published link),
+  80 tests. Proven on the laptop in Docker, with a fake model key: marcel-agent paired a phone;
+  `/connections` answered "not answering" while Harry was down and listed Harry's four connections
+  with their icons as soon as it came up, with no restart; a calendar link that does not work was
+  refused with a plain reason; a wrong body, a wrong token and a path trick were refused; Claude
+  connected straight to Harry with a personal token and saw its five tools, a wrong token was
+  refused. Not ported yet: De Tijd's full text (needs the browser), Slack alerts (the kit cannot
+  send them). Not tried on the NUC: its Claude session was offline.
+- KIT-8 marcel-agent takes more than one connection service, so Harry on the kit and old Harry
+  (reMarkable, Slack, the morning page) can serve Marcel side by side during KIT-6; today
+  switching to the new Harry drops old Harry's tools.
+- KIT-9 Optional form fields (the app now requires every field), and several values for one field
+  (old Harry read several published calendars).
 - WS-2 The offline sandbox per member, with the document libraries.
 - WS-1b Loose ends of the members' folders: a refused path shows the model the server's full
   folder path; two refused paths in a row end the turn (the library's retry limit); big tool
