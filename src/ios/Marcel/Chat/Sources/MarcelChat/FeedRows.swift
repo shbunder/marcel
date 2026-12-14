@@ -87,15 +87,15 @@ struct WorkLine: View {
     }
 }
 
-/// "Today", "Yesterday" or the date, small and grey, above the first message of a day.
+/// "Today", "Yesterday" or the date, small and grey, in the pixel font, in capitals, above the first message of a day.
+/// VoiceOver reads the words as written.
 struct DayLineView: View {
     var text: String
 
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Text(text)
-            .font(.caption)
+        PixelText(text, role: .smallLabel)
             .foregroundStyle(Neutral.quiet(scheme).color)
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)

@@ -17,6 +17,8 @@ public struct ChatScreen: View {
     @State private var showsConnections = false
     /// "Connections" was tapped: the sheet closes first, then Connections opens.
     @State private var opensConnections = false
+    /// How tall the status bar is: the blur band carries on behind it.
+    @State private var statusBar: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
@@ -37,6 +39,8 @@ public struct ChatScreen: View {
         feed
             .safeAreaInset(edge: .top, spacing: 0) {
                 ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
+                    // Under the avatar, over the messages: they blur as they scroll up behind it.
+                    .background(alignment: .top) { BlurBand(statusBar: statusBar) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Never disabled for typing; only the send button waits for the reply to finish.
@@ -44,16 +48,17 @@ public struct ChatScreen: View {
                                   focused: $typing, sendEnabled: model.canSend, look: look) { model.send() }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
             .sheet(isPresented: $showsSheet, onDismiss: {
                 if opensConnections {
                     opensConnections = false
                     showsConnections = true
                 }
             }) {
-                PhoneSheet(phone: phone, connections: connections, openConnections: {
+                PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
                     opensConnections = true
                     showsSheet = false
-                }) {
+                }, close: { showsSheet = false }) {
                     showsSheet = false
                     disconnect()
                 }
@@ -102,25 +107,19 @@ enum FeedMetrics {
     static let avatar: CGFloat = 96
 }
 
-/// The avatar, centred, with nothing behind it and no line under it, and a small word under it only when Marcel is
-/// not simply here. It is the one button: it opens the sheet.
+/// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
+/// here. It is the one button: it opens the sheet. The blur band behind it is see-through, not a backdrop.
 struct ChatAvatarButton: View {
     var name: String
     var avatar: AvatarState
     var word: String?
     var open: () -> Void
 
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
         Button(action: open) {
             VStack(spacing: 0) {
                 AvatarView(state: avatar, box: FeedMetrics.avatar, name: name)
-                if let word {
-                    Text(word)
-                        .font(.caption)
-                        .foregroundStyle(Neutral.quiet(scheme).color)
-                }
+                if let word { StatusWord(text: word) }
             }
             .contentShape(Rectangle())
         }
@@ -134,108 +133,13 @@ struct ChatAvatarButton: View {
     }
 }
 
-/// Behind the avatar. In version 1 only "This phone" and "Disconnect this phone" (ADR-015).
-struct PhoneSheet: View {
-    var phone: PairedBackend?
-    var connections: ConnectionsModel?
-    var openConnections: () -> Void = {}
-    var disconnect: () -> Void
-
-    @State private var confirming = false
+/// "answering", "out of reach", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
+struct StatusWord: View {
+    var text: String
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            if let connections {
-                ConnectionsSheetRow(line: connections.sheetLine, open: openConnections)
-                    .task { await connections.load() }
-            }
-            Text("This phone")
-                .font(.headline)
-                .foregroundStyle(Neutral.text(scheme).color)
-            VStack(alignment: .leading, spacing: 12) {
-                if let phone {
-                    detail("Connected to", PhoneSheet.address(phone.address))
-                    if let since = phone.pairedAt {
-                        detail("Since", since.formatted(date: .long, time: .shortened))
-                    }
-                } else {
-                    detail("Connected to", "Not connected")
-                }
-            }
-            // Neutral, not red: the confirmation guards it, and one colour pops per screen.
-            Button("Disconnect this phone") { confirming = true }
-                .font(.body)
-                .foregroundStyle(Neutral.text(scheme).color)
-                .frame(minHeight: PixelMetrics.minTapTarget)
-                .confirmationDialog("Disconnect this phone?", isPresented: $confirming, titleVisibility: .visible) {
-                    Button("Disconnect", role: .destructive, action: disconnect)
-                } message: {
-                    Text("To connect it again you need a new link from the person who runs Marcel at home.")
-                }
-            Spacer(minLength: 0)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        .presentationDetents([.medium])
-    }
-
-    private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.footnote)
-                .foregroundStyle(Neutral.quiet(scheme).color)
-            Text(value)
-                .font(.body)
-                .foregroundStyle(Neutral.text(scheme).color)
-                .textSelection(.enabled)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// The backend's address as a person reads it: no scheme for https, the port when there is one.
-    static func address(_ url: URL) -> String {
-        guard let host = url.host() else { return url.absoluteString }
-        let scheme = url.scheme == "https" ? "" : "\(url.scheme ?? "")://"
-        let port = url.port.map { ":\($0)" } ?? ""
-        let path = url.path() == "/" ? "" : url.path()
-        return scheme + host + port + path
-    }
-}
-
-/// The sheet's row above "This phone": a link sign, "Connections", and under it in grey "Your sign-ins" or how many
-/// need signing in again.
-struct ConnectionsSheetRow: View {
-    var line: String
-    var open: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                Image(systemName: "link")
-                    .font(.title3)
-                    .foregroundStyle(Neutral.text(scheme).color)
-                    .frame(width: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Connections")
-                        .font(.headline)
-                        .foregroundStyle(Neutral.text(scheme).color)
-                    Text(line)
-                        .font(.footnote)
-                        .foregroundStyle(Neutral.quiet(scheme).color)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Neutral.quiet(scheme).color)
-            }
-            .frame(minHeight: PixelMetrics.minTapTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        PixelText(text, role: .smallLabel)
+            .foregroundStyle(Neutral.quiet(scheme).color)
     }
 }

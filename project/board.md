@@ -13,7 +13,6 @@ without asking first. In progress:
 | Id | Story | Done when |
 |---|---|---|
 | **SIDE-1** (backend) | Side chats in marcel-agent (ADR-017) | Kept, several, deleted; same tools and memory; its own model setting; "send this to the conversation" leaves what the main conversation sent byte for byte the same; another member reaches none of it |
-| **APP-LABELS, APP-SHEET, APP-WELCOME-QUIET, APP-4** | Four small look fixes from comparing the app with the wireframes | Pictures in light and dark match the wireframes |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -76,8 +75,8 @@ by the owner; design in `design/core-and-family.md`)
   key later, two groups sharing one sign-in.
 - KIT-5b Personal tokens are kept in plain text in the family service's `.env.local`, because the
   door compares them as they are; let the door also accept `sha256:<hex>` entries so the file holds
-  no usable token. Claude Desktop with a personal token is not tried yet. The template's Docker
-  image is to be built once on the home server.
+  no usable token. Claude Desktop with a personal token is not tried yet. (The template was
+  proven from GitHub at `kit-0.1.0` on the laptop: installed, tested, image built, answering.)
 - KIT-6 Harry rebuilt with the kit, in the Harry repository, made private by the owner's choice
   on 2026-12-14. Harry runs as the family's connection service beside marcel-agent;
   marcel-agent finds it through `MARCEL_CONNECTIONS_URL`; Claude Code and Desktop reach it with
@@ -138,11 +137,6 @@ Before connections for the family (M3), and partly before M2:
 - GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and
   the CI job that flags changed protected files runs on pull requests only and has never run.
 
-**App follow-ups (owner's decisions after APP-2 was built)**
-- APP-4 Older messages scroll up behind the avatar and go blurry there, as under the Claude
-  app's top bar: a band over the top 142 points blurs what is behind it and fades out over its
-  last 26 points; the avatar and its status word stay sharp (ADR-015).
-
 **M2 A family**
 - Invites and joining; the first person to join becomes the owner.
 - "Create your Marcel": name, avatar, tone.
@@ -162,17 +156,6 @@ Before connections for the family (M3), and partly before M2:
   ADR-015). One bundled icon per main colour, 22 in all, made by a script when the app is built,
   switched when the avatar's colours change (iOS shows its own notice). Already in the app: the
   single icon in the default pink giraffe's colours, which replaced the bow tie.
-- APP-WELCOME-QUIET Welcome matches the wireframes: "Scan the code" and "Paste the link" as two
-  buttons, then "Connect" after pasting (not "Sign in"); one thing on screen at a time instead of
-  the camera box, paste field, button and two explanations together. From the UI session's
-  comparison, 2026-12-14.
-- APP-LABELS The day line ("Today") and the status word ("answering") in the pixel font, in
-  capitals, as experience.md and the wireframes say; today they use the normal small font.
-  After M1-ACCEPT. From the UI session's comparison, 2026-12-14.
-- APP-SHEET The sheet behind the avatar as in wireframe A: the avatar and the name at the top
-  with a close button, then one card with two rows, each with a small sign and a grey second
-  line, a chevron on Disconnect so it looks tappable; only as tall as what is in it. Keep the
-  address and "since". After M1-ACCEPT. From the UI session's comparison, 2026-12-14.
 - APP-WIDGET A home-screen widget with the member's avatar in its colours and "Ask <name>",
   opening the conversation; it follows a rename or a new avatar. A short screen in Settings
   shows how to add it. Owner, 2026-12-14.
@@ -246,6 +229,7 @@ conversation to ask something on the side)
 | **KIT-1b** | Marcel asks in the connection's own words | marcel-agent recognises a kit service and reads its declarations cautiously: anything missing or slightly off means "asks first". A paused writing tool reaches the app with the declared question, its blanks filled from the call (optional parts dropped when empty), and the declared button. A group for the owner is not offered to other members. Proven with the real example service started as its own program | 2026-12-13 |
 | **KIT-2** | Who is calling | marcel-agent signs a one-minute note for every call to a kit service (a standard JWT, Ed25519; key made at first start, in the data folder, in the backup; public key at `/.well-known/jwks.json`). The kit checks it before any tool runs; 16 kinds of bad note are refused with 401. A tool takes a `Caller` to know who asks. Personal tokens per member for Claude Code and Desktop. The note never reaches the model. 338 agent tests, 1,413 of 1,413 planted bugs caught; 170 kit tests | 2026-12-13 |
 | **KIT-1c** | The kit has marcel-agent's gates | CRAP score, four layering rules (each proven able to fail), mutation testing: 1,013 of 1,013 planted bugs caught, three lines exempt with their reasons. Found on the way: no test would have noticed if a group's own address lost its door; one now does. 198 tests, 100% coverage. In CI as kit-mutation | 2026-12-14 |
+| **APP-LABELS, APP-SHEET, APP-WELCOME-QUIET, APP-4** | Four look fixes from comparing the app with the wireframes | "Today" and the status word in the pixel font, in capitals. The sheet behind the avatar: the avatar and the assistant's name with a close button, then one card with Connections, This phone and Disconnect, each with a sign and a grey second line; only as tall as it needs. Welcome: "Scan the code" and "Paste the link" first, then the camera or the paste field with "Connect", one step at a time. Older messages blur behind the avatar in a 142-point band that fades out over its last 26 points (it removes two colour filters from the system blur; a future iOS could change that, the fallback is a faint tint). 313 app tests in the simulator, pictures in light and dark | 2026-12-14 |
 | **KIT-5** | The template and the guide "Make your family's connection service", and personal tokens | `src/kit/template/` is a working family service (a group without sign-in, one with a form sign-in, a write that asks first) with its own tests, settings without secrets, a Dockerfile and a compose file beside marcel-agent; it takes the kit from GitHub at the tag `kit-0.1.0`. Proven by copying the template fresh, installing it against the kit and running its tests, in the fast gate. `python -m marcel_kit.tokens new/list/remove` makes a personal token for Claude Code and prints it once. The guide is `docs/make-your-family-service.md`. 357 kit tests, 2,028 of 2,028 planted bugs caught | 2026-12-14 |
 | **KIT-4b** (app) | The app's connection screens | A "Connections" row in the sheet behind the avatar opens the list, grouped as the approved wireframes and the build spec in `design/experience.md` say; each connection opens its own screen per state: the form (labels, help, greyed example, dots for secrets, the "where do I get it" link), a refusal in amber with the sentence the service gave, on, stopped with its date and reason, switching off with or without forgetting, waiting for the owner. Nothing is coded per connection: all of it is built from `GET /connections`, and an unknown state, kind or icon shows greyed or as a plain plug. No sign-in value stays in the app after sending. 294 app tests in the simulator (69 new), with pictures of the list and the form in light and dark. Not tapped through by hand: this Mac has no Simulator window | 2026-12-14 |
 | **KIT-4c, KIT-2b** (first half) | Two kit fixes | A changed family key gives the AI and the app one plain sentence, and the folder path goes only to the server's log. Every tool call is checked against who its group is for, with or without a sign-in: Ben cannot run the owner's admin tool, a child cannot run an adults tool, and the refused tool never runs. 313 kit tests, 1,869 of 1,869 planted bugs caught | 2026-12-14 |

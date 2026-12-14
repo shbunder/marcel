@@ -66,7 +66,9 @@ Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this 
 
 ## The screens
 
-**Welcome.** Shows on first start. Scan a QR code or paste a pairing link. A link looks like
+**Welcome.** Shows on first start, one thing at a time: first two buttons, "Scan the code" and "Paste the link".
+"Scan the code" shows the camera; "Paste the link" shows a field and "Connect". "Back" returns to the two buttons. If
+pairing does not work, the reason shows on the same step and a pasted link stays in the field. A link looks like
 `https://<backend address>/pair#<one-time code>`. Plain `http` is accepted only for a backend on the same
 machine (`127.0.0.1` or `localhost`). Anything else is refused with a plain sentence. The simulator has no
 camera, so paste the link there.
@@ -78,15 +80,21 @@ replies as plain text on the left, appearing word by word. When Marcel used a to
 foot of the reply says so: "Working · 5 s · 1 step" while it lasts, "Worked 6 s · 1 step" after; tap it to see the
 steps. A small grey word under the avatar shows only when Marcel is not simply there: "answering", "out of reach",
 "ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
-day. While a reply is arriving you can type the next message but not send it.
+day. Both are in the pixel font (Silkscreen), in capitals; VoiceOver reads them as normal words. Older messages scroll
+up behind the avatar and go blurry there: a band over the top 142 points (counted from below the status bar, and on
+behind it) blurs what is behind it and fades out over its last 26 points. The avatar and its word stay sharp. The band
+is the system's blur with its tint taken out (`BlurBand.swift`), so with nothing behind it the screen looks plain. While a reply is arriving you can type the next message but not send it.
 
 The member's assistant has the name they gave it (ADR-018): "Message Juno…" in the empty field, "Juno" for
 VoiceOver on the avatar, "Juno is out of reach" when a message was not answered. Until the backend says otherwise
 it is Marcel. "Marcel" stays the name of the app and of the family's home server: the welcome and lock screens,
 "the person who runs Marcel at home", "Marcel's server".
 
-Tapping the avatar opens a sheet with "Connections" (see below), "This phone" (the backend's address, and since when it is paired) and
-"Disconnect this phone", which forgets the token and the address and goes back to the welcome screen. The app
+Tapping the avatar opens a sheet, only as tall as what is in it: at the top the avatar and the assistant's name with
+a close button, then one card with three rows, each with a small sign and a grey second line. "Connections" (see
+below), "This phone" (the backend's address, and since when it is paired) and "Disconnect this phone" ("You need a
+new link to connect again"). The rows that open something have a chevron. Disconnecting asks first, then forgets the
+token and the address and goes back to the welcome screen. The app
 also goes back there by itself when the backend no longer knows the phone's token.
 
 **Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
@@ -179,23 +187,24 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 294 tests in five packages:
+`make -C src/ios test` runs 313 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 30 | Animation timing, states, sharp pixels, the avatar's look, no frame drawn to its edge |
 | MarcelCore | 118 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
-| MarcelChat | 88 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form |
-| MarcelWelcome | 9 | The lock, and the look of the welcome and lock screens |
+| MarcelChat | 98 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word |
+| MarcelWelcome | 18 | The lock, the welcome steps (choose, camera, paste, back, a refused link), and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
 version, iOS 26.4.1. On another version those tests stop and say so. After a deliberate change to how something
 looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-AvatarKit`,
-`record-MarcelWelcome`), look at them, and commit them. MarcelChat's pictures (the connection list and form) have no
+`record-MarcelWelcome`), look at them, and commit them. MarcelChat's pictures (the connection list and form, the sheet, the day line and status word) have no
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
-There is no picture test of the conversation screen yet, and no test that taps through the app.
+There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen), and
+no test that taps through the app.
 
 ## Where it came from
 
@@ -227,7 +236,7 @@ The October 2026 app (linked at `refs/marcel-src/ios`, about 42,000 lines) was t
 **Known differences from the design**
 
 - All three screens follow ADR-015: the plain neutral background of the brand set, your bubble in a soft tint of
-  your Marcel's main colour, and what you tap to act ("Sign in", "Unlock", send, "Try again") in its second colour
+  your Marcel's main colour, and what you tap to act ("Scan the code", "Connect", "Unlock", send, "Try again") in its second colour
   with dark text. Every screen reads these from one setting (`memberLook`, set in `Marcel/App/RootView.swift`); until
   "Create your Marcel" exists it is the pink giraffe's `#e57fab` and `#49d1ae`. Links in Marcel's replies are
   underlined in the text colour. The brand rose is left for the app icon.

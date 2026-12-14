@@ -1,0 +1,112 @@
+import Foundation
+import XCTest
+
+@testable import MarcelWelcome
+
+/// Welcome shows one thing at a time: two buttons, then the camera or the paste field.
+@MainActor
+final class WelcomeFlowTests: XCTestCase {
+    private struct Refused: LocalizedError {
+        var errorDescription: String? { "This link no longer works. Ask for a new one." }
+    }
+
+    /// A pairing that records what it was given and fails when told to.
+    @MainActor private final class Pairing {
+        var given: [String] = []
+        var fails = false
+
+        func pair(_ text: String) async throws {
+            given.append(text)
+            if fails { throw Refused() }
+        }
+    }
+
+    func testItStartsWithTheTwoChoicesAndGoesToEachAndBack() {
+        let flow = WelcomeFlow { _ in }
+        XCTAssertEqual(flow.step, .choose)
+
+        flow.scan()
+        XCTAssertEqual(flow.step, .scan)
+        flow.back()
+        XCTAssertEqual(flow.step, .choose)
+
+        flow.paste()
+        XCTAssertEqual(flow.step, .paste)
+        flow.back()
+        XCTAssertEqual(flow.step, .choose)
+    }
+
+    func testThePasteButtonSaysConnectAndWaitsForALink() {
+        let flow = WelcomeFlow { _ in }
+        flow.paste()
+        XCTAssertEqual(flow.buttonTitle, "Connect")
+        XCTAssertFalse(flow.canConnect, "nothing pasted yet")
+        flow.pasted = "   "
+        XCTAssertFalse(flow.canConnect, "only spaces")
+        flow.pasted = "https://marcel.example/pair#abc"
+        XCTAssertTrue(flow.canConnect)
+    }
+
+    func testConnectSendsThePastedLinkTrimmed() async {
+        let pairing = Pairing()
+        let flow = WelcomeFlow(pair: pairing.pair)
+        flow.paste()
+        flow.pasted = "  https://marcel.example/pair#abc\n"
+        await flow.connect()
+        XCTAssertEqual(pairing.given, ["https://marcel.example/pair#abc"])
+        XCTAssertNil(flow.problem)
+        XCTAssertFalse(flow.working)
+    }
+
+    func testARefusedLinkShowsTheReasonOnTheSameStepAndKeepsTheLink() async {
+        let pairing = Pairing()
+        pairing.fails = true
+        let flow = WelcomeFlow(pair: pairing.pair)
+        flow.paste()
+        flow.pasted = "https://marcel.example/pair#old"
+        await flow.connect()
+        XCTAssertEqual(flow.problem, "This link no longer works. Ask for a new one.")
+        XCTAssertEqual(flow.step, .paste)
+        XCTAssertEqual(flow.pasted, "https://marcel.example/pair#old", "kept, to fix or try again")
+        XCTAssertFalse(flow.working)
+        XCTAssertTrue(flow.canConnect)
+    }
+
+    func testAScannedCodePairsAndARefusalStaysOnTheCamera() async {
+        let pairing = Pairing()
+        pairing.fails = true
+        let flow = WelcomeFlow(pair: pairing.pair)
+        flow.scan()
+        await flow.scanned("https://marcel.example/pair#xyz")
+        XCTAssertEqual(pairing.given, ["https://marcel.example/pair#xyz"])
+        XCTAssertEqual(flow.step, .scan)
+        XCTAssertEqual(flow.problem, "This link no longer works. Ask for a new one.")
+    }
+
+    func testGoingBackOrToTheOtherStepClearsTheProblem() async {
+        let pairing = Pairing()
+        pairing.fails = true
+        let flow = WelcomeFlow(pair: pairing.pair)
+        flow.scan()
+        await flow.scanned("https://marcel.example/pair#xyz")
+        flow.back()
+        XCTAssertNil(flow.problem)
+        XCTAssertEqual(flow.step, .choose)
+    }
+
+    func testNothingIsSentTwiceWhileWorkingNorWhenEmpty() async {
+        let pairing = Pairing()
+        let flow = WelcomeFlow(pair: pairing.pair)
+        flow.paste()
+        await flow.connect()
+        XCTAssertEqual(pairing.given, [], "an empty field sends nothing")
+
+        flow.working = true
+        flow.pasted = "https://marcel.example/pair#abc"
+        XCTAssertFalse(flow.canConnect)
+        XCTAssertEqual(flow.buttonTitle, "Connecting…")
+        await flow.connect()
+        await flow.scanned("https://marcel.example/pair#abc")
+        XCTAssertEqual(pairing.given, [], "one pairing at a time")
+    }
+}

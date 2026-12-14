@@ -8,20 +8,22 @@ extension EnvironmentValues {
     @Entry public var welcomeStill = false
 }
 
-/// The welcome screen (wireframe Q6): the avatar, "Welcome to Marcel" in bold, how to get in, the scanner in a dashed
-/// rose frame, a paste-a-link fallback, and what to do without a code. `pair` gets what was scanned or pasted and
-/// throws the reason it did not work.
+/// The welcome screen (wireframes, Welcome): the avatar, "Welcome to Marcel" in bold, one grey line, and one thing at a
+/// time: first "Scan the code" and "Paste the link", then the camera, or the paste field with "Connect". "Back" returns
+/// to the two choices. `pair` gets what was scanned or pasted and throws the reason it did not work.
 public struct WelcomeView: View {
-    var pair: (String) async throws -> Void
-    @State private var pasted = ""
-    @State private var working = false
-    @State private var problem: String?
+    @State private var flow: WelcomeFlow
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
 
     public init(pair: @escaping (String) async throws -> Void) {
-        self.pair = pair
+        _flow = State(initialValue: WelcomeFlow(pair: pair))
+    }
+
+    /// A given flow, for the snapshot tests of each step.
+    init(flow: WelcomeFlow) {
+        _flow = State(initialValue: flow)
     }
 
     public var body: some View {
@@ -29,42 +31,26 @@ public struct WelcomeView: View {
             VStack(spacing: PixelMetrics.steps(5)) {
                 WelcomeAvatar(still: still)
                 WelcomeTitle(text: "Welcome to Marcel")
-                Text("Where is your family's Marcel? Scan the code you got from the person who runs it at home.")
+                Text(line)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .frame(maxWidth: 300)
-                Group {
-                    if still {
-                        Neutral.field(scheme).color
-                    } else {
-                        QRScannerView { code in submit(code) }
-                    }
-                }
-                .frame(width: 220, height: 220)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
-                .accessibilityLabel("Camera, looking for the code")
-                VStack(alignment: .leading, spacing: PixelMetrics.steps(2)) {
-                    Text("Or paste the link you were sent")
-                        .font(.subheadline)
-                        .foregroundStyle(Neutral.quiet(scheme).color)
-                    WelcomeField(placeholder: "https://…/pair#…", text: $pasted, still: still) { submit(pasted) }
-                    WelcomeButton(title: working ? "Signing in…" : "Sign in", enabled: !working && !pasted.isEmpty) {
-                        submit(pasted)
-                    }
-                }
-                if let problem {
+                step
+                if let problem = flow.problem {
                     Text(problem)
                         .font(.subheadline)
                         .foregroundStyle(Neutral.text(scheme).color)
                         .multilineTextAlignment(.center)
                 }
-                Text("No code? Ask the person who runs Marcel at home for one.")
-                    .font(.footnote)
-                    .foregroundStyle(Neutral.quiet(scheme).color)
-                    .multilineTextAlignment(.center)
+                if flow.step != .choose {
+                    // Quiet grey words: going back should not compete with the step itself.
+                    Button("Back") { flow.back() }
+                        .font(.subheadline)
+                        .foregroundStyle(Neutral.quiet(scheme).color)
+                        .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
+                        .buttonStyle(.plain)
+                }
             }
             .padding(20)
             .frame(maxWidth: 360)
@@ -76,14 +62,43 @@ public struct WelcomeView: View {
         .background(Neutral.background(scheme).color.ignoresSafeArea())
     }
 
-    private func submit(_ text: String) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !working, !text.isEmpty else { return }
-        working = true
-        problem = nil
-        Task {
-            do { try await pair(text) } catch { problem = error.localizedDescription }
-            working = false
+    private var line: String {
+        switch flow.step {
+        case .choose: "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home."
+        case .scan: "Point the camera at the code."
+        case .paste: "Paste the link you were sent."
+        }
+    }
+
+    @ViewBuilder private var step: some View {
+        switch flow.step {
+        case .choose:
+            VStack(spacing: PixelMetrics.steps(3)) {
+                WelcomeButton(title: "Scan the code", fills: true, enabled: true) { flow.scan() }
+                WelcomeButton(title: "Paste the link", isMain: false, fills: true, enabled: true) { flow.paste() }
+            }
+        case .scan:
+            Group {
+                if still {
+                    Neutral.field(scheme).color
+                } else {
+                    QRScannerView { code in Task { await flow.scanned(code) } }
+                }
+            }
+            .frame(width: 220, height: 220)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
+            .accessibilityLabel("Camera, looking for the code")
+        case .paste:
+            VStack(spacing: PixelMetrics.steps(3)) {
+                WelcomeField(placeholder: "https://…/pair#…", text: $flow.pasted, still: still) {
+                    Task { await flow.connect() }
+                }
+                WelcomeButton(title: flow.buttonTitle, fills: true, enabled: flow.canConnect) {
+                    Task { await flow.connect() }
+                }
+            }
         }
     }
 }
@@ -191,23 +206,29 @@ struct WelcomeField: View {
     }
 }
 
-/// The screen's main button: a pill in the member's second colour with bold dark words (ADR-015: what you tap to act
-/// pops; before a member is known the pink giraffe's colours stand in), at least 44 pt tall.
+/// A button, at least 44 pt tall. The screen's main one is a pill in the member's second colour with bold dark words
+/// (ADR-015: what you tap to act pops; before a member is known the pink giraffe's colours stand in); any other is the
+/// neutral field colour with normal words, so one thing pops.
 struct WelcomeButton: View {
     var title: String
+    var isMain = true
+    /// Full width, for the choices and "Connect"; otherwise as wide as its words.
+    var fills = false
     var enabled: Bool
     var action: () -> Void
 
     @Environment(\.memberLook) private var look
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.body.weight(.bold))
-                .foregroundStyle(look.buttonText.color)
+                .font(.body.weight(isMain ? .bold : .regular))
+                .multilineTextAlignment(.center)
+                .foregroundStyle((isMain ? look.buttonText : Neutral.text(scheme)).color)
                 .padding(.horizontal, 24)
-                .frame(minHeight: PixelMetrics.minTapTarget)
-                .background(look.button.color, in: Capsule())
+                .frame(maxWidth: fills ? .infinity : nil, minHeight: PixelMetrics.minTapTarget)
+                .background((isMain ? look.button : Neutral.field(scheme)).color, in: Capsule())
                 .opacity(enabled ? 1 : 0.5)
                 .frame(maxWidth: .infinity)
         }

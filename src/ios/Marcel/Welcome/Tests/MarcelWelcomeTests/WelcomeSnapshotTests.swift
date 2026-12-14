@@ -9,6 +9,22 @@ final class WelcomeSnapshotTests: XCTestCase {
         Snapshot.assert(WelcomeView { _ in }.environment(\.welcomeStill, true), named: "Welcome", padding: 0)
     }
 
+    func testTheCamera() {
+        let flow = WelcomeFlow { _ in }
+        flow.scan()
+        Snapshot.assert(WelcomeView(flow: flow).environment(\.welcomeStill, true), named: "WelcomeScan",
+                        variants: [.light, .dark], padding: 0)
+    }
+
+    func testThePastedLinkThatNoLongerWorks() {
+        let flow = WelcomeFlow { _ in }
+        flow.paste()
+        flow.pasted = "https://marcel.example/pair#old"
+        flow.problem = "This link no longer works. Ask for a new one."
+        Snapshot.assert(WelcomeView(flow: flow).environment(\.welcomeStill, true), named: "WelcomePaste",
+                        variants: [.light, .dark], padding: 0)
+    }
+
     func testTheLock() {
         let lock = AppLock(authenticator: FakeAuthenticator(), now: { 0 },
                            defaults: UserDefaults(suiteName: "welcome-lock-snapshot")!)
