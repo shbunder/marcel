@@ -3,8 +3,9 @@ import asyncio
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.models.test import TestModel
 
+from marcel_agent.config import Settings
 from marcel_agent.family import Assistant
-from tests.support.app_driver import AppDriver, events_in
+from tests.support.app_driver import AppDriver, events_in, start_marcel
 
 
 def test_the_token_must_be_sent_as_a_bearer_token(marcel: AppDriver) -> None:
@@ -207,3 +208,21 @@ def test_a_rename_in_one_members_conversation_leaves_anothers_alone(marcel: AppD
     instructions, sent = marcel.model.sent[-1]
     assert 'Your name is Marcel.' in (instructions or '')
     assert 'Juno' not in (instructions or '') + ModelMessagesTypeAdapter.dump_json(sent).decode()
+
+
+def test_a_turn_stopped_by_the_per_turn_cap_is_not_called_todays_limit_and_can_be_tried_again() -> None:
+    """The per-turn token cap and the daily budget raise the same error; only the daily one is "today's limit"."""
+    # The cap is checked before each model request, so the turn needs a second one: here, after a tool call.
+    with (
+        start_marcel(Settings(max_tokens_per_turn=1)) as marcel,
+        marcel.agent.override(model=TestModel(call_tools=['write_memory'])),
+    ):
+        response = marcel.post_turn('Remember this', token='ann-app-token')
+
+    error = events_in(response.text)[-1]
+    assert error['type'] == 'RUN_ERROR'
+    assert error['code'] == 'failed'
+    assert error['message'] == (
+        'This needed more work than Marcel may do for one message, so it was stopped. '
+        'Try again, or ask for less at once.'
+    )

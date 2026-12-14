@@ -23,13 +23,27 @@ without asking first. In progress:
 
 **Where the member is** (owner, 2026-12-14: "Marcel should be able to fetch the location through
 the phone, its own GPS")
-- LOC-1 Marcel asks the phone where it is, when a question needs it. A tool that runs on the
-  phone (AG-UI lets the app answer a tool call itself): the first time, iOS asks the member's
-  permission; after that the phone answers with the town and rough coordinates (not the street),
-  only when Marcel asks, and the server does not keep it beyond the conversation. Following
-  Anthropic's advice on tools (fewer tools, each doing a whole job), it is one tool for "here and
-  now": the time to the minute and where the phone is, replacing `current_time` (TIME-2). Without
-  permission it says so, and gives the time and the family's time zone only.
+- LOC-1 Marcel asks the phone where it is, when a question needs it. Server side done
+  2026-12-14: marcel-agent declares one fixed tool, `phone_location` (its wording fixed here, so
+  the prompt cache holds); when Marcel calls it the turn ends with the call, and the app's answer,
+  sent as the next turn's message, lets Marcel carry on. An app that does not answer breaks
+  nothing: the next message is answered as usual. `current_time` stays on the server, so the time
+  works without the phone. Still to do: the app answers it (iOS asks permission the first time;
+  the town, the position to about a kilometre, the time zone; nothing kept on the phone).
+
+**From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
+- AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
+  its new lower default (`medium`) and the fallback model at its own. Needs a small real-model
+  check (EVAL-1) at low, medium and high, judged on cost per finished task.
+- AUDIT-2 The per-message token cap (400,000) counts the re-sent conversation, which costs almost
+  nothing when cached, so late in a long conversation it can stop a normal several-step message.
+  Measure from the new usage log how often it fires; then raise it or make it a dollar cap.
+- AUDIT-3 The prompt cache lives 5 minutes; a family chat often pauses longer. From the usage log,
+  measure the gaps between messages; if most are 5 to 60 minutes, try the 1-hour cache.
+- AUDIT-4 The fallback model is tried on every error, also ones it will fail on too, and cannot
+  read Opus 5.5's thinking. Narrow it, or use the API's own fallback when the library offers it.
+- AUDIT-5 The fixed instructions say "offer to connect it", but Marcel has no tool that connects:
+  that is the app's Connections screen. Reword at the next change of the fixed text.
 
 **Test and live backends** (owner, 2026-12-14)
 - ENV-1 Two backends on the home server: live (the family's) and test, each with its own data,
@@ -241,6 +255,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **AUDIT-0** | Two fixes from the harness audit | A message stopped by the per-message token cap was reported to the app as "today's spending limit", which also takes away "try again"; it now says the message needed too much work, and can be tried again (test through the app's endpoint). Each model answer is logged with its tokens by how they are billed and why it stopped, counts only, never content. 606 tests, 2,553 of 2,553 planted bugs caught | 2026-12-14 |
 | **TIME-2** | Marcel can look up the exact time | Asked "what time is it?" on the real phone, Marcel could only give the hour. It now has a `current_time` tool: the date and the time to the minute in the family's time zone. The instructions still carry only the hour, so the prompt cache holds; the tool has a fixed id, because a pair test showed a changing one made what the model is sent differ every turn. 600 tests, 2,524 of 2,524 planted bugs caught | 2026-12-14 |
 | **APP-4b** | A softer, shorter blur at the top | Owner, on the real phone: the blur started too low. The band is now 112 points from the top of the safe area (was 142) and fades out over its last 48 (was 26), so more of the conversation stays sharp. The last two build warnings are gone (a deprecated light/dark hook, two badge colour lookups). 313 app tests in the simulator; installed on the owner's phone | 2026-12-14 |
 | **BE-1** | Backend skeleton with the quality gates | 84 tests, the acceptance ones through the app's own endpoint; 100% branch coverage; worst CRAP score 7; 3 layering rules kept; every planted bug caught or exempt (2 lines exempt until CONN-1); Docker image builds and answers its health check | 2026-12-12 |

@@ -3,6 +3,7 @@
 It knows nothing about any specific connection: everything outside arrives as tools handed in.
 """
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,9 +13,11 @@ from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback
-from pydantic_ai.messages import InstructionPart
+from pydantic_ai.messages import InstructionPart, ModelResponse
+from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.anthropic import AnthropicCompaction
-from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
+from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionToolset
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
@@ -103,6 +106,61 @@ class TellTheTime(AbstractCapability[MemberDeps]):
         return FunctionToolset([current_time])
 
 
+PHONE_LOCATION = ToolDefinition(
+    name='phone_location',
+    description=(
+        "Where the member's phone is now: its town, its position to about a kilometre, and its time zone. "
+        'The phone answers this itself. The first time, it asks the member for permission; it may answer '
+        'that it is not allowed, or that it does not know.'
+    ),
+    parameters_json_schema={'type': 'object', 'properties': {}, 'additionalProperties': False},
+)
+
+
+@dataclass(kw_only=True)
+class AskThePhone(AbstractCapability[MemberDeps]):
+    """Tools the member's phone answers (LOC-1): declared here, so their wording is fixed and the
+    prompt cache holds; when the model calls one, the turn ends with the call and the app sends
+    the answer as the next turn's message.
+    """
+
+    # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
+    id: str | None = 'phone'
+
+    def get_toolset(self) -> ExternalToolset[MemberDeps]:
+        return ExternalToolset([PHONE_LOCATION])
+
+
+_log = logging.getLogger(__name__)
+
+
+@dataclass(kw_only=True)
+class LogUsage(AbstractCapability[MemberDeps]):
+    """Logs each model answer's tokens by how they are billed, and why it stopped. Counts only, never
+    content: so the turn cap, the cache's life and compaction can be measured on the home server.
+    """
+
+    async def after_model_request(
+        self, ctx: RunContext[MemberDeps], *, request_context: ModelRequestContext, response: ModelResponse
+    ) -> ModelResponse:
+        usage = response.usage
+        _log.info(
+            'model answered: model=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d',
+            response.model_name,
+            response.finish_reason,
+            ctx.deps.member_id,
+            usage.input_tokens,
+            usage.cache_write_tokens,
+            usage.cache_read_tokens,
+            usage.output_tokens,
+        )
+        return response
+
+
+TURN_BUDGET = 'turn'
+"""The per-turn token budget's name. The library names a budget only in its error's text."""
+
+
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
 
 # Marcel is told the hour, not only the day: "this evening" and "is it still open?" need it.
@@ -123,7 +181,7 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                Budget(name='turn', tokens=settings.max_tokens_per_turn, window='run'),
+                Budget(name=TURN_BUDGET, tokens=settings.max_tokens_per_turn, window='run'),
             ]
         ),
         AnthropicCompaction(token_threshold=settings.compaction_token_threshold),
@@ -135,8 +193,12 @@ def build_agent(
         _announce_the_hour(timezone=settings.timezone),
         # The minute, when the model needs it, without changing the instructions every minute.
         TellTheTime(timezone=settings.timezone),
+        # Where the member's phone is, answered by the phone itself, with the member's permission.
+        AskThePhone(),
         # File tools on the member's own folder, which is picked by who the turn runs for.
         MemberFiles[MemberDeps](members_dir=settings.data_dir / MEMBERS, member=member_id),
+        # Tokens per answer by how they are billed, in the server's log.
+        LogUsage(),
     ]
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))

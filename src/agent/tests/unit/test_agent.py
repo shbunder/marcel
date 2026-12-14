@@ -12,6 +12,7 @@ from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 
@@ -315,3 +316,26 @@ def _capability_names(agent: MarcelAgent) -> list[str]:
 def _capability[T](agent: MarcelAgent, kind: type[T]) -> T:
     [capability] = [capability for capability in agent.root_capability.capabilities if isinstance(capability, kind)]
     return capability
+
+
+async def test_each_model_answer_is_logged_with_its_tokens_by_how_they_are_billed_and_no_content(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """So the turn cap, the cache's life and compaction can be measured on the home server (harness audit, F4)."""
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(
+            parts=[TextPart('A secret answer')],
+            finish_reason='stop',
+            usage=RequestUsage(input_tokens=1200, cache_write_tokens=200, cache_read_tokens=900, output_tokens=40),
+        )
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    with caplog.at_level('INFO', logger='marcel_agent.agent'), agent.override(model=FunctionModel(reply)):
+        await agent.run('A secret question', deps=ANN)
+
+    assert [record.getMessage() for record in caplog.records if record.name == 'marcel_agent.agent'] == [
+        # The stand-in model names itself after the function it runs.
+        'model answered: model=function:reply: finish=stop member=ann '
+        'input=1200 cache_write=200 cache_read=900 output=40'
+    ]
