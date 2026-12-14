@@ -64,9 +64,13 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
   2026-12-14): the avatar's own eye, two pixels wide and three tall with a white light at the
   top right, drawn twice as large on a 20 by 20 pixel grid (across 3, 4, 6, 4, 3; down 7, 6, 7).
   Twenty, because an iPhone draws the icon at 60, 120 and 180 pixels and 20 divides all three.
-  The ground is the member's main colour, the eyes are that avatar's dark outline colour, the
-  light stays white. It keeps the name Marcel for everyone. The second colour is not in the
-  icon, so one built-in icon per main colour is enough: 22, where 66 were counted before.
+  Under each eye, one step outwards and one row down, sits a cheek three pixels wide and two
+  tall. The ground is the member's main colour, the eyes are that avatar's dark outline colour,
+  the light stays white, the cheeks are the member's second colour. It keeps the name Marcel
+  for everyone. One built-in icon per colour pair: 66.
+- The icon is the same in dark mode as in light mode. A separate dark version was drawn and the
+  owner found it creepy. The app gives the iPhone the same picture for both, so the iPhone does
+  not make a dark one of its own.
   An iPhone lets an app switch only between icons built into it, and shows a notice when it
   does, so the icons are made by a script and built in. The name under the icon cannot change.
 - A home-screen widget shows the member's avatar and the name they gave it. An app cannot place
