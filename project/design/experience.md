@@ -106,6 +106,16 @@ in plain words what Marcel may do with it ("read your calendar", "create and cha
 to switch it between read-only and read-and-write, or to disconnect. Disconnecting offers to
 forget what Marcel learned from it.
 
+The app has no screen for any one connection (owner, 2026-12-14). It asks the home server which
+connections there are (`GET /connections`, see `src/kit/README.md`) and draws every screen from
+that answer with one template: the name, the description, the state, what each tool does in
+its own words, and the sign-in form field by field (label, help line, link, hidden or not, the
+member's own or one for the whole family). A connection added on the home server shows up in
+the app without an app update. Wireframes: page "M3 Connections", screen 0 shows the answer
+the screens are drawn from. Proposed additions to that answer, not built: an `icon` (the name of
+an Apple symbol, which every iPhone has; without one, or one the phone does not know, a plain
+plug) and an `example` per field, shown greyed in the empty field.
+
 ### Family (parents and the owner only)
 Members, their role, today's and this month's cost per person, and each person's daily limit.
 Invites are created here. No conversations, no memory, no content.
