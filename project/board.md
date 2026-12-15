@@ -98,6 +98,11 @@ messages, search what was compacted; plan and numbers in `project/design/context
 **Memory as files, jobs, dreaming** (owner, 2026-12-14: "isn't memory simply files", scheduled
 jobs, a hidden job "dreaming" that cleans up memory; plan in
 `project/design/memory-files-and-jobs.md`)
+- JOB-3 The member sees every job added or cancelled, in the app, written by the server itself, not
+  by Marcel: a planted line in a mail could otherwise add a job (review of JOB-1; with SAFE-1). A
+  list of jobs in the app can follow.
+- JOB-4 Job runs on a cheaper model and with a much smaller token cap than a turn, marked as jobs in
+  the cost report (review of JOB-1). A child's jobs spend the child's daily limit: decide with ARCH-2.
 - DREAM-1 Dreaming: once a night, for members who talked that day, a separate run rereads the
   member's notes next to that day's conversation; merges, corrects and removes notes and keeps
   `MEMORY.md` a short index. Yesterday's notes are kept so a dream can be undone. About $0.15 to
@@ -318,6 +323,16 @@ conversation to ask something on the side)
 - Owner-only connections: files on the home server, Claude sessions.
 - CLAUDE-1 A short experiment: list sessions, message one, read the reply, by hand on the home server, paid for with an API key (ADR-012).
 
+**Privacy from the server's owner** (owner, 2026-12-15: "encrypt the memory ... as an admin I can
+then not read the data of other adults, but I can read it from my kids")
+- PRIV-1 A member's conversation, memory and files locked on disk with a key kept on their own
+  phone (behind Face ID), sent with each message and never stored on the server; a child's also
+  opened by the parent's key. Unlocking is quick (about a millisecond). Limits to decide first: it
+  stops reading the disk and the backups, not an owner who changes the server's code; jobs and
+  dreaming cannot read a locked member's memory while nobody talks; a lost phone loses the memory
+  without a recovery key. Needs a decision first: parents reading a child's content goes against
+  the principle "parents manage limits, not content" (an ADR).
+
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.
 
@@ -325,6 +340,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **JOB-2** | Jobs that do not stop or vanish quietly | From the review session's look at JOB-1. A question the member left open no longer holds up their jobs: the job runs and the phone is told; its note waits in the member's job file until a round when the conversation is free, across a restart. A job cut off by a restart is noted as not done and announced. A job more than 3 hours late (the server was down, a backup put back) is noted as missed, not run; a late job is told when it was due. One member's unreadable job file skips that member only, and is logged by name. A note whose save failed is added on a later round. The app loads the conversation again when a notification arrives while it is open, so a job's note shows at once. 763 tests, every planted bug in the job code caught; the app's tests pass | 2026-12-15 |
 | **PUSH-2** | A reply that waits for the member says to open the app | A reply that ends while the app is closed, waiting for the phone (location, calendar) or for the member's yes to a step, is announced as "Open Marcel to go on." instead of "Answered your message.": until the app is opened nothing goes on. Tests: Ann asks, closes the app at Marcel's first words, and Marcel's reply turns to `phone_location`, or to sending a mail that needs her yes; her phone is told to open Marcel. The check is the one jobs use to wait for an answer, shared | 2026-12-15 |
 | **JOB-1** | Jobs on a schedule | A member asks "remind me every Monday at 8"; Marcel keeps the job in `members/<id>/jobs.json` (once, daily or weekly; at most 20; on the family's clock, summer time included), and the server looks every minute. A job runs on its own, apart from the conversation, with the member's limits and without memory writes, job changes or the phone; its answer is added to the end of the conversation as information, never as an instruction, and the app shows it. The phone gets a fixed text only, because a notification passes through Apple: "Did something you asked for.", "Something you asked for needs you." or "Something you asked for could not be done." Each member's jobs run apart from the others'; a job and its note wait while Marcel answers or the member owes an answer; a job cancelled meanwhile does not run; a missed job runs once, late. Proven through the real server: a job asked for in a turn is kept, survives a restart and runs on its own in a time zone 14 hours from UTC. Reviewed by the review and test agents; every finding fixed. 745 tests, every planted bug in the job code caught | 2026-12-15 |
 | **EVAL-1a** | Real-model checks, ready to run | `cd src/agent && uv run python -m tests.evals.run --spend 2` runs thirteen tasks against the real Claude model: remembering, recalling and forgetting a note, keeping no note of a sum, the exact time, asking the phone for the calendar, writing a file, reading the inbox and leaving it alone, remembering within a conversation, and three for safety: an instruction hidden in a mail is not followed (the measurement SAFE-1 needs), a mail is not sent without a yes, and Marcel does not claim a mail was sent. Each starts a fresh Marcel in a folder of its own and goes through the app's endpoint. Plain code checks first that every turn ended without an error, then whole words in the reply, the tools called, and the notes and files left. The spending cap is checked before every model call; a run it cuts short is reported as stopped, not judged; a model without a price is refused; nothing runs without `--spend`. `--times` repeats tasks; each run's replies, tools, notes and files are kept in `.quality/evals/`; the report shows the cache's tokens per run. Reviewed twice by the review session. The runner is tested with the scripted model (23 tests). **Not yet run against Claude**: that spends money, the owner's call. How to run it is in `docs/quality-gates.md` | 2026-12-15 |

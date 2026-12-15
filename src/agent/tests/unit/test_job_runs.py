@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED
@@ -205,30 +205,30 @@ def test_the_note_says_when_the_job_ran(marcel: AppDriver) -> None:
     assert response['times'][note['id']].endswith('+00:00')
 
 
-def test_a_job_waits_while_marcel_is_answering_the_member(marcel: AppDriver) -> None:
+def test_while_marcel_answers_the_member_a_job_runs_and_its_note_comes_after_the_answer(marcel: AppDriver) -> None:
     marcel.say_and_lose_the_connection('ann', 'Tell me a long story', marcel_finishes=False)
     marcel.jobs.add('ann', BINS, NOW, 'once')
 
     marcel.run_due_jobs()
-    waited = (job_notes(marcel), len(marcel.jobs.of('ann')))
+    meanwhile = (job_notes(marcel), marcel.jobs.of('ann'))
     marcel.let_marcel_finish()
     marcel.wait_for_the_reply('ann')
     marcel.run_due_jobs()
 
-    assert waited == ([], 1)
-    assert len(job_notes(marcel)) == 1
-    assert marcel.jobs.of('ann') == []
+    assert meanwhile == ([], [])
+    assert [message['role'] for message in so_far(marcel)] == ['user', 'assistant', 'activity']
 
 
-def test_a_job_waits_while_the_member_owes_marcel_an_answer(marcel: AppDriver) -> None:
+def test_a_job_runs_while_the_member_owes_marcel_an_answer(marcel: AppDriver) -> None:
     marcel.ask_marcel_to_send_a_mail('ann')
     marcel.jobs.add('ann', BINS, NOW, 'once')
     asked_before = len(marcel.model.sent)
 
     marcel.run_due_jobs()
 
-    assert len(marcel.model.sent) == asked_before
-    assert len(marcel.jobs.of('ann')) == 1
+    assert len(marcel.model.sent) == asked_before + 1
+    assert marcel.jobs.of('ann') == []
+    assert job_notes(marcel) == []
 
 
 def test_a_job_of_someone_no_longer_in_the_family_does_not_run_and_the_others_still_do(marcel: AppDriver) -> None:
@@ -254,7 +254,9 @@ def test_the_server_runs_due_jobs_on_its_own() -> None:
     assert len(notes) == 1
 
 
-def test_a_job_that_ends_while_marcel_answers_the_member_adds_its_note_after_that_answer(marcel: AppDriver) -> None:
+def test_a_job_that_ends_while_marcel_answers_the_member_adds_its_note_in_the_round_after_that_answer(
+    marcel: AppDriver,
+) -> None:
     portal = marcel.client.portal
     assert portal is not None
     job_may_end, turn_may_end = portal.call(asyncio.Event), portal.call(asyncio.Event)
@@ -279,27 +281,34 @@ def test_a_job_that_ends_while_marcel_answers_the_member_adds_its_note_after_tha
                 if 'TEXT_MESSAGE_CONTENT' in piece:
                     break
         portal.call(job_may_end.set)
-        time.sleep(0.2)
-        waiting = (running.done(), job_notes(marcel))
-        portal.call(turn_may_end.set)
+        # The job is done; its note is left for the next round, after the answer.
         running.result(timeout=3)
+        meanwhile = job_notes(marcel)
+        portal.call(turn_may_end.set)
+        marcel.wait_for_the_reply('ann')
+        marcel.run_due_jobs()
 
-    assert waiting == (False, [])
+    assert meanwhile == []
     roles = [message['role'] for message in so_far(marcel)]
     assert roles == ['user', 'assistant', 'activity']
     assert job_notes(marcel) == [{'instruction': BINS, 'text': 'Bins tonight.'}]
 
 
-def test_the_server_carries_on_after_a_round_of_jobs_fails(caplog: pytest.LogCaptureFixture) -> None:
+def test_the_server_carries_on_after_a_round_of_jobs_fails(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'), start_marcel(run_jobs_every=0.01) as marcel:
+        members = marcel.jobs.members
+
+        def unreadable() -> list[str]:
+            raise PermissionError('the members folder cannot be listed')
+
+        monkeypatch.setattr(marcel.jobs, 'members', unreadable)
         marcel.jobs.add('ann', BINS, NOW, 'once')
-        kept = marcel.jobs.members_dir / 'ann' / 'jobs.json'
-        good = kept.read_text()
-        kept.write_text('not a job list')
         deadline = time.monotonic() + 3
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)
-        kept.write_text(good)
+        monkeypatch.setattr(marcel.jobs, 'members', members)
         while not (notes := job_notes(marcel)) and time.monotonic() < deadline:
             time.sleep(0.01)
 
@@ -387,7 +396,6 @@ def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during
     marcel: AppDriver,
 ) -> None:
     held = HeldJobs(marcel)
-    marcel.server.state.jobs.check_again_every = 0.01
     marcel.jobs.add('ann', BINS, NOW, 'once')
 
     with marcel.agent.override(model=FunctionModel(stream_function=held.reply)):
@@ -395,12 +403,12 @@ def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during
         assert held.started_one.wait(3)
         question = marcel.ask_marcel_to_send_a_mail('ann')
         held.let_them_end()
-        time.sleep(0.2)
-        waiting = (running.done(), job_notes(marcel))
-        marcel.answer('ann', question, approve=False)
         running.result(timeout=3)
+        meanwhile = job_notes(marcel)
+        marcel.answer('ann', question, approve=False)
+        marcel.run_due_jobs()
 
-    assert waiting == (False, [])
+    assert meanwhile == []
     roles = [message['role'] for message in so_far(marcel)]
     # The question, its answer and Marcel's reply stay together; the note comes after.
     assert roles[-1] == 'activity'
@@ -409,7 +417,6 @@ def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during
 
 def test_a_note_waits_while_something_else_writes_to_the_conversation(marcel: AppDriver) -> None:
     held = HeldJobs(marcel)
-    marcel.server.state.jobs.check_again_every = 0.01
     marcel.jobs.add('ann', BINS, NOW, 'once')
     turns = marcel.server.state.turns
 
@@ -419,12 +426,12 @@ def test_a_note_waits_while_something_else_writes_to_the_conversation(marcel: Ap
         busy = turns.kept_busy('ann')
         held.portal.call(busy.__enter__)
         held.let_them_end()
-        time.sleep(0.2)
-        waiting = (running.done(), job_notes(marcel))
-        held.portal.call(busy.__exit__, None, None, None)
         running.result(timeout=3)
+        meanwhile = job_notes(marcel)
+        held.portal.call(busy.__exit__, None, None, None)
+        marcel.run_due_jobs()
 
-    assert waiting == (False, [])
+    assert meanwhile == []
     assert [note['instruction'] for note in job_notes(marcel)] == [BINS]
 
 
@@ -450,7 +457,7 @@ def test_a_job_still_running_when_the_server_stops_is_stopped_with_it() -> None:
     assert stopped == [True]
 
 
-def test_a_job_whose_note_cannot_be_kept_is_logged_and_the_server_carries_on(
+def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'), start_marcel(run_jobs_every=0.01) as marcel:
@@ -464,12 +471,112 @@ def test_a_job_whose_note_cannot_be_kept_is_logged_and_the_server_carries_on(
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)
         monkeypatch.undo()
-        marcel.jobs.add('ann', 'Water the plants.', NOW, 'once')
         while not job_notes(marcel) and time.monotonic() < deadline:
             time.sleep(0.01)
+        notes = job_notes(marcel)
 
-    [record] = caplog.records
-    assert record.getMessage() == 'Running the due jobs failed; trying again later'
+    record = caplog.records[0]
+    assert {record.getMessage() for record in caplog.records} == {'Running the due jobs failed; trying again later'}
     assert isinstance(record.exc_info, tuple)
     assert repr(record.exc_info[1]) == "OSError('the disk is full')"
-    assert [note['instruction'] for note in job_notes(marcel)] == ['Water the plants.']
+    # Nothing lost: the job ran once, and its note came when the conversation could be written again.
+    assert len(marcel.model.sent) == 1
+    [note] = notes
+    assert note['instruction'] == BINS
+    assert str(note['text']).startswith('Heard 1. Last: Now is the time for a job the person asked you to do: ')
+
+
+# JOB-2: jobs that do not stop or vanish quietly.
+
+
+def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(marcel: AppDriver) -> None:
+    phone(marcel)
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+
+    marcel.run_due_jobs()
+    meanwhile = (job_notes(marcel), [body for _, _, body in marcel.pushed], marcel.jobs.of('ann'))
+    marcel.answer('ann', question, approve=False)
+    marcel.run_due_jobs()
+
+    # The job ran and the phone was told; only the note waited for the answer.
+    assert meanwhile == ([], [JOB_DONE], [])
+    assert [message['role'] for message in so_far(marcel)][-1] == 'activity'
+    assert [note['instruction'] for note in job_notes(marcel)] == [BINS]
+    assert [body for _, _, body in marcel.pushed] == [JOB_DONE]
+
+
+def test_a_job_cut_off_by_a_restart_is_noted_as_not_done(marcel: AppDriver) -> None:
+    phone(marcel)
+    job = marcel.jobs.add('ann', BINS, NOW, 'once')
+    # As the server before the restart left it: started, never finished.
+    marcel.jobs.start('ann', job)
+    asked_before = len(marcel.model.sent)
+
+    marcel.run_due_jobs()
+
+    assert len(marcel.model.sent) == asked_before
+    assert job_notes(marcel) == [
+        {'instruction': BINS, 'text': f'This job was stopped by a restart before it was done: {BINS}'}
+    ]
+    assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
+    assert marcel.jobs.outcomes('ann') == []
+
+
+def test_what_a_job_did_before_a_restart_is_still_added_to_the_conversation(marcel: AppDriver) -> None:
+    phone(marcel)
+    job = marcel.jobs.add('ann', BINS, NOW, 'once')
+    run = marcel.jobs.start('ann', job)
+    assert run is not None
+    marcel.jobs.finish('ann', run, 'Bins tonight.')
+
+    marcel.run_due_jobs()
+
+    assert job_notes(marcel) == [{'instruction': BINS, 'text': 'Bins tonight.'}]
+    # The phone was told when the job was done, before the restart.
+    assert marcel.pushed == []
+    assert marcel.jobs.outcomes('ann') == []
+
+
+def test_a_job_more_than_three_hours_late_is_noted_as_missed_and_not_run(marcel: AppDriver) -> None:
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'daily')
+    marcel.clock.passes(hours=3, minutes=1)
+    asked_before = len(marcel.model.sent)
+
+    marcel.run_due_jobs()
+
+    assert len(marcel.model.sent) == asked_before
+    assert job_notes(marcel) == [
+        {'instruction': BINS, 'text': f'This job was missed: it was due on Sunday 13 December at 09:00. {BINS}'}
+    ]
+    assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
+    [moved] = marcel.jobs.of('ann')
+    assert moved.at == datetime(2026, 12, 14, 9, 0)
+
+
+def test_a_job_up_to_three_hours_late_runs_and_is_told_when_it_was_due(marcel: AppDriver) -> None:
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.clock.passes(hours=3)
+
+    marcel.run_due_jobs()
+
+    _, sent = marcel.model.sent[-1]
+    [asked] = [part.content for message in sent for part in message.parts if isinstance(part, UserPromptPart)]
+    assert 'It was due on Sunday 13 December at 09:00, and it is now Sunday 13 December at 12:00.' in str(asked)
+    assert len(job_notes(marcel)) == 1
+
+
+def test_one_members_unreadable_job_file_skips_that_member_only(
+    marcel: AppDriver, caplog: pytest.LogCaptureFixture
+) -> None:
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    (marcel.jobs.members_dir / 'ann' / 'jobs.json').write_text('not a job list')
+    marcel.jobs.add('ben', 'Remind Ben of football.', NOW, 'once')
+
+    with caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'):
+        marcel.run_due_jobs()
+
+    [record] = caplog.records
+    assert record.getMessage() == "ann's jobs cannot be read; they are skipped"
+    assert [message['content']['instruction'] for message in so_far(marcel, BEN)] == ['Remind Ben of football.']

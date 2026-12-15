@@ -534,5 +534,5 @@ def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(d
                 break
             time.sleep(0.05)
 
-    assert [job['instruction'] for job in kept] == ['Say hello.']
+    assert [job['instruction'] for job in kept['jobs']] == ['Say hello.']
     assert so_far[-1]['content'] == {'instruction': 'Say hello.', 'text': 'Hello, Ann.'}

@@ -107,14 +107,16 @@ day ahead. A job list per member in `members/<id>/jobs.json`, three tools (`sche
 - The same limits as a message: the daily budget, the per-turn cap and the time limit.
 - Without memory writes, job changes, or the phone's location and calendar, until SAFE-1. A job
   that reaches a tool that asks first stops and notifies "Something you asked for needs you."
-- A job, and its note, wait while Marcel answers the member, or while the member owes an answer.
+- A job runs even while Marcel answers the member or a question waits for their answer; its note
+  waits, in the member's job file, for a round when the conversation is free (JOB-2).
 - Each member's jobs run one after the other, apart from other members': one member's long job
-  holds up no one else's reminder.
+  holds up no one else's reminder. One member's unreadable job file skips that member only.
 - A job's answer is added as another model's text, so Marcel treats it as information, never as
   an instruction: it may repeat a mail or page the job read.
-- A job is moved on before it runs: one that fails is not retried at once, and one missed while
-  the server was down runs once, late, not once per missed day. A one-time job stopped by a
-  restart is lost rather than run twice.
+- A job is moved on before it runs and kept as started, in one write: one that fails is not
+  retried at once, and one cut off by a restart is noted as not done, never run twice.
+- A job missed while the server was down runs once, late, and is told when it was due; more than
+  3 hours late, it is noted as missed instead (also after a backup is put back).
 
 Hidden jobs (dreaming, the cost report) are not built yet; they come with DREAM-1.
 

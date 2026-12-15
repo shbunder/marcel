@@ -24,7 +24,7 @@ import functools
 import logging
 from collections.abc import AsyncGenerator, AsyncIterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic_ai import DeferredToolRequests, RunContext
@@ -35,7 +35,7 @@ from pydantic_ai.usage import UsageLimits
 
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.family import FamilyFile, Member
-from marcel_agent.jobs import Job, Jobs
+from marcel_agent.jobs import Job, Jobs, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
 
@@ -50,14 +50,20 @@ NEEDS_YOU = 'Something you asked for needs you.'
 JOB_FAILED = 'Something you asked for could not be done.'
 """What the member's phone says when a job failed or ran out of time."""
 
+LATEST = timedelta(hours=3)
+"""How late a job may run. Later, after the server was down or a backup was put back, it is noted as missed."""
+
 _PROMPT = (
     'Now is the time for a job the person asked you to do: {instruction}\n\n'
+    'It was due on {due}, and it is now {now}. '
     'You run on your own, apart from your conversation with them, and nobody is watching. You cannot ask them '
     'anything, and you cannot change your notes about them. What you answer is added to your conversation with '
     'them, and their phone is told. Answer in a few lines, as a message to them.'
 )
 _STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
 _FAILED = 'This job could not be done this time: {instruction}'
+_MISSED = 'This job was missed: it was due on {due}. {instruction}'
+_CUT_OFF = 'This job was stopped by a restart before it was done: {instruction}'
 
 
 @dataclass(kw_only=True)
@@ -93,12 +99,10 @@ class JobRuns:
     max_seconds: float
     """The time limit of one job's run, as of a member's turn."""
 
-    check_again_every: float = 5.0
-    """How long a note that waits for the member to answer Marcel waits before it looks again."""
     _working: dict[str, asyncio.Task[None]] = field(default_factory=dict, init=False)
 
     async def run_due(self) -> None:
-        """Runs every due job, and waits until they are done."""
+        """Runs every due job, and adds what jobs did to the conversations that are free, and waits until done."""
         await asyncio.gather(*self._start_due())
 
     async def every(self, seconds: float) -> None:
@@ -123,18 +127,21 @@ class JobRuns:
         """Each member's due jobs run one after the other, and apart from other members': one member's
         long job holds up no one else's. A member whose jobs still run is left until they are done."""
         members = {member.id: member for member in self.family.members()}
-        due: dict[str, list[Job]] = {}
-        for member_id, job in self.jobs.due():
-            due.setdefault(member_id, []).append(job)
         started: list[asyncio.Task[None]] = []
-        for member_id, jobs in due.items():
+        for member_id in self.jobs.members():
             member = members.get(member_id)
             if member is None or member_id in self._working:
                 continue
-            task = asyncio.create_task(self._run_all(member, jobs))
-            self._working[member_id] = task
-            task.add_done_callback(functools.partial(self._done, member_id))
-            started.append(task)
+            try:
+                due, outcomes = self.jobs.due_of(member_id), self.jobs.outcomes(member_id)
+            except UnreadableJobsError as error:
+                _log.error('%s; they are skipped', error)
+                continue
+            if due or outcomes:
+                task = asyncio.create_task(self._all_of(member, due))
+                self._working[member_id] = task
+                task.add_done_callback(functools.partial(self._done, member_id))
+                started.append(task)
         return started
 
     def _done(self, member_id: str, task: asyncio.Task[None]) -> None:
@@ -142,22 +149,33 @@ class JobRuns:
         if not task.cancelled() and (error := task.exception()) is not None:
             _log.error('Running the due jobs failed; trying again later', exc_info=error)
 
-    async def _run_all(self, member: Member, jobs: list[Job]) -> None:
-        for job in jobs:
-            if self.turns.running(member.id) or await owes_an_answer(self.conversations, member.id):
-                return
-            if not self.jobs.moved_on(member.id, job):
-                continue
+    async def _all_of(self, member: Member, due: list[Job]) -> None:
+        # Started, but not finished, before this member's jobs were taken up here: a restart cut it off.
+        for told in self.jobs.outcomes(member.id):
+            if told.text is None:
+                self.jobs.finish(member.id, told.id, _CUT_OFF.format(instruction=told.instruction))
+                await self.push.answered(member, body=JOB_FAILED)
+        for job in due:
+            await self._do(member, job)
+        await self._tell(member.id)
+
+    async def _do(self, member: Member, job: Job) -> None:
+        run = self.jobs.start(member.id, job)
+        if run is None:
+            return
+        if self.jobs.now() - job.at > LATEST:
+            text, body = _MISSED.format(due=_said(job.at), instruction=job.instruction), JOB_FAILED
+        else:
             text, body = await self._run(member, job)
-            await self._note(member.id, job, text)
-            await self.push.answered(member, body=body)
+        self.jobs.finish(member.id, run, text)
+        await self.push.answered(member, body=body)
 
     async def _run(self, member: Member, job: Job) -> tuple[str, str]:
         """What the job answered, and what the member's phone is told."""
         try:
             async with asyncio.timeout(self.max_seconds):
                 result = await self.agent.run(
-                    _PROMPT.format(instruction=job.instruction),
+                    _PROMPT.format(instruction=job.instruction, due=_said(job.at), now=_said(self.jobs.now())),
                     deps=MemberDeps.of(member, unattended=True),
                     usage_limits=UsageLimits(request_limit=None),
                     # Streamed, like a member's own turn.
@@ -170,33 +188,33 @@ class JobRuns:
             return _STOPPED.format(instruction=job.instruction), NEEDS_YOU
         return result.output, JOB_DONE
 
-    async def _note(self, member_id: str, job: Job, text: str) -> None:
-        """Adds the job's answer after everything already in the member's conversation. Nothing there changes,
-        so its prompt cache holds. Never between a question of Marcel's and the member's answer."""
-        while True:
-            await self._until_quiet(member_id)
-            # No wait between here and being kept busy, so no turn starts in between.
-            with self.turns.kept_busy(member_id):
-                # Stored under the member's id and scope only, so the scope here cannot change what is
-                # read. Kept as a second lock. JOB-1.
-                main = await self.conversations.load(member_id, scope=member_id)  # pragma: no mutate
-                if main is None or main.deferred_tool_requests is None:
-                    main = main or Conversation(conversation_id=member_id)
-                    note = JobNotePart(content=text, source=ModelSource('job'), instruction=job.instruction)
-                    main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
-                    await self.conversations.save(main, scope=member_id)
-                    return
-            await asyncio.sleep(self.check_again_every)
+    async def _tell(self, member_id: str) -> None:
+        """Adds what the member's jobs did after everything already in their conversation, so its prompt cache
+        holds. Not while a turn of theirs runs, and never between a question of Marcel's and their answer: then
+        it is left for the next round."""
+        done = {
+            told.id: (told.instruction, told.text) for told in self.jobs.outcomes(member_id) if told.text is not None
+        }
+        if not done or self.turns.running(member_id):
+            return
+        # No wait between the check above and being kept busy, so no turn starts in between.
+        with self.turns.kept_busy(member_id):
+            added = await self._add(member_id, list(done.values()))
+        if added:
+            self.jobs.forget(member_id, list(done))
 
-    async def _until_quiet(self, member_id: str) -> None:
-        """Until no turn of the member runs and nothing else writes to their conversation. A turn that
-        started while the job ran saves the conversation when it ends."""
-        while self.turns.running(member_id):
-            turn = self.turns.latest(member_id)
-            if turn is not None and turn.running:
-                await turn.ended()
-            else:
-                await asyncio.sleep(self.check_again_every)
+    async def _add(self, member_id: str, done: list[tuple[str, str]]) -> bool:
+        # Stored under the member's id and scope only, so the scope here cannot change what is
+        # read. Kept as a second lock. JOB-1.
+        main = await self.conversations.load(member_id, scope=member_id)  # pragma: no mutate
+        if main is not None and main.deferred_tool_requests is not None:
+            return False
+        main = main or Conversation(conversation_id=member_id)
+        for instruction, text in done:
+            note = JobNotePart(content=text, source=ModelSource('job'), instruction=instruction)
+            main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
+        await self.conversations.save(main, scope=member_id)
+        return True
 
 
 async def owes_an_answer(conversations: ConversationStore, member_id: str) -> bool:
@@ -205,6 +223,10 @@ async def owes_an_answer(conversations: ConversationStore, member_id: str) -> bo
     # scope here cannot change what is read. Kept as a second lock. JOB-1.
     main = await conversations.load(member_id, scope=member_id)  # pragma: no mutate
     return main is not None and main.deferred_tool_requests is not None
+
+
+def _said(at: datetime) -> str:
+    return f'{at:%A} {at.day} {at:%B} at {at:%H:%M}'
 
 
 async def _ignore(_: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:

@@ -15,7 +15,7 @@ from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.config import Settings
-from marcel_agent.jobs import LONGEST_INSTRUCTION, MOST_JOBS, Job, Jobs
+from marcel_agent.jobs import LONGEST_INSTRUCTION, MOST_JOBS, Job, Jobs, Outcome, UnreadableJobsError
 from tests.unit.test_files import ANN, BEN, _next, ordinary_permissions  # noqa: F401  (a fixture)
 
 pytestmark = pytest.mark.anyio
@@ -82,9 +82,10 @@ async def test_marcel_keeps_a_job_the_member_asks_for_in_their_own_folder(member
     assert answer == f'Done: every Monday at 08:00, first on Monday 21 December 2026. Its id is {job.id}.'
     assert (job.instruction, job.at, job.repeat) == (BINS, datetime(2026, 12, 21, 8, 0), 'weekly')
     kept = members / 'ann' / 'jobs.json'
-    assert json.loads(kept.read_text()) == [
-        {'id': job.id, 'instruction': BINS, 'at': '2026-12-21T08:00', 'repeat': 'weekly'}
-    ]
+    assert json.loads(kept.read_text()) == {
+        'jobs': [{'id': job.id, 'instruction': BINS, 'at': '2026-12-21T08:00', 'repeat': 'weekly'}],
+        'outcomes': [],
+    }
     assert kept.stat().st_mode & 0o777 == 0o600
     assert (members / 'ann').stat().st_mode & 0o777 == 0o700
     assert jobs.of('ben') == []
@@ -182,7 +183,7 @@ def test_only_jobs_whose_time_has_come_are_due_for_every_member(members: Path) -
     bens = jobs.add('ben', 'Now.', datetime(2026, 12, 15, 10, 0), 'daily')
     clock.now = datetime(2026, 12, 15, 9, 0, 30, tzinfo=UTC)
 
-    assert jobs.due() == [('ann', late), ('ben', bens)]
+    assert (jobs.members(), jobs.due_of('ann'), jobs.due_of('ben')) == (['ann', 'ben'], [late], [bens])
 
 
 def test_a_job_that_ran_once_is_gone_and_a_repeating_one_moves_on(members: Path) -> None:
@@ -190,8 +191,8 @@ def test_a_job_that_ran_once_is_gone_and_a_repeating_one_moves_on(members: Path)
     once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
     daily = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
 
-    assert jobs.moved_on('ann', once) is True
-    assert jobs.moved_on('ann', daily) is True
+    assert jobs.start('ann', once) is not None
+    assert jobs.start('ann', daily) is not None
 
     assert jobs.of('ann') == [Job(id=daily.id, instruction='Daily.', at=datetime(2026, 12, 16, 10, 0), repeat='daily')]
 
@@ -202,10 +203,10 @@ def test_a_job_missed_while_the_server_was_down_runs_once_and_then_keeps_its_tim
     job = jobs.add('ann', 'Good morning.', datetime(2026, 12, 10, 8, 0), 'daily')
     clock.now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
 
-    assert jobs.due() == [('ann', job)]
-    jobs.moved_on('ann', job)
+    assert jobs.due_of('ann') == [job]
+    jobs.start('ann', job)
 
-    assert jobs.due() == []
+    assert jobs.due_of('ann') == []
     [moved] = jobs.of('ann')
     assert moved.at == datetime(2026, 12, 16, 8, 0)
 
@@ -216,18 +217,18 @@ def test_a_weekly_job_keeps_its_hour_on_the_clock_when_summer_time_starts(member
     job = jobs.add('ann', BINS, datetime(2027, 3, 22, 8, 0), 'weekly')
     # 08:00 in Brussels in winter is 07:00 in UTC.
     clock.now = datetime(2027, 3, 22, 7, 0, tzinfo=UTC)
-    jobs.moved_on('ann', jobs.due()[0][1])
+    jobs.start('ann', jobs.due_of('ann')[0])
     [moved] = jobs.of('ann')
 
     # In summer, 08:00 in Brussels is 06:00 in UTC: due then, not an hour later.
     clock.now = datetime(2027, 3, 29, 5, 59, tzinfo=UTC)
-    not_yet = jobs.due()
+    not_yet = jobs.due_of('ann')
     clock.now = datetime(2027, 3, 29, 6, 0, tzinfo=UTC)
 
     assert job.at == datetime(2027, 3, 22, 8, 0)
     assert moved.at == datetime(2027, 3, 29, 8, 0)
     assert not_yet == []
-    assert jobs.due() == [('ann', moved)]
+    assert jobs.due_of('ann') == [moved]
 
 
 def test_a_job_cancelled_while_it_ran_stays_cancelled(members: Path) -> None:
@@ -235,7 +236,7 @@ def test_a_job_cancelled_while_it_ran_stays_cancelled(members: Path) -> None:
     job = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
     jobs.cancel('ann', job.id)
 
-    assert jobs.moved_on('ann', job) is False
+    assert jobs.start('ann', job) is None
     assert jobs.of('ann') == []
 
 
@@ -244,7 +245,7 @@ def test_a_folder_that_is_not_a_members_has_no_jobs(members: Path) -> None:
     (members / '.memory-operations.json').write_text('[]')
     (members / 'ann').mkdir()
 
-    assert jobs.due() == []
+    assert jobs.members() == []
     with pytest.raises(ValueError, match=r"^the member id '\.\./ann' cannot name a folder$"):
         jobs.of('../ann')
 
@@ -291,3 +292,71 @@ def test_without_a_clock_of_its_own_the_job_list_tells_the_real_time(members: Pa
     now = Jobs(members, 'UTC').now()
 
     assert before <= now <= before + timedelta(minutes=1)
+
+
+# What a job did, kept until it is in the member's conversation (JOB-2).
+
+
+def test_a_started_job_is_kept_as_started_until_it_is_finished_and_told(members: Path) -> None:
+    jobs = jobs_in(members)
+    once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
+    daily = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
+
+    first, second = jobs.start('ann', once), jobs.start('ann', daily)
+    assert first is not None and second is not None
+    started = jobs.outcomes('ann')
+    jobs.finish('ann', second, 'Done daily.')
+    # A restart in between: what was kept is read anew.
+    again = jobs_in(members)
+    finished = again.outcomes('ann')
+    again.forget('ann', [second])
+
+    assert started == [Outcome(first, 'Once.', None), Outcome(second, 'Daily.', None)]
+    assert finished == [Outcome(first, 'Once.', None), Outcome(second, 'Daily.', 'Done daily.')]
+    assert again.outcomes('ann') == [Outcome(first, 'Once.', None)]
+    assert first != second
+    assert re.fullmatch(r'run-[0-9a-f]{6}', first)
+    assert [job.instruction for job in again.of('ann')] == ['Daily.']
+    assert again.members() == ['ann']
+
+
+def test_a_member_with_only_something_to_tell_still_counts(members: Path) -> None:
+    jobs = jobs_in(members)
+    once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
+    jobs.start('ann', once)
+
+    assert jobs.of('ann') == []
+    assert jobs.members() == ['ann']
+    assert jobs.due_of('ann') == []
+
+
+def test_a_job_list_kept_before_jobs_had_outcomes_is_still_read(members: Path) -> None:
+    (members / 'ann').mkdir()
+    old = [{'id': 'job-abc123', 'instruction': 'Old.', 'at': '2026-12-16T08:00', 'repeat': 'weekly'}]
+    (members / 'ann' / 'jobs.json').write_text(json.dumps(old))
+
+    jobs = jobs_in(members)
+
+    assert jobs.of('ann') == [Job('job-abc123', 'Old.', datetime(2026, 12, 16, 8, 0), 'weekly')]
+    assert jobs.outcomes('ann') == []
+
+
+@pytest.mark.parametrize(
+    'kept',
+    [
+        'not a job list',
+        '{"jobs": [{"id": "job-1", "instruction": "X.", "at": "2026-12-16T08:00", "repeat": "hourly"}],'
+        ' "outcomes": []}',
+        '{"jobs": [{"id": "job-1", "instruction": "X.", "at": "tomorrow", "repeat": "once"}], "outcomes": []}',
+        '{"jobs": [{"id": "job-1"}], "outcomes": []}',
+        '{"jobs": [], "outcomes": [{"id": "run-1"}]}',
+        '{"jobs": 3}',
+        '[3]',
+    ],
+)
+def test_a_job_file_that_cannot_be_read_says_whose_it_is(members: Path, kept: str) -> None:
+    (members / 'ann').mkdir()
+    (members / 'ann' / 'jobs.json').write_text(kept)
+
+    with pytest.raises(UnreadableJobsError, match=r"^ann's jobs cannot be read$"):
+        jobs_in(members).of('ann')

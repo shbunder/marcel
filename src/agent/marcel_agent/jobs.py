@@ -3,8 +3,10 @@
 A member asks ("remind me every Monday at 8 to put the bins out"), and Marcel keeps the job in the
 member's own folder, members/<id>/jobs.json, so it survives a restart. A job runs once, every day
 or every week, at a time on the clock where the family lives, so it keeps its hour when summer time
-starts or ends. A job missed while the server was down runs once when it is back, then keeps its
-time. Running a job is the endpoint's work (`job_runs.py`); this module keeps the list.
+starts or ends. A job missed while the server was down is due once when it is back, then keeps its
+time. The same file keeps what each started job did until it is in the member's conversation
+(JOB-2). Running a job, and deciding when it is too late to run, is `job_runs.py`'s work; this
+module keeps the list.
 """
 
 import json
@@ -60,8 +62,22 @@ class Job:
         return '' if self.repeat == 'once' else f', {lead} {self.at:%A} {self.at.day} {self.at:%B %Y}'
 
 
+@dataclass(frozen=True)
+class Outcome:
+    """One run of a job, kept from its start until its answer is in the member's conversation (JOB-2).
+    `text` is None while it runs, or if a restart cut it off."""
+
+    id: str
+    instruction: str
+    text: str | None
+
+
 class JobRefusedError(Exception):
     """A job that cannot be kept. The message says why, in words the member can be told."""
+
+
+class UnreadableJobsError(Exception):
+    """A member's job file that does not read as one."""
 
 
 class Jobs:
@@ -77,18 +93,34 @@ class Jobs:
         return self._now().astimezone(self.zone).replace(tzinfo=None, second=0, microsecond=0)
 
     def of(self, member_id: str) -> list[Job]:
+        return self._read(member_id)[0]
+
+    def outcomes(self, member_id: str) -> list[Outcome]:
+        """What jobs that started have done, until it is told."""
+        return self._read(member_id)[1]
+
+    def _read(self, member_id: str) -> tuple[list[Job], list[Outcome]]:
         kept = folder_of(self.members_dir, member_id) / _FILE
         if not kept.exists():
-            return []
-        return [
-            Job(
-                id=job['id'],
-                instruction=job['instruction'],
-                at=datetime.strptime(job['at'], _MINUTE),
-                repeat=job['repeat'],
-            )
-            for job in json.loads(kept.read_text())
-        ]
+            return [], []
+        try:
+            read = json.loads(kept.read_text())
+            # Kept as a bare list of jobs before JOB-2.
+            if isinstance(read, list):
+                read = {'jobs': read, 'outcomes': []}
+            jobs = [
+                Job(
+                    id=job['id'],
+                    instruction=job['instruction'],
+                    at=datetime.strptime(job['at'], _MINUTE),
+                    repeat=_REPEATS[job['repeat']],
+                )
+                for job in read['jobs']
+            ]
+            outcomes = [Outcome(told['id'], told['instruction'], told['text']) for told in read['outcomes']]
+        except (ValueError, KeyError, TypeError) as error:
+            raise UnreadableJobsError(f"{member_id}'s jobs cannot be read") from error
+        return jobs, outcomes
 
     def add(self, member_id: str, instruction: str, at: datetime, repeat: str) -> Job:
         """`at`: on the clock where the family lives, unless it carries a time zone of its own. To the minute."""
@@ -103,46 +135,65 @@ class Jobs:
         now = self.now()
         if at < now:
             raise JobRefusedError(f'That time has passed: it is now {now:%A} {now.day} {now:%B %Y, %H:%M}.')
-        jobs = self.of(member_id)
+        jobs, outcomes = self._read(member_id)
         if len(jobs) >= MOST_JOBS:
             raise JobRefusedError(f'You already have {MOST_JOBS} jobs, the most there can be. Cancel one first.')
         job = Job(id=f'job-{uuid.uuid4().hex[:6]}', instruction=instruction, at=at, repeat=kind)
-        self._keep(member_id, [*jobs, job])
+        self._keep(member_id, [*jobs, job], outcomes)
         return job
 
     def cancel(self, member_id: str, job_id: str) -> bool:
-        jobs = self.of(member_id)
+        jobs, outcomes = self._read(member_id)
         left = [job for job in jobs if job.id != job_id]
-        self._keep(member_id, left)
+        self._keep(member_id, left, outcomes)
         return len(left) < len(jobs)
 
-    def due(self) -> list[tuple[str, Job]]:
-        """Every member's jobs whose time has come, by member."""
-        now = self.now()
-        members = sorted(path.name for path in self.members_dir.iterdir() if (path / _FILE).is_file())
-        return [(member, job) for member in members for job in self.of(member) if job.at <= now]
+    def members(self) -> list[str]:
+        """The members who have jobs, or something a job did to tell them."""
+        return sorted(path.name for path in self.members_dir.iterdir() if (path / _FILE).is_file())
 
-    def moved_on(self, member_id: str, ran: Job) -> bool:
-        """Before a job runs: gone if it runs once, else at its next time after now. False if it
-        was cancelled meanwhile: it stays cancelled, and does not run."""
+    def due_of(self, member_id: str) -> list[Job]:
+        """The member's jobs whose time has come."""
         now = self.now()
-        jobs = self.of(member_id)
+        return [job for job in self.of(member_id) if job.at <= now]
+
+    def start(self, member_id: str, job: Job) -> str | None:
+        """Before a job runs: gone if it runs once, else at its next time after now, and kept as started,
+        in one write. None if it was cancelled meanwhile: it stays cancelled, and does not run."""
+        now = self.now()
+        jobs, outcomes = self._read(member_id)
+        if all(kept.id != job.id for kept in jobs):
+            return None
         moved: list[Job] = []
-        for job in jobs:
-            if job.id != ran.id:
-                moved.append(job)
-            elif job.repeat != 'once':
-                at = job.at
+        for kept in jobs:
+            if kept.id != job.id:
+                moved.append(kept)
+            elif kept.repeat != 'once':
+                at = kept.at
                 while at <= now:
-                    at += _STEP[job.repeat]
-                moved.append(replace(job, at=at))
-        self._keep(member_id, moved)
-        return any(job.id == ran.id for job in jobs)
+                    at += _STEP[kept.repeat]
+                moved.append(replace(kept, at=at))
+        run = f'run-{uuid.uuid4().hex[:6]}'
+        self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, None)])
+        return run
 
-    def _keep(self, member_id: str, jobs: list[Job]) -> None:
+    def finish(self, member_id: str, run: str, text: str) -> None:
+        """What the run did, to be told."""
+        jobs, outcomes = self._read(member_id)
+        self._keep(member_id, jobs, [replace(told, text=text) if told.id == run else told for told in outcomes])
+
+    def forget(self, member_id: str, runs: list[str]) -> None:
+        """Once told."""
+        jobs, outcomes = self._read(member_id)
+        self._keep(member_id, jobs, [told for told in outcomes if told.id not in runs])
+
+    def _keep(self, member_id: str, jobs: list[Job], outcomes: list[Outcome]) -> None:
         folder = folder_of(self.members_dir, member_id)
         folder.mkdir(mode=0o700, exist_ok=True)
-        kept = [{**asdict(job), 'at': f'{job.at:{_MINUTE}}'} for job in jobs]
+        kept = {
+            'jobs': [{**asdict(job), 'at': f'{job.at:{_MINUTE}}'} for job in jobs],
+            'outcomes': [asdict(told) for told in outcomes],
+        }
         write_whole(folder / _FILE, json.dumps(kept).encode())
 
 

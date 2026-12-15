@@ -50,6 +50,8 @@ struct RootView: View {
             ChatScreen(model: chat, phone: backend, connections: connections, showsSheet: start.showsSheet,
                        disconnect: forget)
                 .task {
+                    // Something announced while the app is open (a job's note) shows at once.
+                    notifications?.arrived = { Task { await chat.reload() } }
                     if let push = start.push { await notifications?.start(push(backend)) }
                     await chat.reload()
                     guard let first = start.firstMessage, !saidFirst else { return }

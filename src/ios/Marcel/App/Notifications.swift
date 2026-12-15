@@ -4,11 +4,14 @@ import UserNotifications
 
 /// PUSH-1: a reply that ends while the app is closed is announced on the phone ("Marcel · Answered your message.").
 /// The app asks iOS once whether it may show notifications, then gives marcel-agent the address Apple reaches this
-/// phone at. While the app is open, nothing is shown: the member is looking at the reply already.
+/// phone at. While the app is open, nothing is shown: the member is looking at the reply already. A notification that
+/// arrives then (a job the member asked for, JOB-1) loads the conversation again, so its note shows at once.
 @MainActor
 final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// Where the address goes once iOS has given it.
     private var push: BackendPush?
+    /// What to do when a notification arrives while the app is open.
+    var arrived: (() -> Void)?
 
     /// An app built from Xcode is reached at Apple's test address; one from TestFlight or the App Store is not.
     private static var sandbox: Bool {
@@ -45,6 +48,11 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
         async -> UNNotificationPresentationOptions {
-        []
+        await announcedWhileOpen()
+        return []
+    }
+
+    private func announcedWhileOpen() {
+        arrived?()
     }
 }
