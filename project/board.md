@@ -333,10 +333,12 @@ then not read the data of other adults, but I can read it from my kids")
 - PRIV-2 Parental control for children (owner, 2026-12-15: a must; with it, a parent can read the
   child's conversations). Chosen when inviting: the owner's pairing QR code comes in two kinds,
   with parental control and without. The member who pairs sees in their settings whether parental
-  control is on for them. Needs first: the ADR above, which replaces "parents manage limits, not
-  content" for children with parental control; and what a parent reads (conversation only, or also
-  memory and files) and where (in the app, or on the home server). Goes with PRIV-1: a child with
-  parental control has their data opened by the parent's key too.
+  control is on for them. A parent reads the child's conversation, memory and files (owner,
+  2026-12-15). Where: proposed in the parent's own app, read-only, behind Face ID, so the parent's
+  key never leaves their phone and is never typed (a script on the home server would need the key
+  copied there); still to be confirmed by the owner. Needs first: the ADR above, which replaces
+  "parents manage limits, not content" for children with parental control. Goes with PRIV-1: a
+  child with parental control has their data opened by the parent's key too.
 
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.
