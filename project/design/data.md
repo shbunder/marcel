@@ -1,0 +1,130 @@
+# Marcel's data: what is kept where, and in which form
+
+Owner, 2026-12-15: think carefully about which data is kept in plain files and which in databases
+or other formats, with two principles in mind, the
+[Interoperable Context letter](https://interoperable-context.org/letter) and broad tools
+([Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)), and with good
+practice for managing memory. "It's vital we do this correct."
+
+Read with [memory-files-and-jobs.md](memory-files-and-jobs.md) (memory as files, jobs, dreaming)
+and [context-and-memory.md](context-and-memory.md) (the conversation, compaction, the cache).
+
+## The rule
+
+1. **What is a member's lives in that member's folder** (`members/<id>/`). What is the
+   household's lives at the top of the data folder. Secrets live apart from both, where no tool
+   of Marcel's reaches.
+2. **Inside a member's folder, what a person or Marcel reads is in an open text format:**
+   Markdown, JSON or ordinary files. These are the truth, not a copy of it.
+3. **A database only where text files would be wrong:** an index that can be rebuilt from the
+   files, or a record that must change in one safe step and that nobody reads as text. When a
+   database holds a member's data, it is that member's own file, in their folder.
+
+## Why
+
+**The letter.** People should be able to take their context (instructions, skills, documents, a
+knowledge base) from one AI tool to another through common formats, and keep it under their
+control. It names MCP, AGENTS.md, Agent Skills and Agent Plugins. It also says conversation
+histories and memories may stay inside each assistant. Marcel's own principle goes further: a
+member's conversation, memory and connections are theirs. Two things follow: what is a member's
+can be found in one place, and what they would want to take along is in a format other tools
+read.
+
+**Broad tools.** General tools with a simple interface, such as a shell or SQL, beat many
+narrow tools that overlap, and do better as models get stronger. Keep a narrow tool only where it
+enforces a boundary or where testing shows it helps. For data this means: when a member's notes,
+files and history are files in one folder, Marcel's read, list, search and edit tools (and later
+a shell in the sandbox, WS-2) do the work that separate read-note, search-note and
+search-conversation tools do today. SQL counts as broad too, but only over a database that holds
+one member's data and nothing else.
+
+**Good practice for memory.**
+- Files do well. Letta's agents answered 74% of LoCoMo's questions about long conversations with
+  nothing but files and grep, against 68.5% for Mem0's best graph memory
+  ([Letta](https://www.letta.com/blog/benchmarking-ai-agent-memory/)). The criticism: it says
+  little about questions on time ("when did I last...") or about very large stores
+  ([critique](https://medium.com/@nicoloboschi/file-based-agent-memory-great-demo-good-luck-in-prod-02316bf1611e)).
+- The common advice: files are the truth, and any index is built from them. Plain files and
+  search are enough up to about 2,000 notes; then a text index (SQLite full-text search); a vector
+  index only when tests show a need
+  ([overview](https://amirteymoori.com/ai-agent-memory-markdown-files-vs-vector-mem0-2026/)).
+- One subject per note, with a one-line description at the top. The always-shown page stays
+  short, because it costs tokens on every message
+  ([field guide](https://rogerstringer.com/guides/agent-memory-field-guide)).
+- What happened is a log that is only added to; facts are drawn out of it later (dreaming), not
+  written in the moment and overwritten. Facts carry a date, because they go stale.
+- Memory is read back into every turn, so whatever reaches it from a mail or a web page is an
+  injection risk. Each user's memory is kept apart, and paths are checked
+  ([Anthropic's memory tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool),
+  which is itself a folder of files kept by the application).
+
+## What is kept today, and the verdict
+
+| What | Where today | Form | Verdict |
+|---|---|---|---|
+| The family: members, roles, limits, assistant names and tones | `family.json` | JSON | **Keep.** Household, managed by parents. But it also holds each member's gateway token as plain text: move those to the secrets (DATA-3) |
+| Each member's conversation and side chats | `conversations.sqlite`, **one database for all members** | The model library's SQLite store | **Change: one database per member, in their folder** (DATA-2). See below |
+| Memory notes | `members/<id>/memory/*.md` | Markdown | **Keep.** Add the note conventions below (MEM-3) |
+| Jobs | `members/<id>/jobs.json` | JSON | **Keep.** The job tools check every job before it is kept (at most 20, a valid time and repeat), a boundary worth a narrow tool |
+| Member files | `members/<id>/inbox/`, `work/`, `outputs/` | Ordinary files | **Keep** |
+| Phone addresses for notifications | `push.json` | JSON | **Keep.** Machine state nobody reads; small, written whole |
+| Keys | `caller-key.pem`, `apple-push-key.p8` | Key files | **Keep.** Mode 600, outside the member folders, never reachable by a tool |
+| The memory library's record of recent writes | `members/.memory-operations.json` | JSON | **Keep.** The library's own; file names and checksums, no note text |
+| Daily spending | Memory only (lost at a restart) | None | When BE-4 is built: a small JSON file, written whole |
+| Cost lines | Docker's log | Text | **Keep.** Not a member's data |
+| The old memory database | `memory.sqlite.copied` | SQLite | Delete once the members' notes are checked |
+
+## The conversation: one database per member
+
+Today every member's conversation is in one shared database. That is the one place where the
+rule is broken, and it matters more than it looks:
+
+- **PRIV-1 needs it.** Locking a member's data with a key kept on their phone works on a folder,
+  not on some rows of a shared database.
+- **Taking along or removing a member is their folder**, with nothing to pick out of a shared file.
+- **Broad tools become possible.** With the sandbox, Marcel can be given SQL over one member's
+  own conversation and nothing else.
+
+**Why still a database, and not files.** Claude's messages must be replayed exactly as they
+were stored, including the signed reasoning that Claude checks. A save must also be refused when
+someone else saved in between. The model library's store does both and is tested; the library
+has no store in files. A store of our own in files is possible, but it is code to keep up with a
+library that renames things every few days, to gain a format that is still the library's own and
+that no other tool reads. Not worth it today.
+
+**A readable copy, when wanted, is made on request** (DATA-4): a command writes a member's
+conversation as Markdown beside their notes and files, for them to keep or take along. It is not
+kept up to date in the folder: a second copy would have to follow every deletion, and a copy
+that falls behind is worse than none.
+
+## Memory: conventions for the notes (MEM-3)
+
+The notes are already Markdown files. What is missing is how each note is written:
+
+- One subject per note, with a one-line description at the top, so a list of notes says what is
+  in each.
+- `MEMORY.md` stays a short index: what is always shown, plus where the rest is.
+- A date with each fact ("as of December 2026"), and where it came from when that was not the
+  member (a mail, a web page). This is what dreaming (DREAM-1) uses to find stale and doubtful
+  notes.
+
+These go in the fixed instructions once. That costs one cold cache for every member, once.
+
+**Memory tools or file tools?** Today Marcel has both. Its file tools read the notes; its memory
+tools write, delete and search them. By the broad-tools rule that is an overlap. But the memory
+tools enforce boundaries: the main page cannot be deleted, a note is never half written, and two
+writes cannot collide. Keep them until the real-model checks (EVAL-1a) show the file tools, with
+the same protections, do as well. Measure first, then decide.
+
+## Later, in open formats
+
+- **Procedures a member teaches Marcel** ("how I do the weekly shopping") as Agent Skills,
+  `members/<id>/skills/<name>/SKILL.md`, the standard the letter names. The model library already
+  reads them. An idea, not planned.
+- **A text index or vector search over notes:** only when a real-model check shows the plain
+  search failing.
+
+## Not decided here
+
+Locking data with a key (PRIV-1), and a copy of the backups on another machine. The layout above is
+what makes the first one possible.

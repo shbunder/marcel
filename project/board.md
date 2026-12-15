@@ -107,6 +107,18 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
   $0.45 per active member per night on Opus; after CTX-0 shows real sizes.
 - MEM-2 Delete `memory.sqlite.copied` on the home server by 2027-01-15, once the owner has looked
   at the members' `memory/` folders. It still holds notes members later asked Marcel to forget.
+- DATA-2 Each member's conversation and side chats in their own folder
+  (`members/<id>/conversation.sqlite`), not in one database for all members; the shared one is
+  split once at start and kept until checked. Needed for PRIV-1, and for taking along or removing a
+  member. Plan in `project/design/data.md`.
+- DATA-3 Each member's gateway token out of `family.json` into a secrets file (mode 600), so the
+  family file holds no secret.
+- DATA-4 A member's data to take along: a command writes their conversation as Markdown beside
+  their notes and files, in one folder.
+- MEM-3 How a note is written: one subject per note with a one-line description, `MEMORY.md` a
+  short index, a date with each fact and its source when not the member. Once in the fixed
+  instructions (one cold cache). Then measure, with the real-model checks, whether the file tools
+  can replace the memory tools.
 
 **The web** (owner, 2026-12-14: search like Claude Code; act on the web and order things;
 passwords filled in by code, never seen by the AI; few broad tools; plan in
