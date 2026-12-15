@@ -36,12 +36,24 @@ longer notes. Same four tools, same behaviour. Two things get better:
   own folder (`members/<id>/memory/`). Marcel then reads notes with its normal file tool, and
   can tidy, split and link them like any other file. Each member's file tools only see their own
   folder, so one member's Marcel still cannot see another's notes.
-- **People can read it.** The owner can look at, back up or hand over a member's memory as
-  ordinary files, and the nightly backup already copies the folder.
+- **People can read it.** A member's memory is ordinary files: it can be backed up, read by the
+  member, or taken along. The nightly backup already copies the folder.
 
 The change costs one cold cache per member, once: the tool list changes (the separate
 `read_memory` tool steps aside for the file tool). The notes now in the database are copied into
 files once, at the first start.
+
+**Traps to handle** (review, 2026-12-15):
+- The member's file tools are allowed only `inbox`, `work` and `outputs` today. If the memory folder is
+  left out of that list, the library hands reading to the file tool, which then cannot open it.
+- The member's folder refuses deletions, so `delete_memory` would fail, and dreaming must delete.
+- Memory should be readable by the file tools but written only through the memory tools, which
+  protect the main page and refuse two writes colliding. So: memory read-only to the file tools.
+- The path includes the namespace: avoid `members/ann/memory/ann/main/MEMORY.md`.
+- Keep `memory.sqlite` after the copy, and make the copy safe to run twice.
+- Side chats and scheduled turns need the workspace too.
+- Privacy: the member can read their own memory. The owner technically can on the server, as with
+  conversations; the app does not show it to anyone else.
 
 **Recommendation: switch to files (MEM-1).** It is the library's own piece, so this is a swap,
 not something new to maintain.
@@ -60,6 +72,13 @@ Two kinds:
 long-lived timer list (`TimerRegistry`) can start a turn when one fires, even between messages.
 But its timers live only in memory: a restart of the server forgets them, and none can be more
 than a day away. It has no calendar-style repeat ("every Monday").
+
+**Run a job in its own small context, not in the member's conversation** (review). A job inside the
+one conversation would block the member while it runs, grow the conversation, and pay for the whole
+conversation on a cold cache every time it fires at night. Like a side chat, it runs on its own
+and only its result is added to the conversation. Also needed: what the notification says when a
+job reaches an ask-first tool; the shortest repeat, the most jobs per member, what a job may
+spend, what happens to jobs missed while the server was down, and summer time.
 
 **Recommendation (JOB-1):** a small job list of Marcel's own, kept in each member's folder as a
 file, so it survives a restart: when, how often, and the instruction to run. One loop in
@@ -97,7 +116,9 @@ do ourselves once memory is files.
 
 **Recommendation (DREAM-1):**
 - **When:** once a night, as a hidden job, only for members who talked to Marcel that day.
-- **What it reads:** the member's memory folder and that day's conversation, only that member's.
+- **What it reads:** the member's memory folder and what the member and Marcel said that day,
+  only that member's. Not tool results: a hidden instruction in a mail or a page must not be merged
+  into the always-shown page.
 - **What it does:** a separate run of Marcel with fixed dreaming instructions and only the
   memory files as tools. It merges, corrects against what was said, removes what is stale,
   keeps `MEMORY.md` an index of at most about 200 lines, and moves detail into one file per
@@ -115,4 +136,5 @@ do ourselves once memory is files.
 
 1. MEM-1 memory as files (small, unlocks the rest).
 2. JOB-1 jobs on a schedule (member reminders, and the place hidden jobs run).
-3. DREAM-1 dreaming, after CTX-0 shows what a day's conversation costs.
+3. DREAM-1 dreaming, after CTX-0 shows what a day's conversation costs, and after EVAL-1: its
+   quality can only be judged against the real model.

@@ -117,8 +117,14 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
 **The web** (owner, 2026-12-14: search like Claude Code; act on the web and order things;
 passwords filled in by code, never seen by the AI; few broad tools; plan in
 `project/design/the-web.md`)
+- GATEWAY-END When the older Harry is switched off (KIT-6), remove marcel-agent's support for a gateway
+  reached with each member's own token, and its stand-in `tests/pair/gateway.py`. Until then a member
+  whose token the gateway refuses cannot chat at all (the turn fails); decide whether that should
+  instead go on without the gateway's tools, as an unreachable gateway does.
 - WEB-1 Marcel searches the web and reads pages, with Claude's own `web_search` and `web_fetch`
   (run at Anthropic, so nothing on the home network is reached; answers carry their sources).
+  After SAFE-1 decides what a turn that read the web may still do without asking; with limits on
+  which links may be fetched, on uses and page size, and a switch per member (review, 2026-12-15).
 - WEB-2 One `browse` tool in the family's connection service: a browser in its own container
   that reaches a goal by clicking and reading, without signing in. Asks before it submits.
 - WEB-3 Signing in and buying: the member's site passwords kept by the family's service (KIT-4)

@@ -42,7 +42,27 @@ the sources it used. The model library switches them on with `WebSearch()` and `
 - **Limits:** search can be told the member's country (`user_location`) for local answers, and
   blocked or allowed sites can be set by the owner.
 
-**Recommendation (WEB-1):** switch both on for every member. Small: a few lines and tests.
+**Not as small as it looks** (review, 2026-12-15). Anthropic's own page on web fetch: "Enabling the
+web fetch tool in environments where Claude processes untrusted input alongside sensitive data
+poses data exfiltration risks." Marcel is such a place: memory, the phone's calendar and location,
+mail. So WEB-1 comes with:
+- **Which links may be fetched.** By default a link becomes fetchable when it appears in a tool's
+  answer, so a link in a mail could be opened. Allow only links the member typed and links from
+  earlier searches (`url_sources`); "read the link in that mail" then needs the member to paste it.
+- **Limits.** A cap on fetches and searches per message (`max_uses`) and on the size of a page
+  (`max_content_tokens`): a long PDF would otherwise be about 125,000 tokens in the endless
+  conversation.
+- **Code at Anthropic.** Newer fetch versions run code at Anthropic to filter pages. Check which
+  version the pinned library sends, and choose on purpose.
+- **Spending.** Searches cost $10 per 1,000 and are counted apart from tokens. The daily limit must
+  count them.
+- **A switch per member**, set by a parent for a child (ADR-014).
+- **After reading the web.** The library's injection check sees only local tool results, not
+  native search or fetch. Decide what a turn that read a page may still do without asking (write
+  memory, ask the phone where it is, read the calendar). This is the structural half of SAFE-1,
+  and it comes first.
+
+**Recommendation (WEB-1):** after the SAFE-1 decision above, switch both on with these settings.
 
 ## 2. Acting on the web: one browser, in the family's connection service
 
@@ -111,7 +131,8 @@ TOOLS-1, not part of the web work.
 
 ## Order
 
-1. WEB-1 search and read: small, safe, useful every day.
+1. WEB-1 search and read: useful every day, after SAFE-1's decision on what a turn that read the
+   web may do without asking.
 2. WEB-2 a browser that does not sign in, in the family's service.
 3. WEB-3 signing in by code, and buying with the member's tap on the phone. Needs an ADR: the
    earlier research advised against a browser with the member's logins, and this changes that
