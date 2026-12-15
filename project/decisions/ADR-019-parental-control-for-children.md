@@ -31,8 +31,11 @@ everyone else it still holds.
 - The app needs a read-only page for a parent, and a line in the child's settings.
 - If the data is locked on disk (PRIV-1), a child under parental control is also opened by a
   parent's key.
-- Still open: which parents may read (every parent, or only the one who invited); whether parental
-  control can be turned off later, and by whom (for example when the child turns 18); whether the
-  child is told each time a parent reads.
+- Who may read: the owner chooses which members have that right (owner, 2026-12-15). Today's
+  "parent" role alone does not give it.
+- Only the owner can turn parental control on or off for a member later, for example when a child
+  turns 18 (owner, 2026-12-15).
+- The child is not told each time a parent reads; the line in their settings is what tells them.
+  The owner tells their children themselves (owner, 2026-12-15).
 - ADR-014's open questions about children still stand; until they are settled the family holds
   adults only.

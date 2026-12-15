@@ -24,7 +24,8 @@ Parents manage **limits, not content**. A parent can see that a child used €0.
 has a calendar connected. A parent cannot read the child's conversation or memory. Decided, not
 built yet (ADR-019): a member invited with parental control is the exception; a parent can read
 their conversation, memory and files in the parent's own app, and the member sees in their
-settings that parental control is on.
+settings that parental control is on. The owner chooses who may read, and only the owner turns
+parental control on or off.
 
 **What "private" means, plainly.** Marcel offers no way for one member to read another's
 conversation or memory, and that includes parents. It is not secrecy from whoever runs the

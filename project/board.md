@@ -335,8 +335,8 @@ then not read the data of other adults, but I can read it from my kids")
   control is on for them. A parent reads the child's conversation, memory and files (owner,
   2026-12-15). Where: in the parent's own app, read-only, behind Face ID, so the parent's key never
   leaves their phone and is never typed (owner, 2026-12-15; a script on the home server was turned
-  down because it would need the key copied there). Decided in ADR-019; its open questions come
-  first. Goes with PRIV-1: a child with parental control has their data opened by the parent's
+  down because it would need the key copied there). The owner chooses who may read, and only the
+  owner turns parental control on or off; the child is not told each time (ADR-019). Goes with PRIV-1: a child with parental control has their data opened by the parent's
   key too.
 
 **Ideas, not planned**
