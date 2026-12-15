@@ -127,7 +127,7 @@ machine, export the ones you need in your shell.
 | `ANTHROPIC_API_KEY` | Your key for the Claude API |
 | `MARCEL_MODEL` | The model [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
-| `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`] |
+| `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`]. On the home server the image sets it to `/data`, which is `~/.marcel` on the server (`MARCEL_DATA_FOLDER`; see [The data folder](running-on-a-home-server.md#the-data-folder)) |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
 | `MARCEL_TIMEZONE` | Where the family lives, as a time zone name such as `Europe/Brussels`. Marcel is told the day and the hour in this zone, and can look up the minute with its `current_time` tool [`UTC`] |
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |

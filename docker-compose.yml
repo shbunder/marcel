@@ -4,7 +4,8 @@
 # marcel-agent (the AI) is the only service here. The connections run in the family's own
 # connection service, built with the connection kit from the family's own repository.
 
-# Pinned, so the volumes carry the same name whatever folder this is started from.
+# Pinned, so the network (marcel_default, which a family's connection service may join) keeps
+# its name whatever folder this is started from.
 name: marcel
 
 services:
@@ -25,18 +26,21 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      # The family file, conversations and memory. Back this up.
-      - marcel-data:/data
-      # The nightly copies of that data, in a plain folder on the server, so that removing the
-      # volume does not remove the copies. Create the folder yourself before starting: if Docker
-      # has to create it, it belongs to root and the backup cannot write to it.
+      # Everything Marcel keeps: the family file, conversations, each member's memory and files.
+      # A plain folder on the server, ~/.marcel unless MARCEL_DATA_FOLDER says otherwise. Create
+      # it yourself before starting (mkdir -m 700 ~/.marcel): Docker does not, because a folder
+      # it makes belongs to root and Marcel could not write to it.
+      - type: bind
+        source: ${MARCEL_DATA_FOLDER:-${HOME}/.marcel}
+        target: /data
+        bind:
+          create_host_path: false
+      # The nightly copies of that data, in a folder of their own, so a mistake with one folder
+      # does not take the other. Create it yourself before starting: if Docker has to create it,
+      # it belongs to root and the backup cannot write to it.
       - ${MARCEL_BACKUP_FOLDER:-${HOME}/marcel-backups}:/backup
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7420/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
-
-volumes:
-  marcel-data:
-    name: marcel-data

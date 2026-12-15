@@ -11,7 +11,7 @@ Marcel does not start with nobody in the family, so the order is: build, add you
 ```sh
 install -m 600 /dev/null .env.local   # this server's own settings; git keeps the file out
 $EDITOR .env.local                    # ANTHROPIC_API_KEY and MARCEL_PUBLIC_URL; see "Settings" below
-mkdir -p -m 700 ~/marcel-backups   # where the nightly copies go; see "Backups" below
+mkdir -p -m 700 ~/.marcel ~/marcel-backups   # Marcel's data and its nightly copies; see "The data folder"
 docker compose build
 docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"
 docker compose up -d
@@ -49,9 +49,9 @@ git pull
 docker compose up -d marcel-agent
 ```
 
-If your old `.env` set `MARCEL_BACKUP_FOLDER`, that line has no effect in `.env.local`: Docker
-Compose needs it before it reads that file. Set it in the shell that runs `docker compose`
-instead (see "Backups" below), or the nightly copies go to `~/marcel-backups`.
+`MARCEL_DATA_FOLDER` and `MARCEL_BACKUP_FOLDER` have no effect in `.env.local`: Docker Compose
+needs them before it reads that file. To use other folders than `~/.marcel` and
+`~/marcel-backups`, set them in the shell that runs `docker compose`.
 
 ## Adding a family member
 
@@ -81,7 +81,7 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 
 Behind the conversation, each member can open side chats for a quick question on the side
 (ADR-017). They are kept until the member deletes them, stored with the conversations in the
-data volume, and they count against the same daily limit as the conversation.
+data folder, and they count against the same daily limit as the conversation.
 
 Side chats can use a lighter, cheaper model than the conversation. Set it in `.env.local` and run
 `docker compose up -d`:
@@ -122,9 +122,23 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members r
 - **Without an app token** only two addresses answer: `/health`, and `/pair`, which needs a
   pairing code that has not been used.
 
-## The data volume
+## The data folder
 
-Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data`):
+Everything Marcel keeps is in one folder on the server: `~/.marcel`, in the home folder of the
+user who runs Marcel (`MARCEL_DATA_FOLDER` in `.env`; inside the container it is `/data`).
+
+- **It is a plain folder.** Look in it with `ls`, read a member's notes with any editor, copy it
+  like any other folder. Change a file only while marcel-agent is stopped
+  (`docker compose stop marcel-agent`): Marcel does not expect files to change under it.
+- **Create it yourself, before the first start:** `mkdir -p -m 700 ~/.marcel`. Docker does not
+  create it: a folder Docker makes belongs to root, and Marcel could not write to it. Without the
+  folder, `docker compose up` stops with "bind source path does not exist".
+- **Marcel writes as user id 1000**, the first user on most Linux servers. If that is you, every
+  file in it is yours. If not, give the folder to user 1000: `sudo chown 1000 ~/.marcel`.
+- **Treat it as a secret.** It holds every conversation, `family.json` holds each member's
+  gateway token, and the key files are here. Keep the folder open to you only (mode 700).
+
+What is in it:
 
 | File | What |
 |---|---|
@@ -139,9 +153,30 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 
 marcel-agent will not start without `family.json`; adding the first member creates it.
 
+### Moving from the Docker volume
+
+An install from before 15 December 2026 keeps its data in the Docker volume `marcel-data`. After
+`git pull`, marcel-agent looks in `~/.marcel` instead, so copy the data across once, with
+marcel-agent stopped so nothing changes during the copy:
+
+```sh
+docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup   # a copy first
+docker compose stop marcel-agent
+mkdir -p -m 700 ~/.marcel                       # if you are not user 1000: sudo chown 1000 ~/.marcel
+docker run --rm --user 1000:1000 -v marcel-data:/from:ro -v ~/.marcel:/to \
+  marcel-marcel-agent cp -a /from/. /to/
+chmod 700 ~/.marcel
+git pull
+docker compose up -d --build marcel-agent
+```
+
+The volume is left as it was, so going back is `git checkout` of the earlier commit and
+`docker compose up -d marcel-agent`. Once Marcel runs from the folder and the members'
+conversations are there, remove the volume: `docker volume rm marcel-data`.
+
 ## Backups
 
-One command copies everything in the data volume into a folder named after the day:
+One command copies everything in the data folder into a folder named after the day:
 
 ```sh
 docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
@@ -150,8 +185,8 @@ docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
 
 - **Where the copies go:** the folder `marcel-backups` in your home folder on the server (set
   `MARCEL_BACKUP_FOLDER` in your shell when you run `docker compose` for another place; Docker
-  Compose needs it before it reads `.env.local`). It is a plain folder, not a Docker
-  volume, so removing the volume does not remove the copies.
+  Compose needs it before it reads `.env.local`). It is a folder of its own, apart from the
+  data folder, so a mistake with one does not take the other.
 - **Create that folder yourself, before starting Marcel:** `mkdir -p -m 700 ~/marcel-backups`.
   If Docker has to create it, it belongs to root and the backup fails with "permission
   denied". It must be writable by user id 1000, which is the first user on most Linux servers.
@@ -315,8 +350,12 @@ git pull
 docker compose up -d --build
 ```
 
-Conversations and memory are in the volume and are not touched by an update. Run the backup
-command first anyway.
+Conversations and memory are in the data folder and are not touched by an update. Run the
+backup command first anyway.
+
+If your install is from before 15 December 2026, its data is still in the Docker volume: follow
+[Moving from the Docker volume](#moving-from-the-docker-volume) instead of the two lines above,
+once.
 
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
@@ -353,11 +392,10 @@ This needs the paid Apple developer membership and a key from it, made once:
    `AuthKey_<key id>.p8`. Apple lets you download it once only; keep a copy somewhere safe. If you
    copy it onto the server, close it to other users there (`chmod 600 AuthKey_<key id>.p8`); the
    repository ignores `*.p8` files, so it is never committed by accident.
-2. Put it in the data volume as `apple-push-key.p8`, readable by the service user only:
+2. Put a copy in the data folder as `apple-push-key.p8`, readable by you only:
 
    ```sh
-   docker compose cp AuthKey_<key id>.p8 marcel-agent:/data/apple-push-key.p8
-   docker compose exec -u root marcel-agent sh -c 'chown marcel /data/apple-push-key.p8 && chmod 600 /data/apple-push-key.p8'
+   install -m 600 AuthKey_<key id>.p8 ~/.marcel/apple-push-key.p8
    ```
 
 3. In `.env.local`, set `MARCEL_PUSH_KEY_ID` (the 10 characters in the file name) and
@@ -365,7 +403,7 @@ This needs the paid Apple developer membership and a key from it, made once:
    `docker compose up -d marcel-agent`.
 
 Without the key or either id, nothing is sent and everything else works as before. The key is in
-the data volume, so the nightly backup keeps a copy of it.
+the data folder, so the nightly backup keeps a copy of it.
 
 ## What is not there yet
 

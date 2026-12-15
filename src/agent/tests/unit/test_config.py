@@ -243,10 +243,18 @@ def test_the_committed_env_lists_what_the_owner_may_change_and_no_secret() -> No
     committed = _committed_env()
 
     assert 'MARCEL_PUSH_KEY_ID' in OWNERS_SETTINGS
-    assert committed.keys() == OWNERS_SETTINGS | {'ANTHROPIC_API_KEY', 'MARCEL_BACKUP_FOLDER'}
+    assert committed.keys() == OWNERS_SETTINGS | {'ANTHROPIC_API_KEY', 'MARCEL_DATA_FOLDER', 'MARCEL_BACKUP_FOLDER'}
     # Secrets and this family's own ids go in .env.local, which git keeps out.
     assert committed['ANTHROPIC_API_KEY'] == ''
     assert committed['MARCEL_PUSH_KEY_ID'] == committed['MARCEL_PUSH_TEAM_ID'] == ''
+
+
+def test_the_committed_env_names_the_two_folders_on_the_server() -> None:
+    committed = _committed_env()
+
+    # Plain folders in the home folder of whoever runs Marcel, so they can be opened without root.
+    assert committed['MARCEL_DATA_FOLDER'] == '${HOME}/.marcel'
+    assert committed['MARCEL_BACKUP_FOLDER'] == '${HOME}/marcel-backups'
 
 
 def test_marcel_agent_starts_from_the_committed_values_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,6 +278,23 @@ def test_marcel_agent_reads_the_committed_env_and_then_the_local_one() -> None:
 
     # .env.local comes second, so its values win. A server without one still starts.
     assert '    env_file:\n      - path: .env\n      - path: .env.local\n        required: false\n' in marcel_agent
-    # A setting written into docker-compose.yml would be taken over both files; only the backup
-    # folder is, because Docker Compose needs it for a volume, before the container exists.
-    assert re.findall(r'\$\{((?:MARCEL|ANTHROPIC)_\w+)', marcel_agent) == ['MARCEL_BACKUP_FOLDER']
+    # A setting written into docker-compose.yml would be taken over both files; only the two
+    # folders are, because Docker Compose needs them to mount, before the container exists.
+    assert re.findall(r'\$\{((?:MARCEL|ANTHROPIC)_\w+)', marcel_agent) == ['MARCEL_DATA_FOLDER', 'MARCEL_BACKUP_FOLDER']
+
+
+def test_marcel_agent_keeps_its_data_in_a_folder_on_the_server_that_docker_does_not_make() -> None:
+    compose = (REPO / 'docker-compose.yml').read_text()
+
+    # A folder, not a Docker volume: the owner can open it, and removing Docker's volumes cannot
+    # remove it. Docker must not create it if it is missing: it would belong to root, and Marcel
+    # could not write to it. Starting fails instead, and the guide says to create it first.
+    assert (
+        '      - type: bind\n'
+        '        source: ${MARCEL_DATA_FOLDER:-${HOME}/.marcel}\n'
+        '        target: /data\n'
+        '        bind:\n'
+        '          create_host_path: false\n'
+    ) in compose
+    assert 'marcel-data' not in compose
+    assert '\nvolumes:' not in compose

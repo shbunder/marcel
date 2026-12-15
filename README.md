@@ -51,7 +51,8 @@ home server, and what each person says to it stays theirs.
 - **Parents set limits, not read content.** A daily spending limit per member, and Marcel asks
   first before a tool that changes something.
 - **Named by you.** Each member names their assistant and picks its tone: plain, warm or playful.
-- **Nightly backups** of everything, on the home server.
+- **Everything in one folder you can open,** `~/.marcel` on the home server, with nightly backups
+  beside it.
 
 It runs on the owner's own home server and iPhone today. Next on the [board](project/board.md):
 the conversation continuing the next day on that phone, asking the phone where it is,

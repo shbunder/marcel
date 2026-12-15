@@ -260,7 +260,8 @@ server's files, one work folder per member. Anything outside goes through a conn
 
 ## Where things are kept
 
-Everything lives in one data folder on the home server (a Docker volume):
+Everything lives in one data folder on the home server, `~/.marcel` unless the owner chose
+another, so the owner can open it without Docker or root:
 
 - `family.json`: members, roles, limits, each member's assistant name and tone.
 - `conversations.sqlite`: every member's conversation, in full. When a conversation grows
