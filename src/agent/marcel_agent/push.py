@@ -23,6 +23,9 @@ _log = logging.getLogger(__name__)
 
 ANSWERED = 'Answered your message.'
 
+GO_ON = 'Open Marcel to go on.'
+"""PUSH-2: the reply stopped at a step that needs the phone, or the member's yes, and waits for the app."""
+
 
 @dataclass(frozen=True)
 class PushAddress:

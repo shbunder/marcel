@@ -20,10 +20,10 @@ from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitService, Relayed, a_connection_id
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
-from marcel_agent.job_runs import JobRuns, running_every
+from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs
 from marcel_agent.notes import Notes
-from marcel_agent.push import Push, PushAddress
+from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.turns import Turns
 
@@ -210,6 +210,13 @@ class _PushAddressGiven(BaseModel):
     sandbox: bool
 
 
+async def _announce(push: Push, conversations: ConversationStore, member: Member) -> None:
+    """A reply that ended while nobody watched. One that waits for the phone or the member's yes says to
+    open the app (PUSH-2): until then nothing goes on."""
+    waits = await owes_an_answer(conversations, member.id)
+    await push.answered(member, body=GO_ON if waits else ANSWERED)
+
+
 def _conversation(
     answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns, push: Push
 ) -> APIRouter:
@@ -252,7 +259,7 @@ def _conversation(
             member.id,
             response.body_iterator,
             media_type=response.media_type,
-            when_unheard=lambda: push.answered(member),
+            when_unheard=lambda: _announce(push, conversations, member),
         )
         response.body_iterator = turn.follow()
         return response

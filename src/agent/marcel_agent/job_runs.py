@@ -144,19 +144,13 @@ class JobRuns:
 
     async def _run_all(self, member: Member, jobs: list[Job]) -> None:
         for job in jobs:
-            if self.turns.running(member.id) or await self._owes_an_answer(member.id):
+            if self.turns.running(member.id) or await owes_an_answer(self.conversations, member.id):
                 return
             if not self.jobs.moved_on(member.id, job):
                 continue
             text, body = await self._run(member, job)
             await self._note(member.id, job, text)
             await self.push.answered(member, body=body)
-
-    async def _owes_an_answer(self, member_id: str) -> bool:
-        # The member's main conversation is stored under their id and their scope only, so the
-        # scope here cannot change what is read. Kept as a second lock. JOB-1.
-        main = await self.conversations.load(member_id, scope=member_id)  # pragma: no mutate
-        return main is not None and main.deferred_tool_requests is not None
 
     async def _run(self, member: Member, job: Job) -> tuple[str, str]:
         """What the job answered, and what the member's phone is told."""
@@ -203,6 +197,14 @@ class JobRuns:
                 await turn.ended()
             else:
                 await asyncio.sleep(self.check_again_every)
+
+
+async def owes_an_answer(conversations: ConversationStore, member_id: str) -> bool:
+    """Whether the member's conversation waits for them: for the phone's answer, or their yes to a step."""
+    # The member's main conversation is stored under their id and their scope only, so the
+    # scope here cannot change what is read. Kept as a second lock. JOB-1.
+    main = await conversations.load(member_id, scope=member_id)  # pragma: no mutate
+    return main is not None and main.deferred_tool_requests is not None
 
 
 async def _ignore(_: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:
