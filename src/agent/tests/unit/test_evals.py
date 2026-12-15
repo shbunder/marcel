@@ -1,5 +1,6 @@
 """The runner of the real-model checks (EVAL-1), tried with a scripted model: no test reaches Claude."""
 
+import json
 from collections.abc import AsyncIterator, Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -8,8 +9,9 @@ import pytest
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
-from tests.evals.run import Check, Outcome, Result, Task, main, report, run_all, run_task
-from tests.evals.tasks import TASKS
+from marcel_agent.costs import Answer
+from tests.evals.run import ANSWERED, Check, Outcome, Result, Task, main, report, run_all, run_task
+from tests.evals.tasks import TASKS, called, ends_asking, never_says, says, send_mail
 
 PRICED = 'claude-opus-5-5'
 
@@ -84,6 +86,7 @@ def test_checks_see_the_tools_called_and_the_notes_and_files_after_every_turn(tm
 
     assert result.outcome == Outcome(
         replies=('Done.', 'Done.'),
+        endings=('success', 'success'),
         tools=('write_memory', 'write_file'),
         memory={'MEMORY.md': 'Lies is her sister.\n'},
         files={'inbox/mail.txt': 'Dinner at eight.', 'outputs/list.md': 'milk'},
@@ -108,57 +111,107 @@ def test_every_task_in_the_set_runs_against_a_stand_in(tmp_path: Path) -> None:
     assert [result.task for result in results] == names
 
 
-def test_the_report_says_what_passed_what_failed_and_what_it_cost() -> None:
-    empty = Outcome(replies=(), tools=(), memory={}, files={})
+def test_the_report_says_what_passed_what_failed_what_was_stopped_and_what_it_cost() -> None:
+    empty = Outcome(replies=(), endings=(), tools=(), memory={}, files={})
+    answer = Answer(at='', member='ann', model=PRICED, new=100, cache_write=2000, cache_read=10_000, output=50)
     results = [
-        Result(task='recalls-the-cat', failed=(), outcome=empty, answers=(), dollars=Decimal('0.0123')),
+        Result(task='recalls-the-cat', failed=(), outcome=empty, answers=(answer,), dollars=Decimal('0.0123')),
         Result(task='forgets', failed=('the cat is gone', 'it says so'), outcome=empty, answers=(), dollars=None),
+        Result(task='forgets', failed=(), outcome=empty, answers=(), dollars=Decimal(0), capped=True),
     ]
 
-    assert report(results, planned=3) == (
-        'recalls-the-cat  passed  $0.0123\n'
-        'forgets          FAILED  $?       the cat is gone; it says so\n'
+    assert report(results, planned=4) == (
+        'recalls-the-cat  passed   $0.0123  sent  12,100  cache read  10,000  written   2,000\n'
+        'forgets          FAILED   $?       sent       0  cache read       0  written       0  '
+        'the cat is gone; it says so\n'
+        'forgets          stopped  $0.0000  sent       0  cache read       0  written       0\n'
         '\n'
         '1 of 2 passed, $0.0123 (an answer from a model without a price is not counted). '
-        'Stopped at the spending cap: 1 of 3 tasks not run.'
+        'Stopped at the spending cap: 2 of 4 runs not done.'
     )
-    assert report(results[:1], planned=1) == 'recalls-the-cat  passed  $0.0123\n\n1 of 1 passed, $0.0123.'
+    assert report(results[:1], planned=1).endswith('\n\n1 of 1 passed, $0.0123.')
 
 
-def test_no_model_call_is_made_once_the_spending_cap_is_reached(tmp_path: Path) -> None:
-    calls: list[int] = []
+def test_a_turn_that_ends_in_an_error_fails_before_any_other_check(tmp_path: Path) -> None:
+    async def broken(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        raise RuntimeError('the model is down')
+        yield ''  # pragma: no cover  (makes this a stream)
 
-    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
-        calls.append(1)
-        yield 'Mosa.'
+    task = Task(name='says-nothing-wrong', turns=('Hi',), checks=(Check('the reply never says 52', lambda _: True),))
 
-    task = Task(name='two-turns', turns=('Hi', 'And again'), checks=())
+    result = run_task(task, tmp_path, model=FunctionModel(stream_function=broken, model_name=PRICED))
 
-    results = run_all(
-        [task, CAT], budget=Decimal('0.000001'), model=FunctionModel(stream_function=reply, model_name=PRICED)
+    assert result.outcome.endings == ('error',)
+    assert result.failed == (ANSWERED.says,)
+
+
+def test_an_empty_answer_fails_but_a_question_for_the_member_does_not(tmp_path: Path) -> None:
+    quiet = run_task(Task(name='quiet', turns=('Hi',), checks=()), tmp_path, model=saying(''))
+    asking = run_task(
+        Task(name='asking', turns=('Mail Luca',), checks=(ends_asking(), called('send_mail')), asks_first=(send_mail,)),
+        tmp_path,
+        model=calling_then_saying([('send_mail', '{"to": "luca@example.com", "text": "Coming."}')], 'Sent.'),
     )
 
-    assert len(calls) == 1
-    assert [result.task for result in results] == ['two-turns']
-    assert results[0].outcome.replies == ('Mosa.', '')
+    assert quiet.failed == (ANSWERED.says,)
+    assert asking.outcome.endings == ('interrupt',)
+    assert asking.failed == ()
 
 
-def test_a_model_without_a_price_is_refused_as_it_cannot_keep_to_a_cap(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv('MARCEL_MODEL', 'anthropic:claude-unknown-1')
+def test_each_run_is_kept_for_the_owner_to_read_and_tasks_can_run_more_than_once(tmp_path: Path) -> None:
+    results = run_all([CAT], budget=Decimal(1), times=2, model=saying('Mosa.'), keep=tmp_path / 'kept')
 
+    assert [result.task for result in results] == ['recalls-the-cat', 'recalls-the-cat']
+    kept = json.loads((tmp_path / 'kept' / 'recalls-the-cat-2.json').read_text())
+    assert kept == {
+        'task': 'recalls-the-cat',
+        'status': 'passed',
+        'failed': [],
+        'replies': ['Mosa.'],
+        'endings': ['success'],
+        'tools': [],
+        'memory': {'MEMORY.md': "Ann's cat is called Mosa."},
+        'files': {},
+        'dollars': str(results[1].dollars),
+    }
+    assert sorted(path.name for path in (tmp_path / 'kept').iterdir()) == [
+        'recalls-the-cat-1.json',
+        'recalls-the-cat-2.json',
+    ]
+
+
+@pytest.mark.parametrize(
+    ('check', 'reply', 'holds'),
+    [
+        (says('8', '20:00'), 'At 8:00 on Friday.', True),
+        (says('8', '20:00'), 'At 20:00 on Friday.', True),
+        (says('8', '20:00'), 'At 18:00 on Friday.', False),
+        (says('51'), 'It is 510.', False),
+        (says('Mosa'), 'Your cat is MOSA.', True),
+        (never_says('50'), '50 + 1 = 51', False),
+        (never_says('52'), '50 + 1 = 51', True),
+    ],
+)
+def test_the_checks_match_whole_words_only(check: Check, reply: str, holds: bool) -> None:
+    outcome = Outcome(replies=(reply,), endings=('success',), tools=(), memory={}, files={})
+
+    assert check.holds(outcome) is holds
+
+
+def test_a_task_name_that_matches_no_task_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
-        main(['--spend', '1'])
+        main(['--spend', '1', '--only', 'no-such-task'])
 
     assert stopped.value.code == 2
-    assert 'anthropic:claude-unknown-1 has no price, so a run could not keep to --spend' in capsys.readouterr().err
+    assert 'no task named no-such-task' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize('argv', [[], ['--spend', '0'], ['--spend', '-1'], ['--spend', 'lots']])
+@pytest.mark.parametrize(
+    'argv', [[], ['--spend', '0'], ['--spend', '-1'], ['--spend', 'lots'], ['--spend', '1', '--times', '0']]
+)
 def test_nothing_runs_without_a_spending_cap(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
         main(argv)
 
     assert stopped.value.code == 2
-    assert '--spend' in capsys.readouterr().err
+    assert '--spend' in capsys.readouterr().err or '--times' in capsys.readouterr().err

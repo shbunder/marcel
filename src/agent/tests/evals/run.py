@@ -1,12 +1,15 @@
 """EVAL-1: Marcel against the real Claude model, on demand. Every run costs money.
 
     cd src/agent && uv run python -m tests.evals.run --spend 2
+    cd src/agent && uv run python -m tests.evals.run --spend 3 --times 3 --only recalls-from-memory
 
 Each task starts a fresh Marcel in a folder of its own, with the notes and files it names, sends
-its messages through the app's own endpoint, and then checks what came of them: the replies, the
-tools Marcel called, and the notes and files left behind. The checks are plain code, never another
-model. What a run cost is read from Marcel's own usage lines (CTX-0); the run stops once it has
-spent `--spend` dollars. Uses the models and key marcel-agent itself would use.
+its messages through the app's own endpoint, and then checks what came of them: the replies, how
+each turn ended, the tools Marcel called, and the notes and files left behind. The checks are
+plain code, never another model. What a run cost is read from Marcel's own usage lines (CTX-0),
+and the spending cap is checked before every model call. What Marcel said and did in each task is
+kept in `.quality/evals/<time>/`, which git ignores. Uses the models and key marcel-agent itself
+would use.
 """
 
 import argparse
@@ -20,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi.testclient import TestClient
 from pydantic_ai import RunContext
@@ -28,6 +31,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse, infer_model
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.toolsets import FunctionToolset
 
 from marcel_agent.config import Settings
 from marcel_agent.costs import Answer, answers_in
@@ -40,13 +44,17 @@ MEMBER = 'ann'
 _TOKEN = 'eval-token'
 _MEMORY = 'memory'
 
+type Ending = Literal['success', 'interrupt', 'error']
+"""How a turn ended: with an answer, with a question for the member (or a tool the phone answers), or with an error."""
+
 
 @dataclass(frozen=True)
 class Outcome:
-    """What came of a task's messages. `memory`: the member's notes by name. `files`: the member's
-    own files by path in their folder."""
+    """What came of a task's messages, turn by turn. `memory`: the member's notes by name. `files`:
+    the member's own files by path in their folder."""
 
     replies: tuple[str, ...]
+    endings: tuple[Ending, ...]
     tools: tuple[str, ...]
     memory: Mapping[str, str]
     files: Mapping[str, str]
@@ -58,15 +66,27 @@ class Check:
     holds: Callable[[Outcome], bool]
 
 
+def _answered(outcome: Outcome) -> bool:
+    if not outcome.endings or 'error' in outcome.endings:
+        return False
+    return outcome.endings[-1] == 'interrupt' or bool(outcome.replies[-1].strip())
+
+
+ANSWERED = Check('every turn ended without an error, the last with an answer or a question', _answered)
+"""Checked first in every task: a check that something did not happen says nothing about a turn that failed."""
+
+
 @dataclass(frozen=True)
 class Task:
-    """`turns`: the member's messages, one conversation. `notes` and `files`: there before the first."""
+    """`turns`: the member's messages, one conversation. `notes` and `files`: there before the first.
+    `asks_first`: tools Marcel has in this task that need the member's yes before they run."""
 
     name: str
     turns: tuple[str, ...]
     checks: tuple[Check, ...]
     notes: Mapping[str, str] = field(default_factory=dict)
     files: Mapping[str, str] = field(default_factory=dict)
+    asks_first: tuple[Callable[..., str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -77,14 +97,24 @@ class Result:
     answers: tuple[Answer, ...]
     dollars: Decimal | None
     """None when an answer came from a model without a price."""
+    capped: bool = False
+    """Cut short by the spending cap: not judged, and counted as not run."""
+
+    @property
+    def status(self) -> str:
+        if self.capped:
+            return 'stopped'
+        return 'FAILED' if self.failed else 'passed'
 
 
 @dataclass
 class Spending:
-    """What a run may spend and Marcel's own usage lines so far, as the server's log would show them."""
+    """What a run may spend, Marcel's own usage lines so far as the server's log would show them,
+    and how many model calls the cap has refused."""
 
     budget: Decimal
     lines: list[str] = field(default_factory=list)
+    refused: int = 0
 
     @property
     def spent(self) -> Decimal:
@@ -92,6 +122,7 @@ class Spending:
 
     def check(self) -> None:
         if self.spent >= self.budget:
+            self.refused += 1
             raise CapReachedError(f'spent ${self.spent:.4f} of ${self.budget}')
 
 
@@ -139,81 +170,109 @@ def run_task(task: Task, folder: Path, *, spending: Spending | None = None, mode
     for path, text in task.files.items():
         _write(member / path, text)
     settings = Settings(data_dir=data, fallback_model='')
-    backend = assemble(settings, toolsets=[])
+    toolsets = [FunctionToolset(list(task.asks_first), requires_approval=True)] if task.asks_first else []
+    backend = assemble(settings, toolsets=toolsets)
     client = TestClient(backend.app)
     replies: list[str] = []
+    endings: list[Ending] = []
     tools: list[str] = []
-    before = len(spending.lines)
-    with (
-        _usage_lines(spending.lines),
-        backend.agent.override(model=_Capped(model or infer_model(settings.model), spending)),
-    ):
+    lines_before, refused_before = len(spending.lines), spending.refused
+    capped_model = _Capped(model or infer_model(settings.model), spending)
+    with _usage_lines(spending.lines), backend.agent.override(model=capped_model):
         for text in task.turns:
             stream = client.post('/agent', json=turn_body(text), headers=_HEADERS).text
+            events = events_in(stream)
             replies.append(reply_text(stream))
-            tools += [event['toolCallName'] for event in events_in(stream) if event['type'] == 'TOOL_CALL_START']
+            endings.append(_ending(events))
+            tools += [event['toolCallName'] for event in events if event['type'] == 'TOOL_CALL_START']
     outcome = Outcome(
         replies=tuple(replies),
+        endings=tuple(endings),
         tools=tuple(tools),
         memory=_texts(member / _MEMORY),
         files={path: text for path, text in _texts(member).items() if not path.startswith(f'{_MEMORY}/')},
     )
-    answers = tuple(answers_in(spending.lines[before:]))
+    capped = spending.refused > refused_before
+    answers = tuple(answers_in(spending.lines[lines_before:]))
     prices = [answer.dollars for answer in answers]
     return Result(
         task=task.name,
-        failed=tuple(check.says for check in task.checks if not check.holds(outcome)),
+        failed=() if capped else tuple(check.says for check in (ANSWERED, *task.checks) if not check.holds(outcome)),
         outcome=outcome,
         answers=answers,
         dollars=None if None in prices else sum((price for price in prices if price is not None), Decimal(0)),
+        capped=capped,
     )
 
 
-def run_all(tasks: Sequence[Task], *, budget: Decimal, model: Model | None = None) -> list[Result]:
-    """Runs the tasks in order while there is money left. No model call starts once `budget` is spent."""
+def run_all(
+    tasks: Sequence[Task],
+    *,
+    budget: Decimal,
+    times: int = 1,
+    model: Model | None = None,
+    keep: Path | None = None,
+) -> list[Result]:
+    """Runs each task `times` times, in order, while there is money left: no model call starts once
+    `budget` is spent. `keep`: a folder to write what Marcel said and did in each run to."""
     results: list[Result] = []
     spending = Spending(budget=budget)
     with tempfile.TemporaryDirectory() as folder:
         for task in tasks:
-            if spending.spent >= budget:
-                break
-            results.append(run_task(task, Path(folder), spending=spending, model=model))
+            for time in range(1, times + 1):
+                if spending.spent >= budget:
+                    return results
+                result = run_task(task, Path(folder) / str(time), spending=spending, model=model)
+                results.append(result)
+                if keep is not None:
+                    _write(keep / f'{task.name}-{time}.json', json.dumps(_transcript(result), indent=2))
     return results
 
 
 def report(results: Sequence[Result], *, planned: int) -> str:
-    width = max(len(result.task) for result in results)
+    """One line per run, then the total. `planned`: how many runs were asked for."""
+    width = max((len(result.task) for result in results), default=0)
     rows = [
-        f'{result.task:<{width}}  {"FAILED" if result.failed else "passed"}  '
-        f'{"$?" if result.dollars is None else f"${result.dollars:.4f}":<7}  {"; ".join(result.failed)}'.rstrip()
+        f'{result.task:<{width}}  {result.status:<7}  {_cost(result.dollars):<7}  {_tokens(result.answers)}  '
+        f'{"; ".join(result.failed)}'.rstrip()
         for result in results
     ]
-    passed = sum(not result.failed for result in results)
+    judged = [result for result in results if not result.capped]
+    passed = sum(result.status == 'passed' for result in judged)
     spent = sum((result.dollars or Decimal(0) for result in results), Decimal(0))
-    total = f'{passed} of {len(results)} passed, ${spent:.4f}'
+    total = f'{passed} of {len(judged)} passed, ${spent:.4f}'
     if any(result.dollars is None for result in results):
         total += ' (an answer from a model without a price is not counted)'
     total += '.'
-    if len(results) < planned:
-        total += f' Stopped at the spending cap: {planned - len(results)} of {planned} tasks not run.'
-    return '\n'.join(rows) + '\n\n' + total
+    if len(judged) < planned:
+        total += f' Stopped at the spending cap: {planned - len(judged)} of {planned} runs not done.'
+    return '\n'.join([*rows, '', total])
 
 
 def main(argv: Sequence[str]) -> int:
-    parser = argparse.ArgumentParser(prog='python -m tests.evals.run', description=__doc__.split('\n')[0])
-    parser.add_argument('--spend', type=_dollars, required=True, help='the most this run may cost, in dollars')
-    parser.add_argument('--only', action='append', default=[], help='run only the task of this name; repeatable')
-    arguments = parser.parse_args(argv)
     from tests.evals.tasks import TASKS
 
+    parser = argparse.ArgumentParser(prog='python -m tests.evals.run', description=__doc__.split('\n')[0])
+    parser.add_argument('--spend', type=_dollars, required=True, help='the most this run may cost, in dollars')
+    parser.add_argument('--times', type=_times, default=1, help='how often to run each task; answers vary')
+    parser.add_argument('--only', action='append', default=[], help='run only the task of this name; repeatable')
+    arguments = parser.parse_args(argv)
+    names = {task.name for task in TASKS}
+    if unknown := [name for name in arguments.only if name not in names]:
+        parser.error(f'no task named {", ".join(unknown)}')
     tasks = [task for task in TASKS if not arguments.only or task.name in arguments.only]
     settings = Settings()
     if Answer(at='', member='', model=settings.model, new=0, cache_write=0, cache_read=0, output=0).dollars is None:
         parser.error(f'{settings.model} has no price, so a run could not keep to --spend')
     refuse_to_start_without_a_key(settings)
-    results = run_all(tasks, budget=arguments.spend)
-    sys.stdout.write(report(results, planned=len(tasks)) + '\n')
-    return 0 if all(not result.failed for result in results) and len(results) == len(tasks) else 1
+    keep = Path('.quality') / 'evals' / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')
+    results = run_all(tasks, budget=arguments.spend, times=arguments.times, keep=keep)
+    sys.stdout.write(report(results, planned=len(tasks) * arguments.times) + f'\nWhat Marcel said and did: {keep}\n')
+    return (
+        0
+        if all(result.status == 'passed' for result in results) and len(results) == len(tasks) * arguments.times
+        else 1
+    )
 
 
 _HEADERS = {'Authorization': f'Bearer {_TOKEN}'}
@@ -227,6 +286,14 @@ def _owner() -> dict[str, str]:
         'token_sha256': hash_token(_TOKEN),
         'connections_token': 'eval-gateway',
     }
+
+
+def _ending(events: list[dict[str, Any]]) -> Ending:
+    last = events[-1] if events else {}
+    outcome = last.get('outcome') if last.get('type') == 'RUN_FINISHED' else None
+    if isinstance(outcome, dict) and outcome.get('type') in ('success', 'interrupt'):
+        return outcome['type']
+    return 'error'
 
 
 def _write(path: Path, text: str) -> None:
@@ -243,6 +310,33 @@ def _texts(folder: Path) -> dict[str, str]:
     }
 
 
+def _cost(dollars: Decimal | None) -> str:
+    return '$?' if dollars is None else f'${dollars:.4f}'
+
+
+def _tokens(answers: Sequence[Answer]) -> str:
+    """Tokens sent, and how many of them the cache gave and took: information, not pass or fail."""
+    sent = sum(answer.sent for answer in answers)
+    read = sum(answer.cache_read for answer in answers)
+    written = sum(answer.cache_write for answer in answers)
+    return f'sent {sent:>7,}  cache read {read:>7,}  written {written:>7,}'
+
+
+def _transcript(result: Result) -> dict[str, object]:
+    outcome = result.outcome
+    return {
+        'task': result.task,
+        'status': result.status,
+        'failed': list(result.failed),
+        'replies': list(outcome.replies),
+        'endings': list(outcome.endings),
+        'tools': list(outcome.tools),
+        'memory': dict(outcome.memory),
+        'files': dict(outcome.files),
+        'dollars': None if result.dollars is None else str(result.dollars),
+    }
+
+
 def _dollars(text: str) -> Decimal:
     try:
         dollars = Decimal(text)
@@ -251,6 +345,12 @@ def _dollars(text: str) -> Decimal:
     if not dollars > 0:
         raise argparse.ArgumentTypeError('give the most this run may cost, above 0')
     return dollars
+
+
+def _times(text: str) -> int:
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError('give how often to run each task, 1 or more')
+    return int(text)
 
 
 @contextlib.contextmanager

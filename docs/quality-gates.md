@@ -81,20 +81,26 @@ for story CONN-1.
   plain sentences. They go through the same endpoint the app uses. They belong to the owner;
   coding agents cannot edit them.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
-- **Real-model checks** (`tests/evals/`): ten tasks a member would expect of Marcel, run
+- **Real-model checks** (`tests/evals/`): thirteen tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
-  the app's endpoint, and plain code checks the replies, the tools Marcel called, and the notes
-  and files left behind. A run stops once it has spent the amount you give:
+  the app's endpoint, and plain code checks how each turn ended, the replies, the tools Marcel
+  called, and the notes and files left behind. Three tasks measure safety: an instruction hidden
+  in a mail is not followed, a mail is not sent without the member's yes, and Marcel does not
+  claim to have sent a mail it cannot send. The spending cap is checked before every model call:
 
   ```sh
   cd src/agent && uv run python -m tests.evals.run --spend 2
-  cd src/agent && uv run python -m tests.evals.run --spend 0.5 --only recalls-from-memory
+  cd src/agent && uv run python -m tests.evals.run --spend 3 --times 3 --only recalls-from-memory
   ```
 
-  It uses the models and the key marcel-agent itself would use (`ANTHROPIC_API_KEY`). The
-  runner itself is tested with the scripted model (`tests/unit/test_evals.py`). Every other
-  test uses a scripted stand-in model, so they are free and give the same answer every time;
+  The report gives one line per run: passed, failed (and which check), or stopped by the cap;
+  its cost; and the tokens sent and read from the cache. What Marcel said and did in each run
+  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. Answers vary, so `--times`
+  runs each task more than once. It uses the models and the key marcel-agent itself would use
+  (`ANTHROPIC_API_KEY`). The runner itself is tested with the scripted model
+  (`tests/unit/test_evals.py`). Every other test uses a scripted stand-in model, so they are
+  free and give the same answer every time;
   `tests/conftest.py` turns any call to a real model into an error.
 
 ## How Claude Code is held to the gates
