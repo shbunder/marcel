@@ -28,8 +28,9 @@ settings that parental control is on. The owner chooses who may read, and only t
 parental control on or off.
 
 **What "private" means, plainly.** Marcel offers no way for one member to read another's
-conversation or memory, and that includes parents. It is not secrecy from whoever runs the
-server:
+conversation or memory, and that includes parents. The one exception, decided and not built
+(ADR-019): a member the owner put under parental control, read by a parent the owner gave that
+right. It is not secrecy from whoever runs the server:
 
 - **The owner can read everything.** Conversations, memory and the family file are ordinary
   files on the home server, and in its nightly backups. Whoever can log in to that server can

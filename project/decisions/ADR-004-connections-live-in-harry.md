@@ -1,6 +1,6 @@
 # ADR-004: Every connection lives in Harry; the agent knows none
 
-Date: 2026-12-12 · Status: decided (by the owner)
+Date: 2026-12-12 · Status: decided (by the owner); amended by ADR-016: connections live in the family's own connection service, built with Marcel's kit (the owner's is called Harry). What still holds: the agent knows no connection
 
 ## Decision
 Marcel contains no code for any outside service. Mail, calendar, files and the rest are

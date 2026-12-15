@@ -37,5 +37,17 @@ everyone else it still holds.
   turns 18 (owner, 2026-12-15).
 - The child is not told each time a parent reads; the line in their settings is what tells them.
   The owner tells their children themselves (owner, 2026-12-15).
+- Raised by the review of 2026-12-15, still the owner's to confirm:
+  - The child's assistant must know parental control is on (in the member's own block, beside
+    its name and tone), so it never tells the child "this stays between us".
+  - Phone answers (health, location, contacts) are kept in the conversation. Leave them out of
+    what a parent sees, or tell the child plainly that they show. `design/the-phone-as-a-connection.md`
+    promised health is never shown to a parent.
+  - This is the first place one member's sign-in opens another member's data. Acceptance tests,
+    the owner's: an adult is never readable; a parent without the right is refused; a member
+    without parental control is refused; nothing can be changed.
+  - Every read is recorded where the owner can see it, though the child is not told each time.
+  - A child whose trouble is at home: the assistant can still point to outside help (with
+    ADR-014's questions and Anthropic's guidance for products used by minors).
 - ADR-014's open questions about children still stand; until they are settled the family holds
   adults only.

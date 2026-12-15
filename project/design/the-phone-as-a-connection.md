@@ -65,7 +65,9 @@ The other direction, from the phone to Marcel, is just as useful:
   everything else in it. The tool returns only what the question needs: today's events, not the
   whole year; the contact asked for, not the address book.
 - Health data is the most private. It is read only when the member asks about it, never kept in
-  memory unless the member says so, and never shown to a parent.
+  memory unless the member says so, and never shown to a parent. Open since ADR-019: answers
+  are kept in the conversation, which a parent may read for a member under parental control.
+  Either they are left out of what the parent sees, or the member is told plainly that they show.
 - A child's phone offers only the tools a parent allows (ADR-014).
 
 ## Recommended order

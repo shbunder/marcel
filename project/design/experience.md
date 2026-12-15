@@ -232,7 +232,8 @@ counts. A badge on the avatar for a stopped connection.
 
 ### Family (parents and the owner only)
 Members, their role, today's and this month's cost per person, and each person's daily limit.
-Invites are created here. No conversations, no memory, no content.
+Invites are created here. No conversations, no memory, no content, except for a member under
+parental control, read-only by a parent the owner gave that right (ADR-019, not built).
 
 ### Settings
 Your Marcel's name, avatar and tone. Notifications and quiet hours. Face ID. Which backend
@@ -273,6 +274,13 @@ Signing in is handled by Harry, not by Marcel. What Harry needs for this is list
 ## Family and parental controls, through Marcel
 
 Parents do not get an admin console. They ask their own Marcel:
+
+Open (review of 2026-12-15, the owner's to decide): a pairing link is a key to the family. Made
+in the conversation, it passes through Claude and stays in the history, where an instruction
+hidden in a fetched page or mail could send it on. The review proposes that invites, parental
+control and role changes are made only on the Family page or with the owner's command; Marcel
+may propose a limit, which the server shows as a card to confirm; and a child's Marcel is never
+offered these tools.
 
 - "Invite Noor as a member."
 - "Set Ben's limit to one euro a day."

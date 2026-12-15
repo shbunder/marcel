@@ -1,6 +1,6 @@
 # ADR-006: Code runs in a sandbox; the home server is reached only through connections
 
-Date: 2026-12-12 · Status: decided (by the owner)
+Date: 2026-12-12 · Status: decided (by the owner); amended by ADR-016: the connections are offered by the family's own connection service, not by Harry as such. What still holds: code only in a sandbox, the home server only through a named connection
 
 ## Decision
 When Marcel needs to run code, it does so in a sealed sandbox: no network of its own and no

@@ -1,6 +1,6 @@
 # ADR-013: marcel-conn serves each user separately, and the owner's own Claude is one of its users
 
-Date: 2026-12-13 · Status: direction decided by the owner; the steps and their size are proposed
+Date: 2026-12-13 · Status: partly replaced by ADR-016: marcel-conn redone in this repository (CONN-0) is overtaken by the kit and each family's own service. What still holds: each user signs in separately, and the owner's own Claude is one of the users
 
 ## Decision
 Harry is redone in this repository as marcel-conn, and adapted for more than one user.
