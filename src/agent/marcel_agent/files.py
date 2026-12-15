@@ -6,6 +6,9 @@ the AI), work/ and outputs/. The tools are the model library's own; this module 
 at the right folder and keeps them from starting programs on the server.
 """
 
+import os
+import posixpath
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -15,6 +18,7 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.tools import AgentDepsT, ToolDefinition
 from pydantic_ai.workspaces import FileEntry, LocalWorkspaceBackend, WorkspaceBackend, WorkspaceRef
 from pydantic_ai_harness.file_system import FileSystem
+from pydantic_ai_harness.memory import FileMemoryStore
 
 MEMBERS = 'members'
 """The folder inside the data folder that holds one folder per member."""
@@ -108,3 +112,86 @@ class MemberFolder:
     async def remove(self, path: str) -> None:
         # The library's file access needs this to exist. None of the tools Marcel has calls it.
         raise PermissionError("Marcel's file tools do not delete")
+
+
+class MemoryFolder:
+    """Every member's memory notes, members/<id>/memory/<note>, for the model library's file store.
+
+    File access only, like MemberFolder: it runs no programs. Without that ability the store would
+    write a note in place; here each write goes to a new file beside the note that then takes its
+    place, so a note is never half written. Folders and notes are closed to everyone but the
+    service user from the moment they exist. Nothing outside the members folder is written.
+    """
+
+    def __init__(self, members_dir: Path) -> None:
+        self._files = LocalWorkspaceBackend(members_dir)
+
+    # The store is given this folder outright, so nothing stored with a conversation names it.
+    ref = None
+
+    async def working_dir(self) -> str:
+        # Made, closed to others, when marcel-agent starts.
+        return await self._files.working_dir()
+
+    async def realpath(self, path: str) -> str:
+        return await self._files.realpath(path)
+
+    async def read_bytes(self, path: str) -> bytes:
+        return await self._files.read_bytes(path)
+
+    async def write_bytes(self, path: str, data: bytes) -> None:
+        note = await self._files.realpath(path)
+        await self.make_dir(posixpath.dirname(note))
+        write_whole(Path(note), data)
+
+    async def stat(self, path: str) -> FileEntry:
+        return await self._files.stat(path)
+
+    async def list_dir(self, path: str) -> Sequence[FileEntry]:
+        return await self._files.list_dir(path)
+
+    async def make_dir(self, path: str) -> None:
+        root = Path(await self.working_dir())
+        folder = Path(await self._files.realpath(path))
+        if not folder.is_relative_to(root):
+            raise PermissionError(f'{path!r} is outside the members folder')
+        for part in folder.relative_to(root).parts:
+            root /= part
+            root.mkdir(mode=0o700, exist_ok=True)
+
+    async def exists(self, path: str) -> bool:
+        return await self._files.exists(path)
+
+    async def remove(self, path: str) -> None:
+        # The store deletes a note Marcel is asked to forget.
+        await self._files.remove(path)
+
+
+STAGED = '.memory-tmp-'
+"""The start of a new note's name until it takes the old one's place. The store hides such files:
+the library names its own staged files the same way."""
+
+
+def write_whole(path: Path, data: bytes) -> None:
+    """Writes `data` to a new file beside `path`, which then takes its place: `path` is never half
+    written, not even after a power cut. Closed to everyone but the service user."""
+    staged = path.with_name(f'{STAGED}{uuid.uuid4().hex}-{path.name}')
+    with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as file:
+        file.write(data)
+        # On disk before it takes the note's place. No test can cut the power, so none can tell (MEM-1).
+        file.flush()  # pragma: no mutate
+        # The same: without it a power cut could leave the note's name on an empty file (MEM-1).
+        os.fsync(file.fileno())  # pragma: no mutate
+    os.replace(staged, path)
+
+
+def clear_staged(members_dir: Path) -> None:
+    """Removes the files a crash left half made in memory, at start: nothing else would."""
+    for staged in (*members_dir.glob(f'{STAGED}*'), *members_dir.glob(f'*/memory/**/{STAGED}*')):
+        staged.unlink()
+
+
+def memory_store(members_dir: Path) -> FileMemoryStore:
+    """Plain Markdown files in each member's own folder (MEM-1). Not in MemberFiles' reach, so only the
+    memory tools change them."""
+    return FileMemoryStore('.', workspace=MemoryFolder(members_dir))

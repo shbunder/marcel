@@ -24,7 +24,7 @@ first, and memory in plain files a person can read and take with them. Watch for
 
 ## Memory as files
 
-**Today** each member's notes are in one small database (`memory.sqlite`), through the model
+**Until MEM-1** each member's notes were in one small database (`memory.sqlite`), through the model
 library's memory tools: read, write, delete and search notes, with the main note, `MEMORY.md`,
 shown to Marcel at the start of each message.
 
@@ -87,6 +87,12 @@ spending and notifications all work as they do for a message. Marcel gets tools 
 cancel a member's jobs; hidden jobs are not on the member's list. Use the library's timer pieces
 where they fit (the "a timer fired" message Marcel sees), and build only the part that must
 survive a restart.
+
+Two limits from MEM-1's review. The file store has one writer: jobs and dreaming run inside
+marcel-agent's one process, never in a second process or worker that also writes memory. And a
+job turn runs with nobody watching: until SAFE-1 is decided it writes no memory, and a turn that
+reaches a tool that asks first stops and notifies "needs you". A shortest interval, a cap on jobs
+per member and a spending cap per job come with it.
 
 ## Dreaming: cleaning up memory while nobody talks
 

@@ -1,7 +1,9 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from collections.abc import AsyncIterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
+from pydantic_ai_harness.memory import SqliteMemoryStore
 
 from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
@@ -64,9 +67,11 @@ def test_a_turn_runs_end_to_end_with_everything_kept_in_the_data_folder(data_dir
 
     assert '"outcome":{"type":"success"}' in stream
     # Exact names: the Mac's file system ignores letter case, the NUC's does not.
-    assert {'conversations.sqlite', 'memory.sqlite', 'family.json'} <= {path.name for path in data_dir.iterdir()}
+    assert {'conversations.sqlite', 'family.json'} <= {path.name for path in data_dir.iterdir()}
     assert (data_dir / 'conversations.sqlite').stat().st_size > 0
-    assert (data_dir / 'memory.sqlite').stat().st_size > 0
+    # Memory is plain Markdown files in the member's own folder (MEM-1).
+    notes = [path for path in (data_dir / 'members' / 'ann' / 'memory').rglob('*') if path.is_file()]
+    assert [note.read_text() for note in notes if not note.name.startswith('.')]
 
 
 def test_the_assembled_agent_uses_the_tools_it_is_handed(data_dir: Path) -> None:
@@ -381,3 +386,114 @@ def test_a_phones_push_address_is_kept_in_the_data_folder_even_before_the_key_is
     assert PushAddresses(data_dir / 'push.json').of('ann', token_sha256=hash_token('ann-token')) == PushAddress(
         'ab' * 32, sandbox=True
     )
+
+
+def _old_notes(data_dir: Path, notes: dict[str, str]) -> None:
+    """Notes as the database kept them before MEM-1, under the scope `<member>/main`."""
+    store = SqliteMemoryStore(database=data_dir / 'memory.sqlite')
+    for path, content in notes.items():
+        asyncio.run(store.write(path, content, expected_version=None))
+
+
+def test_notes_in_the_old_database_become_files_in_the_members_folder(data_dir: Path) -> None:
+    _old_notes(data_dir, {'ann/main/MEMORY.md': 'Zoë likes tea.', 'ann/main/people/ben.md': 'Ben is her brother.'})
+
+    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+
+    memory = data_dir / 'members' / 'ann' / 'memory'
+    assert (memory / 'MEMORY.md').read_bytes() == 'Zoë likes tea.'.encode()
+    assert (memory / 'people' / 'ben.md').read_text() == 'Ben is her brother.'
+    assert (memory / 'MEMORY.md').stat().st_mode & 0o777 == 0o600
+    # Closed to everyone but the service user, every folder on the way.
+    for folder in (data_dir / 'members', data_dir / 'members' / 'ann', memory, memory / 'people'):
+        assert folder.stat().st_mode & 0o777 == 0o700, folder
+    # Kept under another name, so nothing is lost, the copy is not done again, and the nightly
+    # backup, which takes every *.sqlite, no longer takes it.
+    assert not (data_dir / 'memory.sqlite').exists()
+    assert (data_dir / 'memory.sqlite.copied').exists()
+
+
+def test_a_note_forgotten_after_the_copy_stays_forgotten_after_a_restart(data_dir: Path) -> None:
+    _old_notes(data_dir, {'ann/main/MEMORY.md': 'Ann likes tea.', 'ann/main/drinks.md': 'Tea, black.'})
+    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    (data_dir / 'members' / 'ann' / 'memory' / 'drinks.md').unlink()
+
+    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+
+    assert [path.name for path in (data_dir / 'members' / 'ann' / 'memory').iterdir()] == ['MEMORY.md']
+
+
+def test_the_copy_leaves_a_note_already_in_the_folder_alone(data_dir: Path) -> None:
+    note = data_dir / 'members' / 'ann' / 'memory' / 'MEMORY.md'
+    note.parent.mkdir(parents=True)
+    note.write_text('Ann likes coffee now.')
+    _old_notes(data_dir, {'ann/main/MEMORY.md': 'Ann likes tea.', 'ann/main/zoo.md': 'Ann loves the zoo.'})
+
+    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+
+    assert note.read_text() == 'Ann likes coffee now.'
+    assert (note.parent / 'zoo.md').read_text() == 'Ann loves the zoo.'
+
+
+def test_files_a_crash_left_half_made_in_memory_are_removed_at_start(data_dir: Path) -> None:
+    members = data_dir / 'members'
+    for folder in ('ann/memory', 'ann/work'):
+        (members / folder).mkdir(parents=True)
+    left = [members / '.memory-tmp-1-.memory-operations.json', members / 'ann/memory/.memory-tmp-2-MEMORY.md']
+    mine = members / 'ann/work/.memory-tmp-3-plan.md'
+    for path in (*left, mine):
+        path.write_text('Half written.')
+
+    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+
+    assert [path.exists() for path in left] == [False, False]
+    assert mine.read_text() == 'Half written.', "the member's own files are not memory's"
+
+
+def test_the_memory_marcel_reads_is_the_file_in_the_members_folder(data_dir: Path) -> None:
+    note = data_dir / 'members' / 'ann' / 'memory' / 'MEMORY.md'
+    note.parent.mkdir(parents=True)
+    note.write_text("Ann's cat is called Mosa.")
+    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    seen: list[str] = []
+
+    async def answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen.extend(str(getattr(part, 'content', '')) for message in messages for part in message.parts)
+        yield 'Noted.'
+
+    with backend.agent.override(model=FunctionModel(stream_function=answer)):
+        response = TestClient(backend.app).post('/agent', json=turn_body('Hi'), headers=ANN)
+
+    assert response.status_code == 200
+    assert any("Ann's cat is called Mosa." in text for text in seen)
+
+
+def test_only_a_members_own_notes_are_copied(data_dir: Path, caplog: pytest.LogCaptureFixture) -> None:
+    # Notes without a member, kept by another agent, or with a path that would leave the member's
+    # folder belong to no member's folder. Written straight into the table, as the library refuses
+    # some of these paths itself.
+    _old_notes(data_dir, {'ann/main/MEMORY.md': 'Ann likes tea.'})
+    with closing(sqlite3.connect(data_dir / 'memory.sqlite')) as db, db:
+        escaping = f'ann/main/{data_dir}/escaped.md'
+        for path in (
+            'MEMORY.md',
+            'main/MEMORY.md',
+            'ann/helper/MEMORY.md',
+            'a/b/main/x.md',
+            'ann/main/../x.md',
+            escaping,
+        ):
+            db.execute(
+                'INSERT INTO memory_files (path, content, version) VALUES (?, ?, 1)', (path, 'Not a note of Ann.')
+            )
+
+    with caplog.at_level(logging.WARNING, logger='marcel_agent.main'):
+        assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+
+    copied = [path for path in data_dir.rglob('*') if path.is_file() and path.parent.name in ('memory', 'members')]
+    assert copied == [data_dir / 'members' / 'ann' / 'memory' / 'MEMORY.md']
+    assert not (data_dir / 'members' / 'ann' / 'x.md').exists()
+    assert not (data_dir / 'escaped.md').exists()
+    assert [record.getMessage() for record in caplog.records] == [
+        "6 notes in the old memory database belong to no member's folder and were not copied"
+    ]

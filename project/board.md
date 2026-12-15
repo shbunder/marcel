@@ -100,9 +100,6 @@ messages, search what was compacted; plan and numbers in `project/design/context
 **Memory as files, jobs, dreaming** (owner, 2026-12-14: "isn't memory simply files", scheduled
 jobs, a hidden job "dreaming" that cleans up memory; plan in
 `project/design/memory-files-and-jobs.md`)
-- MEM-1 Each member's memory as plain Markdown files in their own folder (`members/<id>/memory/`),
-  with the model library's own file store instead of the database. Marcel reads and tidies notes
-  with its file tools; the notes now in the database are copied over once.
 - JOB-1 Jobs on a schedule: a member asks "remind me every Monday at 8", Marcel keeps the job in
   the member's folder (it survives a restart), runs a turn at that time and the answer arrives as
   a notification. Hidden jobs (dreaming, the cost report) run the same way, off the member's list.
@@ -110,6 +107,8 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
   member's notes next to that day's conversation; merges, corrects and removes notes and keeps
   `MEMORY.md` a short index. Yesterday's notes are kept so a dream can be undone. About $0.15 to
   $0.45 per active member per night on Opus; after CTX-0 shows real sizes.
+- MEM-2 Delete `memory.sqlite.copied` on the home server by 2027-01-15, once the owner has looked
+  at the members' `memory/` folders. It still holds notes members later asked Marcel to forget.
 
 **The web** (owner, 2026-12-14: search like Claude Code; act on the web and order things;
 passwords filled in by code, never seen by the AI; few broad tools; plan in
@@ -330,6 +329,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **MEM-1** | Each member's memory is plain files in their own folder | Marcel's notes about a member are Markdown files in `members/<id>/memory/`, with `MEMORY.md` as the main page, through the model library's file store. Only Marcel's memory tools change them; its file tools cannot reach the folder, so the main page keeps its protection. Writing a note starts no program on the server (the library would otherwise run `mv`): the memory folder can write files only, and writes each note beside the old one, forced to disk, before it takes its place, so it is never half written, not even by a power cut; what a crash left half made is removed at the next start. The notes in the old database are copied over once at start and the database is renamed `memory.sqlite.copied`, so a note forgotten later does not come back at a restart; a note already in the folder is left alone, and notes that belong to no member are counted in the log. Folders and notes opened by the service user only. Tests: Ann's memory tools cannot read, search or write Ben's notes; the model is sent the same instructions and memory tools as with the database, so the prompt cache holds. Reviewed twice by the review session. 678 tests, every planted bug in the new code caught | 2026-12-15 |
 | **SETTINGS-1** | Settings in a committed `.env` and a private `.env.local` | Owner, 2026-12-14: "I rather have .env committed with basic setup (export before vars for interoperability) and .env.local overwrites for non-committed settings". `env.example` is gone; the committed `.env` holds every setting the owner may change with its working default, every line starting with `export`, secrets empty. docker-compose.yml gives marcel-agent `.env` and then an optional `.env.local` (`env_file`), which wins; its long environment block is gone. Tests: every Settings field outside a named internal set has a line in `.env`, and its values start Marcel; the API key and both push ids there are empty, so `make check` and CI fail once a secret is typed into it (the pre-commit hook runs the agent's gate only when a file under `src/agent/` is staged, so a commit of `.env` alone is not stopped before it exists); compose reads both files in that order and fills in no Marcel setting but the backup folder. marcel-agent refuses to start without `ANTHROPIC_API_KEY` when Claude answers the conversation, its fallback or side chats, in one sentence (the compose guard could not see `.env.local`). The name `.env` was kept knowingly over a review's advice to rename it. The README and the home-server guide explain both files, and how an existing server moves its `.env` to `.env.local` before pulling. Proven on the home server by that move. 656 tests, 2,867 of 2,867 planted bugs caught | 2026-12-14 |
 | **README-1** | A README that draws people in | Owner, 2026-12-14: "an attractive readme (with the avatars)". The giraffe's idle loop at the top and five of its moods, as GIFs made from the app's own sprite sheets by `src/ios/AvatarKit/Scripts/readme_images.py`, in light and dark to match the reader's theme; the app's welcome screen; what Marcel does today; how it fits together | 2026-12-14 |
 | **CTX-0** | A cost report from the server's log | `python -m marcel_agent.costs` reads the usage line of every model answer and prints per member and day: answers, tokens by how they are billed, dollars (Opus 5.5, Opus 4.8, Sonnet 5.5; another model is counted and named as not priced), how often the cache had gone cold, pauses longer than the cache lives, and the largest prompt. How to run it is in `docs/running-on-a-home-server.md`. 654 tests, 2,976 of 2,976 planted bugs caught | 2026-12-15 |

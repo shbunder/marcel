@@ -226,6 +226,10 @@ type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
 _announce_the_hour = partial(AnnounceCurrentTime[MemberDeps], precision='hour')
 
 
+MEMORY = 'memory'
+"""Where a member's memory is kept, inside their namespace: for a file store, members/<id>/memory/."""
+
+
 def build_agent(
     settings: Settings,
     *,
@@ -235,7 +239,8 @@ def build_agent(
 ) -> MarcelAgent:
     """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities."""
     capabilities: list[AbstractCapability[MemberDeps]] = [
-        Memory(memory_store, namespace=member_id),
+        # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
+        Memory(memory_store, namespace=member_id, agent_name=MEMORY),
         SpendLimits(
             [
                 # Counted per day, which is the library's default window.

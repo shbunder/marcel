@@ -2,23 +2,28 @@
 
 import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Sequence
+from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx2
 from fastapi import FastAPI
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
-from pydantic_ai_harness.memory import SqliteMemoryStore
 
-from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
+from marcel_agent.agent import MEMORY, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
 from marcel_agent.family import FamilyFile
+from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
 from marcel_agent.notes import Notes
 from marcel_agent.push import ApplePush, Push, PushAddresses
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -121,9 +126,13 @@ def assemble(
     # The key is made now if there is none yet, and a key that cannot be read stops the start.
     notes = Notes.in_folder(data)
     notes.public_keys()
+    # Memory's files go here; the library will not make the folder itself.
+    (data / MEMBERS).mkdir(mode=0o700, exist_ok=True)
+    clear_staged(data / MEMBERS)
+    copy_old_notes(data)
     agent = build_agent(
         settings,
-        memory_store=SqliteMemoryStore(database=data / 'memory.sqlite'),
+        memory_store=memory_store(data / MEMBERS),
         toolsets=toolsets,
         connections=[service.capability() for service in services],
     )
@@ -137,3 +146,41 @@ def assemble(
         push=push,
     )
     return Backend(app=app, agent=agent, services=tuple(services), push=push)
+
+
+OLD_NOTES = 'memory.sqlite'
+"""Where memory was kept before MEM-1."""
+
+COPIED = 'memory.sqlite.copied'
+"""Its name once its notes are copied. Kept, so nothing is lost; on the board to be removed."""
+
+
+def copy_old_notes(data: Path) -> None:
+    """Copies each member's notes from the database memory used before MEM-1 into their own folder,
+    as members/<id>/memory/<note>, once: the database is then renamed, so a note forgotten later
+    does not come back at the next start. A note already there as a file is left alone.
+
+    Only the note and its text are carried over. The table's other columns (a version, the last
+    operation, who wrote it) were the old store's own bookkeeping."""
+    database = data / OLD_NOTES
+    if not database.exists():
+        return
+    with closing(sqlite3.connect(database)) as db:
+        # SQL reads names in any letter case, so no test can tell this line from one in lower case (MEM-1).
+        notes = db.execute('SELECT path, content FROM memory_files ORDER BY path').fetchall()  # pragma: no mutate
+    skipped = 0
+    for path, content in notes:
+        member, _, note = str(path).partition('/main/')
+        if not note or '/' in member or '..' in Path(note).parts or Path(note).is_absolute():
+            skipped += 1
+            continue
+        target = data / MEMBERS / member / MEMORY / note
+        if target.exists():
+            continue
+        # Closed to everyone but the service user, like the rest of the member's folder.
+        for folder in reversed(target.relative_to(data / MEMBERS).parents[:-1]):
+            (data / MEMBERS / folder).mkdir(mode=0o700, exist_ok=True)
+        write_whole(target, str(content).encode())
+    if skipped:
+        logger.warning("%d notes in the old memory database belong to no member's folder and were not copied", skipped)
+    database.rename(data / COPIED)

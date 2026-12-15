@@ -264,7 +264,11 @@ Everything lives in one data folder on the home server (a Docker volume):
 - `conversations.sqlite`: every member's conversation, in full. When a conversation grows
   large, Claude sees a summary of the older part; the full text stays here for search. Each
   member's side chats are kept here too, under the member's own scope, until they delete them.
-- `memory.sqlite`: each member's notes, in separate spaces.
+- `members/<id>/memory/`: each member's notes, as plain Markdown files (MEM-1). Written only by
+  Marcel's memory tools, through a folder that, like the members' own, can write files but
+  start no program on the server; each note is written beside the old one and then takes its
+  place, so it is never half written. The library's record of its last changes,
+  `members/.memory-operations.json`, sits beside the member folders.
 - `members/<member id>/`: each member's own files, in `inbox/`, `work/` and `outputs/`.
   Readable by the service user only.
 
