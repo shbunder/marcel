@@ -87,9 +87,6 @@ is finished with a task, when Marcel is not open")
 
 **Context and memory** (owner, 2026-12-14: compact before the cache goes cold, keep the last
 messages, search what was compacted; plan and numbers in `project/design/context-and-memory.md`)
-- CTX-0 A cost report from the usage log: per member and day, tokens and dollars by kind, the
-  pauses between messages, how often the cache was cold, how big each conversation is. Sets the
-  numbers below.
 - CTX-1 Compact when the conversation goes quiet: after about 50 minutes without a message and
   above about 25,000 tokens, Claude's on-demand compaction on the conversation's own model, with
   the last six exchanges kept word for word and a fixed focus (open promises, people, dates). Needs
@@ -333,6 +330,7 @@ conversation to ask something on the side)
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **CTX-0** | A cost report from the server's log | `python -m marcel_agent.costs` reads the usage line of every model answer and prints per member and day: answers, tokens by how they are billed, dollars (Opus 5.5, Opus 4.8, Sonnet 5.5; another model is counted and named as not priced), how often the cache had gone cold, pauses longer than the cache lives, and the largest prompt. How to run it is in `docs/running-on-a-home-server.md`. 654 tests, 2,976 of 2,976 planted bugs caught | 2026-12-15 |
 | **CLEAN-1** | `src/conn` removed | The copy of the older Harry's engine (marcel-conn) was never switched on: the family's own service built with the kit took its place (ADR-016). Removed with its compose part, gates, CI job and docs; `make check` no longer spends about 8 minutes on it. The two tests that started it now use a small stand-in gateway, like the older Harry. The older Harry's own code stays in its own repository | 2026-12-14 |
 | **PHONE-1** | Marcel can read the phone's calendar and reminders | Marcel has a `phone_calendar` tool that the phone answers: events and open reminders for a few days, or matching a word, from every account on the phone. Notes never leave the phone. Shown on the owner's iPhone: a question about the calendar went to the phone, came back, and was answered in one reply, with no errors on the home server. 646 tests | 2026-12-14 |
 | **LOG-1** | Marcel's own log lines reach the server's log | The home server found the usage line ("model answered: ...") from AUDIT-0 never showed: nothing set up marcel-agent's logging, so Python printed warnings only, with no level or source. The server now writes marcel-agent's own lines from INFO up as `INFO marcel_agent.agent: ...`, once each, and other libraries' lines stay out. 612 tests, 2,599 of 2,599 planted bugs caught | 2026-12-14 |

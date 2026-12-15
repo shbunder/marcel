@@ -66,14 +66,15 @@ def create_app(
     family: FamilyFile,
     notes: Notes,
     conversations: ConversationStore,
+    push: Push,
     services: Sequence[KitService] = (),
-    push: Push | None = None,
 ) -> FastAPI:
     """`services`: the family's connection services built with the kit, in the order they are listed.
     Each one's tools are read once when the server starts, before the first request is answered. The
     app's connection screens are relayed to them all.
 
-    `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). None: never."""
+    `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
+    key it keeps the phones' addresses and sends nothing."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -199,7 +200,7 @@ class _PushAddressGiven(BaseModel):
 
 
 def _conversation(
-    answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns, push: Push | None
+    answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns, push: Push
 ) -> APIRouter:
     door = APIRouter()
 
@@ -236,8 +237,12 @@ def _conversation(
         # The turn runs on the server and this connection only listens to it. If the connection
         # drops, the turn still finishes and is saved, and the app can ask for it again below.
         # A reply that ends after the app hung up is announced on the phone (PUSH-1).
-        when_unheard = None if push is None else (lambda: push.answered(member))
-        turn = turns.start(member.id, response.body_iterator, media_type=response.media_type, when_unheard=when_unheard)
+        turn = turns.start(
+            member.id,
+            response.body_iterator,
+            media_type=response.media_type,
+            when_unheard=lambda: push.answered(member),
+        )
         response.body_iterator = turn.follow()
         return response
 
@@ -245,10 +250,9 @@ def _conversation(
     async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
         """Where Apple reaches this member's phone, kept with the phone it came from."""
         member = member_for(credentials)
-        if push is not None:
-            push.addresses.keep(
-                member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
-            )
+        push.addresses.keep(
+            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
+        )
         return Response(status_code=204)
 
     @door.get('/agent')

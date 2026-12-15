@@ -283,6 +283,20 @@ command first anyway.
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
 
+## What it costs
+
+Each model answer leaves one line in marcel-agent's log with its tokens, never the conversation.
+This prints them per member and day, in UTC: answers, tokens by how they are billed, how often the
+cache had gone cold, the pauses longer than five minutes, the largest prompt, and the dollars:
+
+```sh
+docker compose logs --timestamps --no-log-prefix marcel-agent \
+  | docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.costs
+```
+
+Docker keeps the log until the container is made again (an update recreates it), so run it before
+updating if you want the days so far.
+
 ## Notifications
 
 When Marcel finishes a reply while the app is closed, the member's phone shows a notification:
