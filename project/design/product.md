@@ -21,7 +21,10 @@ One backend is one family. Every app that connects to it belongs to that family.
 | **Member** | Everyone else, children included | Their own Marcel, conversation, memory and connections, within the limits set |
 
 Parents manage **limits, not content**. A parent can see that a child used €0.80 today and
-has a calendar connected. A parent cannot read the child's conversation or memory.
+has a calendar connected. A parent cannot read the child's conversation or memory. Decided, not
+built yet (ADR-019): a member invited with parental control is the exception; a parent can read
+their conversation, memory and files in the parent's own app, and the member sees in their
+settings that parental control is on.
 
 **What "private" means, plainly.** Marcel offers no way for one member to read another's
 conversation or memory, and that includes parents. It is not secrecy from whoever runs the

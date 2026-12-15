@@ -328,17 +328,16 @@ then not read the data of other adults, but I can read it from my kids")
   opened by the parent's key. Unlocking is quick (about a millisecond). Limits to decide first: it
   stops reading the disk and the backups, not an owner who changes the server's code; jobs and
   dreaming cannot read a locked member's memory while nobody talks; a lost phone loses the memory
-  without a recovery key. Needs a decision first: parents reading a child's content goes against
-  the principle "parents manage limits, not content" (an ADR).
+  without a recovery key. Parents reading a child's content: decided in ADR-019.
 - PRIV-2 Parental control for children (owner, 2026-12-15: a must; with it, a parent can read the
   child's conversations). Chosen when inviting: the owner's pairing QR code comes in two kinds,
   with parental control and without. The member who pairs sees in their settings whether parental
   control is on for them. A parent reads the child's conversation, memory and files (owner,
   2026-12-15). Where: in the parent's own app, read-only, behind Face ID, so the parent's key never
   leaves their phone and is never typed (owner, 2026-12-15; a script on the home server was turned
-  down because it would need the key copied there). Needs first: the ADR above, which replaces
-  "parents manage limits, not content" for children with parental control. Goes with PRIV-1: a
-  child with parental control has their data opened by the parent's key too.
+  down because it would need the key copied there). Decided in ADR-019; its open questions come
+  first. Goes with PRIV-1: a child with parental control has their data opened by the parent's
+  key too.
 
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.

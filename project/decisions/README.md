@@ -23,3 +23,4 @@ new file; the old one is marked "replaced by".
 | [016](ADR-016-core-library-and-family-connections.md) | One core for every family; each family runs its own connection service, built with Marcel's kit | decided; kit details proposed |
 | [017](ADR-017-side-chats-behind-the-swipe.md) | Side chats, kept, behind a swipe; the main conversation stays one (amends 002) | decided; details open |
 | [018](ADR-018-each-member-names-their-assistant.md) | Each member names their own assistant; the fixed instructions no longer say "Marcel" | decided |
+| [019](ADR-019-parental-control-for-children.md) | A child can be under parental control, and then a parent can read their conversation, memory and files | decided; not built |

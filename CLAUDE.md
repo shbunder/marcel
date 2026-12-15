@@ -21,7 +21,7 @@ per decision), `project/board.md` (what is being built now). Read the board befo
 - **Open standards first.** AG-UI to the app, A2UI for cards, MCP for connections, OAuth for
   sign-in, OpenTelemetry for tracing. Do not invent a protocol where one exists.
 - **Private by default.** A member's conversation, memory and connections are theirs.
-  Parents manage limits, not content.
+  Parents manage limits, not content, except for a member under parental control (ADR-019).
 - **Small steps.** One story at a time, finished and proven, before the next. Version 1 is
   one real chat on a real iPhone; nothing outside the board gets built.
 
