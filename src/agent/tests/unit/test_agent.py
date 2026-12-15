@@ -14,6 +14,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RequestUsage
+from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 
@@ -363,6 +364,7 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
         toolsets=[],
         connections=[replace(group, defer_loading=True)],
         jobs=Jobs(tmp_path, 'Europe/Brussels'),
+        conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite'),
     )
     with agent.override(model=FunctionModel(reply)):
         await agent.run('Hi', deps=ANN)

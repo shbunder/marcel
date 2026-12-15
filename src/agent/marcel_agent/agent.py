@@ -13,14 +13,17 @@ from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback
-from pydantic_ai.messages import InstructionPart, ModelResponse
+from pydantic_ai.conversation_store import ConversationStore
+from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionToolset
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
+from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
+from pydantic_ai_harness.step_persistence import RunRecord
 
 from marcel_agent.config import Settings
 from marcel_agent.family import Assistant, Member, Role, Tone
@@ -288,6 +291,8 @@ MARCELS_OWN_TOOLS = frozenset(
         'find_files',
         'create_directory',
         'file_info',
+        # The member's own conversation, searched (CTX-2).
+        'search_conversation_history',
         # Jobs on a schedule (JOB-1).
         'schedule_job',
         'list_jobs',
@@ -318,6 +323,27 @@ MEMORY = 'memory'
 """Where a member's memory is kept, inside their namespace: for a file store, members/<id>/memory/."""
 
 
+class MainConversations:
+    """CTX-2: each kept conversation, as the library's conversation search reads history. One run per
+    conversation, named by the conversation's id.
+
+    The search reaches only the run whose conversation is the asking run's, and the server names a member's
+    main conversation after the signed-in member: one member never finds another's words. Only that one
+    conversation is loaded. A side chat is kept under its member, not under its own id, so it finds nothing.
+    """
+
+    def __init__(self, store: ConversationStore) -> None:
+        self._store = store
+
+    async def list_runs(self) -> list[RunRecord]:
+        kept = await self._store.list_conversations()
+        return [RunRecord(run_id=record.conversation_id, conversation_id=record.conversation_id) for record in kept]
+
+    async def run_history(self, *, run_id: str) -> list[ModelMessage]:
+        kept = await self._store.load(run_id, scope=run_id)
+        return [] if kept is None else kept.messages
+
+
 def build_agent(
     settings: Settings,
     *,
@@ -325,9 +351,11 @@ def build_agent(
     toolsets: Sequence[AbstractToolset[MemberDeps]],
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
     jobs: Jobs | None = None,
+    conversations: ConversationStore | None = None,
 ) -> MarcelAgent:
     """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities.
-    `jobs`: where the members' jobs are kept (JOB-1). Left out, Marcel has no job tools."""
+    `jobs`: where the members' jobs are kept (JOB-1). Left out, Marcel has no job tools.
+    `conversations`: where the conversations are kept, for Marcel to search (CTX-2). Left out, it cannot."""
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -356,6 +384,9 @@ def build_agent(
     ]
     if jobs is not None:
         capabilities.append(KeepJobs(jobs=jobs))
+    if conversations is not None:
+        # Exact words the summary of older messages lost, from the member's own conversation only.
+        capabilities.append(ConversationSearch(MainConversations(conversations), scope='conversation'))
     capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))

@@ -103,6 +103,24 @@ def test_the_conversation_survives_a_restart(data_dir: Path) -> None:
     assert _stored_messages(data_dir) > before
 
 
+def test_the_assembled_backend_lets_marcel_search_the_stored_conversation(data_dir: Path) -> None:
+    """CTX-2: the search reads the conversation the backend keeps in the data folder."""
+    _say(data_dir, 'The restaurant was Chez Lola')
+
+    async def search_then_say(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        found = [part.content for part in messages[-1].parts if part.part_kind == 'tool-return']
+        if found:
+            yield str(found[-1])
+            return
+        yield {0: DeltaToolCall(name='search_conversation_history', json_args=json.dumps({'query': 'Lola'}))}
+
+    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    with backend.agent.override(model=FunctionModel(stream_function=search_then_say)):
+        response = TestClient(backend.app).post('/agent', json=turn_body('Which restaurant?'), headers=ANN)
+
+    assert 'The restaurant was Chez Lola' in reply_text(response.text)
+
+
 def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
 

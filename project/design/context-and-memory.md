@@ -73,7 +73,8 @@ a few messages back, and the messages after that stay as they were.
 still kept on the home server, because the app shows all of it. A tool that searches it ("what
 was the name of that restaurant in March?") brings back exact words that the summary only
 paraphrases. The model library has one ready-made: it ranks earlier messages by the search words
-and returns the best passages. Memory search already exists for Marcel's own notes; the notes are
+and returns the best passages. Built (CTX-2): Marcel has this search, over the member's own
+conversation only; a side chat does not search the main conversation. Memory search already exists for Marcel's own notes; the notes are
 in a small database today, and the search tool covers them. Moving them into plain files is
 planned in [memory-files-and-jobs.md](memory-files-and-jobs.md).
 

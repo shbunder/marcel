@@ -339,12 +339,14 @@ def start_marcel(
 
     clock = Clock()
     jobs = Jobs(Path(tempfile.mkdtemp()), settings.timezone, now=clock)
-    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools], jobs=jobs)
+    conversations = InMemoryConversationStore()
+    agent = build_agent(
+        settings, memory_store=InMemoryMemoryStore(), toolsets=[tools], jobs=jobs, conversations=conversations
+    )
     model = ScriptedModel()
     # The agent's own model, not an override: an override would also replace the model a side
     # chat is given, and a test could not tell which one answered.
     agent.model = FunctionModel(stream_function=model.reply, model_name=MAIN_MODEL)
-    conversations = InMemoryConversationStore()
     family = FamilyFile(family_file(FAMILY), clock=clock)
     notes = Notes.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(stream_function=model.reply, model_name=SIDE_CHAT_MODEL)

@@ -90,8 +90,6 @@ messages, search what was compacted; plan and numbers in `project/design/context
   the last six exchanges kept word for word and a fixed focus (open promises, people, dates). Needs
   the 1-hour cache (AUDIT-3). For a 100,000-token conversation a pause then costs about $0.32
   instead of $0.80.
-- CTX-2 `search_conversation`: Marcel searches the member's whole stored conversation for exact
-  words the summary lost (the model library's ready-made search).
 - CTX-3 Try Haiku or Sonnet for the summary (about $0.01 instead of $0.08), judged by the real-model
   checks (EVAL-1).
 
@@ -332,6 +330,13 @@ then not read the data of other adults, but I can read it from my kids")
   dreaming cannot read a locked member's memory while nobody talks; a lost phone loses the memory
   without a recovery key. Needs a decision first: parents reading a child's content goes against
   the principle "parents manage limits, not content" (an ADR).
+- PRIV-2 Parental control for children (owner, 2026-12-15: a must; with it, a parent can read the
+  child's conversations). Chosen when inviting: the owner's pairing QR code comes in two kinds,
+  with parental control and without. The member who pairs sees in their settings whether parental
+  control is on for them. Needs first: the ADR above, which replaces "parents manage limits, not
+  content" for children with parental control; and what a parent reads (conversation only, or also
+  memory and files) and where (in the app, or on the home server). Goes with PRIV-1: a child with
+  parental control has their data opened by the parent's key too.
 
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.
@@ -340,6 +345,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **CTX-2** | Marcel searches the member's own conversation | Marcel has the model library's ready-made conversation search. Tests through the app's endpoint: Ann asks for a restaurant she named earlier and the search returns her exact words; Ben searching the same words finds nothing of Ann's; a side chat does not search the main conversation; the real server start-up hands Marcel its stored conversations; Marcel starts without the library's warning about its default. The search reads all stored messages, so it reaches words the summary dropped. 774 tests | 2026-12-15 |
 | **JOB-2** | Jobs that do not stop or vanish quietly | From the review session's look at JOB-1. A question the member left open no longer holds up their jobs: the job runs and the phone is told; its note waits in the member's job file until a round when the conversation is free, across a restart. A job cut off by a restart is noted as not done and announced. A job more than 3 hours late (the server was down, a backup put back) is noted as missed, not run; a late job is told when it was due. One member's unreadable job file skips that member only, and is logged by name. A note whose save failed is added on a later round. The app loads the conversation again when a notification arrives while it is open, so a job's note shows at once. Follow-up from the second review: a note that must wait is shown in the app at once (not sent to the model until it is in the conversation); the phone is told once per round, after the notes are in; changes to a job file are made one at a time (the job tools run on another thread); a file that cannot be opened skips its member only; no planted bug makes a test hang (main had failed on GitHub since JOB-1: the gate counts a hang as not caught). 769 tests; the app's tests pass | 2026-12-15 |
 | **PUSH-2** | A reply that waits for the member says to open the app | A reply that ends while the app is closed, waiting for the phone (location, calendar) or for the member's yes to a step, is announced as "Open Marcel to go on." instead of "Answered your message.": until the app is opened nothing goes on. Tests: Ann asks, closes the app at Marcel's first words, and Marcel's reply turns to `phone_location`, or to sending a mail that needs her yes; her phone is told to open Marcel. The check is the one jobs use to wait for an answer, shared | 2026-12-15 |
 | **JOB-1** | Jobs on a schedule | A member asks "remind me every Monday at 8"; Marcel keeps the job in `members/<id>/jobs.json` (once, daily or weekly; at most 20; on the family's clock, summer time included), and the server looks every minute. A job runs on its own, apart from the conversation, with the member's limits and without memory writes, job changes or the phone; its answer is added to the end of the conversation as information, never as an instruction, and the app shows it. The phone gets a fixed text only, because a notification passes through Apple: "Did something you asked for.", "Something you asked for needs you." or "Something you asked for could not be done." Each member's jobs run apart from the others'; a job and its note wait while Marcel answers or the member owes an answer; a job cancelled meanwhile does not run; a missed job runs once, late. Proven through the real server: a job asked for in a turn is kept, survives a restart and runs on its own in a time zone 14 hours from UTC. Reviewed by the review and test agents; every finding fixed. 745 tests, every planted bug in the job code caught | 2026-12-15 |

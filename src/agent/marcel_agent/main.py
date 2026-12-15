@@ -132,19 +132,21 @@ def assemble(
     clear_staged(data / MEMBERS)
     copy_old_notes(data)
     jobs = Jobs(data / MEMBERS, settings.timezone)
+    conversations = SqliteConversationStore(database=data / 'conversations.sqlite')
     agent = build_agent(
         settings,
         memory_store=memory_store(data / MEMBERS),
         toolsets=toolsets,
         connections=[service.capability() for service in services],
         jobs=jobs,
+        conversations=conversations,
     )
     push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
     app = create_app(
         answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=settings.side_chat_model, jobs=jobs),
         family=family,
         notes=notes,
-        conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),
+        conversations=conversations,
         services=services,
         push=push,
     )
