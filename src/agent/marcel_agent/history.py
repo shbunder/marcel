@@ -8,6 +8,7 @@ from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from marcel_agent.job_runs import JobNotePart, job_note_in
+from marcel_agent.jobs import Outcome
 from marcel_agent.side_chats import SideChatNotePart, note_in
 
 
@@ -48,6 +49,20 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
             if said_at is not None:
                 times[message.id] = said_at.isoformat()
     return {'messages': messages, 'times': times, 'running': running}
+
+
+def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome]) -> SoFar:
+    """What jobs did that is not in the conversation yet, because a turn ran or a question is open (JOB-2),
+    shown at its end so the member sees it at once. The app is shown it; the model is not sent it until it
+    is in the conversation."""
+    shown = [
+        ActivityMessage(
+            id=told.id, activity_type='job_note', content={'instruction': told.instruction, 'text': told.text}
+        ).model_dump(by_alias=True)
+        for told in waiting
+        if told.text is not None
+    ]
+    return {**so_far, 'messages': [*so_far['messages'], *shown]}
 
 
 def _the_job(message_id: str, note: JobNotePart) -> ActivityMessage:

@@ -5,6 +5,7 @@ Through the app's endpoint, with the scripted model and the test's clock (Sunday
 """
 
 import asyncio
+import functools
 import logging
 import threading
 import time
@@ -18,7 +19,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED
 from marcel_agent.config import Settings
-from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, NEEDS_YOU
+from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, NEEDS_YOU, job_note_in
 from tests.support.app_driver import AppDriver, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -36,6 +37,14 @@ def so_far(marcel: AppDriver, headers: dict[str, str] = ANN) -> list[dict[str, A
 
 def job_notes(marcel: AppDriver) -> list[dict[str, Any]]:
     return [message['content'] for message in so_far(marcel) if message.get('activityType') == 'job_note']
+
+
+def stored_notes(marcel: AppDriver, member: str = 'ann') -> list[str]:
+    """What jobs added to the conversation as the model is sent it, apart from what the app is shown."""
+    portal = marcel.client.portal
+    assert portal is not None
+    kept = portal.call(functools.partial(marcel.conversations.load, member, scope=member))
+    return [] if kept is None else [note.content for message in kept.messages if (note := job_note_in(message))]
 
 
 def phone(marcel: AppDriver) -> None:
@@ -146,7 +155,9 @@ def test_a_job_that_fails_says_so_and_is_not_tried_again_at_once(
 def test_a_job_has_the_time_limit_of_a_turn() -> None:
     async def endless(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
         yield 'Thinking. '
-        await asyncio.Event().wait()
+        # Long past the limit, but short enough that a run without one fails the test instead of hanging.
+        await asyncio.sleep(2)
+        yield 'Done after all.'
 
     with start_marcel(Settings(max_seconds_per_turn=0.2)) as marcel:
         marcel.jobs.add('ann', BINS, NOW, 'once')
@@ -210,7 +221,7 @@ def test_while_marcel_answers_the_member_a_job_runs_and_its_note_comes_after_the
     marcel.jobs.add('ann', BINS, NOW, 'once')
 
     marcel.run_due_jobs()
-    meanwhile = (job_notes(marcel), marcel.jobs.of('ann'))
+    meanwhile = (stored_notes(marcel), marcel.jobs.of('ann'))
     marcel.let_marcel_finish()
     marcel.wait_for_the_reply('ann')
     marcel.run_due_jobs()
@@ -228,7 +239,7 @@ def test_a_job_runs_while_the_member_owes_marcel_an_answer(marcel: AppDriver) ->
 
     assert len(marcel.model.sent) == asked_before + 1
     assert marcel.jobs.of('ann') == []
-    assert job_notes(marcel) == []
+    assert stored_notes(marcel) == []
 
 
 def test_a_job_of_someone_no_longer_in_the_family_does_not_run_and_the_others_still_do(marcel: AppDriver) -> None:
@@ -283,7 +294,7 @@ def test_a_job_that_ends_while_marcel_answers_the_member_adds_its_note_in_the_ro
         portal.call(job_may_end.set)
         # The job is done; its note is left for the next round, after the answer.
         running.result(timeout=3)
-        meanwhile = job_notes(marcel)
+        meanwhile = stored_notes(marcel)
         portal.call(turn_may_end.set)
         marcel.wait_for_the_reply('ann')
         marcel.run_due_jobs()
@@ -404,7 +415,7 @@ def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during
         question = marcel.ask_marcel_to_send_a_mail('ann')
         held.let_them_end()
         running.result(timeout=3)
-        meanwhile = job_notes(marcel)
+        meanwhile = stored_notes(marcel)
         marcel.answer('ann', question, approve=False)
         marcel.run_due_jobs()
 
@@ -427,7 +438,7 @@ def test_a_note_waits_while_something_else_writes_to_the_conversation(marcel: Ap
         held.portal.call(busy.__enter__)
         held.let_them_end()
         running.result(timeout=3)
-        meanwhile = job_notes(marcel)
+        meanwhile = stored_notes(marcel)
         held.portal.call(busy.__exit__, None, None, None)
         marcel.run_due_jobs()
 
@@ -495,7 +506,7 @@ def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(marcel: App
     marcel.jobs.add('ann', BINS, NOW, 'once')
 
     marcel.run_due_jobs()
-    meanwhile = (job_notes(marcel), [body for _, _, body in marcel.pushed], marcel.jobs.of('ann'))
+    meanwhile = (stored_notes(marcel), [body for _, _, body in marcel.pushed], marcel.jobs.of('ann'))
     marcel.answer('ann', question, approve=False)
     marcel.run_due_jobs()
 
@@ -580,3 +591,59 @@ def test_one_members_unreadable_job_file_skips_that_member_only(
     [record] = caplog.records
     assert record.getMessage() == "ann's jobs cannot be read; they are skipped"
     assert [message['content']['instruction'] for message in so_far(marcel, BEN)] == ['Remind Ben of football.']
+
+
+def test_a_note_that_must_wait_is_shown_in_the_app_at_once(marcel: AppDriver) -> None:
+    marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+
+    marcel.run_due_jobs()
+
+    # The member sees it; the model is not sent it until the question is answered.
+    [note] = job_notes(marcel)
+    assert note['instruction'] == BINS
+    assert str(note['text']).startswith('Heard 1. Last: Now is the time for a job')
+    assert stored_notes(marcel) == []
+
+
+def test_the_phone_is_told_once_the_note_is_in_the_conversation(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    runs = marcel.server.state.jobs
+    answered = runs.push.answered
+    in_when_told: list[int] = []
+
+    async def told(member: Any, *, body: str) -> None:
+        kept = await marcel.conversations.load('ann', scope='ann')
+        in_when_told.append(0 if kept is None else len(kept.messages))
+        await answered(member, body=body)
+
+    monkeypatch.setattr(runs.push, 'answered', told)
+
+    marcel.run_due_jobs()
+
+    assert in_when_told == [1]
+
+
+def test_one_round_of_jobs_tells_the_phone_once_with_what_matters_most(marcel: AppDriver) -> None:
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.jobs.add('ann', 'Water the plants.', NOW, 'once')
+    marcel.jobs.add('ann', 'Feed the cat.', NOW, 'once')
+    # The first of the three fails; the other two are done.
+    marcel.model.break_next_reply()
+
+    marcel.run_due_jobs()
+
+    assert len(job_notes(marcel)) == 3
+    assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
+
+
+def test_an_unreadable_job_file_leaves_the_conversation_as_it_is(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    (marcel.jobs.members_dir / 'ann').mkdir(exist_ok=True)
+    (marcel.jobs.members_dir / 'ann' / 'jobs.json').write_text('not a job list')
+
+    assert [message['role'] for message in so_far(marcel)] == ['user', 'assistant']

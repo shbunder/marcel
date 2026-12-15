@@ -5,6 +5,8 @@ The clock is fixed in every test. The family lives in Brussels.
 
 import json
 import re
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,6 +15,7 @@ import pytest
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
+from marcel_agent import jobs as jobs_module
 from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.jobs import LONGEST_INSTRUCTION, MOST_JOBS, Job, Jobs, Outcome, UnreadableJobsError
@@ -357,6 +360,41 @@ def test_a_job_list_kept_before_jobs_had_outcomes_is_still_read(members: Path) -
 def test_a_job_file_that_cannot_be_read_says_whose_it_is(members: Path, kept: str) -> None:
     (members / 'ann').mkdir()
     (members / 'ann' / 'jobs.json').write_text(kept)
+
+    with pytest.raises(UnreadableJobsError, match=r"^ann's jobs cannot be read$"):
+        jobs_in(members).of('ann')
+
+
+def test_jobs_added_from_two_threads_at_once_are_all_kept(members: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Marcel's job tools run on a worker thread while the job loop writes the same file.
+    jobs = jobs_in(members)
+    start = threading.Barrier(2)
+    write = jobs_module.write_whole
+
+    def slow_write(path: Path, data: bytes) -> None:
+        # Wide enough that two changes made at once would overlap, unless one waits for the other.
+        time.sleep(0.002)
+        write(path, data)
+
+    monkeypatch.setattr(jobs_module, 'write_whole', slow_write)
+
+    def add_ten(name: str) -> None:
+        start.wait()
+        for number in range(10):
+            jobs.add('ann', f'{name} {number}.', datetime(2026, 12, 21, 8, 0), 'once')
+
+    threads = [threading.Thread(target=add_ten, args=(name,)) for name in ('Left', 'Right')]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(jobs.of('ann')) == 20
+
+
+def test_a_job_file_that_cannot_be_opened_says_whose_it_is(members: Path) -> None:
+    (members / 'ann').mkdir()
+    (members / 'ann' / 'jobs.json').mkdir()
 
     with pytest.raises(UnreadableJobsError, match=r"^ann's jobs cannot be read$"):
         jobs_in(members).of('ann')

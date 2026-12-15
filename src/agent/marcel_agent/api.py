@@ -21,7 +21,7 @@ from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitS
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
-from marcel_agent.jobs import Jobs
+from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
@@ -210,6 +210,15 @@ class _PushAddressGiven(BaseModel):
     sandbox: bool
 
 
+def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
+    """What the member's jobs did that waits to be added to the conversation. A job file that cannot be read
+    leaves the conversation as it is: the job loop logs it."""
+    try:
+        return jobs.outcomes(member.id)
+    except UnreadableJobsError:
+        return []
+
+
 async def _announce(push: Push, conversations: ConversationStore, member: Member) -> None:
     """A reply that ended while nobody watched. One that waits for the phone or the member's yes says to
     open the app (PUSH-2): until then nothing goes on."""
@@ -295,6 +304,7 @@ def _conversation(
         member = member_for(credentials)
         entries = await conversations.load_entries(member.id, scope=member.id, limit=limit)
         so_far = history.for_the_app(entries or [], running=turns.running(member.id))
+        so_far = history.with_waiting_jobs(so_far, _waiting(answering.jobs, member))
         # Read again on every load, so the app shows a new name as soon as the owner has changed it.
         return {**so_far, 'assistant': _assistant(member)}
 

@@ -9,13 +9,15 @@ time. The same file keeps what each started job did until it is in the member's 
 module keeps the list.
 """
 
+import functools
 import json
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Concatenate, Literal
 from zoneinfo import ZoneInfo
 
 from marcel_agent.files import folder_of, write_whole
@@ -80,6 +82,18 @@ class UnreadableJobsError(Exception):
     """A member's job file that does not read as one."""
 
 
+def _one_at_a_time[**P, R](change: Callable[Concatenate['Jobs', P], R]) -> Callable[Concatenate['Jobs', P], R]:
+    """A change reads the file, changes it and writes it back, with no other change in between: Marcel's job
+    tools run on a worker thread while the job loop changes the same file."""
+
+    @functools.wraps(change)
+    def one_at_a_time(jobs: 'Jobs', *args: P.args, **kwargs: P.kwargs) -> R:
+        with jobs.changing:
+            return change(jobs, *args, **kwargs)
+
+    return one_at_a_time
+
+
 class Jobs:
     """Every member's jobs. `now`: the clock, for the tests."""
 
@@ -87,6 +101,7 @@ class Jobs:
         self.members_dir = members_dir
         self.zone = ZoneInfo(timezone)
         self._now = now or _utc_now
+        self.changing = threading.Lock()
 
     def now(self) -> datetime:
         """The time on the clock where the family lives, to the minute, without a time zone."""
@@ -118,10 +133,11 @@ class Jobs:
                 for job in read['jobs']
             ]
             outcomes = [Outcome(told['id'], told['instruction'], told['text']) for told in read['outcomes']]
-        except (ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, TypeError) as error:
             raise UnreadableJobsError(f"{member_id}'s jobs cannot be read") from error
         return jobs, outcomes
 
+    @_one_at_a_time
     def add(self, member_id: str, instruction: str, at: datetime, repeat: str) -> Job:
         """`at`: on the clock where the family lives, unless it carries a time zone of its own. To the minute."""
         if at.tzinfo is not None:
@@ -142,6 +158,7 @@ class Jobs:
         self._keep(member_id, [*jobs, job], outcomes)
         return job
 
+    @_one_at_a_time
     def cancel(self, member_id: str, job_id: str) -> bool:
         jobs, outcomes = self._read(member_id)
         left = [job for job in jobs if job.id != job_id]
@@ -157,6 +174,7 @@ class Jobs:
         now = self.now()
         return [job for job in self.of(member_id) if job.at <= now]
 
+    @_one_at_a_time
     def start(self, member_id: str, job: Job) -> str | None:
         """Before a job runs: gone if it runs once, else at its next time after now, and kept as started,
         in one write. None if it was cancelled meanwhile: it stays cancelled, and does not run."""
@@ -169,19 +187,20 @@ class Jobs:
             if kept.id != job.id:
                 moved.append(kept)
             elif kept.repeat != 'once':
-                at = kept.at
-                while at <= now:
-                    at += _STEP[kept.repeat]
-                moved.append(replace(kept, at=at))
+                # Its first time after now, in one step: however long the server was down.
+                step = _STEP[kept.repeat]
+                moved.append(replace(kept, at=kept.at + ((now - kept.at) // step + 1) * step))
         run = f'run-{uuid.uuid4().hex[:6]}'
         self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, None)])
         return run
 
+    @_one_at_a_time
     def finish(self, member_id: str, run: str, text: str) -> None:
         """What the run did, to be told."""
         jobs, outcomes = self._read(member_id)
         self._keep(member_id, jobs, [replace(told, text=text) if told.id == run else told for told in outcomes])
 
+    @_one_at_a_time
     def forget(self, member_id: str, runs: list[str]) -> None:
         """Once told."""
         jobs, outcomes = self._read(member_id)

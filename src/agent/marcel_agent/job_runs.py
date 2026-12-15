@@ -35,7 +35,7 @@ from pydantic_ai.usage import UsageLimits
 
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.family import FamilyFile, Member
-from marcel_agent.jobs import Job, Jobs, UnreadableJobsError
+from marcel_agent.jobs import Job, Jobs, Outcome, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
 
@@ -60,6 +60,9 @@ _PROMPT = (
     'anything, and you cannot change your notes about them. What you answer is added to your conversation with '
     'them, and their phone is told. Answer in a few lines, as a message to them.'
 )
+_PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_DONE)
+"""What one notification for several jobs says: the first of these that any of them needs."""
+
 _STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
 _FAILED = 'This job could not be done this time: {instruction}'
 _MISSED = 'This job was missed: it was due on {due}. {instruction}'
@@ -151,24 +154,30 @@ class JobRuns:
 
     async def _all_of(self, member: Member, due: list[Job]) -> None:
         # Started, but not finished, before this member's jobs were taken up here: a restart cut it off.
-        for told in self.jobs.outcomes(member.id):
-            if told.text is None:
-                self.jobs.finish(member.id, told.id, _CUT_OFF.format(instruction=told.instruction))
-                await self.push.answered(member, body=JOB_FAILED)
+        bodies = [self._cut_off(member.id, told) for told in self.jobs.outcomes(member.id) if told.text is None]
         for job in due:
-            await self._do(member, job)
+            if (body := await self._do(member, job)) is not None:
+                bodies.append(body)
+        # The note first, so it is there when the member looks; then the phone, once for the round.
         await self._tell(member.id)
+        if bodies:
+            await self.push.answered(member, body=min(bodies, key=_PRESSING.index))
 
-    async def _do(self, member: Member, job: Job) -> None:
+    def _cut_off(self, member_id: str, told: Outcome) -> str:
+        self.jobs.finish(member_id, told.id, _CUT_OFF.format(instruction=told.instruction))
+        return JOB_FAILED
+
+    async def _do(self, member: Member, job: Job) -> str | None:
+        """Runs the job, and says what the phone is to be told. None if it was cancelled meanwhile."""
         run = self.jobs.start(member.id, job)
         if run is None:
-            return
+            return None
         if self.jobs.now() - job.at > LATEST:
             text, body = _MISSED.format(due=_said(job.at), instruction=job.instruction), JOB_FAILED
         else:
             text, body = await self._run(member, job)
         self.jobs.finish(member.id, run, text)
-        await self.push.answered(member, body=body)
+        return body
 
     async def _run(self, member: Member, job: Job) -> tuple[str, str]:
         """What the job answered, and what the member's phone is told."""
