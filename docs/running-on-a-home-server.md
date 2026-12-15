@@ -145,6 +145,7 @@ What is in it:
 | `family.json` | Members, roles, daily limits, each member's assistant name and tone. Written by the add-member command and by pairing |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite` | Every member's conversation |
+| `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
 | `memory.sqlite.copied` | Each member's notes as they were kept before 2026-12-15, in `memory.sqlite`. At the first start after the update its notes are copied into each member's `memory/` folder and the file is renamed, so the copy is done once and a note forgotten later does not come back. Not used after that, and not in the nightly backup (it takes `*.sqlite`). It also still holds notes members later asked Marcel to forget: delete it once you have checked the members' `memory/` folders |
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |

@@ -16,7 +16,7 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent import jobs as jobs_module
-from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
+from marcel_agent.agent import Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.jobs import LONGEST_INSTRUCTION, MOST_JOBS, Job, Jobs, Outcome, UnreadableJobsError
 from tests.unit.test_files import ANN, BEN, _next, ordinary_permissions  # noqa: F401  (a fixture)
@@ -54,7 +54,10 @@ def jobs_in(members: Path, clock: Callable[[], datetime] | None = None) -> Jobs:
 
 def marcel(members: Path, jobs: Jobs) -> MarcelAgent:
     return build_agent(
-        Settings(data_dir=members.parent, timezone=BRUSSELS), memory_store=InMemoryMemoryStore(), toolsets=[], jobs=jobs
+        Settings(data_dir=members.parent, timezone=BRUSSELS),
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[],
+        kept=Kept(jobs=jobs),
     )
 
 

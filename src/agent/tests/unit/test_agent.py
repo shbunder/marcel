@@ -21,6 +21,7 @@ from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 from marcel_agent.agent import (
     INSTRUCTIONS,
     MARCELS_OWN_TOOLS,
+    Kept,
     MarcelAgent,
     MemberDeps,
     assistant_block,
@@ -363,8 +364,10 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
         memory_store=InMemoryMemoryStore(),
         toolsets=[],
         connections=[replace(group, defer_loading=True)],
-        jobs=Jobs(tmp_path, 'Europe/Brussels'),
-        conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite'),
+        kept=Kept(
+            jobs=Jobs(tmp_path, 'Europe/Brussels'),
+            conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite'),
+        ),
     )
     with agent.override(model=FunctionModel(reply)):
         await agent.run('Hi', deps=ANN)

@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
-from marcel_agent.agent import MEMORY, MarcelAgent, MemberDeps, build_agent
+from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
@@ -23,6 +23,7 @@ from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
 from marcel_agent.jobs import Jobs
 from marcel_agent.notes import Notes
 from marcel_agent.push import ApplePush, Push, PushAddresses
+from marcel_agent.spending import SqliteSpendStore
 
 logger = logging.getLogger(__name__)
 
@@ -138,8 +139,7 @@ def assemble(
         memory_store=memory_store(data / MEMBERS),
         toolsets=toolsets,
         connections=[service.capability() for service in services],
-        jobs=jobs,
-        conversations=conversations,
+        kept=Kept(jobs=jobs, conversations=conversations, spending=SqliteSpendStore(data / 'spending.sqlite')),
     )
     push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
     app = create_app(

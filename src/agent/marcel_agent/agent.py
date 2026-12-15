@@ -22,7 +22,7 @@ from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionTools
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
-from pydantic_ai_harness.spend_limits import Budget, SpendLimits
+from pydantic_ai_harness.spend_limits import BatchSpendStore, Budget, InMemorySpendStore, SpendLimits
 from pydantic_ai_harness.step_persistence import RunRecord
 
 from marcel_agent.config import Settings
@@ -344,18 +344,30 @@ class MainConversations:
         return [] if kept is None else kept.messages
 
 
+@dataclass(frozen=True)
+class Kept:
+    """Where Marcel keeps what outlasts a turn, besides memory. Each left out has its own meaning.
+
+    `jobs`: the members' jobs (JOB-1). Left out, Marcel has no job tools.
+    `conversations`: the conversations, for Marcel to search (CTX-2). Left out, it cannot.
+    `spending`: what each member spent (BE-4). Left out, it is counted in memory and a restart forgets it.
+    """
+
+    jobs: Jobs | None = None
+    conversations: ConversationStore | None = None
+    spending: BatchSpendStore | None = None
+
+
 def build_agent(
     settings: Settings,
     *,
     memory_store: MemoryStore,
     toolsets: Sequence[AbstractToolset[MemberDeps]],
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
-    jobs: Jobs | None = None,
-    conversations: ConversationStore | None = None,
+    kept: Kept = Kept(),
 ) -> MarcelAgent:
     """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities.
-    `jobs`: where the members' jobs are kept (JOB-1). Left out, Marcel has no job tools.
-    `conversations`: where the conversations are kept, for Marcel to search (CTX-2). Left out, it cannot."""
+    `kept`: where jobs, conversations and spending are kept."""
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -364,7 +376,8 @@ def build_agent(
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
                 Budget(name=TURN_BUDGET, tokens=settings.max_tokens_per_turn, window='run'),
-            ]
+            ],
+            store=kept.spending or InMemorySpendStore(),
         ),
         AnthropicCompaction(token_threshold=settings.compaction_token_threshold),
         # The member's name and tone for their assistant, right after the fixed text.
@@ -382,11 +395,11 @@ def build_agent(
         # Tokens per answer by how they are billed, in the server's log.
         LogUsage(),
     ]
-    if jobs is not None:
-        capabilities.append(KeepJobs(jobs=jobs))
-    if conversations is not None:
+    if kept.jobs is not None:
+        capabilities.append(KeepJobs(jobs=kept.jobs))
+    if kept.conversations is not None:
         # Exact words the summary of older messages lost, from the member's own conversation only.
-        capabilities.append(ConversationSearch(MainConversations(conversations), scope='conversation'))
+        capabilities.append(ConversationSearch(MainConversations(kept.conversations), scope='conversation'))
     capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))

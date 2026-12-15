@@ -28,7 +28,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
+from marcel_agent.agent import Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
@@ -341,7 +341,10 @@ def start_marcel(
     jobs = Jobs(Path(tempfile.mkdtemp()), settings.timezone, now=clock)
     conversations = InMemoryConversationStore()
     agent = build_agent(
-        settings, memory_store=InMemoryMemoryStore(), toolsets=[tools], jobs=jobs, conversations=conversations
+        settings,
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[tools],
+        kept=Kept(jobs=jobs, conversations=conversations),
     )
     model = ScriptedModel()
     # The agent's own model, not an override: an override would also replace the model a side

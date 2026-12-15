@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,13 +25,16 @@ from pydantic_ai_harness.memory import SqliteMemoryStore
 
 from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
-from marcel_agent.family import hash_token
+from marcel_agent.family import FamilyFile, hash_token
 from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
 from marcel_agent.push import ApplePush, PushAddress, PushAddresses
-from tests.support.app_driver import impatient, reply_text, turn_body
+from tests.support.app_driver import events_in, impatient, reply_text, turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}
+
+PRICED = 'claude-sonnet-4-5'
+"""A model the price list knows, so a stand-in's reply costs money against a daily limit."""
 
 
 @pytest.fixture
@@ -119,6 +123,28 @@ def test_the_assembled_backend_lets_marcel_search_the_stored_conversation(data_d
         response = TestClient(backend.app).post('/agent', json=turn_body('Which restaurant?'), headers=ANN)
 
     assert 'The restaurant was Chez Lola' in reply_text(response.text)
+
+
+def test_what_a_member_spent_today_still_counts_after_a_restart(data_dir: Path) -> None:
+    """BE-4: a restart must not give a member a fresh daily limit."""
+    # One short reply of a priced model costs about $0.0002, so one reply passes this limit.
+    FamilyFile(data_dir / 'family.json').change('ann', daily_budget_usd=Decimal('0.0001'))
+
+    async def priced(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield 'Done.'
+
+    def turn(text: str) -> str:
+        backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+        with backend.agent.override(model=FunctionModel(stream_function=priced, model_name=PRICED)):
+            return TestClient(backend.app).post('/agent', json=turn_body(text), headers=ANN).text
+
+    assert reply_text(turn('Before the restart')) == 'Done.'
+
+    told = events_in(turn('After the restart'))[-1]
+
+    assert (told['type'], told['code']) == ('RUN_ERROR', 'daily_limit')
+    # Exact name, beside the other databases the nightly backup copies (the Mac ignores letter case).
+    assert 'spending.sqlite' in {path.name for path in data_dir.iterdir()}
 
 
 def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

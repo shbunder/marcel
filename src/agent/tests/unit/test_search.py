@@ -13,7 +13,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import build_agent
+from marcel_agent.agent import Kept, build_agent
 from marcel_agent.config import Settings
 from tests.support.app_driver import AppDriver
 
@@ -78,5 +78,5 @@ def test_the_search_is_set_up_without_a_warning(tmp_path: Path) -> None:
             Settings(),
             memory_store=InMemoryMemoryStore(),
             toolsets=[],
-            conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite'),
+            kept=Kept(conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite')),
         )
