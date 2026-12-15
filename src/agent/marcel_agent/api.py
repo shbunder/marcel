@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, TypedDict
 
 from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
@@ -20,6 +20,8 @@ from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitService, Relayed, a_connection_id
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
+from marcel_agent.job_runs import JobRuns, running_every
+from marcel_agent.jobs import Jobs
 from marcel_agent.notes import Notes
 from marcel_agent.push import Push, PushAddress
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
@@ -50,14 +52,18 @@ def _assistant(member: Member) -> _AssistantShown:
 
 @dataclass(frozen=True)
 class Answering:
-    """What answers the member: the one agent, how long a turn may take, and the model side chats use.
+    """What answers the member: the one agent, how long a turn may take, the model side chats use, and
+    the members' jobs.
 
-    `side_chat_model`: None is the agent's own model.
+    `side_chat_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
+    `run_jobs_every` seconds while the server runs; None: not on their own.
     """
 
     agent: MarcelAgent
     max_seconds_per_turn: float
     side_chat_model: Model | str | None = None
+    jobs: Jobs = field(kw_only=True)
+    run_jobs_every: float | None = 60.0
 
 
 def create_app(
@@ -75,19 +81,30 @@ def create_app(
 
     `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
     key it keeps the phones' addresses and sends nothing."""
+    main_turns = Turns()
+    runs = JobRuns(
+        jobs=answering.jobs,
+        agent=answering.agent,
+        family=family,
+        conversations=conversations,
+        turns=main_turns,
+        push=push,
+        max_seconds=answering.max_seconds_per_turn,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         for service in services:
             await service.refresh()
-        yield
+        async with running_every(runs, answering.run_jobs_every):
+            yield
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
-    main_turns = Turns()
-    # Reachable from outside, so a test can wait for a turn the app no longer follows.
+    # Reachable from outside, so a test can wait for a turn the app no longer follows, or run due jobs.
     app.state.turns = main_turns
+    app.state.jobs = runs
     app.include_router(_conversation(answering, family, conversations, main_turns, push))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
@@ -183,13 +200,7 @@ def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
 
 
 def _deps(member: Member) -> MemberDeps:
-    return MemberDeps(
-        member_id=member.id,
-        role=member.role,
-        connections_token=member.connections_token,
-        daily_budget_usd=member.daily_budget_usd,
-        assistant=member.assistant,
-    )
+    return MemberDeps.of(member)
 
 
 class _PushAddressGiven(BaseModel):

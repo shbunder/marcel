@@ -20,6 +20,7 @@ from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
+from marcel_agent.jobs import Jobs
 from marcel_agent.notes import Notes
 from marcel_agent.push import ApplePush, Push, PushAddresses
 
@@ -130,15 +131,17 @@ def assemble(
     (data / MEMBERS).mkdir(mode=0o700, exist_ok=True)
     clear_staged(data / MEMBERS)
     copy_old_notes(data)
+    jobs = Jobs(data / MEMBERS, settings.timezone)
     agent = build_agent(
         settings,
         memory_store=memory_store(data / MEMBERS),
         toolsets=toolsets,
         connections=[service.capability() for service in services],
+        jobs=jobs,
     )
     push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
     app = create_app(
-        answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=settings.side_chat_model),
+        answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=settings.side_chat_model, jobs=jobs),
         family=family,
         notes=notes,
         conversations=SqliteConversationStore(database=data / 'conversations.sqlite'),

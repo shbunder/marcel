@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -27,7 +28,8 @@ from marcel_agent.agent import (
     member_id,
 )
 from marcel_agent.config import Settings
-from marcel_agent.family import Assistant
+from marcel_agent.family import Assistant, Member
+from marcel_agent.jobs import Jobs
 
 pytestmark = pytest.mark.anyio
 
@@ -342,7 +344,7 @@ async def test_each_model_answer_is_logged_with_its_tokens_by_how_they_are_bille
     ]
 
 
-async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_given() -> None:
+async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_given(tmp_path: Path) -> None:
     """A connection service's tool by one of these names is left out (KIT-8b), so the list must not fall behind."""
     offered: set[str] = set()
 
@@ -356,9 +358,28 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
 
     group = Capability[MemberDeps](id='service/group', description='A group', toolsets=[FunctionToolset([a_tool])])
     agent = build_agent(
-        Settings(), memory_store=InMemoryMemoryStore(), toolsets=[], connections=[replace(group, defer_loading=True)]
+        Settings(),
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[],
+        connections=[replace(group, defer_loading=True)],
+        jobs=Jobs(tmp_path, 'Europe/Brussels'),
     )
     with agent.override(model=FunctionModel(reply)):
         await agent.run('Hi', deps=ANN)
 
     assert offered == MARCELS_OWN_TOOLS
+
+
+def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
+    robin = Assistant(name='Robin', tone='warm')
+    ben = Member('ben', 'Ben', 'member', 'hash', 'ben-gateway', Decimal('2.50'), assistant=robin)
+
+    assert MemberDeps.of(ben) == MemberDeps(
+        member_id='ben',
+        role='member',
+        connections_token='ben-gateway',
+        daily_budget_usd=Decimal('2.50'),
+        assistant=Assistant(name='Robin', tone='warm'),
+        unattended=False,
+    )
+    assert MemberDeps.of(ben, unattended=True).unattended is True

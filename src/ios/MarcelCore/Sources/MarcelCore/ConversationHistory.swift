@@ -48,6 +48,11 @@ public enum ConversationHistory {
                 reply?.add(message, at: time)
             case "tool":
                 reply?.answered(message.toolCallId, at: time)
+            case "activity" where message.activityType == "job_note":
+                // What a job the member asked for did, added by the backend while nobody watched (JOB-1).
+                guard let text = message.note?.text else { continue }
+                endReply()
+                rows.append(ChatMessage(id: message.id, author: .marcel, text: text, time: time))
             default:
                 continue
             }
@@ -116,8 +121,13 @@ private struct SoFar: Decodable {
         var content: String?
         var toolCalls: [Call]?
         var toolCallId: String?
+        var activityType: String?
+        /// An activity's content, such as what a job did.
+        var note: Note?
 
-        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId }
+        struct Note: Decodable { var text: String? }
+
+        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -126,6 +136,8 @@ private struct SoFar: Decodable {
             content = try? values.decodeIfPresent(String.self, forKey: .content)
             toolCalls = try values.decodeIfPresent([Call].self, forKey: .toolCalls)
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
+            activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
+            note = try? values.decodeIfPresent(Note.self, forKey: .content)
         }
     }
 

@@ -135,6 +135,7 @@ Everything Marcel keeps is in the Docker volume `marcel-data` (mounted at `/data
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. Made the first time Marcel uses its file tools for that member, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
+| `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats. Changed only by Marcel's job tools. marcel-agent looks every minute for a job whose time has come |
 
 marcel-agent will not start without `family.json`; adding the first member creates it.
 

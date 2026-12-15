@@ -83,11 +83,12 @@ class Push:
         # None: no key from Apple yet, so nothing is sent; the addresses are kept all the same.
         self.sender = sender
 
-    async def answered(self, member: Member) -> None:
+    async def answered(self, member: Member, *, body: str = ANSWERED) -> None:
+        """`body`: one of the fixed texts, never anything Marcel said."""
         to = self.addresses.of(member.id, token_sha256=member.token_sha256)
         if self.sender is None or to is None:
             return
-        if not await self.sender.send(to, title=member.assistant.name, body=ANSWERED):
+        if not await self.sender.send(to, title=member.assistant.name, body=body):
             self.addresses.forget(member.id, to)
 
 

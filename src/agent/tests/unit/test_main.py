@@ -2,10 +2,12 @@ import asyncio
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx2
 import jwt
@@ -14,7 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelMessage
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
@@ -497,3 +499,40 @@ def test_only_a_members_own_notes_are_copied(data_dir: Path, caplog: pytest.LogC
     assert [record.getMessage() for record in caplog.records] == [
         "6 notes in the old memory database belong to no member's folder and were not copied"
     ]
+
+
+def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(data_dir: Path) -> None:
+    # Fourteen hours ahead of UTC: a job kept or run in the wrong time zone is not due.
+    settings = Settings(fallback_model='', data_dir=data_dir, timezone='Pacific/Kiritimati')
+    backend = assemble(settings, toolsets=[])
+    now = datetime.now(ZoneInfo(settings.timezone))
+    if now.second >= 55:  # So the minute asked for has not passed by the time the job is kept.
+        time.sleep(6)
+        now = datetime.now(ZoneInfo(settings.timezone))
+    asked: list[int] = []
+
+    async def asks_for_a_job(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        asked.append(1)
+        if len(asked) == 1:
+            arguments = json.dumps({'instruction': 'Say hello.', 'first_time': f'{now:%Y-%m-%d %H:%M}'})
+            yield {0: DeltaToolCall(name='schedule_job', json_args=arguments)}
+        else:
+            yield 'Done.'
+
+    with backend.agent.override(model=FunctionModel(stream_function=asks_for_a_job)):
+        assert TestClient(backend.app).post('/agent', json=turn_body('Remind me'), headers=ANN).status_code == 200
+    kept = json.loads((data_dir / 'members' / 'ann' / 'jobs.json').read_text())
+
+    # Started again, the server looks for due jobs at once and every minute after; nobody asks it to.
+    restarted = assemble(settings, toolsets=[])
+    answers = TestModel(call_tools=[], custom_output_text='Hello, Ann.')
+    with restarted.agent.override(model=answers), TestClient(restarted.app) as client:
+        so_far: list[dict[str, object]] = []
+        for _ in range(100):
+            so_far = client.get('/conversation', headers=ANN).json()['messages']
+            if so_far[-1]['role'] == 'activity':
+                break
+            time.sleep(0.05)
+
+    assert [job['instruction'] for job in kept] == ['Say hello.']
+    assert so_far[-1]['content'] == {'instruction': 'Say hello.', 'text': 'Hello, Ann.'}

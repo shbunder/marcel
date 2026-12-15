@@ -1,0 +1,293 @@
+"""JOB-1: jobs on a schedule. A member asks, Marcel keeps the job in their folder, and runs it on time.
+
+The clock is fixed in every test. The family lives in Brussels.
+"""
+
+import json
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai_harness.memory import InMemoryMemoryStore
+
+from marcel_agent.agent import MarcelAgent, MemberDeps, build_agent
+from marcel_agent.config import Settings
+from marcel_agent.jobs import LONGEST_INSTRUCTION, MOST_JOBS, Job, Jobs
+from tests.unit.test_files import ANN, BEN, _next, ordinary_permissions  # noqa: F401  (a fixture)
+
+pytestmark = pytest.mark.anyio
+
+BRUSSELS = 'Europe/Brussels'
+# Tuesday 15 December 2026, 10:00 in Brussels.
+NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return 'asyncio'
+
+
+class Clock:
+    def __init__(self, now: datetime = NOW) -> None:
+        self.now = now
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def members(tmp_path: Path) -> Path:
+    folder = tmp_path / 'data' / 'members'
+    folder.mkdir(parents=True, mode=0o700)
+    return folder
+
+
+def jobs_in(members: Path, clock: Callable[[], datetime] | None = None) -> Jobs:
+    return Jobs(members, BRUSSELS, now=clock or Clock())
+
+
+def marcel(members: Path, jobs: Jobs) -> MarcelAgent:
+    return build_agent(
+        Settings(data_dir=members.parent, timezone=BRUSSELS), memory_store=InMemoryMemoryStore(), toolsets=[], jobs=jobs
+    )
+
+
+async def ask(agent: MarcelAgent, deps: MemberDeps, *calls: tuple[str, dict[str, object]]) -> str:
+    """One turn in which the model makes these calls, then answers with what they said."""
+    with agent.override(model=FunctionModel(lambda messages, info: _next(messages, calls))):
+        result = await agent.run('Please', deps=deps)
+    assert isinstance(result.output, str), result.output
+    return result.output
+
+
+def schedule(instruction: str, first_time: str, repeat: str = 'once') -> tuple[str, dict[str, object]]:
+    return ('schedule_job', {'instruction': instruction, 'first_time': first_time, 'repeat': repeat})
+
+
+BINS = 'Remind Ann to put the bins out.'
+
+
+# Asking for a job.
+
+
+async def test_marcel_keeps_a_job_the_member_asks_for_in_their_own_folder(members: Path) -> None:
+    jobs = jobs_in(members)
+
+    answer = await ask(marcel(members, jobs), ANN, schedule(BINS, '2026-12-21 08:00', 'weekly'))
+
+    [job] = jobs.of('ann')
+    assert answer == f'Done: every Monday at 08:00, first on Monday 21 December 2026. Its id is {job.id}.'
+    assert (job.instruction, job.at, job.repeat) == (BINS, datetime(2026, 12, 21, 8, 0), 'weekly')
+    kept = members / 'ann' / 'jobs.json'
+    assert json.loads(kept.read_text()) == [
+        {'id': job.id, 'instruction': BINS, 'at': '2026-12-21T08:00', 'repeat': 'weekly'}
+    ]
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert (members / 'ann').stat().st_mode & 0o777 == 0o700
+    assert jobs.of('ben') == []
+
+
+async def test_each_kind_of_repeat_is_said_back_plainly(members: Path) -> None:
+    jobs = jobs_in(members)
+
+    answers = await ask(
+        marcel(members, jobs),
+        ANN,
+        schedule('Check the parcel.', '2026-12-16T09:30'),
+        schedule('Say good morning.', '2026-12-16 07:00', 'daily'),
+    )
+
+    once, daily = jobs.of('ann')
+    assert answers == (
+        f'Done: once, on Wednesday 16 December 2026 at 09:30. Its id is {once.id}.\n---\n'
+        f'Done: every day at 07:00, first on Wednesday 16 December 2026. Its id is {daily.id}.'
+    )
+
+
+@pytest.mark.parametrize(
+    ('first_time', 'repeat', 'refusal'),
+    [
+        ('2026-12-15 09:59', 'once', 'That time has passed: it is now Tuesday 15 December 2026, 10:00.'),
+        ('next Monday', 'once', 'Give the time as 2026-12-21 08:00, where the family lives.'),
+        ('2026-12-21 08:00', 'hourly', 'A job runs once, daily or weekly.'),
+    ],
+)
+async def test_a_job_marcel_cannot_keep_is_refused_with_the_reason(
+    members: Path, first_time: str, repeat: str, refusal: str
+) -> None:
+    jobs = jobs_in(members)
+
+    answer = await ask(marcel(members, jobs), ANN, schedule(BINS, first_time, repeat))
+
+    assert answer == refusal
+    assert jobs.of('ann') == []
+    assert not (members / 'ann' / 'jobs.json').exists()
+
+
+async def test_an_instruction_too_long_to_be_a_job_is_refused(members: Path) -> None:
+    jobs = jobs_in(members)
+
+    answer = await ask(marcel(members, jobs), ANN, schedule('x' * 1001, '2026-12-21 08:00'))
+
+    assert answer == 'Keep the instruction under 1000 characters.'
+    assert jobs.of('ann') == []
+
+
+async def test_a_member_has_at_most_twenty_jobs(members: Path) -> None:
+    jobs = jobs_in(members)
+    for number in range(MOST_JOBS):
+        jobs.add('ann', f'Job {number}', datetime(2026, 12, 21, 8, 0), 'once')
+
+    answer = await ask(marcel(members, jobs), ANN, schedule(BINS, '2026-12-21 08:00'))
+
+    assert answer == 'You already have 20 jobs, the most there can be. Cancel one first.'
+    assert len(jobs.of('ann')) == MOST_JOBS
+
+
+async def test_a_member_lists_and_cancels_their_own_jobs_only(members: Path) -> None:
+    jobs = jobs_in(members)
+    bins = jobs.add('ann', BINS, datetime(2026, 12, 21, 8, 0), 'weekly')
+    parcel = jobs.add('ann', 'Check the parcel.', datetime(2026, 12, 16, 9, 30), 'once')
+    bens = jobs.add('ben', 'Water the plants.', datetime(2026, 12, 16, 18, 0), 'daily')
+
+    listed = await ask(marcel(members, jobs), ANN, ('list_jobs', {}))
+    cancelled = await ask(
+        marcel(members, jobs), ANN, ('cancel_job', {'job_id': bins.id}), ('cancel_job', {'job_id': bens.id})
+    )
+
+    assert listed == (
+        f'{bins.id}: every Monday at 08:00, next on Monday 21 December 2026. {BINS}\n'
+        f'{parcel.id}: once, on Wednesday 16 December 2026 at 09:30. Check the parcel.'
+    )
+    assert cancelled == f'Cancelled {bins.id}.\n---\nThere is no job {bens.id}.'
+    assert jobs.of('ann') == [parcel]
+    assert jobs.of('ben') == [bens]
+
+
+async def test_with_no_jobs_the_list_says_so(members: Path) -> None:
+    assert await ask(marcel(members, jobs_in(members)), BEN, ('list_jobs', {})) == 'There are no jobs.'
+
+
+# When a job is due, and when it runs next.
+
+
+def test_only_jobs_whose_time_has_come_are_due_for_every_member(members: Path) -> None:
+    clock = Clock()
+    jobs = jobs_in(members, clock)
+    late = jobs.add('ann', 'Late.', datetime(2026, 12, 15, 10, 0), 'once')
+    jobs.add('ann', 'Later.', datetime(2026, 12, 15, 10, 1), 'once')
+    bens = jobs.add('ben', 'Now.', datetime(2026, 12, 15, 10, 0), 'daily')
+    clock.now = datetime(2026, 12, 15, 9, 0, 30, tzinfo=UTC)
+
+    assert jobs.due() == [('ann', late), ('ben', bens)]
+
+
+def test_a_job_that_ran_once_is_gone_and_a_repeating_one_moves_on(members: Path) -> None:
+    jobs = jobs_in(members)
+    once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
+    daily = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
+
+    assert jobs.moved_on('ann', once) is True
+    assert jobs.moved_on('ann', daily) is True
+
+    assert jobs.of('ann') == [Job(id=daily.id, instruction='Daily.', at=datetime(2026, 12, 16, 10, 0), repeat='daily')]
+
+
+def test_a_job_missed_while_the_server_was_down_runs_once_and_then_keeps_its_time(members: Path) -> None:
+    clock = Clock(datetime(2026, 12, 10, 6, 0, tzinfo=UTC))
+    jobs = jobs_in(members, clock)
+    job = jobs.add('ann', 'Good morning.', datetime(2026, 12, 10, 8, 0), 'daily')
+    clock.now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
+
+    assert jobs.due() == [('ann', job)]
+    jobs.moved_on('ann', job)
+
+    assert jobs.due() == []
+    [moved] = jobs.of('ann')
+    assert moved.at == datetime(2026, 12, 16, 8, 0)
+
+
+def test_a_weekly_job_keeps_its_hour_on_the_clock_when_summer_time_starts(members: Path) -> None:
+    clock = Clock(datetime(2027, 3, 22, 6, 0, tzinfo=UTC))
+    jobs = jobs_in(members, clock)
+    job = jobs.add('ann', BINS, datetime(2027, 3, 22, 8, 0), 'weekly')
+    # 08:00 in Brussels in winter is 07:00 in UTC.
+    clock.now = datetime(2027, 3, 22, 7, 0, tzinfo=UTC)
+    jobs.moved_on('ann', jobs.due()[0][1])
+    [moved] = jobs.of('ann')
+
+    # In summer, 08:00 in Brussels is 06:00 in UTC: due then, not an hour later.
+    clock.now = datetime(2027, 3, 29, 5, 59, tzinfo=UTC)
+    not_yet = jobs.due()
+    clock.now = datetime(2027, 3, 29, 6, 0, tzinfo=UTC)
+
+    assert job.at == datetime(2027, 3, 22, 8, 0)
+    assert moved.at == datetime(2027, 3, 29, 8, 0)
+    assert not_yet == []
+    assert jobs.due() == [('ann', moved)]
+
+
+def test_a_job_cancelled_while_it_ran_stays_cancelled(members: Path) -> None:
+    jobs = jobs_in(members)
+    job = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
+    jobs.cancel('ann', job.id)
+
+    assert jobs.moved_on('ann', job) is False
+    assert jobs.of('ann') == []
+
+
+def test_a_folder_that_is_not_a_members_has_no_jobs(members: Path) -> None:
+    jobs = jobs_in(members)
+    (members / '.memory-operations.json').write_text('[]')
+    (members / 'ann').mkdir()
+
+    assert jobs.due() == []
+    with pytest.raises(ValueError, match=r"^the member id '\.\./ann' cannot name a folder$"):
+        jobs.of('../ann')
+
+
+async def test_a_job_is_kept_to_the_minute_on_the_familys_clock_and_runs_once_unless_asked(members: Path) -> None:
+    clock = Clock(datetime(2026, 12, 15, 9, 0, 30, tzinfo=UTC))
+    jobs = jobs_in(members, clock)
+
+    answer = await ask(
+        marcel(members, jobs),
+        ANN,
+        ('schedule_job', {'instruction': 'Now.', 'first_time': '2026-12-15 10:00'}),
+        ('schedule_job', {'instruction': 'Later.', 'first_time': '2026-12-21T08:00:45.5+01:00'}),
+    )
+
+    now, later = jobs.of('ann')
+    assert answer.startswith('Done: once, on Tuesday 15 December 2026 at 10:00.')
+    assert (now.at, now.repeat) == (datetime(2026, 12, 15, 10, 0), 'once')
+    assert (later.at, later.repeat) == (datetime(2026, 12, 21, 8, 0), 'once')
+    assert jobs.add('ann', 'Kept as given.', datetime(2026, 12, 21, 8, 0, 45, 5), 'once').at == datetime(
+        2026, 12, 21, 8, 0
+    )
+
+
+def test_a_time_given_with_its_time_zone_is_kept_on_the_familys_clock(members: Path) -> None:
+    in_brussels, far_east = jobs_in(members), Jobs(members, 'Pacific/Kiritimati', now=Clock())
+    seven_in_london = datetime(2026, 12, 21, 7, 0, tzinfo=UTC)
+
+    # 07:00 in UTC is 08:00 in Brussels in winter, and 21:00 on Kiritimati, whatever this computer's own zone.
+    assert in_brussels.add('ann', 'Seven in London.', seven_in_london, 'once').at == datetime(2026, 12, 21, 8, 0)
+    assert far_east.add('ben', 'Seven in London.', seven_in_london, 'once').at == datetime(2026, 12, 21, 21, 0)
+
+
+def test_an_instruction_of_exactly_the_longest_length_is_kept_with_a_short_id(members: Path) -> None:
+    job = jobs_in(members).add('ann', 'x' * LONGEST_INSTRUCTION, datetime(2026, 12, 21, 8, 0), 'once')
+
+    assert len(job.instruction) == LONGEST_INSTRUCTION
+    assert re.fullmatch(r'job-[0-9a-f]{6}', job.id)
+
+
+def test_without_a_clock_of_its_own_the_job_list_tells_the_real_time(members: Path) -> None:
+    before = datetime.now(UTC).replace(tzinfo=None, second=0, microsecond=0)
+
+    now = Jobs(members, 'UTC').now()
+
+    assert before <= now <= before + timedelta(minutes=1)

@@ -33,6 +33,7 @@ from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
 from marcel_agent.family import FamilyFile, Member, hash_token
+from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.notes import Notes
 from marcel_agent.push import Push, PushAddress, PushAddresses
@@ -53,6 +54,8 @@ class ScriptedModel:
         self._breaks_next_reply = False
         # What each request handed the model: its instructions and the messages, as the model got them.
         self.sent: list[tuple[str | None, list[ModelMessage]]] = []
+        # The names of the tools each request offered the model.
+        self.offered: list[set[str]] = []
 
     def break_next_reply(self) -> None:
         """Make the next reply fail after its first words, as when the model's service goes down."""
@@ -69,6 +72,7 @@ class ScriptedModel:
 
     async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
         self.sent.append((info.instructions, list(messages)))
+        self.offered.append({tool.name for tool in info.function_tools})
         heard = [
             part.content
             for message in messages
@@ -142,10 +146,18 @@ class AppDriver:
     apple: 'StandInApple'
     # The app as create_app made it, before the test's own wrapping.
     server: FastAPI
+    # The members' jobs (JOB-1), on the test's clock.
+    jobs: Jobs
 
     @property
     def pushed(self) -> list[tuple[PushAddress, str, str]]:
         return self.apple.sent
+
+    def run_due_jobs(self) -> None:
+        """What the server does every minute: run the jobs whose time has come, and wait for them."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(self.server.state.jobs.run_due)
 
     def apple_forgets(self, address: str) -> None:
         """Apple no longer knows this phone's address, as when the app was deleted."""
@@ -301,9 +313,12 @@ def start_marcel(
     *,
     kit: Callable[[Notes], KitService] | None = None,
     kits: Sequence[Callable[[Notes], KitService]] = (),
+    run_jobs_every: float | None = None,
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
-    given the notes marcel-agent signs with. Left out, the family has none. `kits`: several, in order."""
+    given the notes marcel-agent signs with. Left out, the family has none. `kits`: several, in order.
+    `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
+    itself with `run_due_jobs`."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -322,19 +337,26 @@ def start_marcel(
         outbox.append(f'plumber on {day}')
         return 'booked'
 
-    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools])
+    clock = Clock()
+    jobs = Jobs(Path(tempfile.mkdtemp()), settings.timezone, now=clock)
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools], jobs=jobs)
     model = ScriptedModel()
     # The agent's own model, not an override: an override would also replace the model a side
     # chat is given, and a test could not tell which one answered.
     agent.model = FunctionModel(stream_function=model.reply, model_name=MAIN_MODEL)
     conversations = InMemoryConversationStore()
-    clock = Clock()
     family = FamilyFile(family_file(FAMILY), clock=clock)
     notes = Notes.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
     apple = StandInApple()
     app = create_app(
-        answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=side_chat_model),
+        answering=Answering(
+            agent,
+            settings.max_seconds_per_turn,
+            side_chat_model=side_chat_model,
+            jobs=jobs,
+            run_jobs_every=run_jobs_every,
+        ),
         family=family,
         notes=notes,
         conversations=conversations,
@@ -356,6 +378,7 @@ def start_marcel(
             notes=notes,
             apple=apple,
             server=app,
+            jobs=jobs,
         )
 
 

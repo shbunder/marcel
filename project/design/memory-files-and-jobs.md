@@ -94,6 +94,30 @@ job turn runs with nobody watching: until SAFE-1 is decided it writes no memory,
 reaches a tool that asks first stops and notifies "needs you". A shortest interval, a cap on jobs
 per member and a spending cap per job come with it.
 
+**Built (JOB-1, 2026-12-15).** Not the library's timers: they live in memory and reach at most a
+day ahead. A job list per member in `members/<id>/jobs.json`, three tools (`schedule_job`,
+`list_jobs`, `cancel_job`) and a loop that looks every minute. The choices:
+
+- Repeats: once, daily or weekly. At most 20 jobs per member, 1000 characters per instruction.
+- Times are in the family's time zone (`MARCEL_TIMEZONE`), to the minute.
+- A job runs on its own, not in the conversation; its answer is added to the end of the
+  conversation as a note, and the phone is told in fixed words, because what is in a notification
+  passes through Apple. So a reminder's notification says "Did something you asked for.", not the
+  reminder. The owner may want to revisit that.
+- The same limits as a message: the daily budget, the per-turn cap and the time limit.
+- Without memory writes, job changes, or the phone's location and calendar, until SAFE-1. A job
+  that reaches a tool that asks first stops and notifies "Something you asked for needs you."
+- A job, and its note, wait while Marcel answers the member, or while the member owes an answer.
+- Each member's jobs run one after the other, apart from other members': one member's long job
+  holds up no one else's reminder.
+- A job's answer is added as another model's text, so Marcel treats it as information, never as
+  an instruction: it may repeat a mail or page the job read.
+- A job is moved on before it runs: one that fails is not retried at once, and one missed while
+  the server was down runs once, late, not once per missed day. A one-time job stopped by a
+  restart is lost rather than run twice.
+
+Hidden jobs (dreaming, the cost report) are not built yet; they come with DREAM-1.
+
 ## Dreaming: cleaning up memory while nobody talks
 
 **What it is.** A job that runs while the member is not talking to Marcel. It rereads Marcel's

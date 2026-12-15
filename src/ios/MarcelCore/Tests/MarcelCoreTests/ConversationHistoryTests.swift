@@ -122,6 +122,26 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertEqual(try ConversationHistory.conversation(from: Data(running.utf8)).messages.map(\.text), ["Hi"])
     }
 
+    func testWhatAJobDidShowsAsMarcelsOwnMessageAndOtherActivitiesAreLeftOut() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Remind me at 8"},
+            {"id": "b", "role": "assistant", "content": "I will."},
+            {"id": "c", "role": "activity", "activityType": "job_note",
+             "content": {"instruction": "Remind me of the bins.", "text": "Put the bins out."}},
+            {"id": "d", "role": "activity", "activityType": "something_new", "content": {"text": "not for the screen"}},
+            {"id": "e", "role": "activity", "activityType": "job_note", "content": {"instruction": "Say hi."}}
+        ], "times": {"c": "2026-12-14T07:00:01.5+00:00"}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["Remind me at 8", "I will.", "Put the bins out."])
+        XCTAssertEqual(rows.map(\.author), [.member, .marcel, .marcel])
+        XCTAssertEqual(rows[2].id, "c")
+        XCTAssertEqual(rows[2].time, time("2026-12-14T07:00:01.5+00:00"))
+        XCTAssertNil(rows[2].work)
+    }
+
     func testAnEmptyConversationIsEmptyAndSomethingElseIsRefused() throws {
         XCTAssertEqual(try ConversationHistory.messages(from: Data(#"{"messages": [], "times": {}}"#.utf8)), [])
         XCTAssertThrowsError(try ConversationHistory.messages(from: Data("<html>".utf8)))

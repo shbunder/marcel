@@ -31,6 +31,13 @@ _ABOUT_THE_FOLDER = (
 )
 
 
+def folder_of(members_dir: Path, member_id: str) -> Path:
+    """The member's own folder. A member id that is not a plain name is refused, so no folder outside is named."""
+    if member_id in ('', '.', '..') or '/' in member_id:
+        raise ValueError(f'the member id {member_id!r} cannot name a folder')
+    return members_dir / member_id
+
+
 @dataclass(kw_only=True)
 class MemberFiles(FileSystem[AgentDepsT]):
     """The library's file tools, on the folder of the member the turn runs for.
@@ -71,10 +78,8 @@ class MemberFolder:
     """
 
     def __init__(self, members_dir: Path, member_id: str) -> None:
-        if member_id in ('', '.', '..') or '/' in member_id:
-            raise ValueError(f'the member id {member_id!r} cannot name a folder')
         self._members_dir = members_dir
-        self._folder = members_dir / member_id
+        self._folder = folder_of(members_dir, member_id)
         self._files = LocalWorkspaceBackend(self._folder)
         # The model library stores this with the conversation and refuses to carry on in a folder
         # with another name. Named by member rather than by full path, so moving the data folder

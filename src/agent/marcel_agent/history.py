@@ -7,6 +7,7 @@ from ag_ui.core import ActivityMessage
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
+from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.side_chats import SideChatNotePart, note_in
 
 
@@ -32,6 +33,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
         said_at = entry.message.timestamp
         if (note := note_in(entry.message)) is not None:
             shown = [_the_note(f'{entry.id}.0', note)]
+        elif (job := job_note_in(entry.message)) is not None:
+            shown = [_the_job(f'{entry.id}.0', job)]
         else:
             shown = AGUIAdapter.dump_messages([entry.message])
         for position, message in enumerate(shown):
@@ -45,6 +48,11 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
             if said_at is not None:
                 times[message.id] = said_at.isoformat()
     return {'messages': messages, 'times': times, 'running': running}
+
+
+def _the_job(message_id: str, note: JobNotePart) -> ActivityMessage:
+    content = {'instruction': note.instruction, 'text': note.content}
+    return ActivityMessage(id=message_id, activity_type='job_note', content=content)
 
 
 def _the_note(message_id: str, note: SideChatNotePart) -> ActivityMessage:

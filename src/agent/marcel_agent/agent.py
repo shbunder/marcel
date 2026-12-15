@@ -23,8 +23,9 @@ from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import Budget, SpendLimits
 
 from marcel_agent.config import Settings
-from marcel_agent.family import Assistant, Role, Tone
+from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles
+from marcel_agent.jobs import JobRefusedError, Jobs
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
@@ -49,6 +50,19 @@ class MemberDeps:
     connections_token: str
     daily_budget_usd: Decimal | None
     assistant: Assistant
+    # A job running on its own (JOB-1), with nobody watching: some tools are then hidden.
+    unattended: bool = False
+
+    @classmethod
+    def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
+        return cls(
+            member_id=member.id,
+            role=member.role,
+            connections_token=member.connections_token,
+            daily_budget_usd=member.daily_budget_usd,
+            assistant=member.assistant,
+            unattended=unattended,
+        )
 
 
 _TONES: dict[Tone, str] = {
@@ -162,6 +176,76 @@ class AskThePhone(AbstractCapability[MemberDeps]):
         return ExternalToolset([PHONE_LOCATION, PHONE_CALENDAR])
 
 
+@dataclass(kw_only=True)
+class KeepJobs(AbstractCapability[MemberDeps]):
+    """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked."""
+
+    jobs: Jobs
+    # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
+    id: str | None = 'jobs'
+
+    def get_toolset(self) -> FunctionToolset[MemberDeps]:
+        jobs = self.jobs
+
+        def schedule_job(ctx: RunContext[MemberDeps], instruction: str, first_time: str, repeat: str = 'once') -> str:
+            """Have something done for the person later, on your own: once, or again every day or week.
+
+            At that time you run `instruction` in a short run of your own, apart from this conversation
+            and with nobody watching. Then you cannot ask the person anything or change your notes about
+            them; what you answer is added to this conversation, and their phone is told. For reminders
+            ("remind me every Monday at 8 to put the bins out") and checks later ("tomorrow morning, see
+            whether my parcel shipped").
+
+            Args:
+                instruction: What to do then, in full: it must make sense without this conversation.
+                first_time: When it runs first, on the clock where the family lives, as 2026-12-21 08:00.
+                repeat: once, daily or weekly.
+            """
+            try:
+                at = datetime.fromisoformat(first_time)
+            except ValueError:
+                return 'Give the time as 2026-12-21 08:00, where the family lives.'
+            try:
+                job = jobs.add(ctx.deps.member_id, instruction, at, repeat)
+            except JobRefusedError as refused:
+                return str(refused)
+            return job.promised()
+
+        def list_jobs(ctx: RunContext[MemberDeps]) -> str:
+            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does."""
+            return '\n'.join(job.listed() for job in jobs.of(ctx.deps.member_id)) or 'There are no jobs.'
+
+        def cancel_job(ctx: RunContext[MemberDeps], job_id: str) -> str:
+            """Cancel a job the person asked for, so it does not run again.
+
+            Args:
+                job_id: The job's id, as list_jobs gives it.
+            """
+            if jobs.cancel(ctx.deps.member_id, job_id):
+                return f'Cancelled {job_id}.'
+            return f'There is no job {job_id}.'
+
+        return FunctionToolset([schedule_job, list_jobs, cancel_job])
+
+
+HIDDEN_WHEN_UNATTENDED = frozenset(
+    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', PHONE_LOCATION.name, PHONE_CALENDAR.name}
+)
+"""Tools a job running on its own does not have (JOB-1). Until SAFE-1 decides what a turn nobody
+watches may do, it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and
+it cannot wait for the phone, which nobody is holding."""
+
+
+@dataclass(kw_only=True)
+class WhenNobodyWatches(AbstractCapability[MemberDeps]):
+    """Hides HIDDEN_WHEN_UNATTENDED from a job running on its own. Changes nothing in a member's own turn."""
+
+    async def prepare_tools(self, ctx: RunContext[MemberDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
+        if not ctx.deps.unattended:
+            return tool_defs
+        return [tool for tool in tool_defs if tool.name not in HIDDEN_WHEN_UNATTENDED]
+
+
 _log = logging.getLogger(__name__)
 
 
@@ -204,6 +288,10 @@ MARCELS_OWN_TOOLS = frozenset(
         'find_files',
         'create_directory',
         'file_info',
+        # Jobs on a schedule (JOB-1).
+        'schedule_job',
+        'list_jobs',
+        'cancel_job',
         # The time, and where the phone is.
         'current_time',
         PHONE_LOCATION.name,
@@ -236,8 +324,10 @@ def build_agent(
     memory_store: MemoryStore,
     toolsets: Sequence[AbstractToolset[MemberDeps]],
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
+    jobs: Jobs | None = None,
 ) -> MarcelAgent:
-    """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities."""
+    """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities.
+    `jobs`: where the members' jobs are kept (JOB-1). Left out, Marcel has no job tools."""
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -264,6 +354,9 @@ def build_agent(
         # Tokens per answer by how they are billed, in the server's log.
         LogUsage(),
     ]
+    if jobs is not None:
+        capabilities.append(KeepJobs(jobs=jobs))
+    capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:
         capabilities.append(ModelFallback(settings.fallback_model))
     capabilities.extend(connections)
