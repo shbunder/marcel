@@ -78,6 +78,10 @@ is finished with a task, when Marcel is not open")
   (`docs/running-on-a-home-server.md`, "Notifications"), then a reply with the app closed shows
   on the lock screen.
 
+- PUSH-3 "Seen" read from the connection misses two cases (review, 2026-12-15): a phone that hangs up
+  before the first byte, and one that vanishes without closing (coverage lost, app killed). The app
+  confirms "seen" when it has shown a turn's end in the foreground; the backend announces the turn
+  when no confirmation came within a few seconds. Plus one test on the real web server.
 - PUSH-2 When Marcel needs the phone (calendar, location) while the app is closed, the turn waits
   silently until the app is opened. A notification should say "Open Marcel to go on" instead.
 

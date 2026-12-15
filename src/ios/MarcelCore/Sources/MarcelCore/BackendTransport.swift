@@ -88,6 +88,7 @@ public struct BackendTransport: ChatTransport {
             // Held back while the phone was to answer; past the last round, the turn is left as it ended.
             guard rounds < Self.mostRoundsWithThePhone else { return yield(.reply(reply)) }
             rounds += 1
+            yield(.askingThePhone)
             // Marcel asked the phone: answer, and post the answers as the next turn, which carries the reply on.
             messages = []
             for question in questions {

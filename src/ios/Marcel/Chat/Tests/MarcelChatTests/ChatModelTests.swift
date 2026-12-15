@@ -414,6 +414,65 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.messages, done)
     }
 
+    func testGoingAwayBeforeTheBackendTookTheMessageWaitsUntilItHas() async {
+        // Send and pocket the phone: letting go now could lose the message, which is in no unsent list.
+        let turn = await send("Buy milk")
+
+        model.wentAway()
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertFalse(transport.letGo, "not before the backend has the message")
+
+        transport.start()
+        await turn?.value
+        XCTAssertTrue(transport.letGo, "let go as soon as the turn is there")
+        XCTAssertEqual(model.unsent, [])
+    }
+
+    func testGoingAwayWhileReconnectingWaitsUntilTheTurnIsFoundAgain() async {
+        let turn = await send("Buy milk")
+        transport.start()
+        transport.reconnecting()
+        await until("out of reach") { model.status == .outOfReach }
+
+        model.wentAway()
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertFalse(transport.letGo, "the transport is still finding out whether the message arrived")
+
+        transport.replayFromTheStart()
+        await turn?.value
+        XCTAssertTrue(transport.letGo)
+    }
+
+    func testGoingAwayWhileThePhoneAnswersWaitsUntilTheAnswerIsTaken() async {
+        // Letting go here would leave Marcel waiting for an answer nobody posts.
+        let turn = await send("What do I have tomorrow?")
+        transport.start()
+        transport.askThePhone()
+        try? await Task.sleep(for: .milliseconds(20))
+
+        model.wentAway()
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertFalse(transport.letGo)
+
+        transport.say("You have a dentist at nine.")
+        await turn?.value
+        XCTAssertTrue(transport.letGo)
+    }
+
+    func testComingBackBeforeTheBackendTookTheMessageKeepsListening() async {
+        let turn = await send("Buy milk")
+        model.wentAway()
+        await model.reload()
+
+        transport.start()
+        transport.say("Added.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertFalse(transport.letGo)
+        XCTAssertEqual(texts(), ["Buy milk", "Added."])
+    }
+
     func testGoingAwayBetweenRepliesChangesNothing() async {
         let turn = await send("Hi")
         transport.say("Hello")

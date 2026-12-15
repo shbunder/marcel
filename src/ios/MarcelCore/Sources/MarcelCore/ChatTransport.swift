@@ -7,6 +7,8 @@ public enum TurnUpdate: Equatable, Sendable {
     case reply(Reply)
     /// The connection broke before the turn was over; the transport is trying to get it back.
     case reconnecting
+    /// Marcel asked the phone something (LOC-1); the transport answers it and posts the answer as the next turn.
+    case askingThePhone
 }
 
 /// How a message reaches Marcel and how the reply comes back. The chat knows only this; what is behind it (the

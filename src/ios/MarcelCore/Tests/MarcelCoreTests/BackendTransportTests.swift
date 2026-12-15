@@ -152,8 +152,13 @@ final class BackendTransportTests: XCTestCase {
             return .stream(try! recorded(name, runId: runId))
         }
 
-        let all = replies(try await updates(transport.send("What is the weather here?")))
+        let said = try await updates(transport.send("What is the weather here?"))
+        let all = replies(said)
 
+        // The chat is told while the phone answers, so the app does not let go of the turn then.
+        XCTAssertEqual(said.filter { $0 == .askingThePhone }.count, 1)
+        let asking = try XCTUnwrap(said.firstIndex(of: .askingThePhone))
+        XCTAssertTrue(said[asking...].contains { if case .reply = $0 { true } else { false } }, "the reply carries on")
         XCTAssertEqual(phone.questions, ["phone_location"])
         let posted = server.requests.filter { $0.method == "POST" }
         XCTAssertEqual(posted.count, 2)
@@ -174,8 +179,10 @@ final class BackendTransportTests: XCTestCase {
     func testWithoutAPhoneThatAnswersTheTurnEndsWithTheQuestion() async throws {
         answerTurns(with: "phone-question.sse")
 
-        let all = replies(try await updates(transport.send("What is the weather here?")))
+        let said = try await updates(transport.send("What is the weather here?"))
+        let all = replies(said)
 
+        XCTAssertFalse(said.contains(.askingThePhone), "nothing answers the phone's question here")
         XCTAssertEqual(server.requests.filter { $0.method == "POST" }.count, 1)
         XCTAssertEqual(all.last?.outcome, .finished)
     }
