@@ -232,8 +232,10 @@ instead, one per member.
 token). `python -m marcel_kit.tokens remove ann` takes away all of Ann's tokens and prints the
 new line. A lost laptop: remove, make a new one.
 
-The tokens sit in `.env.local` as they are, because that is what the service compares with.
-Treat `.env.local` as a secret.
+A line the command printed holds only a hash of each token: the service hashes what Claude
+sends and compares that, so the line itself lets nobody in. A line written before the command
+wrote hashes still holds the tokens themselves until you run `python -m marcel_kit.tokens hash`.
+Treat `.env.local` as a secret all the same: it also holds the family's key.
 
 ## What is not built yet
 
