@@ -43,7 +43,7 @@ from pydantic_ai.messages import InstructionPart, ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
-from marcel_agent.agent import MARCELS_OWN_TOOLS, MemberDeps
+from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
 from marcel_agent.family import Role
 from marcel_agent.notes import ISSUER, Notes
 
@@ -235,9 +235,9 @@ class _Gateway(_ConnectionService):
         held = _held_by(self._kits)
         for name in tools.keys() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
-        for name in tools.keys() & MARCELS_OWN_TOOLS:
+        for name in tools.keys() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
-        return {name: tool for name, tool in tools.items() if name not in held and name not in MARCELS_OWN_TOOLS}
+        return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
 
 
 def gateway_not_answering(url: str) -> str:
@@ -467,12 +467,12 @@ class KitService:
         held = _held_by(self._earlier)
         for name in self.names() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=self.service)
-        for name in self.names() & MARCELS_OWN_TOOLS:
+        for name in self.names() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The connection service {self.service}')
 
         def own(group: str) -> list[mcp_types.Tool]:
             return [
-                tool for tool in copy.tools_of(group) if tool.name not in held and tool.name not in MARCELS_OWN_TOOLS
+                tool for tool in copy.tools_of(group) if tool.name not in held and tool.name not in TAKEN_TOOL_NAMES
             ]
 
         first: list[AbstractToolset[MemberDeps]] = [FunctionToolset([_finder(self.service, groups)])] if many else []

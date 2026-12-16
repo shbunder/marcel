@@ -11,12 +11,13 @@ A run that fails leaves the earlier copies as they were.
 import re
 import shutil
 import sqlite3
+import time
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 
 from marcel_agent.config import Settings
-from marcel_agent.files import MEMBERS
+from marcel_agent.files import MEMBERS, forget_old_long_results
 
 _DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 _CHECK_FOR_DAMAGE = 'PRAGMA integrity_check'
@@ -103,6 +104,7 @@ def _drop_old_days(backup_dir: Path, keep: int) -> None:
 
 def main() -> None:
     settings = Settings()
+    forget_old_long_results(settings.data_dir / MEMBERS, now=time.time())
     copies = back_up(settings.data_dir, settings.backup_dir, day=date.today(), keep=settings.backups_to_keep)
     # Printing is the point here: this one line is what the nightly job's log shows.
     print(f'Backed up to {copies[0].parent}, files: {len(copies)}')  # noqa: T201

@@ -23,11 +23,12 @@ from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
 from pydantic_ai_harness.spend_limits import BatchSpendStore, Budget, InMemorySpendStore, SpendLimits
 from pydantic_ai_harness.step_persistence import RunRecord
+from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
-from marcel_agent.files import MEMBERS, MemberFiles
+from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import JobRefusedError, Jobs
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -308,6 +309,10 @@ MARCELS_OWN_TOOLS = frozenset(
 """The names of the tools Marcel has of its own. A connection service's tool by one of these names is
 left out: two tools of one name would stop every message (KIT-8b). A test keeps this list exact."""
 
+TAKEN_TOOL_NAMES = MARCELS_OWN_TOOLS | {READ_TOOL_NAME, GREP_TOOL_NAME}
+"""Marcel's own tool names, and the model library's two for long results: those stay hidden behind
+read_file, yet still take their names (WS-1c). A connection's tool by any of these is left out."""
+
 
 TURN_BUDGET = 'turn'
 """The per-turn token budget's name. The library names a budget only in its error's text."""
@@ -394,6 +399,9 @@ def build_agent(
         AskThePhone(),
         # File tools on the member's own folder, which is picked by who the turn runs for.
         MemberFiles[MemberDeps](members_dir=settings.data_dir / MEMBERS, member=member_id),
+        # A tool result of 10,000 characters or more is kept as a file in that folder, and the model
+        # gets a short note with its path instead, so it is not re-sent whole with every message (WS-1c).
+        ToolOutputLimits(store=MemberLongResults()),
         # Tokens per answer by how they are billed, in the server's log.
         LogUsage(),
     ]

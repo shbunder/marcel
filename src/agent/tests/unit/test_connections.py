@@ -874,6 +874,32 @@ def test_a_tool_named_like_one_of_marcels_own_is_left_out_and_the_rest_of_the_se
     ]
 
 
+@pytest.mark.parametrize('name', ['read_tool_result', 'grep_tool_result'])
+def test_a_tool_named_like_the_librarys_hidden_long_result_tools_is_left_out_too(
+    name: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The model library's tools for long results are hidden behind read_file, yet still take their
+    names: a service's tool by one of them would stop every message (WS-1c, KIT-8b)."""
+    kit = _weather('harry', tmp_path / 'key.pem', 'weather_forecast', name)
+    shown: list[list[str]] = []
+    script = [('load_capability', {'id': 'harry/weather'}), ('weather_forecast', {})]
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        shown.append([tool.name for tool in info.function_tools])
+        return ModelResponse(parts=[ToolCallPart(*script.pop(0))] if script else [TextPart('done')])
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[], connections=[kit.capability()])
+    with agent.override(model=FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset()))):
+        result = agent.run_sync('hello', deps=_ctx(member='ben', role='member').deps)
+
+    assert result.output == 'done'
+    assert name not in shown[-1]
+    left_out = [record.getMessage() for record in caplog.records if 'one of Marcel' in record.getMessage()]
+    assert left_out == [
+        f"The connection service harry offers a tool named {name}, like one of Marcel's own: that tool is left out."
+    ]
+
+
 def test_a_gateway_tool_named_like_one_of_marcels_own_is_left_out_and_logged_once(
     gateway: StandInGateway, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

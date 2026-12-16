@@ -20,14 +20,21 @@ from pydantic_ai.capabilities.abstract import ValidatedToolArgs, WrapToolExecute
 from pydantic_ai.exceptions import ToolRetryError
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import AgentDepsT, ToolDefinition
-from pydantic_ai.workspaces import FileEntry, LocalWorkspaceBackend, WorkspaceBackend, WorkspaceRef
+from pydantic_ai.workspaces import FileEntry, LocalWorkspaceBackend, Workspace, WorkspaceBackend, WorkspaceRef
 from pydantic_ai_harness.file_system import FileSystem
 from pydantic_ai_harness.memory import FileMemoryStore
+from pydantic_ai_harness.tool_output_limits import WorkspaceOverflowStore
 
 MEMBERS = 'members'
 """The folder inside the data folder that holds one folder per member."""
 
 PARTS = ('inbox', 'work', 'outputs')
+
+# Where the model library keeps a long tool result, in the member's folder (WS-1c). The library's
+# file tools keep its own folder read-only to the AI.
+LONG_RESULTS = '.pydantic-ai-harness/tool-output'
+# A long result is kept this long, in seconds; the nightly backup forgets older ones.
+KEEP_LONG_RESULTS = 7 * 24 * 3600
 
 # Said instead of the library's own refusal of a path outside the folder, which names the server's
 # full folder path and suggests a shell Marcel does not have (WS-1b).
@@ -55,7 +62,9 @@ class MemberFiles(FileSystem[AgentDepsT]):
 
     members_dir: Path
     member: Callable[[RunContext[AgentDepsT]], str]
-    allowed_patterns: Sequence[str] = tuple(pattern for part in PARTS for pattern in (part, f'{part}/*'))
+    allowed_patterns: Sequence[str] = tuple(
+        pattern for part in (*PARTS, LONG_RESULTS) for pattern in (part, f'{part}/*')
+    )
     read_only_patterns: Sequence[str] = (*FileSystem.read_only_patterns, 'inbox')
     # A file's hash lets two writers notice each other's changes. The AI is the only one writing
     # in work/ and outputs/, so the hashes would only cost words on every read.
@@ -232,3 +241,31 @@ def memory_store(members_dir: Path) -> FileMemoryStore:
     """Plain Markdown files in each member's own folder (MEM-1). Not in MemberFiles' reach, so only the
     memory tools change them."""
     return FileMemoryStore('.', workspace=MemoryFolder(members_dir))
+
+
+class MemberLongResults(WorkspaceOverflowStore):
+    """Keeps a long tool result as a file in the member's folder, where the library puts it, and names
+    it by its path inside that folder: the library's own name is the server's full path (WS-1c).
+    The AI reads it back with its file tools, which reach that folder read-only."""
+
+    async def write(self, workspace: Workspace, key: str, data: bytes) -> str:
+        path = await super().write(workspace, key, data)
+        return posixpath.relpath(path, await workspace.working_dir())
+
+
+def forget_old_long_results(members_dir: Path, *, now: float) -> None:
+    """Removes the long tool results kept longer than a week, in every member's folder, and the
+    folders that leaves empty. Nothing else is touched, and no link is followed, not even one in
+    place of the folder the results are kept in."""
+    for kept in sorted(members_dir.glob(f'*/{LONG_RESULTS}')):
+        if kept.is_symlink() or kept.parent.is_symlink():
+            continue  # The library never keeps a result through a link: what it leads to is not one.
+        # Deepest folders first, so a folder emptied of results goes too. os.walk takes None for False, so a
+        # planted None changes nothing a test can see (WS-1c).
+        for folder, _, names in os.walk(kept, topdown=False):  # pragma: no mutate
+            for name in names:
+                path = Path(folder, name)
+                if now - path.lstat().st_mtime > KEEP_LONG_RESULTS:
+                    path.unlink()
+            if folder != str(kept) and not os.listdir(folder):
+                os.rmdir(folder)
