@@ -12,6 +12,8 @@ without asking first. In progress:
 
 | Id | Story | Done when |
 |---|---|---|
+| **AVATAR-2** | A member's own assistant, saved from the app | Owner, 2026-12-16: "go ahead". The chosen avatar's short code kept beside the assistant's name and tone in the family file, and sent to the app with them; the app changes all three, for its own member only (until now only the owner's command could). Done when tests show a change kept and read back by every load, a wrong one refused with the reason, another member's left alone, and nothing sent to the model by a new avatar. |
+| **AVATAR-3** | "Create your Marcel", and Settings | The owner approved the wireframes on 2026-12-16: after pairing, three steps (shuffle and choose the avatar, the name, the tone), each changed later in Settings behind the avatar. Done when the app shows the member's own avatar and its colours on every screen, the new screens match the wireframes in light, dark and the largest text, and a real pairing on a real marcel-agent opens them. |
 
 ## Next: milestone M1, one real chat on a real iPhone
 
@@ -292,10 +294,6 @@ Before connections for the family (M3), and partly before M2:
   ADR-015, 2026-12-14). A working
   web prototype exists outside the repository; the Swift version is built (AVATAR-1). (Approved by
   the owner on 2026-12-13, from the app design session.)
-- AVATAR-2 The chosen avatar's code kept on the server, beside the assistant's name and tone in
-  the family file, and sent to the app with them. Agree the storage with DATA-3 and DATA-4 first.
-- AVATAR-3 The "Create your Marcel" screen, where a member shuffles and chooses; the app then
-  shows that avatar and its colours everywhere. After the owner has reviewed its wireframes.
 - Family management tools for parents: members, daily limits, cost report. Never offered to a
   child, and the server checks the member's role on every call, not only the tool list
   (review, 2026-12-15).
