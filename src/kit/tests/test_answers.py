@@ -5,7 +5,7 @@ from typing import Any, TypedDict
 import pytest
 from pydantic import BaseModel
 
-from marcel_kit import Caller, Service
+from marcel_kit import Caller, Connector, Service, serve
 from marcel_kit.testing import connect
 
 pytestmark = pytest.mark.anyio
@@ -41,30 +41,29 @@ ANSWERS: dict[str, Any] = {}
 @pytest.fixture
 def family() -> Service:
     """Declared inside each test, so mutation testing links declaring to these tests."""
-    family = Service('test-family', kit=1)
-    media = family.group('media', 'Films', for_='everyone')
+    media = Connector('media', 'Films', for_='everyone')
 
-    @media.reads(summary='I look up films')
+    @media.tool(read_only=True, summary='I look up films')
     def media_search(title: str) -> Found:
         """Find a film."""
         return ANSWERS['media_search']
 
-    @media.writes(summary='I ask for a film', asks='Request {title}?', button='Request')
+    @media.tool(read_only=False, summary='I ask for a film', ask='Request {title}?', button='Request')
     def media_request(title: str) -> Requested:
         """Ask for a film."""
         return ANSWERS['media_request']
 
-    @media.reads(summary='I look up films, slowly')
+    @media.tool(read_only=True, summary='I look up films, slowly')
     async def media_wait(title: str) -> Found:
         """Find a film, from a tool that waits."""
         return ANSWERS['media_wait']
 
-    @media.reads(summary='I say who asks, slowly')
+    @media.tool(read_only=True, summary='I say who asks, slowly')
     async def media_asker(title: str, asker: Caller) -> Asker:
         """Who asks, from a tool that waits."""
         return {'member': asker.member, 'role': asker.role}
 
-    return family
+    return serve('test-family', media, kit=1)
 
 
 async def call(family: Service, tool: str, answer: Any = None) -> tuple[bool, str, Any]:

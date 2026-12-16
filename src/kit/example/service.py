@@ -1,6 +1,6 @@
 """A tiny family service, built with the kit.
 
-Two groups for the family, each with a tool that reads and a tool that writes, one group for the
+Two connectors for the family, each with a tool that reads and a tool that writes, one connector for the
 owner alone, and a vault each member signs in to with a form. Nothing here reaches outside: the
 films are a fixed list, the notes live in memory, and the vault is a pretend outside service that
 accepts one test password. It is what the kit's own tests run against, and the seed of the
@@ -13,7 +13,7 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel
 
-from marcel_kit import Caller, Field, Form, Service, SignIn, SignInRefused
+from marcel_kit import Caller, Connector, Field, Form, SignIn, SignInRefused, serve
 
 ACCEPTED = {'password': 'open-sesame'}
 """The one password the pretend vault accepts, for any username. A test may change it."""
@@ -40,12 +40,10 @@ def vault_switched_off(caller: Caller, forget: bool) -> None:
     SWITCHED_OFF.append((caller.member, forget))
 
 
-service = Service('example-family', kit=1)
-
-media = service.group('media', 'Films and series: look one up, ask for one', for_='everyone', main=True, icon='film')
-notes = service.group('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True, icon='note.text')
-admin = service.group('admin', 'Looking after this service: what it holds', for_='owner', icon='gearshape')
-vault = service.group(
+media = Connector('media', 'Films and series: look one up, ask for one', for_='everyone', main=True, icon='film')
+notes = Connector('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True, icon='note.text')
+admin = Connector('admin', 'Looking after this service: what it holds', for_='owner', icon='gearshape')
+vault = Connector(
     'vault',
     'A pretend outside vault, for trying sign-ins: one test password opens it',
     for_='adults',
@@ -107,7 +105,8 @@ FILMS: list[Film] = [
 NOTES: list[str] = []
 
 
-@media.reads(
+@media.tool(
+    read_only=True,
     summary='I look up which films and series are here or on their way',
     title='Find a film',
     open_world=False,
@@ -123,9 +122,10 @@ def media_search(title: str) -> Found:
     return {'films': [film for film in FILMS if wanted in film['title'].lower()]}
 
 
-@media.writes(
+@media.tool(
+    read_only=False,
     summary='I ask for a film or series to be added for the family',
-    asks='Request {title}[ as a {kind}] for the family?',
+    ask='Request {title}[ as a {kind}] for the family?',
     button='Request',
     destructive=False,
     open_world=False,
@@ -138,15 +138,16 @@ def media_request(title: str, kind: Literal['film', 'series'] = 'film') -> Reque
     return {'title': title, 'kind': kind, 'status': 'requested'}
 
 
-@notes.reads(summary='I read the family notes', open_world=False)
+@notes.tool(read_only=True, summary='I read the family notes', open_world=False)
 def notes_list() -> Notes:
     """All lines of the family notes, oldest first."""
     return Notes(lines=list(NOTES))
 
 
-@notes.writes(
+@notes.tool(
+    read_only=False,
     summary='I add a line to the family notes',
-    asks='Add "{line}" to the family notes?',
+    ask='Add "{line}" to the family notes?',
     button='Add it',
     may_stand=True,
     destructive=False,
@@ -158,7 +159,7 @@ def notes_add(line: str) -> Added:
     return Added(line=line, count=len(NOTES))
 
 
-@admin.reads(summary='I tell how many films and notes this service holds', open_world=False)
+@admin.tool(read_only=True, summary='I tell how many films and notes this service holds', open_world=False)
 def admin_status(caller: Caller) -> Status:
     """How many films and how many lines of notes this service holds, and who asked. For the owner only."""
     return {'films': len(FILMS), 'notes': len(NOTES), 'asked_by': caller.member}
@@ -174,15 +175,20 @@ class Put(TypedDict):
     count: int
 
 
-@vault.reads(summary='I look at what is in your vault')
+@vault.tool(read_only=True, summary='I look at what is in your vault')
 def vault_list(sign_in: SignIn) -> Items:
     """What is in the member's own vault."""
     return {'username': sign_in['username'], 'items': list(open_vault(sign_in))}
 
 
-@vault.writes(summary='I put an item in your vault', asks='Put "{item}" in your vault?', button='Put it in')
+@vault.tool(
+    read_only=False, summary='I put an item in your vault', ask='Put "{item}" in your vault?', button='Put it in'
+)
 def vault_add(item: str, sign_in: SignIn) -> Put:
     """Put one item in the member's own vault."""
     items = open_vault(sign_in)
     items.append(item)
     return {'item': item, 'count': len(items)}
+
+
+service = serve('example-family', media, notes, admin, vault, kit=1)

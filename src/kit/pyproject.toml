@@ -1,6 +1,6 @@
 [project]
 name = "marcel-kit"
-version = "0.1.0"
+version = "0.2.0"
 description = "The connection kit: build a family's own connection service for Marcel, as a plain MCP server."
 requires-python = ">=3.12,<3.13"
 dependencies = [

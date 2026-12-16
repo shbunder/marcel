@@ -170,15 +170,15 @@ def _group_problems(groups: list[dict[str, Any]]) -> list[str]:
     problems = []
     for group in groups:
         found = (
-            rules.group_id_problems(group.get('id'))
+            rules.connector_id_problems(group.get('id'))
             + rules.audience_problems(group.get('for'))
             + rules.one_line_problems('description', group.get('description'))
             + rules.flag_problems(group, 'main')
             + rules.flag_problems(group, 'optIn')
         )
-        problems += [f'group {group.get("id")!r}: {problem}' for problem in found]
+        problems += [f'connector {group.get("id")!r}: {problem}' for problem in found]
     if sum(group.get('main') is True for group in groups) > 1:
-        problems.append('a service has at most one main group')
+        problems.append('a service has at most one main connector')
     return problems
 
 
@@ -202,10 +202,12 @@ def _belonging_problems(name: str, meta: dict[str, Any], groups: dict[Any, dict[
     if not isinstance(group_id, str):
         return ['needs marcel/group']
     if group_id not in groups:
-        return [f'names group {group_id!r}, which the service does not describe']
+        return [f'names connector {group_id!r}, which the service does not describe']
     problems = rules.tool_name_problems(name, group_id)
     if meta.get('marcel/for') != groups[group_id].get('for'):
-        problems.append(f'says for {meta.get("marcel/for")!r}, but its group is for {groups[group_id].get("for")!r}')
+        problems.append(
+            f'says for {meta.get("marcel/for")!r}, but its connector is for {groups[group_id].get("for")!r}'
+        )
     return problems
 
 
@@ -233,8 +235,10 @@ def _service_wide_problems(tools: list[dict[str, Any]]) -> list[str]:
     problems = [f'only one tool may start loaded, and these do: {", ".join(loaded)}'] if len(loaded) > 1 else []
     per_group = Counter(tool.get('_meta', {}).get('marcel/group') for tool in tools)
     for group_id, count in per_group.items():
-        if count > rules.MAX_TOOLS_PER_GROUP:
-            problems.append(f'group {group_id!r} may hold at most {rules.MAX_TOOLS_PER_GROUP} tools, it has {count}')
+        if count > rules.MAX_TOOLS_PER_CONNECTOR:
+            problems.append(
+                f'connector {group_id!r} may hold at most {rules.MAX_TOOLS_PER_CONNECTOR} tools, it has {count}'
+            )
     return problems
 
 
@@ -242,7 +246,7 @@ async def _address_problems(app: Starlette, group: dict[str, Any], tools: list[d
     path = f'/mcp/{group.get("id")}'
     described, listed = await _look(app, path)
     own = described is not None and described.get('groups') == [group]
-    problems = [] if own else [f'{path}: must describe only its own group']
+    problems = [] if own else [f'{path}: must describe only its own connector']
     expected = sorted(tool['name'] for tool in tools if tool.get('_meta', {}).get('marcel/group') == group.get('id'))
     got = sorted(tool['name'] for tool in listed)
     if got != expected:

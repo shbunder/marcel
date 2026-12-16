@@ -23,7 +23,7 @@ from fastmcp import Client
 from jwt.algorithms import OKPAlgorithm, RSAAlgorithm
 from starlette.applications import Starlette
 
-from marcel_kit import Caller, Door, Service
+from marcel_kit import Caller, Connector, Door, Service, serve
 from marcel_kit.caller import door
 from marcel_kit.testing import client_on, connect
 
@@ -124,15 +124,14 @@ class Asker(TypedDict):
 
 def who_asks() -> Service:
     """A service with one tool for everyone that says who asks: the example's admin_status is the owner's alone."""
-    family = Service('example-family', kit=1)
-    admin = family.group('admin', 'Who asks', for_='everyone')
+    admin = Connector('admin', 'Who asks', for_='everyone')
 
-    @admin.reads(summary='I say who asks')
+    @admin.tool(read_only=True, summary='I say who asks')
     def admin_asker(asker: Caller) -> Asker:
         """Who asks."""
         return {'member': asker.member, 'role': asker.role}
 
-    return family
+    return serve('example-family', admin, kit=1)
 
 
 async def asker_as(family: Service, token: str, guard: Door | None = None) -> dict[str, Any] | None:
@@ -194,7 +193,7 @@ async def test_only_ed25519_notes_get_in_even_when_the_key_set_holds_another_kin
 
 
 @pytest.mark.parametrize('path', ['/mcp/media', '/mcp/notes', '/mcp/admin'])
-async def test_every_group_address_refuses_a_call_without_a_note(service: Service, path: str) -> None:
+async def test_every_connector_address_refuses_a_call_without_a_note(service: Service, path: str) -> None:
     served = app(service)
     transport = httpx2.ASGITransport(app=served)
     body = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': HELLO}
@@ -371,17 +370,16 @@ def test_asking_who_is_calling_outside_a_call_says_so() -> None:
 def test_a_question_cannot_name_the_caller_as_a_blank() -> None:
     from typing import TypedDict
 
-    from marcel_kit import DeclarationError, Service
+    from marcel_kit import DeclarationError
 
     class Added(TypedDict):
         line: str
 
-    family = Service('test-family', kit=1)
-    notes = family.group('notes', 'Notes', for_='adults')
+    notes = Connector('notes', 'Notes', for_='adults')
 
     with pytest.raises(DeclarationError) as refused:
 
-        @notes.writes(summary='I add a line', asks='Add {line} for {caller}?', button='Add')
+        @notes.tool(read_only=False, summary='I add a line', ask='Add {line} for {caller}?', button='Add')
         def notes_add(line: str, caller: Caller) -> Added:
             """Add a line."""
             return {'line': line}

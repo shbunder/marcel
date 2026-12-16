@@ -27,7 +27,7 @@ class Answer(TypedDict):
     ok: bool
 
 
-GROUP = {'id': 'media', 'description': 'Films', 'for': 'everyone', 'main': True, 'optIn': False}
+CONNECTOR = {'id': 'media', 'description': 'Films', 'for': 'everyone', 'main': True, 'optIn': False}
 
 READER: dict[str, Any] = {
     'name': 'media_search',
@@ -169,7 +169,7 @@ VOICE = 'summary must start with "I ", in Marcel\'s voice'
 
 def test_check_fails_with_every_problem_listed() -> None:
     broken = HandBuilt(
-        [changed(READER, meta__marcel_summary='looks up films', annotations__openWorldHint=None)], [GROUP]
+        [changed(READER, meta__marcel_summary='looks up films', annotations__openWorldHint=None)], [CONNECTOR]
     )
 
     with pytest.raises(ServiceCheckError) as failed:
@@ -183,7 +183,7 @@ def test_check_fails_with_every_problem_listed() -> None:
 
 
 async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
-    assert await find_problems(HandBuilt([READER, WRITER], [GROUP])) == []
+    assert await find_problems(HandBuilt([READER, WRITER], [CONNECTOR])) == []
 
 
 @pytest.mark.parametrize(
@@ -197,9 +197,9 @@ async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
         (changed(READER, description=None), 'needs a description for the AI'),
         (changed(READER, typed=False), 'needs an outputSchema: the shape of its answer'),
         (changed(READER, name='search'), "tool name 'search' must be media_<verb>: lowercase letters, digits and _"),
-        (changed(READER, meta__marcel_group='films'), "names group 'films', which the service does not describe"),
+        (changed(READER, meta__marcel_group='films'), "names connector 'films', which the service does not describe"),
         (changed(READER, meta__marcel_group=None), 'needs marcel/group'),
-        (changed(READER, meta__marcel_for='adults'), "says for 'adults', but its group is for 'everyone'"),
+        (changed(READER, meta__marcel_for='adults'), "says for 'adults', but its connector is for 'everyone'"),
         (changed(READER, meta__marcel_startsLoaded='true'), 'needs marcel/startsLoaded as true or false'),
         (changed(READER, annotations__openWorldHint=None), 'needs openWorldHint as true or false'),
         (changed(READER, annotations__destructiveHint=True), 'only reads, so destructiveHint must be false'),
@@ -213,9 +213,9 @@ async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
         (changed(WRITER, meta__marcel_mayStand='no'), 'needs marcel/mayStand as true or false'),
         (
             changed(WRITER, meta__marcel_asks='Request {name}?'),
-            "asks: {name} is not one of this tool's arguments (title)",
+            "ask: {name} is not one of this tool's arguments (title)",
         ),
-        (changed(WRITER, meta__marcel_asks='R' * 201), 'asks must be at most 200 characters, it has 201'),
+        (changed(WRITER, meta__marcel_asks='R' * 201), 'ask must be at most 200 characters, it has 201'),
         (changed(WRITER, meta__marcel_button='No'), "button 'No' must say yes: not a negation"),
         (changed(WRITER, meta__marcel_button='Yes please request it'), 'button must be at most 3 words'),
         (
@@ -225,13 +225,13 @@ async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
     ],
 )
 async def test_a_tool_that_breaks_one_rule_is_named_with_the_rule(tool: dict[str, Any], expected: str) -> None:
-    assert await find_problems(HandBuilt([tool], [GROUP])) == [f'{tool["name"]}: {expected}']
+    assert await find_problems(HandBuilt([tool], [CONNECTOR])) == [f'{tool["name"]}: {expected}']
 
 
 async def test_a_tool_that_carries_nothing_but_its_name_is_named_with_everything_it_lacks() -> None:
     bare = {**WRITER, 'meta': None, 'annotations': None, 'description': None}
 
-    problems = await find_problems(HandBuilt([bare], [GROUP]))
+    problems = await find_problems(HandBuilt([bare], [CONNECTOR]))
 
     assert problems == [
         f'media_request: {problem}'
@@ -255,9 +255,9 @@ async def test_a_writing_tool_whose_input_lists_no_properties_has_no_arguments_f
     fine = {**changed(WRITER, meta__marcel_asks='Request it?'), 'bare_input': True}
     blank = {**changed(WRITER, meta__marcel_asks='Request {title}?'), 'bare_input': True}
 
-    assert await find_problems(HandBuilt([fine], [GROUP])) == []
-    assert await find_problems(HandBuilt([blank], [GROUP])) == [
-        "media_request: asks: {title} is not one of this tool's arguments ()"
+    assert await find_problems(HandBuilt([fine], [CONNECTOR])) == []
+    assert await find_problems(HandBuilt([blank], [CONNECTOR])) == [
+        "media_request: ask: {title} is not one of this tool's arguments ()"
     ]
 
 
@@ -265,21 +265,23 @@ async def test_at_most_one_tool_in_a_service_starts_loaded() -> None:
     first = changed(READER, meta__marcel_startsLoaded=True)
     second = changed(READER, name='media_list', meta__marcel_startsLoaded=True)
 
-    problems = await find_problems(HandBuilt([first, second], [GROUP]))
+    problems = await find_problems(HandBuilt([first, second], [CONNECTOR]))
 
     assert problems == ['only one tool may start loaded, and these do: media_search, media_list']
 
 
-async def test_a_group_with_more_than_ten_tools_is_named() -> None:
+async def test_a_connector_with_more_than_ten_tools_is_named() -> None:
     tools = [changed(READER, name=f'media_tool{number}') for number in range(11)]
 
-    assert await find_problems(HandBuilt(tools, [GROUP])) == ["group 'media' may hold at most 10 tools, it has 11"]
+    assert await find_problems(HandBuilt(tools, [CONNECTOR])) == [
+        "connector 'media' may hold at most 10 tools, it has 11"
+    ]
 
 
-async def test_ten_tools_in_a_group_are_fine() -> None:
+async def test_ten_tools_in_a_connector_are_fine() -> None:
     tools = [changed(READER, name=f'media_tool{number}') for number in range(10)]
 
-    assert await find_problems(HandBuilt(tools, [GROUP])) == []
+    assert await find_problems(HandBuilt(tools, [CONNECTOR])) == []
 
 
 async def test_a_server_that_does_not_describe_itself_is_named() -> None:
@@ -288,15 +290,15 @@ async def test_a_server_that_does_not_describe_itself_is_named() -> None:
     ]
 
 
-async def test_a_server_that_describes_no_groups_has_tools_in_groups_it_does_not_describe() -> None:
+async def test_a_server_that_describes_no_connectors_has_tools_in_connectors_it_does_not_describe() -> None:
     problems = await find_problems(HandBuilt([READER], [], says_groups=False))
 
-    assert problems == ["media_search: names group 'media', which the service does not describe"]
+    assert problems == ["media_search: names connector 'media', which the service does not describe"]
 
 
 @pytest.mark.parametrize('kit', [2, True, '1'])
 async def test_a_server_built_for_another_kit_version_is_named(kit: object) -> None:
-    problems = await find_problems(HandBuilt([READER], [GROUP], kit=kit))
+    problems = await find_problems(HandBuilt([READER], [CONNECTOR], kit=kit))
 
     assert problems == [f'built for kit {kit}, and this kit speaks kit 1']
 
@@ -305,48 +307,48 @@ EVERYONE = 'everyone, adults, owner, children-with-permission'
 
 
 @pytest.mark.parametrize(
-    ('group', 'expected'),
+    ('connector', 'expected'),
     [
         (
-            {**GROUP, 'id': 'Media'},
-            "group 'Media': group id 'Media' must be lowercase letters, digits and _, "
+            {**CONNECTOR, 'id': 'Media'},
+            "connector 'Media': connector id 'Media' must be lowercase letters, digits and _, "
             'start with a letter, at most 32 long',
         ),
-        ({**GROUP, 'for': 'kids'}, f"group 'media': for 'kids' must be one of {EVERYONE}"),
+        ({**CONNECTOR, 'for': 'kids'}, f"connector 'media': for 'kids' must be one of {EVERYONE}"),
         (
-            {**GROUP, 'description': 'Films\nand series'},
-            "group 'media': description must be one line that is not empty",
+            {**CONNECTOR, 'description': 'Films\nand series'},
+            "connector 'media': description must be one line that is not empty",
         ),
-        ({**GROUP, 'main': 'yes'}, "group 'media': needs main as true or false"),
-        ({**GROUP, 'optIn': None}, "group 'media': needs optIn as true or false"),
+        ({**CONNECTOR, 'main': 'yes'}, "connector 'media': needs main as true or false"),
+        ({**CONNECTOR, 'optIn': None}, "connector 'media': needs optIn as true or false"),
     ],
 )
-async def test_a_group_described_wrongly_is_named(group: dict[str, Any], expected: str) -> None:
-    assert await find_problems(HandBuilt([], [group])) == [expected]
+async def test_a_connector_described_wrongly_is_named(connector: dict[str, Any], expected: str) -> None:
+    assert await find_problems(HandBuilt([], [connector])) == [expected]
 
 
-async def test_every_group_described_wrongly_is_named() -> None:
-    groups = [{**GROUP, 'for': 'kids'}, {**GROUP, 'id': 'notes', 'main': False, 'optIn': 'no'}]
+async def test_every_connector_described_wrongly_is_named() -> None:
+    groups = [{**CONNECTOR, 'for': 'kids'}, {**CONNECTOR, 'id': 'notes', 'main': False, 'optIn': 'no'}]
 
     assert await find_problems(HandBuilt([], groups)) == [
-        f"group 'media': for 'kids' must be one of {EVERYONE}",
-        "group 'notes': needs optIn as true or false",
+        f"connector 'media': for 'kids' must be one of {EVERYONE}",
+        "connector 'notes': needs optIn as true or false",
     ]
 
 
-async def test_two_main_groups_are_named() -> None:
-    groups = [GROUP, {**GROUP, 'id': 'notes'}]
+async def test_two_main_connectors_are_named() -> None:
+    groups = [CONNECTOR, {**CONNECTOR, 'id': 'notes'}]
 
-    assert await find_problems(HandBuilt([], groups)) == ['a service has at most one main group']
+    assert await find_problems(HandBuilt([], groups)) == ['a service has at most one main connector']
 
 
-async def test_a_group_address_that_lists_another_groups_tool_is_named() -> None:
+async def test_a_connector_address_that_lists_another_connectors_tool_is_named() -> None:
     class Leaky(HandBuilt):
         def server(self, groups: list[dict[str, Any]] | None, group: str | None) -> FastMCP:
             return super().server(groups, None)
 
     other = changed(READER, name='notes_list', meta__marcel_group='notes')
-    groups = [GROUP, {**GROUP, 'id': 'notes', 'main': False}]
+    groups = [CONNECTOR, {**CONNECTOR, 'id': 'notes', 'main': False}]
 
     assert await find_problems(Leaky([READER, other], groups)) == [
         "/mcp/media: must list exactly its own tools, ['media_search'], and lists ['media_search', 'notes_list']",
@@ -354,16 +356,16 @@ async def test_a_group_address_that_lists_another_groups_tool_is_named() -> None
     ]
 
 
-async def test_a_group_address_that_describes_other_groups_is_named() -> None:
+async def test_a_connector_address_that_describes_other_connectors_is_named() -> None:
     class Talkative(HandBuilt):
         def server(self, groups: list[dict[str, Any]] | None, group: str | None) -> FastMCP:
             return super().server(self.groups, group)
 
-    groups = [GROUP, {**GROUP, 'id': 'notes', 'main': False}]
+    groups = [CONNECTOR, {**CONNECTOR, 'id': 'notes', 'main': False}]
 
     assert await find_problems(Talkative([READER], groups)) == [
-        '/mcp/media: must describe only its own group',
-        '/mcp/notes: must describe only its own group',
+        '/mcp/media: must describe only its own connector',
+        '/mcp/notes: must describe only its own connector',
     ]
 
 
@@ -374,4 +376,4 @@ async def test_a_service_without_health_is_named() -> None:
             app.router.routes = [route for route in app.router.routes if getattr(route, 'path', '') != '/health']
             return app
 
-    assert await find_problems(Unwell([READER], [GROUP])) == ['/health must answer {"status": "ok"}']
+    assert await find_problems(Unwell([READER], [CONNECTOR])) == ['/health must answer {"status": "ok"}']

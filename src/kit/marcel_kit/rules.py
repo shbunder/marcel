@@ -13,7 +13,7 @@ KIT = 1
 
 AUDIENCES = ('everyone', 'adults', 'owner', 'children-with-permission')
 PER = ('member', 'family')
-MAX_TOOLS_PER_GROUP = 10
+MAX_TOOLS_PER_CONNECTOR = 10
 MAX_SUMMARY = 160
 MAX_ASKS = 200
 MAX_BUTTON_WORDS = 3
@@ -21,7 +21,7 @@ MAX_BUTTON = 24
 MAX_EXAMPLE = 80
 NEGATIONS = frozenset({'no', 'not', 'never', "don't", 'dont', 'cancel', 'nope'})
 
-GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
+CONNECTOR_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
 ICON = re.compile(r'[a-z0-9.]{1,64}')
 """An Apple SF Symbol name, such as envelope.badge. Whether Apple has it is the app's to find out."""
 VERB = re.compile(r'[a-z][a-z0-9_]*')
@@ -32,10 +32,12 @@ def kit_problems(kit: object) -> list[str]:
     return [] if kit == KIT and type(kit) is int else [f'built for kit {kit}, and this kit speaks kit {KIT}']
 
 
-def group_id_problems(group_id: object) -> list[str]:
-    if isinstance(group_id, str) and GROUP_ID.fullmatch(group_id):
+def connector_id_problems(connector_id: object) -> list[str]:
+    if isinstance(connector_id, str) and CONNECTOR_ID.fullmatch(connector_id):
         return []
-    return [f'group id {group_id!r} must be lowercase letters, digits and _, start with a letter, at most 32 long']
+    return [
+        f'connector id {connector_id!r} must be lowercase letters, digits and _, start with a letter, at most 32 long'
+    ]
 
 
 def icon_problems(icon: object) -> list[str]:
@@ -67,21 +69,21 @@ def summary_problems(summary: object) -> list[str]:
     return problems
 
 
-def tool_name_problems(name: str, group_id: str) -> list[str]:
-    verb = name.removeprefix(f'{group_id}_')
+def tool_name_problems(name: str, connector_id: str) -> list[str]:
+    verb = name.removeprefix(f'{connector_id}_')
     if verb != name and VERB.fullmatch(verb):
         return []
-    return [f'tool name {name!r} must be {group_id}_<verb>: lowercase letters, digits and _']
+    return [f'tool name {name!r} must be {connector_id}_<verb>: lowercase letters, digits and _']
 
 
 def asks_problems(asks: object, arguments: set[str]) -> list[str]:
     """The question a writing tool asks: short, with {argument} blanks and [optional parts]."""
     if not isinstance(asks, str) or not asks.strip():
-        return ['needs asks=, the question the member is asked']
-    problems = [] if len(asks) <= MAX_ASKS else [f'asks must be at most {MAX_ASKS} characters, it has {len(asks)}']
+        return ['needs ask=, the question the member is asked']
+    problems = [] if len(asks) <= MAX_ASKS else [f'ask must be at most {MAX_ASKS} characters, it has {len(asks)}']
     for blank in BLANK.findall(asks):
         if blank not in arguments:
-            problems.append(f"asks: {{{blank}}} is not one of this tool's arguments ({', '.join(sorted(arguments))})")
+            problems.append(f"ask: {{{blank}}} is not one of this tool's arguments ({', '.join(sorted(arguments))})")
     # What a blank is replaced by does not matter, as long as it holds no bracket: no test can tell.
     problems += _bracket_problems(BLANK.sub('', asks))  # pragma: no mutate
     return problems
@@ -91,19 +93,19 @@ def _bracket_problems(text: str) -> list[str]:
     """What is left once every {blank} is taken out: no braces, and [ ] in pairs, never nested."""
     problems = []
     if '{' in text:
-        problems.append('asks has an unmatched {')
+        problems.append('ask has an unmatched {')
     if '}' in text:
-        problems.append('asks has an unmatched }')
+        problems.append('ask has an unmatched }')
     # Starting from None instead would read the same as False everywhere below: no test can tell.
     open_part = False  # pragma: no mutate
     for character in text:
         if character == '[' and open_part:
-            problems.append('asks has an optional part inside another')
+            problems.append('ask has an optional part inside another')
         elif character == ']' and not open_part:
-            problems.append('asks has an unmatched ]')
+            problems.append('ask has an unmatched ]')
         open_part = {'[': True, ']': False}.get(character, open_part)
     if open_part:
-        problems.append('asks has an unclosed [')
+        problems.append('ask has an unclosed [')
     return problems
 
 
@@ -122,8 +124,8 @@ def button_problems(button: object) -> list[str]:
 
 
 def field_problems(name: object, label: object, help_: object, link: object, per: object) -> list[str]:
-    """One field of a sign-in form: a name like a group id, a one-line label and help, an https link if any."""
-    if not (isinstance(name, str) and GROUP_ID.fullmatch(name)):
+    """One field of a sign-in form: a name like a connector id, a one-line label and help, an https link if any."""
+    if not (isinstance(name, str) and CONNECTOR_ID.fullmatch(name)):
         return [f'field name {name!r} must be lowercase letters, digits and _, start with a letter, at most 32 long']
     problems = one_line_problems(f'field {name!r}: label', label) + one_line_problems(f'field {name!r}: help', help_)
     if link is not None:

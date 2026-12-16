@@ -1,11 +1,11 @@
-"""Declaring a sign-in: a group says what its members sign in with, checked the moment it is written."""
+"""Declaring a sign-in: a connector says what its members sign in with, checked the moment it is written."""
 
 from collections.abc import Callable
 from typing import Any, TypedDict
 
 import pytest
 
-from marcel_kit import DeclarationError, Field, Form, OAuth, Service, SignIn
+from marcel_kit import Connector, DeclarationError, Field, Form, OAuth, SignIn
 
 
 class Answer(TypedDict):
@@ -28,27 +28,26 @@ def test_a_field_is_a_member_setting_that_is_not_secret_and_has_no_link_or_examp
     assert (field.link, field.secret, field.per, field.example) == (None, False, 'member', None)
 
 
-def test_a_group_keeps_its_sign_in_and_its_name() -> None:
-    family = Service('test-family', kit=1)
+def test_a_connector_keeps_its_sign_in_and_its_name() -> None:
     form = a_form()
 
-    group = family.group('vault', 'A vault', for_='adults', name='The vault', sign_in=form)
+    connector = Connector('vault', 'A vault', for_='adults', name='The vault', sign_in=form)
 
-    assert (group.name, group.sign_in) == ('The vault', form)
+    assert (connector.name, connector.sign_in) == ('The vault', form)
 
 
-def test_a_group_without_a_name_is_named_after_its_id_and_needs_no_sign_in() -> None:
-    group = Service('test-family', kit=1).group('family_vault', 'A vault', for_='adults')
+def test_a_connector_without_a_name_is_named_after_its_id_and_needs_no_sign_in() -> None:
+    connector = Connector('family_vault', 'A vault', for_='adults')
 
-    assert (group.name, group.sign_in) == ('Family vault', None)
+    assert (connector.name, connector.sign_in) == ('Family vault', None)
 
 
 def test_an_oauth_sign_in_is_declared_with_its_addresses_and_scopes() -> None:
     oauth = OAuth('https://example.com/authorize', 'https://example.com/token', scopes=['calendar.read'])
 
-    group = Service('test-family', kit=1).group('calendar', 'Calendar', for_='adults', sign_in=oauth)
+    connector = Connector('calendar', 'Calendar', for_='adults', sign_in=oauth)
 
-    assert group.sign_in == OAuth('https://example.com/authorize', 'https://example.com/token', ['calendar.read'])
+    assert connector.sign_in == OAuth('https://example.com/authorize', 'https://example.com/token', ['calendar.read'])
     assert OAuth('https://a.example', 'https://b.example').scopes == ()
 
 
@@ -131,34 +130,31 @@ def test_an_oauth_sign_in_is_declared_with_its_addresses_and_scopes() -> None:
     ],
 )
 def test_a_sign_in_that_breaks_a_rule_is_refused_saying_which(sign_in: Any, message: str) -> None:
-    family = Service('test-family', kit=1)
-
     assert (
-        refusal(lambda: family.group('vault', 'A vault', for_='adults', sign_in=sign_in)) == f"group 'vault': {message}"
+        refusal(lambda: Connector('vault', 'A vault', for_='adults', sign_in=sign_in))
+        == f"connector 'vault': {message}"
     )
 
 
-def test_a_group_name_must_be_one_line() -> None:
-    family = Service('test-family', kit=1)
-
-    assert refusal(lambda: family.group('vault', 'A vault', for_='adults', name='The\nvault')) == (
-        "group 'vault': name must be one line that is not empty"
+def test_a_connector_name_must_be_one_line() -> None:
+    assert refusal(lambda: Connector('vault', 'A vault', for_='adults', name='The\nvault')) == (
+        "connector 'vault': name must be one line that is not empty"
     )
 
 
 def test_a_field_example_of_one_line_up_to_80_characters_is_accepted() -> None:
     form = a_form(Field('email', 'Email', 'Yours', example='e' * 80), Field('pin', 'Pin', 'Yours', example='1234'))
 
-    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults', sign_in=form).sign_in == form
+    assert Connector('vault', 'A vault', for_='adults', sign_in=form).sign_in == form
 
 
-def test_a_group_has_no_icon_unless_it_says_so() -> None:
-    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults').icon is None
+def test_a_connector_has_no_icon_unless_it_says_so() -> None:
+    assert Connector('vault', 'A vault', for_='adults').icon is None
 
 
 @pytest.mark.parametrize('icon', ['calendar', 'envelope.badge', 'person.2.fill', 'a' * 64])
-def test_a_group_keeps_its_icon_the_name_of_an_sf_symbol(icon: str) -> None:
-    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults', icon=icon).icon == icon
+def test_a_connector_keeps_its_icon_the_name_of_an_sf_symbol(icon: str) -> None:
+    assert Connector('vault', 'A vault', for_='adults', icon=icon).icon == icon
 
 
 @pytest.mark.parametrize(
@@ -174,10 +170,8 @@ def test_a_group_keeps_its_icon_the_name_of_an_sf_symbol(icon: str) -> None:
     ],
 )
 def test_an_icon_that_is_not_an_sf_symbol_name_is_refused_saying_why(icon: Any) -> None:
-    family = Service('test-family', kit=1)
-
-    assert refusal(lambda: family.group('vault', 'A vault', for_='adults', icon=icon)) == (
-        f"group 'vault': icon {icon!r} must be the name of an SF Symbol: lowercase letters, digits and dots, "
+    assert refusal(lambda: Connector('vault', 'A vault', for_='adults', icon=icon)) == (
+        f"connector 'vault': icon {icon!r} must be the name of an SF Symbol: lowercase letters, digits and dots, "
         'at most 64 long'
     )
 
@@ -185,32 +179,34 @@ def test_an_icon_that_is_not_an_sf_symbol_name_is_refused_saying_why(icon: Any) 
 def test_a_field_link_to_an_https_page_is_accepted() -> None:
     form = a_form(Field('password', 'Password', 'Make one', link='https://example.com/new'))
 
-    assert Service('test-family', kit=1).group('vault', 'A vault', for_='adults', sign_in=form).sign_in == form
+    assert Connector('vault', 'A vault', for_='adults', sign_in=form).sign_in == form
 
 
 @pytest.mark.parametrize('sign_in', [None, OAuth('https://a.example', 'https://b.example')], ids=['none', 'oauth'])
-def test_a_tool_that_takes_a_sign_in_must_be_in_a_group_with_a_form_sign_in(sign_in: Any) -> None:
-    group = Service('test-family', kit=1).group('vault', 'A vault', for_='adults', sign_in=sign_in)
+def test_a_tool_that_takes_a_sign_in_must_be_in_a_connector_with_a_form_sign_in(sign_in: Any) -> None:
+    connector = Connector('vault', 'A vault', for_='adults', sign_in=sign_in)
 
     def declare() -> None:
-        @group.reads(summary='I open the vault')
+        @connector.tool(read_only=True, summary='I open the vault')
         def vault_open(sign_in: SignIn) -> Answer:
             """Open it."""
             return {'ok': True}
 
-    assert refusal(declare) == "vault.vault_open: takes a SignIn, but group 'vault' declares no form sign-in"
+    assert refusal(declare) == "vault.vault_open: takes a SignIn, but connector 'vault' declares no form sign-in"
 
 
 def test_a_question_cannot_name_the_sign_in_as_a_blank() -> None:
-    group = Service('test-family', kit=1).group('vault', 'A vault', for_='adults', sign_in=a_form())
+    connector = Connector('vault', 'A vault', for_='adults', sign_in=a_form())
 
     def declare() -> None:
-        @group.writes(summary='I put an item in', asks='Put {item} in with {login}?', button='Put it in')
+        @connector.tool(
+            read_only=False, summary='I put an item in', ask='Put {item} in with {login}?', button='Put it in'
+        )
         def vault_put(item: str, login: SignIn) -> Answer:
             """Put an item in."""
             return {'ok': True}
 
-    assert refusal(declare) == "vault.vault_put: asks: {login} is not one of this tool's arguments (item)"
+    assert refusal(declare) == "vault.vault_put: ask: {login} is not one of this tool's arguments (item)"
 
 
 def test_a_sign_in_is_read_like_a_mapping_and_never_shows_its_values() -> None:

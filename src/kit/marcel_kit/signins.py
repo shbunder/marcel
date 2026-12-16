@@ -1,6 +1,6 @@
-"""What a member signs in to a group with, and what a tool is handed of it.
+"""What a member signs in to a connector with, and what a tool is handed of it.
 
-A group declares its sign-in: nothing (left out), a `Form` the app shows and sends past the AI,
+A connector declares its sign-in: nothing (left out), a `Form` the app shows and sends past the AI,
 or `OAuth` (declared only, for now: the sign-in flow comes later). Each form field says whether
 it is the member's own or one setting for the whole family, which the owner gives.
 
@@ -11,7 +11,7 @@ raises `SignInRefused` when the outside does not accept the values.
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from marcel_kit.caller import Caller
 
@@ -46,7 +46,8 @@ class Field:
     example: str | None = None
 
 
-Check = Callable[[SignIn], Awaitable[None] | None]
+Check = Callable[[Any], Awaitable[None] | None]
+"""Handed the member's `SignIn`, or the connector's client built from it when that is what it asks for."""
 SwitchedOff = Callable[[Caller, bool], Awaitable[None] | None]
 
 
@@ -54,9 +55,10 @@ SwitchedOff = Callable[[Caller, bool], Awaitable[None] | None]
 class Form:
     """A sign-in with fields the member fills in, in the app.
 
-    `check` is called with the values before they are kept, and raises `SignInRefused` with the
-    reason to refuse them. `switched_off` is called with the member and whether to forget what
-    was learned from the connection, after the member switches it off.
+    `check` is called with the values before they are kept (or with the connector's client, built
+    from them, if it asks for it by its type), and raises `SignInRefused` with the reason to
+    refuse them. `switched_off` is called with the member and whether to forget what was learned
+    from the connection, after the member switches it off.
     """
 
     fields: Sequence[Field]

@@ -1,4 +1,4 @@
-"""The service as one web app: an MCP address per group, one for everything, the app's
+"""The service as one web app: an MCP address per connector, one for everything, the app's
 connection screens (/connections, see screens.py) and /health.
 
 Each address is its own FastMCP server over streamable HTTP, so a client that adds only
@@ -27,7 +27,7 @@ from starlette.routing import Route
 from marcel_kit import screens
 from marcel_kit.answers import checked
 from marcel_kit.caller import Door
-from marcel_kit.declare import Declared, Group, Service
+from marcel_kit.declare import Connector, Declared, Service
 from marcel_kit.kept import Keep
 
 DESCRIPTION = 'marcel/kit'
@@ -35,8 +35,10 @@ DESCRIPTION = 'marcel/kit'
 
 def build_app(service: Service, door: Door, keep: Keep | None = None) -> Starlette:
     """Every MCP address and the connection screens check their caller at the same door. /health answers anyone."""
-    served = {'/mcp': service.groups, **{f'/mcp/{group.id}': [group] for group in service.groups}}
-    addresses = {path: _server(service, groups, door, keep).http_app(path=path) for path, groups in served.items()}
+    served = {'/mcp': service.connectors, **{f'/mcp/{connector.id}': [connector] for connector in service.connectors}}
+    addresses = {
+        path: _server(service, connectors, door, keep).http_app(path=path) for path, connectors in served.items()
+    }
 
     @contextlib.asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncGenerator[None]:
@@ -57,13 +59,13 @@ async def _health(_: Request) -> JSONResponse:
     return JSONResponse({'status': 'ok'})
 
 
-def _server(service: Service, groups: Sequence[Group], door: Door, keep: Keep | None) -> FastMCP:
-    server = FastMCP(service.name, auth=door, experimental_capabilities={DESCRIPTION: description(service, groups)})
-    for group in groups:
-        for tool in group.tools:
+def _server(service: Service, connectors: Sequence[Connector], door: Door, keep: Keep | None) -> FastMCP:
+    server = FastMCP(service.name, auth=door, experimental_capabilities={DESCRIPTION: description(service, connectors)})
+    for connector in connectors:
+        for tool in connector.tools:
             server.add_tool(
                 Tool.from_function(
-                    checked(group, tool, keep),
+                    checked(connector, tool, keep),
                     title=tool.title,
                     description=tool.description,
                     annotations=mt.ToolAnnotations(
@@ -72,35 +74,35 @@ def _server(service: Service, groups: Sequence[Group], door: Door, keep: Keep | 
                         idempotent_hint=tool.idempotent,
                         open_world_hint=tool.open_world,
                     ),
-                    meta=meta(group, tool),
+                    meta=meta(connector, tool),
                 )
             )
     return server
 
 
-def description(service: Service, groups: Sequence[Group]) -> dict[str, Any]:
-    """What the service says about itself at one address: the kit version and the groups there."""
+def description(service: Service, connectors: Sequence[Connector]) -> dict[str, Any]:
+    """What the service says about itself at one address: the kit version and the connectors there."""
     return {
         'kit': service.kit,
         'groups': [
             {
-                'id': group.id,
-                'description': group.description,
-                'for': group.for_,
-                'main': group.main,
-                'optIn': group.opt_in,
+                'id': connector.id,
+                'description': connector.description,
+                'for': connector.for_,
+                'main': connector.main,
+                'optIn': connector.opt_in,
             }
-            for group in groups
+            for connector in connectors
         ],
     }
 
 
-def meta(group: Group, tool: Declared) -> dict[str, Any]:
+def meta(connector: Connector, tool: Declared) -> dict[str, Any]:
     """Marcel's additions to one tool. A reading tool carries no question, so none is sent."""
     added: dict[str, Any] = {
         'marcel/summary': tool.summary,
-        'marcel/group': group.id,
-        'marcel/for': group.for_,
+        'marcel/group': connector.id,
+        'marcel/for': connector.for_,
         'marcel/startsLoaded': tool.starts_loaded,
     }
     if tool.kind == 'writes':

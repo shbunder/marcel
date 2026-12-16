@@ -28,7 +28,7 @@ from starlette.routing import Route
 
 from marcel_kit.caller import Caller, Door
 from marcel_kit.connections import KEY_CHANGED, NotAccepted, fields_for, key_changed, look, sign_in, switch_off
-from marcel_kit.declare import Group, Service
+from marcel_kit.declare import Connector, Service
 from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignInRefused
 
@@ -41,29 +41,29 @@ POST = ['POST']
 
 
 def routes(service: Service, door: Door, keep: Keep | None) -> list[Route]:
-    groups = {group.id: group for group in service.groups}
+    connectors = {connector.id: connector for connector in service.connectors}
 
-    def group_of(request: Request) -> Group:
+    def connector_of(request: Request) -> Connector:
         wanted = request.path_params['id']
-        if wanted not in groups:
+        if wanted not in connectors:
             raise NotAccepted(404, f'there is no connection {wanted!r}')
-        return groups[wanted]
+        return connectors[wanted]
 
     async def listing(_: Request, caller: Caller) -> dict[str, Any]:
-        return {'connections': [shown(group, caller, keep) for group in service.groups]}
+        return {'connections': [shown(connector, caller, keep) for connector in service.connectors]}
 
     async def signing_in(request: Request, caller: Caller) -> dict[str, Any]:
-        group = group_of(request)
-        await sign_in(group, caller, keep, (await _body(request)).get('values'))
-        return {'connection': shown(group, caller, keep)}
+        connector = connector_of(request)
+        await sign_in(connector, caller, keep, (await _body(request)).get('values'))
+        return {'connection': shown(connector, caller, keep)}
 
     async def switching_off(request: Request, caller: Caller) -> dict[str, Any]:
-        group = group_of(request)
+        connector = connector_of(request)
         forget = (await _body(request)).get('forget', False)
         if not isinstance(forget, bool):
             raise NotAccepted(400, 'forget must be true or false')
-        await switch_off(group, caller, keep, forget)
-        return {'connection': shown(group, caller, keep)}
+        await switch_off(connector, caller, keep, forget)
+        return {'connection': shown(connector, caller, keep)}
 
     return [
         Route('/connections', _answered(listing, door)),  # GET, as for every route not told otherwise
@@ -103,25 +103,25 @@ async def _body(request: Request) -> dict[str, Any]:
     return body
 
 
-def shown(group: Group, caller: Caller, keep: Keep | None) -> dict[str, Any]:
+def shown(connector: Connector, caller: Caller, keep: Keep | None) -> dict[str, Any]:
     """One connection as the app shows it to this member. Never the values they gave."""
-    seen = look(group, caller, keep)
+    seen = look(connector, caller, keep)
     return {
-        'id': group.id,
-        'name': group.name,
-        'description': group.description,
-        'for': group.for_,
-        'icon': group.icon,
+        'id': connector.id,
+        'name': connector.name,
+        'description': connector.description,
+        'for': connector.for_,
+        'icon': connector.icon,
         'state': seen.state,
         'stopped': seen.stopped,
-        'reads': [{'tool': tool.name, 'summary': tool.summary} for tool in group.tools if tool.kind == 'reads'],
-        'writes': [{'tool': tool.name, 'summary': tool.summary} for tool in group.tools if tool.kind == 'writes'],
-        'signIn': _sign_in(group, caller),
+        'reads': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'reads'],
+        'writes': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'writes'],
+        'signIn': _sign_in(connector, caller),
     }
 
 
-def _sign_in(group: Group, caller: Caller) -> dict[str, Any]:
-    form = group.sign_in
+def _sign_in(connector: Connector, caller: Caller) -> dict[str, Any]:
+    form = connector.sign_in
     if not isinstance(form, Form):
         return {'kind': 'none' if form is None else 'oauth'}
     fields = [

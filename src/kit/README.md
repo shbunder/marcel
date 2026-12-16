@@ -8,7 +8,8 @@ other clients ignore.
 What it does today: declare tools, serve them, check every answer, check a whole service
 (KIT-1), let in only calls that say who is calling (KIT-2), and keep each member's sign-ins,
 with a small web interface for the app's connection screens (KIT-4), and a template a family
-copies to start its own service, with personal tokens for Claude Code (KIT-5).
+copies to start its own service, with personal tokens for Claude Code (KIT-5). A service is a
+list of connectors, each with its own tools and, if it likes, its own client (KIT-10).
 
 **Making your family's own service?** Start with the guide:
 [Make your family's connection service](../../docs/make-your-family-service.md). It copies
@@ -18,10 +19,9 @@ copies to start its own service, with personal tokens for Claude Code (KIT-5).
 
 ```python
 from typing import TypedDict
-from marcel_kit import Service
+from marcel_kit import Connector, serve
 
-service = Service('our-family', kit=1)
-media = service.group('media', 'Films and series: look one up, ask for one', for_='everyone', main=True)
+media = Connector('media', 'Films and series: look one up, ask for one', for_='everyone', main=True)
 
 
 class Found(TypedDict):
@@ -32,38 +32,49 @@ class Requested(TypedDict):
     title: str
 
 
-@media.reads(summary='I look up which films are here or on their way')
+@media.tool(read_only=True, summary='I look up which films are here or on their way')
 def media_search(title: str) -> Found:
     """Find films whose title contains the given words. To ask for one, call media_request."""
     ...
 
 
-@media.writes(summary='I ask for a film to be added', asks='Request {title} for the family?', button='Request')
+@media.tool(read_only=False, summary='I ask for a film', ask='Request {title} for the family?', button='Request')
 def media_request(title: str) -> Requested:
     """Ask for a film that is not here yet."""
     ...
+
+
+service = serve('our-family', media, kit=1)
 ```
 
-- A tool either **reads** (runs without asking) or **writes** (Marcel asks the member first).
-- A writing tool must have `asks` (the question, with `{argument}` blanks and `[optional parts]`)
-  and `button` (the words on the yes button). Without them the service does not start.
+- A **connector** is what a member connects: one audience, one sign-in, its own tools. It is
+  built on its own, in its own module if you like. `serve` lists the family's connectors, in the
+  order the app shows them, and checks the rules that span them.
+- `read_only` has no default. A read-only tool runs without asking. A tool that changes
+  something (`read_only=False`) must have `ask` (the question, with `{argument}` blanks and
+  `[optional parts]`) and `button` (the words on the yes button); a read-only one may not.
+  The type checker points at either mistake, and without them the service does not start.
+- Other words for a changing tool: `may_stand` (may "yes, and do not ask again" be offered),
+  `destructive` (True unless said otherwise, the careful side, as in MCP) and `idempotent`.
+  `open_world` (whether it reaches outside the family) and `title` fit both kinds;
+  `starts_loaded` only a read-only one.
 - The docstring is what the AI reads. The `summary` is what the member reads.
 - The return type (a `TypedDict` or a pydantic model) is the shape of the answer. Every answer
   is checked against it before it leaves. A wrong answer becomes an error that says where it is
   wrong, never the value, and for a writing tool, that the change may already have happened.
 
-The rules, checked the moment a tool is declared:
+The rules, checked the moment a connector or tool is declared, and by `serve` for the whole service:
 
 | What | Rule |
 |---|---|
 | Service | `kit=1` (the only version so far) |
-| Group id | lowercase letters, digits and `_`, starts with a letter, at most 32 characters, unique |
-| Group | one-line description; `for_` is `everyone`, `adults`, `owner` or `children-with-permission`; at most one `main` group; at most 10 tools |
-| Tool name | `<group>_<verb>`, unique in the service |
+| Connector id | lowercase letters, digits and `_`, starts with a letter, at most 32 characters, unique in the service |
+| Connector | one-line description; `for_` is `everyone`, `adults`, `owner` or `children-with-permission`; at most one `main` connector; at most 10 tools |
+| Tool name | `<connector>_<verb>`, unique in the service |
 | Summary | one line, at most 160 characters, starts with "I " |
 | Docstring | not empty |
 | Answer | a `TypedDict` or a pydantic model |
-| `asks` | at most 200 characters; `{blanks}` name the tool's own arguments; `[optional parts]` in pairs, not nested |
+| `ask` | at most 200 characters; `{blanks}` name the tool's own arguments; `[optional parts]` in pairs, not nested |
 | `button` | at most 3 words and 24 characters; not a negation ("No", "Cancel", "Don't ...") |
 | Starts loaded | at most one reading tool in the whole service |
 
@@ -72,7 +83,7 @@ The rules, checked the moment a tool is declared:
 `service.app()` is one web app with:
 
 - `/mcp`: every tool, over MCP (streamable HTTP), behind the door (below).
-- `/mcp/<group>`: only that group's tools. A Claude user adds just the groups they want.
+- `/mcp/<connector>`: only that connector's tools. A Claude user adds just the connectors they want.
 - `/connections`: the app's connection screens (see "Sign-ins" below). Not MCP, so the AI cannot reach it.
 - `/health`: answers `{"status": "ok"}`.
 
@@ -94,7 +105,7 @@ accepted, both set in the service's environment:
 Without either, no one gets in. A setting that cannot be read stops the start.
 
 **marcel-agent's note** is a standard JSON Web Token, signed with Ed25519 (EdDSA). It names the
-member (`sub`) and their `role`, is for this service (`aud`: the name given to `Service(...)`),
+member (`sub`) and their `role`, is for this service (`aud`: the name given to `serve(...)`),
 comes from `marcel-agent` (`iss`), and runs out a minute after it was made (`exp`). marcel-agent
 makes a new one for every call. A note that is expired, for another service, from someone
 else, signed with another key, changed, or missing any of those is refused. The public key is
@@ -107,7 +118,7 @@ and starts in any order.
 from marcel_kit import Caller
 
 
-@notes.writes(summary='I add a line to the family notes', asks='Add "{line}"?', button='Add it')
+@notes.tool(read_only=False, summary='I add a line to the family notes', ask='Add "{line}"?', button='Add it')
 def notes_add(line: str, caller: Caller) -> Added:
     """Add one line at the end of the family notes."""
     ...  # caller.member is the member's id, caller.role their role
@@ -117,8 +128,8 @@ The kit fills it in for every call and leaves it out of what the AI sees, so the
 see nor choose it. The tool stays a plain function: in a family's own tests, pass a `Caller`
 like any other argument. A question may not use it as a blank.
 
-**A tool runs only for a member the group is for**, with or without a sign-in. An `owner` group's
-tools refuse anyone but the owner; an `adults` or `children-with-permission` group's tools refuse
+**A tool runs only for a member the connector is for**, with or without a sign-in. An `owner` connector's
+tools refuse anyone but the owner; an `adults` or `children-with-permission` connector's tools refuse
 a child (asking a parent is not built yet). The tool does not run, and the answer is the same
 plain refusal as for a connection that is not on (see "Not connected" below), for example `Admin
 is for the owner only. Nothing was done.` The tool list still shows every tool to everyone:
@@ -143,7 +154,7 @@ Not yet: sign-in by the MCP authorization standard for claude.ai (KIT-7).
 
 ## Sign-ins
 
-A group can say what each member signs in to it with. The group is the connection: it already
+A connector can say what each member signs in to it with. The connector is the connection: it already
 has the description and audience the app shows, and it is what a member or Claude adds.
 
 ```python
@@ -155,7 +166,7 @@ def icloud_check(sign_in: SignIn) -> None:
         raise SignInRefused('iCloud did not accept that password')
 
 
-icloud = service.group(
+icloud = Connector(
     'icloud',
     'Your iCloud calendar and mail',
     for_='adults',
@@ -178,7 +189,7 @@ icloud = service.group(
 )
 
 
-@icloud.reads(summary='I read your calendar')
+@icloud.tool(read_only=True, summary='I read your calendar')
 def icloud_calendar(day: str, sign_in: SignIn) -> Events:
     """The member's events on one day."""
     ...  # sign_in['apple_id'], sign_in['password']: this member's own
@@ -193,22 +204,64 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 - **A field's `example`** is optional greyed text the empty field shows ("name@icloud.com"): one
   line, at most 80 characters. A secret field may not have one: an example of a secret invites a
   real one.
-- **A group's `name`** is what the member calls it ("iCloud"). Left out, it is made from the id.
-- **A group's `icon`** is optional: the name of an Apple SF Symbol the app shows for it
+- **A connector's `name`** is what the member calls it ("iCloud"). Left out, it is made from the id.
+- **A connector's `icon`** is optional: the name of an Apple SF Symbol the app shows for it
   ("calendar", "envelope.badge"). Lowercase letters, digits and dots, at most 64 long. The kit does
   not check that Apple has the symbol; for a missing or unknown one the app shows a plain plug.
 - **A tool is handed the sign-in** by taking a parameter typed `SignIn`, the same way as `Caller`:
   the AI never sees it. The values are the calling member's own and the family's settings. Only a
-  group with a form may have such a tool.
-- **Not connected.** When the member's connection is not on (including a group they may not
-  have, with or without a sign-in), no tool of the group runs. The
+  connector with a form may have such a tool.
+- **Not connected.** When the member's connection is not on (including a connector they may not
+  have, with or without a sign-in), no tool of the connector runs. The
   answer is an MCP error with a sentence the AI can pass on, ending "Nothing was done.", for
   example `ben has not connected iCloud yet. They can switch it on in the Marcel app. Nothing was
   done.` Its `_meta` holds `marcel/notConnected`: `{"connection": "icloud", "state": "off",
   "stopped": null}`.
 - **Stopped working.** A tool raises `SignInRefused('the password was refused')` when the outside
   refuses the values. The kit marks the member's sign-in as stopped, with the time and that
-  reason, and answers as above. Until the member signs in again, the group's tools do not run.
+  reason, and answers as above. Until the member signs in again, the connector's tools do not run.
+
+### The client
+
+A connector may name a **client**: how the service reaches the outside, as plain Python. The kit
+builds it for each call, for the member who is calling, and hands it to any tool that asks for it
+by its type. The AI never sees it, and it is never kept from one call (or member) to the next.
+
+```python
+@dataclass
+class ICloud:
+    apple_id: str
+    password: str
+
+    @classmethod
+    def from_sign_in(cls, sign_in: SignIn) -> 'ICloud':
+        return cls(sign_in['apple_id'], sign_in['password'])
+
+    def events(self, day: str) -> list[Event]: ...  # many more methods than tools, as you like
+
+
+icloud = Connector('icloud', 'Your iCloud calendar', for_='adults', sign_in=Form(...), client=ICloud.from_sign_in)
+
+
+@icloud.tool(read_only=True, summary='I read your calendar')
+def icloud_calendar(day: str, icloud: ICloud) -> Events:
+    """The member's events on one day."""
+    return {'events': icloud.events(day)}
+```
+
+- `client` must say its return type: that is how a tool asks for it. A `lambda` has none and is
+  refused. It may be the class itself, and it may be async. A plain one runs in a worker thread,
+  so a slow sign-in holds up no other call.
+- A tool that asks for another connector's client, which its own connector does not build, is
+  refused by `serve`: the AI would otherwise be asked to fill it in.
+- With a sign-in it takes the member's `SignIn`; without one it takes nothing (a weather client
+  built from the family's settings, say).
+- `SignInRefused` raised while building or using it stops the member's connection, as from a tool.
+- A form's `check` may ask for the client instead of the `SignIn`: then opening the client is the
+  check.
+- Not every method of a client becomes a tool. A tool is one of the few things a member would
+  ask for. One client may serve two connectors (iCloud with a password, and a published calendar
+  link, say).
 
 ### States
 
@@ -218,8 +271,8 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 | `off` | The member can switch it on by signing in (an OAuth connection is always `off`, for now) |
 | `stopped` | The member's sign-in stopped working; `stopped` says when and why |
 | `waiting-for-owner` | A family setting is not given yet, and only the owner gives it |
-| `owner-only` | The group is for the owner, and the caller is not |
-| `not-for-children` | The caller's role is `child`, and the group is for adults or for children with a parent's permission (asking a parent is not built yet) |
+| `owner-only` | The connector is for the owner, and the caller is not |
+| `not-for-children` | The caller's role is `child`, and the connector is for adults or for children with a parent's permission (asking a parent is not built yet) |
 
 ### Where they are kept
 
@@ -252,7 +305,7 @@ connections they are, never the request. Without a note or token the door accept
 
 | Request | Body | Answer |
 |---|---|---|
-| `GET /connections` | | 200 `{"connections": [<connection>, ...]}`, in the order the groups are declared |
+| `GET /connections` | | 200 `{"connections": [<connection>, ...]}`, in the order the connectors are declared |
 | `POST /connections/<id>/sign-in` | `{"values": {"apple_id": "...", "password": "..."}}` | 200 `{"connection": <connection>}`, or 422 `{"refused": "iCloud did not accept that password"}` |
 | `POST /connections/<id>/switch-off` | `{"forget": true}` (`{}` means do not forget) | 200 `{"connection": <connection>}` |
 
@@ -299,8 +352,8 @@ form has one. Signing in again replaces the values and clears a stop.
 - In the tool's `_meta`: `marcel/summary`, `marcel/group`, `marcel/for`, `marcel/startsLoaded`,
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
-  `{"kit": 1, "groups": [{"id", "description", "for", "main", "optIn"}]}`. Each group address
-  describes only its own group.
+  `{"kit": 1, "groups": [{"id", "description", "for", "main", "optIn"}]}`. Each connector address
+  describes only its own connector.
 
 ## Checking a service
 
@@ -333,8 +386,8 @@ afterwards; pass the same `keep=Keep(folder, key)` to both to sign in and then c
 | `make fmt` | Format and auto-fix |
 | `make run-example` | Serve the example service at `http://127.0.0.1:7430/mcp` (set `MARCEL_KIT_AGENT_KEYS` or `MARCEL_KIT_PERSONAL_TOKENS` first, or it lets no one in, and `MARCEL_KIT_SECRET_KEY` and `MARCEL_KIT_DATA` for its vault) |
 
-`example/service.py` is a tiny family service (two groups for the family, a reading and a
-writing tool each, an owner-only group whose tool says who asked, and a vault each member signs
+`example/service.py` is a tiny family service (two connectors for the family, a reading and a
+writing tool each, an owner-only connector whose tool says who asked, and a vault each member signs
 in to with a form: a pretend outside service that accepts one test password; nothing outside). The kit's tests run against it.
 
 `template/` is what a family copies: its own project, with a `pyproject.toml` that takes the kit

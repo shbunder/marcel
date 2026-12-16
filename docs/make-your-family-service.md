@@ -21,7 +21,7 @@ the path from nothing to running.
 ## 1. Copy the template
 
 ```sh
-git clone --depth 1 --branch kit-0.1.0 https://github.com/shbunder/marcel /tmp/marcel
+git clone --depth 1 --branch kit-0.2.0 https://github.com/shbunder/marcel /tmp/marcel
 mkdir our-family && cp -R /tmp/marcel/src/kit/template/. our-family/
 cd our-family
 git init
@@ -33,7 +33,7 @@ What you get:
 
 | File | What it is |
 |---|---|
-| `service.py` | The service: two groups of tools to change or replace |
+| `service.py` | The service: two connectors to change or replace |
 | `tests/test_service.py` | Its tests: the kit's check on every tool, and calls through a real client |
 | `pyproject.toml` | The kit and any other library you need |
 | `settings.env` | Every setting, with a safe default. In git, so no secrets |
@@ -46,26 +46,39 @@ from the `src/kit` folder, at one named version (a git tag):
 
 ```toml
 [tool.uv.sources]
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.1.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.2.0" }
 ```
 
 To move to a newer kit: change the tag, run `uv lock`, run the tests.
 
-Change the service's name in `service.py` (`Service('our-family', kit=1)`) to your family's.
+Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
 marcel-agent calls it by that name.
 
-## 2. Declare a group
+## 2. Two layers: the client, and the connector
 
-A **group** is one connection: a few tools that belong together. A member, or Claude, adds a
-group as a whole. A **tool** either **reads** (runs at once) or **writes** (Marcel asks the
-member first, with the question and button you give).
+Keep these apart. The kit only sees the second one.
+
+- **The client** is how your service reaches the outside: the library's website, your calendar,
+  a file. It is plain Python, written however you like, and never shown to the AI. It may do
+  much more than the tools use.
+- **The connector** is what a member connects, in the app: who may have it, how they sign in,
+  and its **tools**. A tool is one of the few things someone would ask for ("what do I have on
+  loan?"), not every method of the client.
+
+A connector is not always one outside system: a calendar on iCloud and a calendar from a
+published link can be two connectors that share one client. (Older code, Harry's included, may
+call the client a "connector". In the kit, a connector is what the member connects.)
+
+## 3. Declare a connector and its tools
+
+A **tool** is either **read-only** (runs at once) or changes something (Marcel asks the member
+first, with the question and button you give).
 
 ```python
 from typing import TypedDict
-from marcel_kit import Service
+from marcel_kit import Connector, serve
 
-service = Service('our-family', kit=1)
-notes = service.group('notes', 'The family notes: read them, add a line', for_='everyone', main=True)
+notes = Connector('notes', 'The family notes: read them, add a line', for_='everyone', main=True)
 
 
 class Added(TypedDict):
@@ -73,65 +86,99 @@ class Added(TypedDict):
     count: int
 
 
-@notes.writes(
+@notes.tool(
+    read_only=False,  # it changes something, so Marcel asks first
     summary='I add a line to the family notes',  # what the member reads in the app
-    asks='Add "{line}" to the family notes?',  # the question; {line} is filled from the call
+    ask='Add "{line}" to the family notes?',  # the question; {line} is filled from the call
     button='Add it',  # the words on the yes button
 )
 def notes_add(line: str) -> Added:
     """Add one line at the end of the family notes."""  # what the AI reads
     ...
+
+
+service = serve('our-family', notes, kit=1)  # every connector, in the order the app lists them
 ```
 
 - **Who it is for**: `for_` is `everyone`, `adults`, `owner` or `children-with-permission`. The
   kit refuses a call from anyone else, and the tool does not run.
 - **The answer** has a shape (a `TypedDict` or a pydantic model). The kit checks every answer
   against it before it leaves.
-- **A writing tool** cannot be declared without `asks` and `button`: the service refuses to start.
-- The full rules (names, lengths, at most 10 tools a group) are in the kit's README, under
+- **`read_only` must be said.** A tool that changes something cannot be declared without `ask`
+  and `button`, and a read-only one cannot have them. Your type checker points at the mistake
+  as you write it, and the service refuses to start.
+- Each connector can live in its own module: build it there, and list it in `serve` once.
+  `serve` refuses a connector or tool named twice.
+- The full rules (names, lengths, at most 10 tools a connector) are in the kit's README, under
   "Declaring tools".
 
-## 3. Add a sign-in
+## 4. Add a sign-in and a client
 
-When a connection needs each member's own password or account, the group declares a form. The
-member fills it in, in the Marcel app. The AI never sees the values.
+When a connector needs each member's own password or account, it declares a form. The member
+fills it in, in the Marcel app. The AI never sees the values. The connector's `client` builds
+your client from them, for each call, for the member who is calling.
 
 ```python
-from marcel_kit import Field, Form, SignIn, SignInRefused
+from dataclasses import dataclass
+from typing import TypedDict
+
+from marcel_kit import Connector, Field, Form, SignIn, SignInRefused
 
 
-def library_check(sign_in: SignIn) -> None:
-    if not my_library_accepts(sign_in['card'], sign_in['pin']):  # your own code
-        raise SignInRefused('the library did not accept that card number and PIN')
+@dataclass
+class Library:  # the client: plain Python
+    card: str
+
+    @classmethod
+    def from_sign_in(cls, sign_in: SignIn) -> 'Library':
+        if not my_library_accepts(sign_in['card'], sign_in['pin']):  # your own code
+            raise SignInRefused('the library did not accept that card number and PIN')
+        return cls(sign_in['card'])
+
+    def loans(self) -> list[str]: ...
 
 
-library = service.group(
+def library_check(library: Library) -> None:
+    """Tried once, before the values are kept: opening the client is the test."""
+
+
+library = Connector(
     'library', 'Your library card: what you have on loan', for_='adults', name='Library',
     sign_in=Form(
         fields=[
             Field('card', 'Card number', 'The number on your library card'),
             Field('pin', 'PIN', 'The PIN you use at the library website', secret=True),
         ],
-        check=library_check,  # tried once, before the values are kept
+        check=library_check,
     ),
+    client=Library.from_sign_in,
 )
 
 
-@library.reads(summary='I look at what you have on loan from the library')
-def library_loans(sign_in: SignIn) -> Loans:
+class Loans(TypedDict):
+    titles: list[str]
+
+
+@library.tool(read_only=True, summary='I look at what you have on loan from the library')
+def library_loans(library: Library) -> Loans:
     """The titles the member has on loan with their own library card."""
-    ...  # sign_in['card'], sign_in['pin']: the calling member's own
+    return {'titles': library.loans()}
 ```
 
-- A tool gets the member's values by taking a parameter typed `SignIn`.
+- A tool gets the client by taking a parameter typed with what `client` returns. It is built for
+  every call, from the calling member's own sign-in, and never shared with another member.
+- `client` needs that return type (so a `lambda` will not do), or is the class itself. Without
+  a sign-in, it takes no argument: a weather client built from the family's settings, say.
+- A plain (not async) `client` runs in a worker thread, so a slow sign-in holds up no one else.
+- A tool may instead take the member's values directly, with a parameter typed `SignIn`.
 - A member who has not signed in gets a plain "not connected" answer; the tool does not run.
-- When the outside refuses the values later, raise `SignInRefused('why')`. The member is told,
-  and asked to sign in again.
+- When the outside refuses the values, in the client or in a tool, raise `SignInRefused('why')`.
+  The member is told, and asked to sign in again.
 - A tool learns who is calling by taking a parameter typed `Caller` (`caller.member`, `caller.role`).
-- The template's library is a pretend one that accepts PIN `0000`. Replace `library_login` in
-  `service.py` with the real call.
+- The template's library is a pretend one that accepts PIN `0000`. Replace `Library` in
+  `service.py` with the real calls.
 
-## 4. Run the tests
+## 5. Run the tests
 
 ```sh
 uv run pytest
@@ -144,7 +191,7 @@ uv run ruff format . && uv run ruff check .
   `running(service, keep=keep)` gives a web client, to sign in the way the app does. The
   template's tests show both.
 
-## 5. Run it on the home server, beside Marcel
+## 6. Run it on the home server, beside Marcel
 
 Marcel must already run there (see [Running on a home server](running-on-a-home-server.md)).
 Your service joins Marcel's own network, so marcel-agent reaches it by name.
@@ -182,7 +229,7 @@ Your service joins Marcel's own network, so marcel-agent reaches it by name.
 
 ```sh
 export MARCEL_CONNECTIONS_URL=http://family-kit:7430/mcp
-export MARCEL_CONNECTIONS_SERVICE=our-family      # the name in Service('our-family', ...)
+export MARCEL_CONNECTIONS_SERVICE=our-family      # the name in serve('our-family', ...)
 ```
 
 and in Marcel's folder: `docker compose up -d marcel-agent`.
@@ -195,7 +242,7 @@ out after a minute. If marcel-agent's key is ever replaced, copy the new public 
 The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted with the
 family's key. Back up the volume and the key.
 
-## 6. Add it to Claude Code with a personal token
+## 7. Add it to Claude Code with a personal token
 
 Claude Code cannot sign notes the way marcel-agent does. It sends a fixed **personal token**
 instead, one per member.
@@ -219,14 +266,14 @@ instead, one per member.
    ssh -N -L 7440:127.0.0.1:7440 <your server>
    ```
 
-3. Add the groups you want, each at its own address:
+3. Add the connectors you want, each at its own address:
 
    ```sh
    claude mcp add --transport http family-notes http://127.0.0.1:7440/mcp/notes \
      --header "Authorization: Bearer <the token>"
    ```
 
-   `/mcp` gives every group at once; `/mcp/<group>` only that one.
+   `/mcp` gives every connector at once; `/mcp/<connector>` only that one.
 
 `python -m marcel_kit.tokens list` shows who has a token (with a short fingerprint, never the
 token). `python -m marcel_kit.tokens remove ann` takes away all of Ann's tokens and prints the
@@ -239,7 +286,7 @@ Treat `.env.local` as a secret all the same: it also holds the family's key.
 
 ## What is not built yet
 
-- **Sign-in by OAuth** (the "sign in with Google" kind): a group can declare it, but its tools
+- **Sign-in by OAuth** (the "sign in with Google" kind): a connector can declare it, but its tools
   answer "not connected" for now.
 - **claude.ai as a custom connector** needs the MCP sign-in standard (OAuth 2.1). That is story
   KIT-7. Claude Code works today with a personal token; Claude Desktop is not tried yet.

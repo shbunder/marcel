@@ -5,8 +5,8 @@ door let it in (caller.py). That parameter is taken out of what the AI sees, so 
 neither see nor choose it. Called directly, as in a family's own tests, the tool is an ordinary
 function: pass a `Caller` like any other argument.
 
-A tool runs only when the calling member's connection to its group is on: the group is for them
-(connections.py decides, with or without a sign-in), and a group with a sign-in has theirs. The
+A tool runs only when the calling member's connection to its connector is on: the connector is for them
+(connections.py decides, with or without a sign-in), and a connector with a sign-in has theirs. The
 tool is handed their sign-in in a parameter typed `SignIn`, hidden from the AI in the same way.
 When the connection is not on, the tool does not run: the answer is an error with a sentence the
 AI can pass on ("Admin is for the owner only.", "ben has not connected Vault yet"), and in its
@@ -25,6 +25,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
+import anyio
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from pydantic import TypeAdapter, ValidationError
@@ -32,76 +33,74 @@ from pydantic_core import PydanticSerializationError, to_json
 
 from marcel_kit.caller import calling
 from marcel_kit.connections import KEY_CHANGED, Look, key_changed, look, sentence, stop
-from marcel_kit.declare import Declared, Group
+from marcel_kit.declare import Connector, Declared
 from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignIn, SignInRefused
 
 
-def checked(group: Group, tool: Declared, keep: Keep | None) -> Callable[..., Any]:
-    """The tool's function as served: same name and docstring, its caller and sign-in handed in, its answer checked."""
+def checked(connector: Connector, tool: Declared, keep: Keep | None) -> Callable[..., Any]:
+    """The tool's function as served: same name and docstring, what it asks for handed in, its answer checked.
+
+    A plain (not async) tool runs in a worker thread, as the MCP library runs one, so it never holds up the others.
+    """
     shape = TypeAdapter(tool.shape)
     function = tool.function
 
-    if inspect.iscoroutinefunction(function):
-
-        @functools.wraps(function)
-        async def answer_async(**kwargs: Any) -> Any:
-            handed = _hand(group, tool, keep, kwargs)
+    @functools.wraps(function)
+    async def answer(**kwargs: Any) -> Any:
+        try:
+            handed = await _hand(connector, tool, keep, kwargs)
             if isinstance(handed, ToolResult):
                 return handed
-            try:
+            if inspect.iscoroutinefunction(function):
                 result = await function(**handed)
-            except SignInRefused as refused:
-                return _stopped(group, tool, keep, refused)
-            return _check(tool, shape, result)
-
-        return _without_hidden(answer_async, tool)
-
-    @functools.wraps(function)
-    def answer(**kwargs: Any) -> Any:
-        handed = _hand(group, tool, keep, kwargs)
-        if isinstance(handed, ToolResult):
-            return handed
-        try:
-            result = function(**handed)
+            else:
+                result = await anyio.to_thread.run_sync(functools.partial(function, **handed))
         except SignInRefused as refused:
-            return _stopped(group, tool, keep, refused)
+            return _stopped(connector, tool, keep, refused)
         return _check(tool, shape, result)
 
     return _without_hidden(answer, tool)
 
 
-def _hand(group: Group, tool: Declared, keep: Keep | None, kwargs: dict[str, Any]) -> dict[str, Any] | ToolResult:
-    """The arguments the tool runs with, or, when the member's connection is not on, the answer instead."""
+async def _hand(
+    connector: Connector, tool: Declared, keep: Keep | None, kwargs: dict[str, Any]
+) -> dict[str, Any] | ToolResult:
+    """The arguments the tool runs with, or, when the member's connection is not on, the answer instead.
+
+    The client is built for this call alone, from this member's sign-in. It may raise SignInRefused.
+    """
     caller = calling()
     try:
-        seen = look(group, caller, keep)
+        seen = look(connector, caller, keep)
     except KeyChangedError as error:
         key_changed(error)
-        return ToolResult(f'{group.name} {KEY_CHANGED} Nothing was done.', is_error=True)
+        return ToolResult(f'{connector.name} {KEY_CHANGED} Nothing was done.', is_error=True)
     if seen.state != 'on':
-        return _not_connected(group, seen, sentence(group, caller, seen))
+        return _not_connected(connector, seen, sentence(connector, caller, seen))
     hidden = {tool.caller: caller, tool.sign_in: SignIn(seen.values)}
+    if tool.client is not None:
+        hidden[tool.client] = await connector.open(seen.values)
     return {**kwargs, **{name: value for name, value in hidden.items() if name is not None}}
 
 
-def _stopped(group: Group, tool: Declared, keep: Keep | None, refused: SignInRefused) -> ToolResult:
-    if not isinstance(group.sign_in, Form):
-        raise ToolError(f'{tool.name} said a sign-in was refused, but {group.name} has no sign-in: {refused}')
+def _stopped(connector: Connector, tool: Declared, keep: Keep | None, refused: SignInRefused) -> ToolResult:
+    if not isinstance(connector.sign_in, Form):
+        raise ToolError(f'{tool.name} said a sign-in was refused, but {connector.name} has no sign-in: {refused}')
     caller = calling()
-    stop(group, caller, keep, str(refused))
-    seen = look(group, caller, keep)
-    return _not_connected(group, seen, sentence(group, caller, seen))
+    stop(connector, caller, keep, str(refused))
+    seen = look(connector, caller, keep)
+    return _not_connected(connector, seen, sentence(connector, caller, seen))
 
 
-def _not_connected(group: Group, seen: Look, said: str) -> ToolResult:
-    connection = {'connection': group.id, 'state': seen.state, 'stopped': seen.stopped}
+def _not_connected(connector: Connector, seen: Look, said: str) -> ToolResult:
+    connection = {'connection': connector.id, 'state': seen.state, 'stopped': seen.stopped}
     return ToolResult(f'{said} Nothing was done.', meta={'marcel/notConnected': connection}, is_error=True)
 
 
 def _without_hidden(served: Callable[..., Any], tool: Declared) -> Callable[..., Any]:
     """What the AI sees of the tool's arguments: all of them but the caller and the sign-in."""
-    hidden = {tool.caller, tool.sign_in}
+    hidden = {tool.caller, tool.sign_in, tool.client}
     signature = inspect.signature(served)
     served.__signature__ = signature.replace(  # type: ignore[attr-defined]
         parameters=[parameter for name, parameter in signature.parameters.items() if name not in hidden]

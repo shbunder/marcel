@@ -4,7 +4,7 @@ from typing import Any, Literal, TypedDict
 
 import pytest
 
-from marcel_kit import Service
+from marcel_kit import Connector, Service, serve
 from marcel_kit.testing import connect
 
 pytestmark = pytest.mark.anyio
@@ -45,15 +45,14 @@ async def test_a_writing_tool_left_to_its_defaults_is_careful_destructive_reachi
     class Sent(TypedDict):
         sent: bool
 
-    family = Service('test-family', kit=1)
-    mail = family.group('mail', 'Mail', for_='adults')
+    mail = Connector('mail', 'Mail', for_='adults')
 
-    @mail.writes(summary='I send a mail', asks='Send it?', button='Send')
+    @mail.tool(read_only=False, summary='I send a mail', ask='Send it?', button='Send')
     def mail_send(to: str) -> Sent:
         """Send a mail."""
         return {'sent': True}
 
-    [tool] = (await listed(family)).values()
+    [tool] = (await listed(serve('test-family', mail, kit=1))).values()
 
     assert tool['title'] == 'Mail send'
     assert tool['annotations'] == {
@@ -77,15 +76,14 @@ async def test_a_reading_tool_left_to_its_defaults_reaches_outside_and_does_not_
     class Weather(TypedDict):
         degrees: int
 
-    family = Service('test-family', kit=1)
-    weather = family.group('weather', 'Weather', for_='everyone')
+    weather = Connector('weather', 'Weather', for_='everyone')
 
-    @weather.reads(summary='I look up the weather')
+    @weather.tool(read_only=True, summary='I look up the weather')
     def weather_today(place: str) -> Weather:
         """Today's weather."""
         return {'degrees': 12}
 
-    [tool] = (await listed(family)).values()
+    [tool] = (await listed(serve('test-family', weather, kit=1))).values()
 
     assert tool['annotations'] == {
         'readOnlyHint': True,
@@ -101,9 +99,8 @@ async def test_a_reading_tool_left_to_its_defaults_reaches_outside_and_does_not_
     }
 
 
-async def test_a_group_left_to_its_defaults_is_not_main_and_not_opt_in() -> None:
-    family = Service('test-family', kit=1)
-    family.group('weather', 'Weather', for_='everyone')
+async def test_a_connector_left_to_its_defaults_is_not_main_and_not_opt_in() -> None:
+    family = serve('test-family', Connector('weather', 'Weather', for_='everyone'), kit=1)
 
     async with connect(family) as client:
         capabilities = client.session.server_capabilities
@@ -168,7 +165,7 @@ async def test_a_writing_tool_carries_its_question_and_button_in_meta(service: S
     assert marcel_meta(tools['notes_add'])['marcel/for'] == 'adults'
 
 
-async def test_a_tool_of_an_owner_only_group_says_so(service: Service) -> None:
+async def test_a_tool_of_an_owner_only_connector_says_so(service: Service) -> None:
     assert marcel_meta((await listed(service))['admin_status'])['marcel/for'] == 'owner'
 
 
@@ -250,10 +247,11 @@ async def test_every_address_gives_the_services_name(service: Service, path: str
 
 
 async def test_the_whole_docstring_travels_as_written_even_with_a_section_for_the_arguments() -> None:
-    family = Service('test-family', kit=1)
-    weather = family.group('weather', 'Weather', for_='everyone')
+    weather = Connector('weather', 'Weather', for_='everyone')
 
-    @weather.writes(summary='I set the place', asks='Set {place}?', button='Set it', title='Set the place')
+    @weather.tool(
+        read_only=False, summary='I set the place', ask='Set {place}?', button='Set it', title='Set the place'
+    )
     def weather_set(place: str) -> Weather:
         """Set the place the weather is for.
 
@@ -262,7 +260,7 @@ async def test_the_whole_docstring_travels_as_written_even_with_a_section_for_th
         """
         return {'degrees': 12}
 
-    [tool] = (await listed(family)).values()
+    [tool] = (await listed(serve('test-family', weather, kit=1))).values()
 
     assert (tool['title'], tool['description']) == (
         'Set the place',
