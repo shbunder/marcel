@@ -15,6 +15,17 @@ without asking first. In progress:
 
 ## Next: milestone M1, one real chat on a real iPhone
 
+- **OPS-7** (owner, 2026-12-16; for the session on the home server) Take the setup test messages out
+  of the owner's conversation. On 2026-12-12 a Claude session tested the live server from the laptop
+  with the owner's own sign-in, so his one conversation starts with six or seven test turns ("Hello
+  Marcel. This is the first message from the laptop...") that he never wrote; asked for his first
+  message, Marcel quotes them. Done when: the turns from before his first message on the phone are
+  gone, after showing him the list of what goes; the rest of his conversation is unchanged and
+  carries on in the app; a backup of the database from before is kept until he has checked. Do it
+  on a copy first and run a turn on that copy, since the library keeps the instructions' baseline in
+  the first message. Also look for memory notes or jobs those test turns made. From now on, tests
+  against the live server use a test member, never a family member's sign-in.
+
 | Id | Story | Done when |
 |---|---|---|
 | **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. 2026-12-14: installed on the owner's iPhone from Xcode, paired with the home server, first message answered at home, and on mobile data with wifi off. Still to show: the conversation continuing the next day. |
