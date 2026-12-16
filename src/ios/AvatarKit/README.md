@@ -1,12 +1,49 @@
 # AvatarKit: the avatar
 
-Plays the pixel giraffe from a sprite sheet (one picture holding every frame). Brought from the October 2026 app.
-The giraffe is a stand-in: avatars will be drawn by code in a later story.
+Two ways to show an avatar:
+
+- `LivingAvatarView` draws any avatar from its short code. No screen uses it yet: members choose one in AVATAR-3.
+- `AvatarView` plays the pink giraffe from a sprite sheet (one picture holding every frame). This is what the app
+  shows today.
+
+## Avatars drawn by code
+
+`AvatarLook(code: "giraffe-00k8-0jeq")` is an avatar: one of nine animals, a temperament and two opposite colours.
+The same code is the same avatar on every phone. `AvatarLook.shuffled()` makes a new one; `shuffled(keeping:)` keeps
+the animal or the colours. `look.main` and `look.second` are the two colours the app takes from it (ADR-015).
+
+`LivingAvatarView(look:state:box:)` shows it. Nothing plays in a loop: it breathes, blinks, glances around and dozes
+off when left alone, as often as its temperament says. It reacts to a tap when the screen counts one up in `taps`.
+
+| File | What it holds |
+|---|---|
+| `AvatarLook` | The code, the shuffle |
+| `AvatarColours` | The two colours and the shades made from them, light and dark |
+| `AvatarAnimals` | How each of the nine animals is drawn |
+| `AvatarFaces` | Eyes, brows, mouths and the marks beside the head |
+| `PixelCanvas`, `AvatarArtist` | Drawing one pose |
+| `AvatarBrain` | Which pose, moment by moment |
+
+Rules every avatar keeps, each with a test in `AvatarRuleTests`:
+
+- Nothing is ever cut off. An animal is designed in a 32 by 32 box on a 42 by 42 canvas; a pixel that would fall
+  outside is counted, and the test fails on one.
+- Every movement lands on one 120 ms beat.
+- Every animal has the app icon's eye at rest: 2 wide, 3 tall, a white pixel at the top right.
+- An eye is never covered, and a floating mark never touches the animal. Only the drop of sweat does: it sits on the
+  temple.
+
+The drawings come from a web prototype the owner approved, kept outside this repository. `Fixtures/prototype.json`
+holds its answers: colours, temperaments, and checksums of drawings and movements. `PrototypeTests` fails if the
+Swift avatars differ from them. After a deliberate change to a drawing, replace the numbers that changed with the
+ones the test reports, once the new drawing has been looked at.
+
+## The bundled giraffe
 
 - **Use.** `AvatarView(state:size:)`, or `AvatarView(state:box:)` for a box of any size.
-- **States.** `AvatarState`: `idle`, `thinking`, `working(n)`, `needsYou`, `done`, `reading`, `error`, and
-  `mood(name)` for any other loop in the sheet. A loop the sheet lacks plays `idle`. The sheet has no talking
-  loop; the chat plays `working(1)` (typing on a laptop) while a reply is written.
+- **States.** `AvatarState`: `idle`, `thinking`, `working(n)`, `needsYou`, `done`, `reading`, `error`,
+  `talking`, and `mood(name)` for any other loop in the sheet. A loop the sheet lacks plays `idle`. The chat plays
+  `working(1)` (typing on a laptop) while a tool runs, and `talking` while the words arrive.
 - **VoiceOver** says the state with the name: "Marcel is thinking".
 - **Timing.** `AvatarPlayer` picks the frame for a moment in time. A state change waits for the current frame to
   end, then the new loop starts on its first frame.
@@ -15,11 +52,11 @@ The giraffe is a stand-in: avatars will be drawn by code in a later story.
 - **Quiet when unseen.** The animation pauses off screen and in the background. With Reduce Motion the avatar
   shows each state's first frame and does not move.
 
-## The sheet
+### The sheet
 
-`Sources/AvatarKit/Resources/giraffe-rose-professional.{png,json}`: 107 frames of 32 by 32 pixels, and the loops
-that name them. It was drawn by a tool of the October app that is not in this repository, so it cannot be redrawn
-here.
+`Sources/AvatarKit/Resources/marcel-giraffe.{png,json}`, and `marcel-giraffe-dark` with a lighter outline: 48 frames
+of 42 by 42 pixels, and the loops that name them. The web prototype drew them from the code `giraffe-00k8-0jeq`; a
+test checks that `AvatarArtist` draws the same giraffe.
 
 ## Tests
 
