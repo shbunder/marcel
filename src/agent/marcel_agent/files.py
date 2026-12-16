@@ -12,9 +12,13 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities.abstract import ValidatedToolArgs, WrapToolExecuteHandler
+from pydantic_ai.exceptions import ToolRetryError
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import AgentDepsT, ToolDefinition
 from pydantic_ai.workspaces import FileEntry, LocalWorkspaceBackend, WorkspaceBackend, WorkspaceRef
 from pydantic_ai_harness.file_system import FileSystem
@@ -24,6 +28,10 @@ MEMBERS = 'members'
 """The folder inside the data folder that holds one folder per member."""
 
 PARTS = ('inbox', 'work', 'outputs')
+
+# Said instead of the library's own refusal of a path outside the folder, which names the server's
+# full folder path and suggests a shell Marcel does not have (WS-1b).
+_OUTSIDE = "`{path}` is outside the member's folder. The file tools reach only inbox/, work/ and outputs/ in it."
 
 _ABOUT_THE_FOLDER = (
     "Paths are relative to the member's own folder: inbox/ holds what arrived and is read-only; "
@@ -52,6 +60,9 @@ class MemberFiles(FileSystem[AgentDepsT]):
     # A file's hash lets two writers notice each other's changes. The AI is the only one writing
     # in work/ and outputs/, so the hashes would only cost words on every read.
     content_hashes: bool = False
+    # The library's default allows one retry, so a second refused path in a row ended the member's
+    # turn with an error. A few tries let Marcel find the right path (WS-1b).
+    max_retries: int | None = 3
     id: str | None = field(default='member_files')
 
     def get_workspace(self, ctx: RunContext[AgentDepsT], *, ref: WorkspaceRef | None) -> WorkspaceBackend | None:
@@ -62,6 +73,27 @@ class MemberFiles(FileSystem[AgentDepsT]):
         # The library would add a line naming the folder's full path to what the model is told
         # before each turn. That line would differ per member and is not needed: paths are relative.
         return self
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[AgentDepsT],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: ValidatedToolArgs,
+        handler: WrapToolExecuteHandler,
+    ) -> Any:
+        try:
+            return await handler(args)
+        except ToolRetryError as refused:
+            told = refused.tool_retry
+            # Only the file tools' refusal of a path outside the folder, which names the member's folder
+            # by its real path; each of these tools takes a path. Other refusals may repeat a full path
+            # Marcel wrote itself, and are true as they are.
+            folder = os.path.realpath(folder_of(self.members_dir, self.member(ctx)))
+            if call.tool_name not in self.tools or f'outside the project root `{folder}`' not in str(told.content):
+                raise
+            raise ToolRetryError(replace(told, content=_OUTSIDE.format(path=args['path']))) from refused
 
     async def prepare_tools(self, ctx: RunContext[AgentDepsT], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
         return [

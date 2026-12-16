@@ -237,9 +237,8 @@ by the owner; design in `design/core-and-family.md`)
 - WS-2 The offline sandbox per member, with the document libraries. It gets the member's
   `inbox/`, `work/` and `outputs/` only, never the member's whole folder, which also holds their
   memory, jobs and conversation (review, 2026-12-15).
-- WS-1b Loose ends of the members' folders: a refused path shows the model the server's full
-  folder path; two refused paths in a row end the turn (the library's retry limit); big tool
-  results as files (the library's ToolOutputLimits).
+- WS-1c Big tool results as files (the library's ToolOutputLimits): a long result still goes to
+  the model whole.
 - WS-3 Files in and out through connections, with the asking card.
 - KIT-7 Sign-in to the family's service by the MCP authorization standard (OAuth 2.1), so a
   member can add it to claude.ai as a custom connector. (Claude Code and Desktop use a personal
@@ -374,6 +373,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **WS-1b** | A refused file path tells Marcel nothing about the server, and does not end the turn at once | A path outside the member's folder (climbing out, an absolute path, a link) is refused with the path as Marcel wrote it and "is outside the member's folder. The file tools reach only inbox/, work/ and outputs/ in it.", no longer the server's full folder path and a shell Marcel does not have. Each file tool allows three refusals in a row instead of one, so a wrong guess no longer ends the member's turn. Another tool's own words pass unchanged. Tests with exact wording, three refusals then a read in one turn; a refusal for another reason, and a member folder kept on another disk. 809 tests | 2026-12-16 |
 | **NAME-3c** | An assistant's name cannot hold `<` or `>` | The name goes into the assistant's instructions, where a tag could pass for the system's own. A name with `<` or `>` is refused wherever it comes from (adding a member, renaming, reading the family file), with "an assistant's name cannot hold < or >", and nobody is added. Tests with `</system>`, `<` and `>`. 805 tests | 2026-12-16 |
 | **BE-16** | A model the price list does not know cannot slip past the daily limits | Marcel refuses to start when the main, fallback or side-chat model is not in the model library's price list, in one line naming the setting and the model, instead of counting that model's replies as free (as the review proposed; the library's other choice, refusing every reply of such a model, would have stopped the family mid-conversation). A known model under a provider that does not sell it is refused too; the library's stand-in model is let through. Tests of each setting with the exact message. 802 tests | 2026-12-16 |
 | **BE-11b** | Say which entry is wrong when the family file cannot be read | A family file that cannot be read stops the start with one line naming the file, the member's place in it and their id: a missing or empty field, an unknown role, a daily limit that is not an amount, a pairing that cannot be read, an entry that is no member at all; a file that is not JSON says the line and column, and one that is not a list says so. Tests of each case, with the exact message. 798 tests | 2026-12-16 |

@@ -12,7 +12,7 @@ from typing import Any
 
 import anyio
 import pytest
-from pydantic_ai import DeferredToolRequests
+from pydantic_ai import DeferredToolRequests, ModelRetry
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -148,6 +148,12 @@ def read(path: str) -> Call:
 
 def write(path: str, content: str) -> Call:
     return ('write_file', {'path': path, 'content': content})
+
+
+def outside(path: str) -> str:
+    """What the model is told about a path outside the member's folder: the path as it wrote it, and
+    never the server's own folders (WS-1b)."""
+    return f"`{path}` is outside the member's folder. The file tools reach only inbox/, work/ and outputs/ in it."
 
 
 # One read that works between two refused ones. The library ends the turn when the same tool is
@@ -303,9 +309,12 @@ async def test_a_path_that_climbs_out_does_not_reach_another_members_folder(data
 
     assert 'Ben keeps this' not in answer
     assert (data_dir / 'members' / 'ben' / 'work' / 'diary.txt').read_text() == 'Ben keeps this to himself\n'
-    refusals = answer.split('\n---\n')[::2]
-    assert len(refusals) == 4
-    assert all('outside the project root' in refusal for refusal in refusals), refusals
+    assert answer.split('\n---\n')[::2] == [
+        outside('../ben/work/diary.txt'),
+        outside('../ben'),
+        outside('../ben/work/diary.txt'),
+        outside('..'),
+    ]
 
 
 async def test_an_absolute_path_does_not_reach_another_members_folder(data_dir: Path) -> None:
@@ -323,9 +332,7 @@ async def test_an_absolute_path_does_not_reach_another_members_folder(data_dir: 
 
     assert 'Ben keeps this' not in answer
     assert diary.read_text() == 'Ben keeps this to himself\n'
-    refusals = answer.split('\n---\n')[::2]
-    assert len(refusals) == 3
-    assert all('outside the project root' in refusal for refusal in refusals), refusals
+    assert answer.split('\n---\n')[::2] == [outside(str(diary)), outside(str(diary)), outside(str(diary.parent))]
 
 
 async def test_a_symlink_does_not_reach_another_members_folder(data_dir: Path) -> None:
@@ -345,8 +352,8 @@ async def test_a_symlink_does_not_reach_another_members_folder(data_dir: Path) -
     assert 'Ben keeps this' not in answer
     assert (data_dir / 'members' / 'ben' / 'work' / 'diary.txt').read_text() == 'Ben keeps this to himself\n'
     [read_refused, _, write_refused, _, searched, found] = answer.split('\n---\n')
-    assert 'leads outside the project root' in read_refused
-    assert 'leads outside the project root' in write_refused
+    assert read_refused == outside('work/shortcut/work/diary.txt')
+    assert write_refused == outside('work/shortcut/work/diary.txt')
     assert searched == 'No matches found.'
     assert found == 'No matches found.'
 
@@ -367,7 +374,71 @@ async def test_guessing_another_members_id_finds_nothing(data_dir: Path) -> None
     [first, second, third] = answer.split('\n---\n')[::2]
     assert first == "Path 'ben/work/diary.txt' does not match any allowed pattern."
     assert second == "Path 'members/ben/work/diary.txt' does not match any allowed pattern."
-    assert 'outside the project root' in third
+    assert third == outside('work/../../ben/work/diary.txt')
+
+
+async def test_a_few_refused_paths_in_a_row_do_not_end_the_turn(data_dir: Path) -> None:
+    # WS-1b: Marcel can try another way, as long as it finds the right path within three tries.
+    answer = await run(
+        marcel_with_files(data_dir),
+        ANN,
+        read('../ben/work/diary.txt'),
+        read('/etc/hosts'),
+        read('..'),
+        HARMLESS,
+    )
+
+    assert answer.split('\n---\n') == [
+        outside('../ben/work/diary.txt'),
+        outside('/etc/hosts'),
+        outside('..'),
+        HARMLESS_RESULT,
+    ]
+
+
+async def test_a_file_tools_other_refusal_is_not_called_outside_even_with_the_full_path(data_dir: Path) -> None:
+    """Marcel may know the folder's full path from an older answer; a refusal for another reason stays as it is."""
+    plan = os.path.realpath(data_dir / 'members' / 'ann' / 'work' / 'plan.txt')
+    (data_dir / 'members' / 'ann' / 'work' / 'plan.txt').write_text('buy milk\n')
+
+    answer = await run(
+        marcel_with_files(data_dir),
+        ANN,
+        ('edit_file', {'path': plan, 'old_text': 'eggs', 'new_text': 'bread'}),
+        HARMLESS,
+    )
+
+    assert answer.split('\n---\n')[0] == f'old_text not found in {plan}. No changes were written.'
+
+
+async def test_a_member_folder_kept_on_another_disk_is_not_named_either(data_dir: Path, tmp_path: Path) -> None:
+    elsewhere = tmp_path / 'bigger-disk' / 'ann'
+    (data_dir / 'members' / 'ann').rename(elsewhere.parent.mkdir() or elsewhere)
+    (data_dir / 'members' / 'ann').symlink_to(elsewhere)
+
+    answer = await run(marcel_with_files(data_dir), ANN, read('../ben/work/diary.txt'), HARMLESS)
+
+    assert answer.split('\n---\n') == [outside('../ben/work/diary.txt'), HARMLESS_RESULT]
+
+
+async def test_another_tools_retry_is_passed_on_as_it_is(data_dir: Path) -> None:
+    """Only the file tools' refusals are reworded; a connection's own words reach the model unchanged."""
+    members = os.path.realpath(data_dir / 'members')
+    asked: list[str] = []
+    other = FunctionToolset[MemberDeps]()
+
+    @other.tool_plain
+    def look_up(path: str) -> str:
+        asked.append(path)
+        if len(asked) == 1:
+            raise ModelRetry(f'{members} is busy')
+        return 'Found it'
+
+    answer = await run(
+        marcel_with_files(data_dir, [other]), ANN, ('look_up', {'path': 'x'}), ('look_up', {'path': 'x'})
+    )
+
+    assert answer == f'{members} is busy\n---\nFound it'
 
 
 @pytest.mark.parametrize('member_id', ['..', '.', '', 'ann/../ben', '/etc'])
