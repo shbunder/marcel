@@ -78,6 +78,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func useTool(_ name: String) { apply(.toolStarted(id: name, name: name)) }
     /// The tool's result is in.
     func toolDone(_ name: String) { apply(.toolResult(id: name)) }
+    /// The backend's own line for a job added or cancelled (JOB-3).
+    func jobLine(_ text: String) { apply(.jobLine(text: text)) }
     /// Marcel asked the phone; the transport answers it and posts the answer.
     func askThePhone() { lock.withLock { turn }?.yield(.askingThePhone) }
     /// The connection broke; the transport tries to get the turn back.

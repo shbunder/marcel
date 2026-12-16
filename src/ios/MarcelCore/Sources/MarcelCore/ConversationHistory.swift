@@ -48,6 +48,9 @@ public enum ConversationHistory {
                 reply?.add(message, at: time)
             case "tool":
                 reply?.answered(message.toolCallId, at: time)
+            case "activity" where message.activityType == "job_change":
+                // A job this reply added or cancelled, in the backend's words (JOB-3).
+                if let line = message.note?.text { reply?.jobLines.append(line) }
             case "activity" where message.activityType == "job_note":
                 // What a job the member asked for did, added by the backend while nobody watched (JOB-1).
                 guard let text = message.note?.text else { continue }
@@ -75,6 +78,7 @@ private struct ReplySoFar {
     let asked: Date?
     var paragraphs: [String] = []
     var steps: [String] = []
+    var jobLines: [String] = []
     var waiting: Set<String> = []
     var last: Date?
 
@@ -102,7 +106,8 @@ private struct ReplySoFar {
         // A tool call nobody answered is one that waits for the member's say-so.
         let shown = waiting.isEmpty ? paragraphs : paragraphs + [Reply.approvalsComeLater(assistant: assistant)]
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
-        return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work)
+        return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
+                           jobLines: jobLines)
     }
 }
 

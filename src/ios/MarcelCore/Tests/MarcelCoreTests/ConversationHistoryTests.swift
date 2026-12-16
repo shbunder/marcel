@@ -142,6 +142,25 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertNil(rows[2].work)
     }
 
+    func testAJobLineShowsUnderTheReplyItBelongsTo() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Remind me of the bins"},
+            {"id": "b", "role": "assistant", "content": "",
+             "toolCalls": [{"id": "t1", "type": "function", "function": {"name": "schedule_job", "arguments": "{}"}}]},
+            {"id": "c", "role": "tool", "toolCallId": "t1", "content": "Done."},
+            {"id": "d", "role": "activity", "activityType": "job_change", "content": {"text": "Job added: every day."}},
+            {"id": "d2", "role": "activity", "activityType": "job_change", "content": {"text": "Job cancelled: B."}},
+            {"id": "e", "role": "assistant", "content": "I will."},
+            {"id": "f", "role": "user", "content": "Thanks"}
+        ], "times": {}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["Remind me of the bins", "I will.", "Thanks"])
+        XCTAssertEqual(rows.map(\.jobLines), [[], ["Job added: every day.", "Job cancelled: B."], []])
+    }
+
     func testAnEmptyConversationIsEmptyAndSomethingElseIsRefused() throws {
         XCTAssertEqual(try ConversationHistory.messages(from: Data(#"{"messages": [], "times": {}}"#.utf8)), [])
         XCTAssertThrowsError(try ConversationHistory.messages(from: Data("<html>".utf8)))

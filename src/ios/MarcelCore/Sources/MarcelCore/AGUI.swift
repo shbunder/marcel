@@ -12,6 +12,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case toolArguments(id: String, delta: String)
     case toolEnded(id: String)
     case toolResult(id: String)
+    /// A job was added or cancelled: the line the backend wrote for it, never Marcel's words (JOB-3).
+    case jobLine(text: String)
     /// The turn is over. `interrupts` holds what Marcel asks the member's say-so for; empty when it simply finished.
     case runFinished(interrupts: [String])
     /// The turn failed or ran over its time. `message` is the backend's plain sentence for the member; `code` says
@@ -47,6 +49,9 @@ public enum AGUIEvent: Equatable, Sendable {
             let interrupts = outcome?["interrupts"] as? [[String: Any]] ?? []
             return .runFinished(interrupts: interrupts.map { $0["message"] as? String ?? "" })
         case "RUN_ERROR": return .runError(message: text("message"), code: object["code"] as? String)
+        case "ACTIVITY_SNAPSHOT" where text("activityType") == "job_change":
+            guard let line = (object["content"] as? [String: Any])?["text"] as? String else { return .other(type: type) }
+            return .jobLine(text: line)
         default: return .other(type: type)
         }
     }
@@ -83,6 +88,8 @@ public struct Reply: Equatable, Sendable {
     public private(set) var runId: String?
     public private(set) var text = ""
     public private(set) var steps: [Step] = []
+    /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
+    public private(set) var jobLines: [String] = []
     /// Nil until the turn is over.
     public private(set) var outcome: Outcome?
     /// The text message the last words belong to: a reply can be several, around its tool steps.
@@ -104,6 +111,7 @@ public struct Reply: Equatable, Sendable {
         case .toolArguments(let id, let delta):
             if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].arguments += delta }
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
+        case .jobLine(let line): jobLines.append(line)
         case .runFinished(let interrupts): outcome = interrupts.isEmpty ? .finished : .needsApproval
         case .runError(let message, let code): outcome = .failed(message: message, code: code)
         default: break

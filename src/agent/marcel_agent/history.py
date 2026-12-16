@@ -5,10 +5,11 @@ from typing import TypedDict
 
 from ag_ui.core import ActivityMessage
 from pydantic_ai.conversation_store import ConversationEntry
+from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from marcel_agent.job_runs import JobNotePart, job_note_in
-from marcel_agent.jobs import Outcome
+from marcel_agent.jobs import JOB_LINE, Outcome
 from marcel_agent.side_chats import SideChatNotePart, note_in
 
 
@@ -37,7 +38,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
         elif (job := job_note_in(entry.message)) is not None:
             shown = [_the_job(f'{entry.id}.0', job)]
         else:
-            shown = AGUIAdapter.dump_messages([entry.message])
+            shown = [*AGUIAdapter.dump_messages([entry.message]), *_job_lines(entry.message)]
         for position, message in enumerate(shown):
             # What the member typed keeps the id their app gave it. For everything else the
             # library makes up a new id on every load, so it gets one from where it is stored.
@@ -63,6 +64,18 @@ def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome]) -> SoFar:
         if told.text is not None
     ]
     return {**so_far, 'messages': [*so_far['messages'], *shown]}
+
+
+def _job_lines(message: ModelMessage) -> list[ActivityMessage]:
+    """The lines a job tool kept with its result, for the app (JOB-3)."""
+    return [
+        # The id is a stand-in: for_the_app gives every message its id from where it is stored (JOB-3).
+        ActivityMessage(id='', activity_type=JOB_LINE, content=part.metadata['content'])  # pragma: no mutate
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+        and isinstance(part.metadata, dict)
+        and part.metadata.get('activityType') == JOB_LINE
+    ]
 
 
 def _the_job(message_id: str, note: JobNotePart) -> ActivityMessage:

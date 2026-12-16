@@ -218,7 +218,7 @@ public final class ChatModel {
         let work = reply.steps.isEmpty
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
         let row = ChatMessage(id: id, author: .marcel, text: reply.shownText(assistant: assistantName),
-                              isArriving: !over, time: started, work: work)
+                              isArriving: !over, time: started, work: work, jobLines: reply.jobLines)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 

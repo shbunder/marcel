@@ -17,15 +17,18 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var time: Date?
     /// The tools Marcel used for this reply. Nil for the member's messages and for replies without a tool.
     public var work: Work?
+    /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
+    public var jobLines: [String]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = []) {
         self.id = id
         self.author = author
         self.text = text
         self.isArriving = isArriving
         self.time = time
         self.work = work
+        self.jobLines = jobLines
     }
 }
 

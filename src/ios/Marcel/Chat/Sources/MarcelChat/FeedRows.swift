@@ -10,7 +10,7 @@ struct FeedRow: View {
     var body: some View {
         switch message.author {
         case .member: UserBubble(text: message.text, look: look)
-        case .marcel: MarcelReply(text: message.text, work: message.work)
+        case .marcel: MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines)
         }
     }
 }
@@ -36,6 +36,8 @@ struct UserBubble: View {
 struct MarcelReply: View {
     var text: String
     var work: Work?
+    /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
+    var jobLines: [String]
 
     @Environment(\.openURL) private var openURL
 
@@ -48,9 +50,25 @@ struct MarcelReply: View {
                     .accessibilityElement(children: .combine)
                     .modifier(LinkActions(links: parts.flatMap(\.links), open: { openURL($0) }))
             }
+            ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
             if let work, !work.steps.isEmpty { WorkLine(work: work) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// "Job added: every Monday at 08:00. Put the bins out.", small and grey under the reply: what the backend itself
+/// says was added or cancelled, so a job Marcel does not mention is still seen (JOB-3).
+struct JobLine: View {
+    var text: String
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(Neutral.quiet(scheme).color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

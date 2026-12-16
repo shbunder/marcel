@@ -132,6 +132,21 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.messages[1].work?.line(now: clock + 100), "Worked 6 s · 1 step")
     }
 
+    func testAJobAddedShowsTheBackendsLineUnderTheReplyAsSoonAsItArrives() async {
+        let turn = await send("Remind me of the bins")
+
+        transport.useTool("schedule_job")
+        transport.toolDone("schedule_job")
+        transport.jobLine("Job added: every Monday at 08:00. Put the bins out.")
+        await until("the line shows") { model.messages.count == 2 && !model.messages[1].jobLines.isEmpty }
+        transport.say("I will remind you.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.messages[1].text, "I will remind you.")
+        XCTAssertEqual(model.messages[1].jobLines, ["Job added: every Monday at 08:00. Put the bins out."])
+    }
+
     func testAnApprovalIsShownAsTheSentenceThatStandsInForIt() async {
         let turn = await send("Mail the plumber")
         transport.useTool("send_mail")

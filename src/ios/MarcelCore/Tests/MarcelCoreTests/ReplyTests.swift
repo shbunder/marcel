@@ -33,6 +33,35 @@ final class ReplyTests: XCTestCase {
         XCTAssertFalse(reply.isUsingATool)
     }
 
+    func testAJobAddedOrCancelledIsShownInTheServersOwnWords() throws {
+        let reply = Reply.reading(try Self.lines("job-added.sse"))
+
+        XCTAssertEqual(reply.jobLines, [
+            "Job added: every Monday at 08:00, first on Monday 21 December 2026. Remind Ann to put the bins out.",
+        ])
+        XCTAssertEqual(reply.steps.map(\.name), ["schedule_job"])
+        XCTAssertEqual(reply.outcome, .finished)
+    }
+
+    func testEachJobChangeOfATurnIsALineOfItsOwnInOrder() {
+        let reply = Reply.reading([
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"job_change","content":{"text":"Job added: A."}}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"job_change","content":{"text":"Job cancelled: B."}}"#,
+        ])
+
+        XCTAssertEqual(reply.jobLines, ["Job added: A.", "Job cancelled: B."])
+    }
+
+    func testAnotherActivityIsNotAJobLine() {
+        let reply = Reply.reading([
+            #"data: {"type":"ACTIVITY_SNAPSHOT","messageId":"m","activityType":"something_new","content":{"text":"x"}}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","messageId":"m","activityType":"job_change","content":{}}"#,
+        ])
+
+        XCTAssertEqual(reply.jobLines, [])
+        XCTAssertFalse(reply.hasContent)
+    }
+
     func testWhileAToolRunsMarcelIsWorking() throws {
         let lines = try Self.lines("tool-step.sse")
         let upToTheCall = lines.prefix { !$0.contains("TOOL_CALL_RESULT") }

@@ -1,0 +1,26 @@
+data: {"type":"RUN_STARTED","timestamp":1797442148548,"threadId":"from-the-app","runId":"340554eb-5f5e-4b88-a1a0-a56e20342c36","protocolVersion":"1.0"}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797442148676,"messageId":"39db8ccf-57a5-4b97-8dc5-61cb61c3819c","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797442148676,"messageId":"39db8ccf-57a5-4b97-8dc5-61cb61c3819c"}
+
+data: {"type":"TOOL_CALL_START","timestamp":1797442148676,"toolCallId":"pyd_ai_9380ed3fa8884a5bbfb9a0c0696ec211","toolCallName":"schedule_job","parentMessageId":"39db8ccf-57a5-4b97-8dc5-61cb61c3819c"}
+
+data: {"type":"TOOL_CALL_ARGS","timestamp":1797442148676,"toolCallId":"pyd_ai_9380ed3fa8884a5bbfb9a0c0696ec211","delta":"{\"instruction\":\"Remind Ann to put the bins out.\",\"first_time\":\"2026-12-21 08:00\",\"repeat\":\"weekly\"}"}
+
+data: {"type":"TOOL_CALL_END","timestamp":1797442148677,"toolCallId":"pyd_ai_9380ed3fa8884a5bbfb9a0c0696ec211"}
+
+data: {"type":"TOOL_CALL_RESULT","timestamp":1797442148727,"messageId":"93b201cc-fab0-4cf3-87f0-cb800443fef2","toolCallId":"pyd_ai_9380ed3fa8884a5bbfb9a0c0696ec211","content":"Done: every Monday at 08:00, first on Monday 21 December 2026. Its id is job-7de374.","role":"tool"}
+
+data: {"type":"ACTIVITY_SNAPSHOT","timestamp":1797442148728,"messageId":"job-7de374-added","activityType":"job_change","content":{"text":"Job added: every Monday at 08:00, first on Monday 21 December 2026. Remind Ann to put the bins out."}}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1797442148759,"messageId":"09a49046-313c-4267-867c-f1223c13b7da","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1797442148760,"messageId":"09a49046-313c-4267-867c-f1223c13b7da","delta":"Done: every Monday at 08:00, first on Monday 21 December 2026. Its id is job-7de374."}
+
+data: {"type":"TEXT_MESSAGE_END","timestamp":1797442148766,"messageId":"09a49046-313c-4267-867c-f1223c13b7da"}
+
+data: {"type":"CUSTOM","name":"pydantic_ai_conversation_saved","value":{"conversation_id":"ann","entry_ids":["01a27fe6-99aa-76bd-b985-70832688a56a","01a27fe6-99aa-76bd-b985-7084941ed953","01a27fe6-99aa-76bd-b985-70851b9dd52d","01a27fe6-99aa-76bd-b985-7086466b54c7"]}}
+
+data: {"type":"RUN_FINISHED","timestamp":1797442148782,"threadId":"from-the-app","runId":"340554eb-5f5e-4b88-a1a0-a56e20342c36","outcome":{"type":"success"}}
+

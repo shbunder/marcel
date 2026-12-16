@@ -5,14 +5,14 @@ It knows nothing about any specific connection: everything outside arrives as to
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
 from zoneinfo import ZoneInfo
 
-from pydantic_ai import Agent, DeferredToolRequests, RunContext
-from pydantic_ai.capabilities import AbstractCapability, ModelFallback
+from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, RunContext, ToolReturn
+from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler
 from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.anthropic import AnthropicCompaction
@@ -29,7 +29,7 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
-from marcel_agent.jobs import JobRefusedError, Jobs
+from marcel_agent.jobs import JobRefusedError, Jobs, job_line
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
@@ -182,16 +182,36 @@ class AskThePhone(AbstractCapability[MemberDeps]):
 
 @dataclass(kw_only=True)
 class KeepJobs(AbstractCapability[MemberDeps]):
-    """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked."""
+    """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked.
+
+    A turn that fails is not kept, and the member is told so: its job changes are then taken back too, as
+    the line the app showed for each goes with the turn (JOB-3)."""
 
     jobs: Jobs
     # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
     id: str | None = 'jobs'
+    # How to take back each job change of this turn, in the order they were made.
+    _undo: list[Callable[[], object]] = field(default_factory=list, init=False)
+
+    async def for_run(self, ctx: RunContext[MemberDeps]) -> 'KeepJobs':
+        """A record of its own for each turn: turns of different members run at once."""
+        return replace(self)
+
+    async def wrap_run(self, ctx: RunContext[MemberDeps], *, handler: WrapRunHandler) -> AgentRunResult[object]:
+        try:
+            return await handler()
+        except BaseException:
+            # Also when the turn ran out of time and was stopped.
+            for undo in reversed(self._undo):
+                undo()
+            raise
 
     def get_toolset(self) -> FunctionToolset[MemberDeps]:
-        jobs = self.jobs
+        jobs, undo = self.jobs, self._undo
 
-        def schedule_job(ctx: RunContext[MemberDeps], instruction: str, first_time: str, repeat: str = 'once') -> str:
+        def schedule_job(
+            ctx: RunContext[MemberDeps], instruction: str, first_time: str, repeat: str = 'once'
+        ) -> str | ToolReturn:
             """Have something done for the person later, on your own: once, or again every day or week.
 
             At that time you run `instruction` in a short run of your own, apart from this conversation
@@ -213,21 +233,24 @@ class KeepJobs(AbstractCapability[MemberDeps]):
                 job = jobs.add(ctx.deps.member_id, instruction, at, repeat)
             except JobRefusedError as refused:
                 return str(refused)
-            return job.promised()
+            undo.append(partial(jobs.cancel, ctx.deps.member_id, job.id))
+            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
             """The jobs the person has asked you to do later: each one's id, when it runs, and what it does."""
             return '\n'.join(job.listed() for job in jobs.of(ctx.deps.member_id)) or 'There are no jobs.'
 
-        def cancel_job(ctx: RunContext[MemberDeps], job_id: str) -> str:
+        def cancel_job(ctx: RunContext[MemberDeps], job_id: str) -> str | ToolReturn:
             """Cancel a job the person asked for, so it does not run again.
 
             Args:
                 job_id: The job's id, as list_jobs gives it.
             """
-            if jobs.cancel(ctx.deps.member_id, job_id):
-                return f'Cancelled {job_id}.'
-            return f'There is no job {job_id}.'
+            if (cancelled := jobs.cancel(ctx.deps.member_id, job_id)) is None:
+                return f'There is no job {job_id}.'
+            undo.append(partial(jobs.put_back, ctx.deps.member_id, cancelled))
+            job = cancelled.job
+            return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 

@@ -33,6 +33,18 @@ type Repeat = Literal['once', 'daily', 'weekly']
 _REPEATS: dict[str, Repeat] = {'once': 'once', 'daily': 'daily', 'weekly': 'weekly'}
 _STEP: dict[Repeat, timedelta] = {'daily': timedelta(days=1), 'weekly': timedelta(days=7)}
 _FILE = 'jobs.json'
+
+JOB_LINE = 'job_change'
+"""The kind of line the app shows when a job is added or cancelled (JOB-3)."""
+
+
+def job_line(line_id: str, text: str) -> dict[str, object]:
+    """A job tool's line for the app, as an AG-UI activity: the model library sends it to the app
+    with the tool's result, and keeps it with that result in the conversation. Never sent to the model,
+    and written by the server, so a planted line in a mail cannot add a job the member does not see."""
+    return {'type': 'ACTIVITY_SNAPSHOT', 'messageId': line_id, 'activityType': JOB_LINE, 'content': {'text': text}}
+
+
 _MINUTE = '%Y-%m-%dT%H:%M'
 
 
@@ -60,8 +72,24 @@ class Job:
         """What the member is told when the job is kept."""
         return f'Done: {self.said()}{self._next("first on")}. Its id is {self.id}.'
 
+    def added(self) -> str:
+        """The line the app shows when the job is kept, in the server's words (JOB-3)."""
+        return f'Job added: {self.said()}{self._next("first on")}. {self.instruction}'
+
+    def cancelled(self) -> str:
+        """The line the app shows when the job is cancelled, in the server's words (JOB-3)."""
+        return f'Job cancelled: {self.said()}. {self.instruction}'
+
     def _next(self, lead: str) -> str:
         return '' if self.repeat == 'once' else f', {lead} {self.at:%A} {self.at.day} {self.at:%B %Y}'
+
+
+@dataclass(frozen=True)
+class Cancelled:
+    """A job that was cancelled, and where it was in the member's list."""
+
+    job: Job
+    place: int
 
 
 @dataclass(frozen=True)
@@ -159,11 +187,19 @@ class Jobs:
         return job
 
     @_one_at_a_time
-    def cancel(self, member_id: str, job_id: str) -> bool:
+    def cancel(self, member_id: str, job_id: str) -> Cancelled | None:
+        """Cancels the member's job by this id; what was cancelled, or None if they have none by it."""
         jobs, outcomes = self._read(member_id)
         left = [job for job in jobs if job.id != job_id]
         self._keep(member_id, left, outcomes)
-        return len(left) < len(jobs)
+        return next((Cancelled(job, place) for place, job in enumerate(jobs) if job.id == job_id), None)
+
+    @_one_at_a_time
+    def put_back(self, member_id: str, cancelled: Cancelled) -> None:
+        """A cancelled job back where it was, as it was: the turn that cancelled it failed (JOB-3)."""
+        jobs, outcomes = self._read(member_id)
+        jobs.insert(cancelled.place, cancelled.job)
+        self._keep(member_id, jobs, outcomes)
 
     def members(self) -> list[str]:
         """The members who have jobs, or something a job did to tell them."""
