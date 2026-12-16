@@ -206,8 +206,9 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
 
 **One core for every family; each family runs its own connection service** (ADR-016, decided
 by the owner; design in `design/core-and-family.md`)
-- KIT-3b Tool names from several services can clash (groups are already named per service);
-  the cached copy of a service's tools lives in memory only.
+- KIT-3b The copy marcel-agent keeps of a service's tools lives in memory only, so after a restart
+  a service that is down shows as "not answering" until it is back. (Tool names that clash
+  between services were handled by KIT-8: the first listed wins, each clash logged once.)
 - KIT-2b (second half) A question shows words the AI chose (the blanks), so a cleverly
   worded title reaches the approval card: belongs with SAFE-1.
 - KIT-4d Loose ends of the connection screens: a "hello" animation for the avatar on the "is
@@ -248,7 +249,12 @@ by the owner; design in `design/core-and-family.md`)
   `inbox/`, `work/` and `outputs/` only, never the member's whole folder, which also holds their
   memory, jobs and conversation (review, 2026-12-15).
 - WS-1c Big tool results as files (the library's ToolOutputLimits): a long result still goes to
-  the model whole.
+  the model whole, and is re-sent with every later message. Three choices for the owner before
+  building (2026-12-16): the library keeps them in a hidden folder in the member's folder, which
+  Marcel's file tools cannot reach, so it would use the library's own reading tools; its note to
+  Marcel names the server's full folder path (WS-1b just removed that); and the files are never
+  cleaned up. Proposed: keep them in the member's own folder, read with the library's tools,
+  reword the note the way WS-1b does, and remove files older than a week with the nightly backup.
 - WS-3 Files in and out through connections, with the asking card.
 - KIT-7 Sign-in to the family's service by the MCP authorization standard (OAuth 2.1), so a
   member can add it to claude.ai as a custom connector. (Claude Code and Desktop use a personal
