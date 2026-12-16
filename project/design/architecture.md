@@ -341,8 +341,6 @@ Decided by the owner on 2026-12-12:
   load" and keeps the rest behind its own `harry_find_tools`; marcel-agent then hides
   everything behind its own search. So most of its tools take Marcel two searches to reach. A
   kit service is offered one group at a time instead.
-- **If the gateway is down, Marcel cannot answer at all.** It should still chat and say that
-  connections are unavailable (BE-5).
 - **The file tools check paths; they are not a wall.** Each path is checked, links included,
   before the file is touched. A link swapped in between the check and the use is not caught.
   The wall around a member's files comes with the sandbox (WS-2).

@@ -175,7 +175,6 @@ passwords filled in by code, never seen by the AI; few broad tools; plan in
 Not to be started until M1 is accepted. Order within a milestone is not fixed yet.
 
 **M1 follow-ups**
-- BE-5 Marcel still answers when the connection service is down, and says connections are unavailable.
 - BE-7 A turn survives a restart of marcel-agent, or at least the member is told it was cut off.
 - BE-9 The member can stop a turn that is still running. Since BE-2, hanging up no longer
   stops it, so it keeps spending until it ends.
@@ -373,6 +372,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **BE-5** | Marcel still answers when the connection service is down | Built with KIT-8 (2026-12-14), closed on the board now: a service that cannot be reached leaves the turn going without its tools, and Marcel is told which service is not answering, so it can say so when asked for it. Test through the real start-up and the app's endpoint with the gateway and both kit services down: the member gets "Still here.", and the instructions name each service as not answering | 2026-12-16 |
 | **WS-1b** | A refused file path tells Marcel nothing about the server, and does not end the turn at once | A path outside the member's folder (climbing out, an absolute path, a link) is refused with the path as Marcel wrote it and "is outside the member's folder. The file tools reach only inbox/, work/ and outputs/ in it.", no longer the server's full folder path and a shell Marcel does not have. Each file tool allows three refusals in a row instead of one, so a wrong guess no longer ends the member's turn. Another tool's own words pass unchanged. Tests with exact wording, three refusals then a read in one turn; a refusal for another reason, and a member folder kept on another disk. 809 tests | 2026-12-16 |
 | **NAME-3c** | An assistant's name cannot hold `<` or `>` | The name goes into the assistant's instructions, where a tag could pass for the system's own. A name with `<` or `>` is refused wherever it comes from (adding a member, renaming, reading the family file), with "an assistant's name cannot hold < or >", and nobody is added. Tests with `</system>`, `<` and `>`. 805 tests | 2026-12-16 |
 | **BE-16** | A model the price list does not know cannot slip past the daily limits | Marcel refuses to start when the main, fallback or side-chat model is not in the model library's price list, in one line naming the setting and the model, instead of counting that model's replies as free (as the review proposed; the library's other choice, refusing every reply of such a model, would have stopped the family mid-conversation). A known model under a provider that does not sell it is refused too; the library's stand-in model is let through. Tests of each setting with the exact message. 802 tests | 2026-12-16 |

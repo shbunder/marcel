@@ -414,5 +414,3 @@ the data folder, so the nightly backup keeps a copy of it.
 - The backups stay on the server's own disk, and nobody is told when one fails.
 - After a reboot the missed backup runs at once, possibly before Marcel is up. That run then
   fails and the next one is the following night.
-- Daily spending counts start again when the container restarts (story BE-4).
-- If the gateway is down, Marcel cannot answer (story BE-5).
