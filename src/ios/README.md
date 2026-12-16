@@ -114,8 +114,12 @@ and `ThePhone` sends each question to the part of iOS that knows.
 
 **Notifications (PUSH-1).** Once paired, the app asks iOS once whether it may show notifications, and at every
 start gives marcel-agent the address Apple reaches the phone at (`BackendPush`, `PUT /push`). marcel-agent then
-announces a reply that ends while no app is following it: the assistant's name and "Answered your message.", never
-the reply. While the app is open nothing is shown, and opening it clears what was announced. A build from Xcode is
+announces a reply the app did not show: the assistant's name and "Answered your message.", never the reply. The app
+says when it has shown a reply's end (`seen`, `POST /agent/seen` with the turn's run id, PUSH-3); a reply not confirmed
+within 10 seconds of its end is announced. The word is sent without waiting for it, so the member can write again at
+once. A reply the app let go of when it went to the background is not confirmed; nor is one a phone lost mid-way. A new
+message counts as having seen the reply before it, so the turn that asked the phone a question is seen once the
+phone's answer is posted. While the app is open nothing is shown, and opening it clears what was announced. A build from Xcode is
 reached at Apple's test address, one from TestFlight or the App Store at the main one. `Notifications` does the iOS
 side; the entitlement is in `Marcel/Marcel.entitlements`.
 

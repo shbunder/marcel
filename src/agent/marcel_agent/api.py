@@ -26,7 +26,7 @@ from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
-from marcel_agent.turns import Turns
+from marcel_agent.turns import SEEN_WITHIN, Turns
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -65,6 +65,8 @@ class Answering:
     side_chat_model: Model | str | None = None
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
+    # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
+    seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
 
 
 def create_app(
@@ -82,7 +84,7 @@ def create_app(
 
     `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
     key it keeps the phones' addresses and sends nothing."""
-    main_turns = Turns()
+    main_turns = Turns(seen_within=answering.seen_within)
     runs = JobRuns(
         jobs=answering.jobs,
         agent=answering.agent,
@@ -204,6 +206,17 @@ def _deps(member: Member) -> MemberDeps:
     return MemberDeps.of(member)
 
 
+async def _run_id(request: Request) -> str:
+    """The id the app gave the turn. The adapter has read the request and found it a valid run, so this
+    reads it again as one."""
+    return RunAgentInput.model_validate(await request.json()).run_id
+
+
+class _Seen(BaseModel):
+    # The id the app gave the turn when it sent the message.
+    run_id: str = Field(alias='runId')
+
+
 class _PushAddressGiven(BaseModel):
     # Apple's device token, as hex. Today's are 64 characters; Apple says they may grow.
     address: Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{32,400}$')]
@@ -269,10 +282,17 @@ def _conversation(
             member.id,
             response.body_iterator,
             media_type=response.media_type,
+            run_id=await _run_id(request),
             when_unheard=lambda: _announce(push, conversations, member),
         )
         response.body_iterator = turn.follow()
         return response
+
+    @door.post('/agent/seen', status_code=204)
+    async def saw(seen: _Seen, credentials: _Credentials) -> Response:
+        """The app has shown the end of the member's turn by this id, so it is not announced (PUSH-3)."""
+        turns.seen(member_for(credentials).id, seen.run_id)
+        return Response(status_code=204)
 
     @door.put('/push', status_code=204)
     async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
@@ -440,7 +460,9 @@ def _side_chat_turns(
         # As for /agent: nothing waits between this check and the start below.
         if turns.running(side_chat_id):
             raise HTTPException(status_code=409, detail=_STILL_ANSWERING_ON_THE_SIDE)
-        turn = turns.start(side_chat_id, response.body_iterator, media_type=response.media_type)
+        turn = turns.start(
+            side_chat_id, response.body_iterator, media_type=response.media_type, run_id=await _run_id(request)
+        )
         response.body_iterator = turn.follow()
         if record.title is None and (typed := _first_words_typed(await request.body())):
             await side_chats.name_after(member.id, record, typed)

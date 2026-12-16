@@ -14,6 +14,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     private var loads = 0
     private var followed: [TurnUpdate] = []
     private var stoppedListening = false
+    private var turns = 0
+    private var shown: [String] = []
 
     /// Every text sent, in order.
     var sent: [String] { lock.withLock { texts } }
@@ -21,6 +23,21 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     var conversationLoads: Int { lock.withLock { loads } }
     /// The app stopped listening to the reply before it was over: the backend sees its connection close.
     var letGo: Bool { lock.withLock { stoppedListening } }
+    /// The turns the chat said it showed to their end, by run id: "r1" is the first message sent (PUSH-3).
+    var seen: [String] { lock.withLock { shown } }
+
+    /// While set, saying a reply was shown hangs, as on a weak connection, until `answerSeen()`.
+    var seenHangs = false
+    private var waitingToBeSeen: [CheckedContinuation<Void, Never>] = []
+
+    func seen(_ runId: String) async {
+        let hangs = lock.withLock { shown.append(runId); return seenHangs }
+        guard hangs else { return }
+        await withCheckedContinuation { waiting in lock.withLock { waitingToBeSeen.append(waiting) } }
+    }
+
+    /// The backend finally takes the word that a reply was shown.
+    func answerSeen() { for waiting in lock.withLock({ waitingToBeSeen }) { waiting.resume() } }
 
     /// What `conversation()` answers from now on.
     func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil) {
@@ -48,8 +65,9 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         lock.withLock {
             texts.append(text)
             turn = continuation
+            turns += 1
             reply = Reply()
-            reply.apply(.runStarted(runId: "r"))
+            reply.apply(.runStarted(runId: "r\(turns)"))
         }
         return stream
     }
@@ -88,10 +106,16 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func replayFromTheStart() {
         lock.withLock {
             reply = Reply()
-            reply.apply(.runStarted(runId: "r"))
+            reply.apply(.runStarted(runId: "r\(turns)"))
         }
         start()
     }
+
+    /// The turn's end arrives, but the stream stays open a moment longer.
+    func end() { apply(.runFinished(interrupts: [])) }
+
+    /// The stream closes without the turn's end, as when the connection is cut and the turn cannot be found again.
+    func hangUp() { lock.withLock { turn }?.finish() }
 
     /// The turn is over.
     func finish() {

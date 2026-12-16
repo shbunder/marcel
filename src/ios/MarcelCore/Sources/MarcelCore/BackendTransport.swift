@@ -66,6 +66,13 @@ public struct BackendTransport: ChatTransport {
         }
     }
 
+    public func seen(_ runId: String) async {
+        guard var request = try? request("agent/seen", method: "POST") else { return }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["runId": runId])
+        _ = try? await session.data(for: request)
+    }
+
     private typealias Yield = @Sendable (TurnUpdate) -> Void
 
     private enum Heard: Equatable {

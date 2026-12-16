@@ -37,6 +37,7 @@ from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.notes import Notes
 from marcel_agent.push import Push, PushAddress, PushAddresses
+from marcel_agent.turns import Turn
 
 FAMILY = (
     Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), 'ann-gateway-token', None),
@@ -212,16 +213,27 @@ class AppDriver:
         return events_in(response.text)[-1]
 
     def say_with(self, app_token: str, text: str) -> str:
-        """Send one message from a phone holding this app token and return Marcel's full reply."""
+        """Send one message from a phone holding this app token and return Marcel's full reply. Says the reply was
+        shown, as the app does when it shows a reply's end."""
         response = self.post_turn(text, token=app_token)
         assert response.status_code == 200, response.text
+        self.saw_with(app_token, response.text)
         return reply_text(response.text)
 
     def say(self, member: str, text: str) -> str:
-        """Send one message as a family member and return Marcel's full reply."""
-        response = self.post_turn(text, token=f'{member}-app-token')
-        assert response.status_code == 200, response.text
-        return reply_text(response.text)
+        """Send one message as a family member and return Marcel's full reply, shown, as `say_with` does."""
+        return self.say_with(f'{member}-app-token', text)
+
+    def saw(self, member: str, event_stream: str) -> None:
+        """Say, as the member's app does, that the reply in this event stream was shown to its end (PUSH-3)."""
+        self.saw_with(f'{member}-app-token', event_stream)
+
+    def saw_with(self, app_token: str, event_stream: str) -> None:
+        [run_id] = [event['runId'] for event in events_in(event_stream) if event['type'] == 'RUN_STARTED']
+        response = self.client.post(
+            '/agent/seen', json={'runId': run_id}, headers={'Authorization': f'Bearer {app_token}'}
+        )
+        assert response.status_code == 204, response.text
 
     def post_turn(self, text: str, *, token: str | None, thread: str = 'from-the-app') -> Response:
         headers = {} if token is None else {'Authorization': f'Bearer {token}'}
@@ -259,13 +271,21 @@ class AppDriver:
         """Wait, as a phone in a pocket does, until Marcel's latest reply has ended, without asking for it."""
         portal = self.client.portal
         assert portal is not None
-        turn = self.server.state.turns.latest(member)
-        portal.call(turn.ended)
+        self.wait_for(self.server.state.turns.latest(member))
+
+    def wait_for(self, turn: Turn) -> None:
+        """Wait until this turn has ended and what its end set off is done. At most five seconds: a turn that
+        would never end fails the test rather than hold it up."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(_within_five_seconds, turn.ended)
 
     def catch_up(self, member: str, *, token: str | None = None) -> str:
-        """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete."""
+        """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete, and says it
+        was shown."""
         response = self.get_turn(token=token or f'{member}-app-token')
         assert response.status_code == 200, response.text
+        self.saw_with(token or f'{member}-app-token', response.text)
         return reply_text(response.text)
 
     def get_turn(self, *, token: str | None) -> Response:
@@ -292,6 +312,10 @@ class AppDriver:
         """Press "Send this to the conversation" under an answer in a side chat."""
         headers = {'Authorization': f'Bearer {member}-app-token'}
         return self.client.post(f'/side-chats/{side_chat}/to-conversation', json={'text': text}, headers=headers)
+
+
+async def _within_five_seconds(wait: Callable[[], Awaitable[None]]) -> None:
+    await asyncio.wait_for(wait(), 5)
 
 
 def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
@@ -363,6 +387,8 @@ def start_marcel(
             side_chat_model=side_chat_model,
             jobs=jobs,
             run_jobs_every=run_jobs_every,
+            # A reply the test does not say was shown is announced after this long, not the server's ten seconds.
+            seen_within=0.5,
         ),
         family=family,
         notes=notes,

@@ -1,14 +1,21 @@
-"""PUSH-1 and PUSH-2: a notification on the member's phone when Marcel's reply ends while nobody is watching."""
+"""PUSH-1, PUSH-2 and PUSH-3: a notification on the member's phone when Marcel's reply ends while nobody is watching.
+
+The app says when it has shown a reply's end (PUSH-3). A reply it does not confirm within a few seconds is announced:
+the connection alone cannot tell, as a phone that vanishes without closing still seems to read to the end."""
 
 import asyncio
 import json
 import logging
+import socket
+import threading
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx2
 import jwt
 import pytest
+import uvicorn
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic_ai.messages import ModelMessage
@@ -40,11 +47,11 @@ def test_a_reply_that_ends_after_the_app_hung_up_is_announced_on_the_phone(marce
     marcel.wait_for_the_reply('ann')
     assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
 
-    # The app is opened again before Marcel is done: it watches the end itself, so nothing is announced.
+    # The app is opened again before Marcel is done: it shows the end itself and says so, so nothing is announced.
     marcel.say_and_lose_the_connection('ann', 'And next week?', marcel_finishes=False)
     with marcel.client.stream('GET', '/agent', headers={'Authorization': 'Bearer ann-app-token'}) as again:
         marcel.let_marcel_finish()
-        again.read()
+        marcel.saw('ann', again.read().decode())
     marcel.wait_for_the_reply('ann')
     assert len(marcel.pushed) == 1
 
@@ -58,6 +65,111 @@ def test_a_reply_the_app_watched_to_its_end_is_not_announced(marcel: AppDriver) 
     marcel.wait_for_the_reply('ann')
 
     assert marcel.pushed == []
+
+
+def test_a_reply_read_to_its_end_but_never_shown_is_announced(marcel: AppDriver) -> None:
+    """A phone that loses coverage or is killed mid-reply does not close the connection: the server seems to be
+    heard to the end. Only the app's own word counts."""
+    _give_address(marcel, 'ann')
+
+    marcel.post_turn('Plan my week', token='ann-app-token')
+    waiting = time.monotonic()
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+    # After the half second the test server waits, not the real server's ten.
+    assert time.monotonic() - waiting < 5
+
+
+def test_a_new_message_from_the_app_counts_as_having_seen_the_reply_before_it(marcel: AppDriver) -> None:
+    """Also how the turn that asked the phone a question is seen: the app's answer is the next turn."""
+    _give_address(marcel, 'ann')
+    marcel.post_turn('Where am I?', token='ann-app-token')
+    asked = marcel.server.state.turns.latest('ann')
+
+    marcel.say('ann', 'And the weather?')
+    marcel.wait_for(asked)
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == []
+
+
+def test_a_run_id_written_the_other_way_the_standard_allows_is_read_too(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    body = turn_body('Hello')
+    body['run_id'] = body.pop('runId')
+
+    response = marcel.client.post('/agent', json=body, headers=ANN)
+    seen = marcel.client.post('/agent/seen', json={'runId': body['run_id']}, headers=ANN)
+    marcel.wait_for_the_reply('ann')
+
+    assert (response.status_code, seen.status_code) == (200, 204)
+    assert marcel.pushed == []
+
+
+def test_a_reply_the_app_hung_up_on_before_the_first_word_is_announced(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    marcel.model.hold()
+
+    with marcel.client.stream('POST', '/agent', json=turn_body('Plan my week'), headers=ANN) as response:
+        assert response.status_code == 200
+    marcel.let_marcel_finish()
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+
+
+def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_told(marcel: AppDriver) -> None:
+    """The stand-in client cannot hang up between sending and the first byte back; a real socket can."""
+    _give_address(marcel, 'ann')
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(
+        uvicorn.Config(marcel.server, host='127.0.0.1', port=port, log_level='warning', lifespan='off')
+    )
+    running = threading.Thread(target=server.run, daemon=True)
+    running.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started:
+            assert time.monotonic() < deadline, 'the web server did not start'
+            time.sleep(0.02)
+        body = json.dumps(turn_body('Plan my week')).encode()
+        with socket.create_connection(('127.0.0.1', port)) as phone:
+            phone.sendall(
+                b'POST /agent HTTP/1.1\r\nHost: marcel.test\r\nAuthorization: Bearer ann-app-token\r\n'
+                b'Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s' % (len(body), body)
+            )
+        while not marcel.pushed:
+            assert time.monotonic() < deadline, 'the reply was not announced'
+            time.sleep(0.02)
+    finally:
+        server.should_exit = True
+        running.join(timeout=10)
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+    assert marcel.catch_up('ann') == 'Heard 1. Last: Plan my week'
+
+
+def test_only_the_word_for_this_turn_from_this_member_counts(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    first = marcel.post_turn('Hello', token='ann-app-token').text
+    marcel.saw('ann', first)
+    marcel.wait_for_the_reply('ann')
+
+    second = marcel.post_turn('Plan my week', token='ann-app-token').text
+    marcel.saw('ann', first)
+    marcel.saw('ben', second)
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+
+
+def test_only_a_paired_phone_may_say_it_showed_a_reply(marcel: AppDriver) -> None:
+    response = marcel.client.post('/agent/seen', json={'runId': 'any'})
+
+    assert response.status_code == 401
 
 
 def test_a_member_whose_phone_gave_no_address_gets_nothing(marcel: AppDriver) -> None:

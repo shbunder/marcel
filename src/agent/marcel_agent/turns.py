@@ -23,6 +23,10 @@ _log = logging.getLogger(__name__)
 _SIGN_OF_LIFE_AFTER = 15.0
 _SIGN_OF_LIFE = ': still working\n\n'
 
+# The app says it has shown a reply's end (PUSH-3). A reply not confirmed this many seconds after its end is
+# announced on the phone. A few seconds: the app confirms at once, but the phone's connection may be slow.
+SEEN_WITHIN = 10.0
+
 
 class Turn:
     """One turn's reply, kept piece by piece as it is produced, for whoever listens now or later."""
@@ -32,15 +36,20 @@ class Turn:
         reply: AsyncIterable[Piece],
         *,
         media_type: str | None,
+        run_id: str,
         sign_of_life_after: float = _SIGN_OF_LIFE_AFTER,
+        seen_within: float = SEEN_WITHIN,
         when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
     ) -> None:
         self.media_type = media_type
+        # The id the app gave the turn, which it names when it says it showed the turn's end.
+        self.run_id = run_id
         self._sign_of_life_after = sign_of_life_after
         self._pieces: list[Piece] = []
         self._news = asyncio.Event()
-        # Who follows the turn now. A turn that ends with nobody following calls `when_unheard` (PUSH-1).
-        self._listening = 0
+        # A turn the app does not say it showed calls `when_unheard` once it has ended (PUSH-1, PUSH-3).
+        self._seen = asyncio.Event()
+        self._seen_within = seen_within
         self._when_unheard = when_unheard
         self._telling: asyncio.Task[None] | None = None
         # A task of its own, so that the turn carries on when the request that asked for it is
@@ -65,9 +74,19 @@ class Turn:
             _log.error('A turn ended with an error; its reply is cut short', exc_info=error)
         # The last piece of news is that there is no more to come.
         self._tell_listeners()
-        if not recording.cancelled() and self._listening == 0 and self._when_unheard is not None:
+        if not recording.cancelled() and self._when_unheard is not None:
             # Kept, because asyncio itself does not hold on to a running task.
-            self._telling = asyncio.create_task(self._when_unheard())
+            self._telling = asyncio.create_task(self._tell_unless_seen(self._when_unheard))
+
+    async def _tell_unless_seen(self, tell: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        try:
+            await asyncio.wait_for(self._seen.wait(), self._seen_within)
+        except TimeoutError:
+            await tell()
+
+    def seen(self) -> None:
+        """The app has shown this turn's end: there is nothing to announce."""
+        self._seen.set()
 
     def _tell_listeners(self) -> None:
         self._news.set()
@@ -79,23 +98,10 @@ class Turn:
         if self._telling is not None:
             await self._telling
 
-    def follow(self) -> AsyncGenerator[Piece]:
-        """The whole reply from its first piece, waiting for whatever is still to come.
-
-        Counts as listening from this call, before the first piece is read, until the listener leaves
-        before the end."""
-        self._listening += 1
-        return self._follow()
-
-    async def _follow(self) -> AsyncGenerator[Piece]:
-        try:
-            async for piece in self._pieces_as_they_come():
-                yield piece
-        except BaseException:
-            # Left before the end, as when the app is closed. One that read to the end has heard the
-            # turn, even if it is gone before the turn has finished ending.
-            self._listening -= 1
-            raise
+    async def follow(self) -> AsyncGenerator[Piece]:
+        """The whole reply from its first piece, waiting for whatever is still to come."""
+        async for piece in self._pieces_as_they_come():
+            yield piece
 
     async def _pieces_as_they_come(self) -> AsyncIterator[Piece]:
         heard = 0
@@ -118,7 +124,8 @@ class Turn:
 class Turns:
     """Every member's latest turn."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, seen_within: float = SEEN_WITHIN) -> None:
+        self._seen_within = seen_within
         self._latest: dict[str, Turn] = {}
         self._kept_busy: set[str] = set()
 
@@ -147,7 +154,20 @@ class Turns:
         reply: AsyncIterable[Piece],
         *,
         media_type: str | None,
+        run_id: str,
         when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
     ) -> Turn:
-        turn = self._latest[member_id] = Turn(reply, media_type=media_type, when_unheard=when_unheard)
+        if (earlier := self.latest(member_id)) is not None:
+            # A new message comes from an app that is there, so the reply before it was seen (PUSH-3). This is
+            # also how the turn that asked the phone a question is seen: the app's answer is the next turn.
+            earlier.seen()
+        turn = self._latest[member_id] = Turn(
+            reply, media_type=media_type, run_id=run_id, seen_within=self._seen_within, when_unheard=when_unheard
+        )
         return turn
+
+    def seen(self, member_id: str, run_id: str) -> None:
+        """The member's app has shown the end of their turn by this id. A word for an earlier turn changes nothing."""
+        turn = self.latest(member_id)
+        if turn is not None and turn.run_id == run_id:
+            turn.seen()

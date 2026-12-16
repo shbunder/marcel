@@ -390,12 +390,16 @@ updating if you want the days so far.
 
 ## Notifications
 
-When Marcel finishes a reply while the app is closed, the member's phone shows a notification:
+When Marcel finishes a reply the app did not show, the member's phone shows a notification:
 the assistant's name and "Answered your message.", never the reply itself (what is in a
 notification passes through Apple). A reply that stopped to wait for the phone (its location or
 calendar) or for the member's yes says "Open Marcel to go on." instead. A job the member asked for
 says "Did something you asked for.", "Something you asked for needs you." or "Something you asked
-for could not be done." Nothing is shown while the app is open. Each phone gives its
+for could not be done." Nothing is shown while the app is open. The app tells marcel-agent when it
+has shown a reply to its end; a reply it has not confirmed within 10 seconds of its end is
+announced, so a phone that lost its signal or was switched off mid-reply still hears of it. An app
+from before 16 December 2026 never confirms, so every reply is announced; while it is open the
+notification is not shown. Each phone gives its
 address when the app starts; marcel-agent keeps it in `push.json`. A phone cut off with
 `members relink` is told nothing any more.
 

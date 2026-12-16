@@ -85,6 +85,26 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertFalse((body["runId"] as? String ?? "").isEmpty)
     }
 
+    func testSayingATurnWasShownNamesItsRunId() async throws {
+        server.on("POST /agent/seen", .status(204))
+
+        await transport.seen("run-7")
+
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual("\(request.method) \(request.path)", "POST /agent/seen")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+        XCTAssertEqual(request.headers["Content-Type"], "application/json")
+        XCTAssertEqual(request.json?["runId"] as? String, "run-7")
+    }
+
+    func testSayingATurnWasShownWhileOfflineFailsQuietly() async {
+        server.on("POST /agent/seen", .offline)
+
+        await transport.seen("run-7")
+
+        XCTAssertEqual(server.requests.count, 1, "tried once: the backend then announces the reply, which is harmless")
+    }
+
     func testEveryMessageAndTurnGetsAFreshId() async throws {
         answerTurns(with: "plain-reply.sse")
 
@@ -160,7 +180,9 @@ final class BackendTransportTests: XCTestCase {
         let asking = try XCTUnwrap(said.firstIndex(of: .askingThePhone))
         XCTAssertTrue(said[asking...].contains { if case .reply = $0 { true } else { false } }, "the reply carries on")
         XCTAssertEqual(phone.questions, ["phone_location"])
-        let posted = server.requests.filter { $0.method == "POST" }
+        // Nothing is said about the turn that asked: the backend counts the answer's turn as having seen it (PUSH-3).
+        XCTAssertFalse(server.requests.contains { $0.path == "/agent/seen" })
+        let posted = server.requests.filter { $0.method == "POST" && $0.path == "/agent" }
         XCTAssertEqual(posted.count, 2)
         let answer = try XCTUnwrap((posted[1].json?["messages"] as? [[String: Any]])?.first)
         XCTAssertEqual(answer["role"] as? String, "tool")

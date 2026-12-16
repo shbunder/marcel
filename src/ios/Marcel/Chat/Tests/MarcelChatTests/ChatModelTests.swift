@@ -378,6 +378,7 @@ final class ChatModelTests: XCTestCase {
 
     func testABusyBackendFollowsTheRunningTurnReloadsAndKeepsYourMessage() async {
         var earlier = Reply()
+        earlier.apply(.runStarted(runId: "run-earlier"))
         earlier.apply(.text(messageId: "e", delta: "The earlier answer."))
         earlier.apply(.runFinished(interrupts: []))
         transport.latestTurnIs([.reply(earlier)])
@@ -393,6 +394,7 @@ final class ChatModelTests: XCTestCase {
 
         XCTAssertEqual(model.messages, history, "the conversation as the backend has it")
         XCTAssertEqual(model.unsent.map(\.text), ["Hi"])
+        await until("the earlier turn, followed to its end, is shown") { transport.seen == ["run-earlier"] }
         XCTAssertEqual(model.unsent.first?.reason, TransportError.busy.localizedDescription)
     }
 
@@ -412,6 +414,96 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.unsent, [], "the turn goes on at the backend: nothing is lost")
         XCTAssertEqual(model.status, .here)
         XCTAssertTrue(model.canRetry, "nothing runs on the phone any more")
+    }
+
+    // MARK: Saying a reply was shown (PUSH-3)
+
+    func testAReplyShownToItsEndIsSaidToBeShownSoTheBackendDoesNotAnnounceIt() async {
+        let turn = await send("Hi")
+        transport.say("Hello")
+        await until("the reply shows") { texts().count == 2 }
+        XCTAssertEqual(transport.seen, [], "not before its end")
+
+        transport.finish()
+        await turn?.value
+
+        await until("said to be shown") { transport.seen == ["r1"] }
+    }
+
+    func testSayingAReplyWasShownDoesNotHoldUpTheChat() async {
+        transport.seenHangs = true
+        let turn = await send("Hi")
+        transport.say("Hello")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.status, .here)
+        model.draft = "Next"
+        XCTAssertTrue(model.canSend, "the member can write again before the backend has taken the word")
+        transport.answerSeen()
+    }
+
+    func testAReplyCutOffWithoutItsEndIsNotSaidToBeShown() async {
+        let turn = await send("Hi")
+        transport.say("Hel")
+        await until("the reply shows") { texts().count == 2 }
+
+        transport.hangUp()
+        await turn?.value
+        try? await Task.sleep(for: .milliseconds(20))
+
+        XCTAssertEqual(transport.seen, [])
+    }
+
+    func testAReplyThatEndedJustAsTheAppWentAwayIsNotSaidToBeShown() async {
+        let turn = await send("Hi")
+        transport.say("Hello")
+        transport.end()
+        await until("the end shows") { model.messages.last?.isArriving == false }
+
+        model.wentAway()
+        transport.hangUp()
+        await turn?.value
+        try? await Task.sleep(for: .milliseconds(20))
+
+        XCTAssertEqual(transport.seen, [])
+    }
+
+    func testAReplyThatFailedOrWaitsForAYesIsShownToo() async {
+        let failed = await send("One")
+        transport.fail("Something went wrong.")
+        await failed?.value
+        await until("the failed one is shown") { transport.seen == ["r1"] }
+        let asks = await send("Two")
+        transport.askApproval()
+        await asks?.value
+
+        await until("both are shown") { transport.seen == ["r1", "r2"] }
+    }
+
+    func testAReplyLeftWhenTheAppWentAwayIsNotSaidToBeShown() async {
+        let turn = await send("Tell me a story")
+        transport.say("Once upon")
+        await until("the reply shows") { texts().count == 2 }
+
+        model.wentAway()
+        await turn?.value
+
+        XCTAssertEqual(transport.seen, [])
+    }
+
+    func testAReplyStillBeingWrittenWhenTheAppOpensIsShownOnceFollowedToItsEnd() async {
+        var reply = Reply()
+        reply.apply(.runStarted(runId: "run-earlier"))
+        reply.apply(.text(messageId: "m", delta: "One, two."))
+        reply.apply(.runFinished(interrupts: []))
+        transport.latestTurnIs([.reply(reply)])
+        transport.conversationsAre([Conversation(messages: [], running: true),
+                                    Conversation(messages: [], running: false)])
+
+        await model.reload()
+
+        await until("the followed one is shown") { transport.seen == ["run-earlier"] }
     }
 
     func testBackFromAwayTheReplyIsLoadedAsTheBackendFinishedIt() async {

@@ -221,7 +221,7 @@ async def test_a_listener_is_let_go_when_the_reply_ends_some_time_after_its_last
         yield 'the only piece'
         await ending.wait()
 
-    turn = Turn(reply(), media_type=None)
+    turn = Turn(reply(), media_type=None, run_id='run-1')
     listener = turn.follow()
     assert await next_piece(listener) == 'the only piece'
     the_rest = asyncio.ensure_future(anext(listener, 'no more to come'))
@@ -245,7 +245,7 @@ async def test_a_listener_busy_with_the_last_piece_still_hears_that_the_turn_end
         yield 'the only piece'
         await ending.wait()
 
-    turn = Turn(reply(), media_type=None)
+    turn = Turn(reply(), media_type=None, run_id='run-1')
     listener = turn.follow()
     assert await next_piece(listener) == 'the only piece'
 
@@ -268,7 +268,7 @@ async def test_a_turn_that_breaks_is_reported_at_once_and_lets_its_listeners_go(
         raise RuntimeError('the reply broke')
 
     with caplog.at_level(logging.ERROR, logger='marcel_agent.turns'):
-        turn = Turn(reply(), media_type=None)
+        turn = Turn(reply(), media_type=None, run_id='run-1')
         async with asyncio.timeout(1):
             heard = [piece async for piece in turn.follow()]
         # The report is made as soon as the server gets round to it, which is its very next step.
@@ -287,7 +287,7 @@ async def test_a_turn_that_ends_well_reports_nothing(caplog: pytest.LogCaptureFi
         yield 'all of it'
 
     with caplog.at_level(logging.DEBUG):
-        turn = Turn(reply(), media_type=None)
+        turn = Turn(reply(), media_type=None, run_id='run-1')
         assert [piece async for piece in turn.follow()] == ['all of it']
 
     assert caplog.records == []
@@ -340,7 +340,7 @@ async def test_a_listener_hears_a_sign_of_life_while_marcel_is_quiet_for_long() 
         await going_on.wait()
         yield 'data: last\n\n'
 
-    turn = Turn(reply(), media_type=None, sign_of_life_after=0.05)
+    turn = Turn(reply(), media_type=None, run_id='run-1', sign_of_life_after=0.05)
     listener = turn.follow()
     assert await next_piece(listener) == 'data: first\n\n'
 
@@ -361,7 +361,7 @@ async def test_a_turn_replayed_later_holds_no_signs_of_life() -> None:
         await going_on.wait()
         yield 'data: last\n\n'
 
-    turn = Turn(reply(), media_type=None, sign_of_life_after=0.01)
+    turn = Turn(reply(), media_type=None, run_id='run-1', sign_of_life_after=0.01)
     await asyncio.sleep(0.05)
     going_on.set()
     while turn.running:
@@ -370,8 +370,9 @@ async def test_a_turn_replayed_later_holds_no_signs_of_life() -> None:
     assert [piece async for piece in turn.follow()] == ['data: first\n\n', 'data: last\n\n']
 
 
-def test_a_turn_still_followed_by_one_listener_when_another_leaves_is_not_unheard() -> None:
-    """PUSH-1: the app opened twice (or reopened) is still watching; only the last one leaving counts."""
+@pytest.mark.parametrize('said', [True, False])
+def test_a_turn_the_app_says_it_showed_is_not_announced_even_when_said_before_the_turn_has_ended(said: bool) -> None:
+    """PUSH-3: the app says so as soon as it shows the end, which can be before the server is done with the turn."""
     unheard: list[str] = []
 
     async def scenario() -> None:
@@ -385,13 +386,50 @@ def test_a_turn_still_followed_by_one_listener_when_another_leaves_is_not_unhear
         async def told() -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, when_unheard=told)
-        leaving, staying = turn.follow(), turn.follow()
-        assert await anext(leaving) == 'first'
-        await leaving.aclose()
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.2, when_unheard=told)
+        assert await anext(turn.follow()) == 'first'
+        if said:
+            turn.seen()
         go_on.set()
-        assert [piece async for piece in staying] == ['first', 'last']
-        await turn.ended()
+        await asyncio.wait_for(turn.ended(), 5)
+
+    asyncio.run(scenario())
+    assert unheard == ([] if said else ['told'])
+
+
+@pytest.mark.anyio
+async def test_a_turn_with_nobody_to_tell_simply_ends() -> None:
+    """A side chat's turn is never announced."""
+
+    async def reply() -> AsyncIterator[str]:
+        yield 'only'
+
+    turn = Turn(reply(), media_type=None, run_id='run-1')
+
+    await asyncio.wait_for(turn.ended(), 5)
+
+    async def everything() -> list[str]:
+        return [str(piece) async for piece in turn.follow()]
+
+    # Within a second: a turn that has ended has nothing more to wait for.
+    assert await asyncio.wait_for(everything(), 1) == ['only']
+
+
+def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
+    unheard: list[str] = []
+
+    async def scenario() -> None:
+        async def reply() -> AsyncIterator[str]:
+            yield 'first'
+            # What the server's shutdown does to a turn that is still running.
+            raise asyncio.CancelledError
+
+        async def told() -> None:
+            unheard.append('told')
+
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.01, when_unheard=told)
+        await asyncio.wait_for(turn.ended(), 5)
+        await asyncio.sleep(0.1)
 
     asyncio.run(scenario())
     assert unheard == []

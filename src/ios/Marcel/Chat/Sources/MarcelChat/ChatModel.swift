@@ -167,6 +167,7 @@ public final class ChatModel {
                 }
             }
             if Task.isCancelled, current?.outcome == nil { return leftTheTurnToTheBackend() }
+            shown(current)
             switch current?.outcome {
             case .failed(let why, let code):
                 keep(text, asked: asked, reply: replyId, reason: why, code: code, status: .problem)
@@ -236,9 +237,19 @@ public final class ChatModel {
         let id = UUID().uuidString
         do {
             for try await case .reply(let reply) in transport.follow() { show(reply, as: id, started: now()) }
+            shown(current)
         } catch {
             // The reload after this shows whatever the backend kept.
         }
+    }
+
+    /// Tells the backend the member has seen this reply's end, so it does not announce it (PUSH-3). Only a reply
+    /// that has ended on screen: one the app let go of when it went away is announced. Not waited for: on a weak
+    /// connection it can take long, and the member can write again meanwhile.
+    private func shown(_ reply: Reply?) {
+        guard let reply, reply.outcome != nil, !Task.isCancelled, let runId = reply.runId else { return }
+        let transport = transport
+        Task { await transport.seen(runId) }
     }
 
     // MARK: Loading

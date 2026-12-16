@@ -22,6 +22,9 @@ public protocol ChatTransport: Sendable {
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
+    /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
+    /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
+    func seen(_ runId: String) async
 }
 
 /// Why a turn or a load did not work, in plain words.
@@ -83,6 +86,8 @@ public struct CannedTransport: ChatTransport {
     public func conversation() async throws -> Conversation { Conversation(messages: history, running: false) }
 
     public func follow() -> AsyncThrowingStream<TurnUpdate, Error> { AsyncThrowingStream { $0.finish() } }
+
+    public func seen(_ runId: String) async {}
 
     public func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
         let pieces = Self.pieces(of: reply(text))
