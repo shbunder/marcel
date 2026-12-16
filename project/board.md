@@ -15,17 +15,6 @@ without asking first. In progress:
 
 ## Next: milestone M1, one real chat on a real iPhone
 
-- **OPS-7** (owner, 2026-12-16; for the session on the home server) Take the setup test messages out
-  of the owner's conversation. On 2026-12-12 a Claude session tested the live server from the laptop
-  with the owner's own sign-in, so his one conversation starts with six or seven test turns ("Hello
-  Marcel. This is the first message from the laptop...") that he never wrote; asked for his first
-  message, Marcel quotes them. Done when: the turns from before his first message on the phone are
-  gone, after showing him the list of what goes; the rest of his conversation is unchanged and
-  carries on in the app; a backup of the database from before is kept until he has checked. Do it
-  on a copy first and run a turn on that copy, since the library keeps the instructions' baseline in
-  the first message. Also look for memory notes or jobs those test turns made. From now on, tests
-  against the live server use a test member, never a family member's sign-in.
-
 | Id | Story | Done when |
 |---|---|---|
 | **M1-ACCEPT** | The owner chats on his own iPhone | On the real phone, at home and on mobile data: a conversation that continues the next day. 2026-12-14: installed on the owner's iPhone from Xcode, paired with the home server, first message answered at home, and on mobile data with wifi off. Still to show: the conversation continuing the next day. |
@@ -124,7 +113,9 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
   at the members' `memory/` folders. It still holds notes members later asked Marcel to forget.
 - DATA-5 Delete `conversations.sqlite.split` on the home server by 2027-01-15, once the owner has
   seen every member's conversation in the app after DATA-2. Until then it is the only copy of
-  conversations that belong to no member, and it is not in the nightly backup.
+  conversations that belong to no member, and it is not in the nightly backup. At the same time
+  delete `~/marcel-backups/ops7-2026-12-16/`, the owner's conversation from before OPS-7, once he
+  has checked it in the app. Both still hold the setup test turns OPS-7 took out.
 - DATA-3 Each member's gateway token out of `family.json` into a secrets file (mode 600), so the
   family file holds no secret.
 - DATA-4 A member's data to take along: a command writes their conversation as Markdown beside
@@ -379,6 +370,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **OPS-7** | The setup test messages out of the owner's conversation | Done on the home server, no code. The owner's conversation started with 5 turns a Claude session sent from the laptop with his sign-in on 2026-12-12 ("Hello Marcel. This is the first message from the laptop...", two weather questions, a restart check); the first from his phone is "Hi, what time is it?" on 2026-12-14, which already carried its own instruction baseline. The owner saw the list and chose to take out those 5 turns and also his 2026-12-16 "What was my first message?" with Marcel's answer quoting the test. They made no memory notes, jobs or files. Rehearsed on a copy first: one real turn on the trimmed copy answered "Hi, what time is it?". Then, with marcel-agent stopped, the database was set aside in `~/marcel-backups/ops7-2026-12-16/` and a new one written with the 48 messages from 14 December on, each the same as before; no test text left in it; health ok, tunnel 200. From now on, tests against the live server use a test member, never a family member's sign-in | 2026-12-16 |
 | **DATA-2** | Each member's conversation in their own database | Owner: "It's vital we do this correct" (design in `project/design/data.md`). Each member's conversation and side chats are now kept in `members/<id>/conversation.sqlite` instead of one database for the whole family, so a member's folder holds everything that is theirs. At the first start after the update the shared `conversations.sqlite` is split: each member's part is copied into their own database, checked to be whole, and the shared file renamed `conversations.sqlite.split` and kept (DATA-5). The split refuses, and Marcel does not start, rather than guess: unknown tables or columns, a member who already talked in their own database, a shared database that is not whole, a kept `.split` already there. A conversation that belongs to no member stays behind and is logged. The nightly backup copies every database in the data folder, however deep, with SQLite's own backup (review P-7); a test writes to a member's conversation all through the backup and the copy comes out whole. Marcel's file tools cannot reach the database. Reviewed by the review and test agents; every finding fixed. 847 tests, 3,965 of 3,965 planted bugs caught | 2026-12-16 |
 | **KIT-5b** | A family service's settings hold no usable personal token | The door also accepts `sha256:<hex>` in `MARCEL_KIT_PERSONAL_TOKENS`, hashes what a caller sends and compares that, so a leaked `.env.local` or backup lets nobody in; a setting with the tokens themselves still works. `python -m marcel_kit.tokens` now prints hashes only (new, remove) and has `hash` to rewrite an older line; `list` shows the same fingerprint for a token and its hash. Also fixed: a token with a letter outside ASCII crashed the door instead of being refused. Tests: a hash lets its member in, the hash itself does not, a malformed hash stops the start with one sentence, the printed line opens the door for a new and an old token | 2026-12-16 |
 | **BE-17** | A conversation and a note kept from an older library version are opened on every test run | `tests/support/kept/` holds a short conversation (a question, a tool call, a reply, a note written) and its memory note, made once with pydantic-ai-slim 2.81.0 and pydantic-ai-harness 0.81.0 through Marcel's own agent, and never remade. Tests: it reads back word for word; Marcel carries on from it and the longer conversation is kept; today's memory tools read the note. Shown to fail when one stored part's kind is renamed, as a library upgrade could do. 812 tests | 2026-12-16 |
