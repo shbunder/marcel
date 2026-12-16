@@ -39,10 +39,8 @@ from typing import TypedDict
 
 import uvicorn
 
-from example.service import service
-from marcel_kit import Field, Form, SignIn, SignInRefused
-
-service.name = {SECOND!r}
+from example.service import service as example
+from marcel_kit import Connector, Field, Form, SignIn, SignInRefused, serve
 
 
 def diary_check(sign_in: SignIn) -> None:
@@ -50,7 +48,7 @@ def diary_check(sign_in: SignIn) -> None:
         raise SignInRefused('the diary did not accept that password')
 
 
-diary = service.group(
+diary = Connector(
     'diary',
     'A pretend diary, for trying a second service: one test password opens it',
     for_='adults',
@@ -62,12 +60,13 @@ class Page(TypedDict):
     lines: list[str]
 
 
-@diary.reads(summary='I read your diary')
+@diary.tool(read_only=True, summary='I read your diary')
 def diary_read(sign_in: SignIn) -> Page:
     '''What is in the member's diary.'''
     return {{'lines': ['Dear diary']}}
 
 
+service = serve({SECOND!r}, *example.connectors, diary, kit=1)
 uvicorn.run(service.app(), host='127.0.0.1', port=int(__import__('sys').argv[1]), log_level='warning')
 """
 """The second service: the example, renamed, with a diary. Run inside the kit's own project."""

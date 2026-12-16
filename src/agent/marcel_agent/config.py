@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # The connection service: a family's own service built with the connection kit, or an older gateway.
     # Marcel knows this address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'
-    # The name of the kit service at that address (the name it was made with: Service('<name>', ...)).
+    # The name of the kit service at that address (the name it was made with: serve('<name>', ...)).
     # Set, Marcel sends it a signed note naming the member on every call. Empty, the service is
     # a gateway, and Marcel sends it the member's own connections token instead.
     connections_service: str = ''
