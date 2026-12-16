@@ -18,13 +18,15 @@ from pathlib import Path
 import pytest
 
 from marcel_kit import Caller
-from marcel_kit.caller import door
+from marcel_kit.caller import door, hashed
 from marcel_kit.tokens import main
 
 pytestmark = pytest.mark.anyio
 
 SETTING = 'MARCEL_KIT_PERSONAL_TOKENS'
 ANNS = {'ann-old-token': {'member': 'ann', 'role': 'owner'}}
+# KIT-5b: what the command writes for Ann's token, so the setting holds nothing a caller could send.
+ANNS_KEPT = {hashed('ann-old-token'): {'member': 'ann', 'role': 'owner'}}
 
 
 def run(capsys: pytest.CaptureFixture[str], *argv: str, tokens: dict[str, dict[str, str]] | None = None):
@@ -58,7 +60,8 @@ def test_new_prints_a_token_and_the_setting_that_lets_that_member_in(capsys: pyt
 
     assert (code, err) == (0, '')
     token = made_token(out)
-    assert setting_from(out) == {token: {'member': 'ben', 'role': 'member'}}
+    assert setting_from(out) == {hashed(token): {'member': 'ben', 'role': 'member'}}
+    assert token not in out.split('\n\n', 2)[2]
 
 
 async def test_the_printed_setting_opens_the_services_door_for_that_member(
@@ -79,7 +82,7 @@ def test_new_keeps_every_token_there_was(capsys: pytest.CaptureFixture[str]) -> 
     _, out, _ = run(capsys, 'new', 'ann', 'owner', tokens=ANNS)
 
     token = made_token(out)
-    assert setting_from(out) == {**ANNS, token: {'member': 'ann', 'role': 'owner'}}
+    assert setting_from(out) == {**ANNS_KEPT, hashed(token): {'member': 'ann', 'role': 'owner'}}
     assert token != 'ann-old-token'
 
 
@@ -103,7 +106,7 @@ def test_new_says_the_token_is_shown_once_and_where_the_setting_goes(capsys: pyt
         '\n'
         'Put this line in .env.local in place of the one there, then restart the service:\n'
         '\n'
-        f"{SETTING}='{json.dumps({token: {'member': 'ben', 'role': 'member'}})}'\n"
+        f"{SETTING}='{json.dumps({hashed(token): {'member': 'ben', 'role': 'member'}})}'\n"
     )
 
 
@@ -112,7 +115,7 @@ def test_new_takes_every_role_the_kit_knows(capsys: pytest.CaptureFixture[str], 
     code, out, _ = run(capsys, 'new', 'ben', role)
 
     assert code == 0
-    assert setting_from(out)[made_token(out)] == {'member': 'ben', 'role': role}
+    assert setting_from(out)[hashed(made_token(out))] == {'member': 'ben', 'role': role}
 
 
 def test_new_refuses_a_role_the_kit_does_not_know(capsys: pytest.CaptureFixture[str]) -> None:
@@ -139,7 +142,7 @@ def test_new_takes_a_member_id_as_marcel_makes_them(capsys: pytest.CaptureFixtur
     code, out, _ = run(capsys, 'new', member, 'member')
 
     assert code == 0
-    assert setting_from(out)[made_token(out)]['member'] == member
+    assert setting_from(out)[hashed(made_token(out))]['member'] == member
 
 
 # --- list -----------------------------------------------------------------------------------
@@ -166,6 +169,18 @@ def test_list_shows_each_tokens_member_role_and_fingerprint_never_the_token(
     assert 'token' not in out
 
 
+def test_list_shows_the_same_fingerprint_for_a_token_kept_as_its_hash(capsys: pytest.CaptureFixture[str]) -> None:
+    tokens = {**ANNS_KEPT, 'ben-laptop-token': {'member': 'ben', 'role': 'member'}}
+
+    assert run(capsys, 'list', tokens=tokens) == (
+        0,
+        'member  role    fingerprint\n'
+        f'ann     owner   {fingerprint("ann-old-token")}\n'
+        f'ben     member  {fingerprint("ben-laptop-token")}\n',
+        '',
+    )
+
+
 def test_list_with_no_tokens_says_so(capsys: pytest.CaptureFixture[str]) -> None:
     for tokens in (None, {}):
         assert run(capsys, 'list', tokens=tokens) == (0, f'No personal tokens: {SETTING} is empty.\n', '')
@@ -188,7 +203,7 @@ def test_remove_prints_the_setting_without_any_of_that_members_tokens(capsys: py
         '\n'
         'Put this line in .env.local in place of the one there, then restart the service:\n'
         '\n'
-        f"{SETTING}='{json.dumps(ANNS)}'\n"
+        f"{SETTING}='{json.dumps(ANNS_KEPT)}'\n"
     )
 
 
@@ -203,10 +218,31 @@ def test_remove_says_so_when_the_member_has_no_token(capsys: pytest.CaptureFixtu
     assert run(capsys, 'remove', 'ben', tokens=ANNS) == (1, '', 'ben has no personal token. Nothing was changed.\n')
 
 
+# --- hash ---------------------------------------------------------------------------------
+
+
+def test_hash_prints_the_setting_with_each_token_kept_as_its_hash(capsys: pytest.CaptureFixture[str]) -> None:
+    tokens = {**ANNS, hashed('ben-laptop-token'): {'member': 'ben', 'role': 'member'}}
+
+    assert run(capsys, 'hash', tokens=tokens) == (
+        0,
+        'Each personal token is now kept as its hash only; the tokens themselves keep working.\n'
+        '\n'
+        'Put this line in .env.local in place of the one there, then restart the service:\n'
+        '\n'
+        f"{SETTING}='{json.dumps({**ANNS_KEPT, hashed('ben-laptop-token'): {'member': 'ben', 'role': 'member'}})}'\n",
+        '',
+    )
+
+
+def test_hash_with_no_tokens_says_so(capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(capsys, 'hash') == (0, f'No personal tokens: {SETTING} is empty.\n', '')
+
+
 # --- a setting that cannot be read ----------------------------------------------------------
 
 
-@pytest.mark.parametrize('command', [['list'], ['new', 'ben', 'member'], ['remove', 'ben']])
+@pytest.mark.parametrize('command', [['list'], ['new', 'ben', 'member'], ['remove', 'ben'], ['hash']])
 def test_a_setting_that_cannot_be_read_is_said_plainly_and_nothing_is_printed(
     capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
@@ -249,10 +285,13 @@ def helped(capsys: pytest.CaptureFixture[str], *argv: str) -> str:
 def test_help_names_the_command_and_what_each_part_does(capsys: pytest.CaptureFixture[str]) -> None:
     out = helped(capsys, '--help')
 
-    assert out.startswith('usage: python -m marcel_kit.tokens [-h] {new,list,remove} ... Personal tokens for Claude ')
+    assert out.startswith(
+        'usage: python -m marcel_kit.tokens [-h] {new,list,remove,hash} ... Personal tokens for Claude '
+    )
     assert ' new make a token for a member; it is shown this once ' in out
     assert ' list who has a token, with a fingerprint of each ' in out
     assert " remove take away all of a member's tokens " in out
+    assert ' hash keep each token in the setting as its hash only, so the file holds none of them' in out
 
 
 def test_help_for_new_says_which_member_id_and_which_roles(capsys: pytest.CaptureFixture[str]) -> None:

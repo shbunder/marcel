@@ -89,7 +89,7 @@ accepted, both set in the service's environment:
 | Setting | What it holds |
 |---|---|
 | `MARCEL_KIT_AGENT_KEYS` | marcel-agent's public key set, exactly as marcel-agent publishes it at `/.well-known/jwks.json`. With it, the service accepts marcel-agent's notes. |
-| `MARCEL_KIT_PERSONAL_TOKENS` | For a member's own Claude Code or Claude Desktop: `{"<token>": {"member": "ann", "role": "owner"}}`. The client sends the token as `Authorization: Bearer <token>`. |
+| `MARCEL_KIT_PERSONAL_TOKENS` | For a member's own Claude Code or Claude Desktop: `{"sha256:<hex>": {"member": "ann", "role": "owner"}}`, the SHA-256 of each token, so the setting holds nothing a caller could send (the token itself in place of `sha256:<hex>` still works). The client sends the token as `Authorization: Bearer <token>`. |
 
 Without either, no one gets in. A setting that cannot be read stops the start.
 
@@ -132,9 +132,11 @@ settings are (in its container: `docker compose exec family-kit /app/.venv/bin/p
 | `python -m marcel_kit.tokens new <member> <role>` | Makes a random token (32 bytes) and prints it once, with the whole new `MARCEL_KIT_PERSONAL_TOKENS='...'` line to put in `.env.local` in place of the old one |
 | `python -m marcel_kit.tokens list` | Each token's member, role and fingerprint (the first 8 characters of its SHA-256), never the token |
 | `python -m marcel_kit.tokens remove <member>` | Prints the line without any of that member's tokens |
+| `python -m marcel_kit.tokens hash` | Prints the line with each token replaced by its hash, for a setting written before the command wrote hashes; the tokens keep working |
 
-It writes no file; restart the service after changing the line. The setting holds the tokens
-themselves, because that is what the door compares a caller's token with. `<member>` is the id
+It writes no file; restart the service after changing the line. The line it prints holds each
+token's SHA-256, never the token: the door hashes what a caller sends and compares that. A
+leaked `.env.local` or backup then lets nobody in with a personal token. `<member>` is the id
 marcel-agent's `members list` shows; `<role>` is `owner`, `parent`, `member` or `child`.
 
 Not yet: sign-in by the MCP authorization standard for claude.ai (KIT-7).

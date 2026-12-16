@@ -9,15 +9,19 @@ without one this door accepts. Two kinds are accepted:
   public key set, which marcel-agent publishes at `/.well-known/jwks.json` and the family copies
   into the setting `MARCEL_KIT_AGENT_KEYS`. No password is shared.
 - **A personal token**, for a member's own Claude Code or Claude Desktop, which send a fixed
-  header. `MARCEL_KIT_PERSONAL_TOKENS` maps each token to a member and a role.
+  header. `MARCEL_KIT_PERSONAL_TOKENS` maps each token to a member and a role. The setting may
+  hold `sha256:` and the token's SHA-256 in hex instead of the token, so it holds nothing a
+  caller could send (KIT-5b); `python -m marcel_kit.tokens` writes it that way.
 
 Anything else is answered 401 before any tool runs. A tool learns who is calling by taking a
 parameter typed `Caller` (see answers.py); the AI never sees that parameter.
 """
 
+import hashlib
 import hmac
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -30,6 +34,8 @@ ISSUER = 'marcel-agent'
 AGENT_KEYS = 'MARCEL_KIT_AGENT_KEYS'
 PERSONAL_TOKENS = 'MARCEL_KIT_PERSONAL_TOKENS'
 _REQUIRED = ['iss', 'sub', 'aud', 'iat', 'exp']
+HASHED = 'sha256:'
+_A_HASH = re.compile(r'sha256:[0-9a-f]{64}')
 
 
 @dataclass(frozen=True)
@@ -66,7 +72,13 @@ class Door(TokenVerifier):
 
     def _personal(self, token: str) -> Caller | None:
         # Every token is compared, in constant time, so the time taken says nothing about any of them.
-        found = [caller for known, caller in self.personal_tokens.items() if hmac.compare_digest(known, token)]
+        # As bytes: compared as text, a token with a letter outside ASCII would raise instead of failing.
+        sent, its_hash = token.encode(), hashed(token).encode()
+        found = [
+            caller
+            for known, caller in self.personal_tokens.items()
+            if hmac.compare_digest(known.encode(), its_hash if known.startswith(HASHED) else sent)
+        ]
         return found[0] if found else None
 
     def _from_note(self, token: str) -> Caller | None:
@@ -110,12 +122,24 @@ def _personal_tokens() -> dict[str, Caller]:
 
 
 def personal_tokens(setting: str | None) -> dict[str, Caller]:
-    """The personal tokens the setting `MARCEL_KIT_PERSONAL_TOKENS` holds, each with its member. Empty: none."""
+    """The personal tokens the setting `MARCEL_KIT_PERSONAL_TOKENS` holds, each with its member, as written:
+    a token or its hash. Empty: none."""
     written = json.loads(setting or '{}')
     try:
-        return {token: Caller(member=named['member'], role=named['role']) for token, named in written.items()}
+        tokens = {token: Caller(member=named['member'], role=named['role']) for token, named in written.items()}
     except (AttributeError, KeyError, TypeError):
         raise ValueError(f'{PERSONAL_TOKENS} must map each token to {{"member": ..., "role": ...}}') from None
+    for token in tokens:
+        if token.startswith(HASHED) and not _A_HASH.fullmatch(token):
+            raise ValueError(
+                f"{PERSONAL_TOKENS}: {token!r} is not a token's hash, which is sha256: and 64 of 0-9 and a-f"
+            )
+    return tokens
+
+
+def hashed(token: str) -> str:
+    """How a personal token is kept in the setting when the setting is not to hold it."""
+    return HASHED + hashlib.sha256(token.encode()).hexdigest()
 
 
 def calling() -> Caller:

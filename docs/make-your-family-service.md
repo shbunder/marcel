@@ -207,8 +207,10 @@ instead, one per member.
    docker compose exec family-kit /app/.venv/bin/python -m marcel_kit.tokens new ann owner
    ```
 
-   It prints the token once, and a line `MARCEL_KIT_PERSONAL_TOKENS='...'` holding every token.
-   Put that line in `.env.local` in place of the old one, and restart: `docker compose up -d`.
+   It prints the token once, and a line `MARCEL_KIT_PERSONAL_TOKENS='...'` holding a hash of every
+   token, never the tokens themselves. Put that line in `.env.local` in place of the old one, and
+   restart: `docker compose up -d`. A line written before the command wrote hashes still works;
+   `python -m marcel_kit.tokens hash` prints it with hashes only.
 
 2. On the laptop, open a tunnel to the server (the service listens on the server itself only,
    at port 7440):

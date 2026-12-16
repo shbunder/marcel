@@ -4,6 +4,7 @@ The notes here are signed the way marcel-agent signs them (a JWT, EdDSA with an 
 public key given to the service as a key set), but by the test, so the kit is checked on its own.
 """
 
+import hashlib
 import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
@@ -240,6 +241,30 @@ async def test_a_token_that_is_not_one_of_the_personal_tokens_is_refused(service
     assert await refused(service, 'bens-claude-token-but-longer', guard) == 401
 
 
+def hashed(token: str) -> str:
+    return 'sha256:' + hashlib.sha256(token.encode()).hexdigest()
+
+
+async def test_a_personal_token_kept_only_as_its_hash_lets_its_member_in() -> None:
+    # KIT-5b: the service's settings then hold nothing a caller could send.
+    guard = the_door(**{hashed('bens-claude-token'): Caller('ben', 'member')})
+
+    assert await asker_as(who_asks(), 'bens-claude-token', guard) == {'member': 'ben', 'role': 'member'}
+
+
+async def test_the_hash_itself_does_not_open_the_door(service: Service) -> None:
+    guard = the_door(**{hashed('bens-claude-token'): Caller('ben', 'member')})
+
+    assert await refused(service, hashed('bens-claude-token'), guard) == 401
+
+
+async def test_a_token_that_is_not_plain_ascii_is_refused_not_a_crash() -> None:
+    # A server hands the door the header as text, any letter included; the test client cannot send one.
+    guard = the_door(**{'bens-claude-token': Caller('ben', 'member'), hashed('x'): Caller('cas', 'member')})
+
+    assert await guard.verify_token('bens-claude-tokén') is None
+
+
 async def test_a_service_given_no_key_and_no_tokens_lets_no_one_in(service: Service) -> None:
     assert await refused(service, note(), Door('example-family')) == 401
 
@@ -310,6 +335,11 @@ def test_without_settings_the_door_lets_no_one_in(monkeypatch: pytest.MonkeyPatc
             'MARCEL_KIT_PERSONAL_TOKENS',
             '{"t": {"member": "ann"}}',
             'MARCEL_KIT_PERSONAL_TOKENS must map each token to {"member": ..., "role": ...}',
+        ),
+        (
+            'MARCEL_KIT_PERSONAL_TOKENS',
+            '{"sha256:abc": {"member": "ann", "role": "owner"}}',
+            "MARCEL_KIT_PERSONAL_TOKENS: 'sha256:abc' is not a token's hash, which is sha256: and 64 of 0-9 and a-f",
         ),
         (
             'MARCEL_KIT_PERSONAL_TOKENS',

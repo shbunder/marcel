@@ -3,16 +3,16 @@
     python -m marcel_kit.tokens new <member> <role>   make one; it is shown this once
     python -m marcel_kit.tokens list                  who has one, with a fingerprint of each
     python -m marcel_kit.tokens remove <member>       take away all of a member's tokens
+    python -m marcel_kit.tokens hash                  keep each token in the setting as its hash only
 
 Run it where the service's settings are (in its container: `docker compose exec`). It reads the
 tokens there are now from `MARCEL_KIT_PERSONAL_TOKENS` and writes no file: it prints the whole new
 setting, which the owner puts in `.env.local` in place of the old line, and then restarts the
-service. The setting holds the tokens themselves, because that is what the door compares a
-caller's token with (see caller.py).
+service. The setting it prints holds each token's hash, never the token (KIT-5b): the door hashes
+what a caller sends and compares that (see caller.py). A setting from before still works as it is.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -20,7 +20,7 @@ import secrets
 import sys
 from collections.abc import Mapping
 
-from marcel_kit.caller import PERSONAL_TOKENS, Caller, personal_tokens
+from marcel_kit.caller import HASHED, PERSONAL_TOKENS, Caller, hashed, personal_tokens
 
 ROLES = ('owner', 'parent', 'member', 'child')
 ROLE_WIDTH = max(len(role) for role in ROLES) + 2
@@ -55,6 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser('list', help='who has a token, with a fingerprint of each')
     remove = commands.add_parser('remove', help="take away all of a member's tokens")
     remove.add_argument('member')
+    commands.add_parser('hash', help='keep each token in the setting as its hash only, so the file holds none of them')
     return parser
 
 
@@ -72,6 +73,8 @@ def _do(arguments: argparse.Namespace, tokens: dict[str, Caller]) -> str:
         return _new(tokens, arguments.member, arguments.role)
     if arguments.command == 'remove':
         return _remove(tokens, arguments.member)
+    if arguments.command == 'hash':
+        return _hash(tokens)
     return _list(tokens)
 
 
@@ -97,9 +100,20 @@ def _remove(tokens: dict[str, Caller], member: str) -> str:
     return f'Removed {removed} personal token{"s" if removed > 1 else ""} of {member}.\n\n' + _setting(kept)
 
 
+def _hash(tokens: dict[str, Caller]) -> str:
+    if not tokens:
+        return _NONE
+    return 'Each personal token is now kept as its hash only; the tokens themselves keep working.\n\n' + _setting(
+        tokens
+    )
+
+
+_NONE = f'No personal tokens: {PERSONAL_TOKENS} is empty.\n'
+
+
 def _list(tokens: dict[str, Caller]) -> str:
     if not tokens:
-        return f'No personal tokens: {PERSONAL_TOKENS} is empty.\n'
+        return _NONE
     rows = sorted((caller.member, caller.role, _fingerprint(token)) for token, caller in tokens.items())
     rows.insert(0, ('member', 'role', 'fingerprint'))
     width = max(len(member) for member, _, _ in rows) + 2
@@ -107,12 +121,19 @@ def _list(tokens: dict[str, Caller]) -> str:
 
 
 def _fingerprint(token: str) -> str:
-    """Enough to tell two tokens apart, nothing to find the token by."""
-    return hashlib.sha256(token.encode()).hexdigest()[:8]
+    """Enough to tell two tokens apart, nothing to find the token by. The same for a token and its hash."""
+    return _kept(token).removeprefix(HASHED)[:8]
+
+
+def _kept(token: str) -> str:
+    """How the setting keeps a token: as its hash, whether it was written as the token or as the hash."""
+    return token if token.startswith(HASHED) else hashed(token)
 
 
 def _setting(tokens: dict[str, Caller]) -> str:
-    written = json.dumps({token: {'member': caller.member, 'role': caller.role} for token, caller in tokens.items()})
+    written = json.dumps(
+        {_kept(token): {'member': caller.member, 'role': caller.role} for token, caller in tokens.items()}
+    )
     return f"{PUT_IT_IN}\n\n{PERSONAL_TOKENS}='{written}'\n"
 
 

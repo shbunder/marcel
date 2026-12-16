@@ -215,10 +215,10 @@ by the owner; design in `design/core-and-family.md`)
   owner's Makefile); check by hand on a phone whether iOS offers to save a sign-in to iCloud
   Keychain; asking a parent (screen 11's "Ask"); still open in the kit: changing the family's
   key later, two groups sharing one sign-in.
-- KIT-5b Personal tokens are kept in plain text in the family service's `.env.local`, because the
-  door compares them as they are; let the door also accept `sha256:<hex>` entries so the file holds
-  no usable token. Claude Desktop with a personal token is not tried yet. (The template was
-  proven from GitHub at `kit-0.1.0` on the laptop: installed, tested, image built, answering.)
+- KIT-5c Claude Desktop with a personal token is not tried yet. (The template was proven from
+  GitHub at `kit-0.1.0` on the laptop: installed, tested, image built, answering.) Harry gets
+  KIT-5b's hashed tokens with the next kit tag; then `python -m marcel_kit.tokens hash` on the
+  server rewrites its line.
 - KIT-6 Harry rebuilt with the kit, in the Harry repository, made private by the owner's choice
   on 2026-12-14. Harry runs as the family's connection service beside marcel-agent;
   marcel-agent finds it through `MARCEL_CONNECTIONS_URL`; Claude Code and Desktop reach it with
@@ -381,6 +381,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **KIT-5b** | A family service's settings hold no usable personal token | The door also accepts `sha256:<hex>` in `MARCEL_KIT_PERSONAL_TOKENS`, hashes what a caller sends and compares that, so a leaked `.env.local` or backup lets nobody in; a setting with the tokens themselves still works. `python -m marcel_kit.tokens` now prints hashes only (new, remove) and has `hash` to rewrite an older line; `list` shows the same fingerprint for a token and its hash. Also fixed: a token with a letter outside ASCII crashed the door instead of being refused. Tests: a hash lets its member in, the hash itself does not, a malformed hash stops the start with one sentence, the printed line opens the door for a new and an old token | 2026-12-16 |
 | **BE-17** | A conversation and a note kept from an older library version are opened on every test run | `tests/support/kept/` holds a short conversation (a question, a tool call, a reply, a note written) and its memory note, made once with pydantic-ai-slim 2.81.0 and pydantic-ai-harness 0.81.0 through Marcel's own agent, and never remade. Tests: it reads back word for word; Marcel carries on from it and the longer conversation is kept; today's memory tools read the note. Shown to fail when one stored part's kind is renamed, as a library upgrade could do. 812 tests | 2026-12-16 |
 | **BE-5** | Marcel still answers when the connection service is down | Built with KIT-8 (2026-12-14), closed on the board now: a service that cannot be reached leaves the turn going without its tools, and Marcel is told which service is not answering, so it can say so when asked for it. Test through the real start-up and the app's endpoint with the gateway and both kit services down: the member gets "Still here.", and the instructions name each service as not answering | 2026-12-16 |
 | **WS-1b** | A refused file path tells Marcel nothing about the server, and does not end the turn at once | A path outside the member's folder (climbing out, an absolute path, a link) is refused with the path as Marcel wrote it and "is outside the member's folder. The file tools reach only inbox/, work/ and outputs/ in it.", no longer the server's full folder path and a shell Marcel does not have. Each file tool allows three refusals in a row instead of one, so a wrong guess no longer ends the member's turn. Another tool's own words pass unchanged. Tests with exact wording, three refusals then a read in one turn; a refusal for another reason, and a member folder kept on another disk. 809 tests | 2026-12-16 |
