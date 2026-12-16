@@ -218,4 +218,7 @@ src/agent/
 - Before you commit, `make check` must pass; the git hook runs the gate of each part you
   changed.
 - The model library is pinned to an exact version and changes fast. Upgrade it on purpose,
-  both packages together, and run `make check-all` afterwards.
+  both packages together, and run `make check-all` afterwards. The tests open a conversation
+  and a memory note kept from an older version (`tests/support/kept/`, made once, never again),
+  so an upgrade that can no longer read what a family already has fails there. Never remake
+  those files to get past such a failure: the family's own files would not be remade either.

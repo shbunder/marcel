@@ -254,8 +254,6 @@ person joins" list, then the "before connections for the family" list. The owner
 Before a second person joins:
 - EVAL-1 (above) moves here: 20 to 50 real tasks against the real Claude model. Everything
   today is proven against a scripted stand-in.
-- BE-17 A kept database file from an older version is opened by a test on every upgrade of
-  the model library, which owns the format of conversations and memory.
 
 Before connections for the family (M3), and partly before M2:
 - ARCH-1 How the family's connection service serves each user. **Direction decided on
@@ -372,6 +370,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **BE-17** | A conversation and a note kept from an older library version are opened on every test run | `tests/support/kept/` holds a short conversation (a question, a tool call, a reply, a note written) and its memory note, made once with pydantic-ai-slim 2.81.0 and pydantic-ai-harness 0.81.0 through Marcel's own agent, and never remade. Tests: it reads back word for word; Marcel carries on from it and the longer conversation is kept; today's memory tools read the note. Shown to fail when one stored part's kind is renamed, as a library upgrade could do. 812 tests | 2026-12-16 |
 | **BE-5** | Marcel still answers when the connection service is down | Built with KIT-8 (2026-12-14), closed on the board now: a service that cannot be reached leaves the turn going without its tools, and Marcel is told which service is not answering, so it can say so when asked for it. Test through the real start-up and the app's endpoint with the gateway and both kit services down: the member gets "Still here.", and the instructions name each service as not answering | 2026-12-16 |
 | **WS-1b** | A refused file path tells Marcel nothing about the server, and does not end the turn at once | A path outside the member's folder (climbing out, an absolute path, a link) is refused with the path as Marcel wrote it and "is outside the member's folder. The file tools reach only inbox/, work/ and outputs/ in it.", no longer the server's full folder path and a shell Marcel does not have. Each file tool allows three refusals in a row instead of one, so a wrong guess no longer ends the member's turn. Another tool's own words pass unchanged. Tests with exact wording, three refusals then a read in one turn; a refusal for another reason, and a member folder kept on another disk. 809 tests | 2026-12-16 |
 | **NAME-3c** | An assistant's name cannot hold `<` or `>` | The name goes into the assistant's instructions, where a tag could pass for the system's own. A name with `<` or `>` is refused wherever it comes from (adding a member, renaming, reading the family file), with "an assistant's name cannot hold < or >", and nobody is added. Tests with `</system>`, `<` and `>`. 805 tests | 2026-12-16 |

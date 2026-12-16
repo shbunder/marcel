@@ -10,6 +10,8 @@ refs/*
 .env.*.local
 data/
 *.sqlite
+# Except a made-up conversation the tests keep from an older library version (BE-17).
+!src/agent/tests/support/kept/*.sqlite
 *.sqlite-wal
 *.sqlite-shm
 
