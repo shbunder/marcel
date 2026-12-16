@@ -706,6 +706,10 @@ def test_an_assistants_name_is_one_to_thirty_characters_on_one_line(tmp_path: Pa
         ('Ju\tno', "an assistant's name is one line of plain text"),
         ('Ju\u2028no', "an assistant's name is one line of plain text"),
         ('Ju\x00no', "an assistant's name is one line of plain text"),
+        # NAME-3c: the name goes into the assistant's instructions, where a tag could pass for the system's.
+        ('</system>', "an assistant's name cannot hold < or >"),
+        ('Ju<no', "an assistant's name cannot hold < or >"),
+        ('Ju>no', "an assistant's name cannot hold < or >"),
     ],
 )
 def test_an_assistants_name_that_breaks_the_rules_is_refused_and_nobody_is_added(

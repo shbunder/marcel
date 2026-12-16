@@ -57,6 +57,8 @@ def _assistant_name(name: str) -> str:
         raise ValueError(f"an assistant's name is at most {_LONGEST_ASSISTANT_NAME} characters")
     if any(unicodedata.category(character) in _NOT_IN_A_NAME for character in name):
         raise ValueError("an assistant's name is one line of plain text")
+    if '<' in name or '>' in name:
+        raise ValueError("an assistant's name cannot hold < or >")
     return name
 
 
@@ -71,7 +73,8 @@ class Assistant:
     """A member's own assistant: what they call it and how it speaks to them (ADR-018).
 
     The name goes into what the assistant is told on every turn, so it is checked here, wherever it
-    comes from: trimmed, 1 to 30 characters, on one line.
+    comes from: trimmed, 1 to 30 characters, on one line, without `<` or `>`, so it cannot pass for a
+    tag of the system's (NAME-3c).
     """
 
     name: str = 'Marcel'

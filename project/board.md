@@ -275,8 +275,6 @@ Before connections for the family (M3), and partly before M2:
   owner's to decide before a child is added: from what age, which safeguards Anthropic's
   rules for under-18s ask of us, and whether the fallback model should answer after the main
   model's safety filter stopped a reply. Until then the family holds adults only.
-- NAME-3c Before members choose their assistant's name in the app (M2), refuse `<` and `>` in
-  it, since it goes into their assistant's instructions.
 - GATE-2 The owner's: `main` is not protected on GitHub, so a failing check stops nothing; and
   the CI job that flags changed protected files runs on pull requests only and has never run.
 
@@ -376,6 +374,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **NAME-3c** | An assistant's name cannot hold `<` or `>` | The name goes into the assistant's instructions, where a tag could pass for the system's own. A name with `<` or `>` is refused wherever it comes from (adding a member, renaming, reading the family file), with "an assistant's name cannot hold < or >", and nobody is added. Tests with `</system>`, `<` and `>`. 805 tests | 2026-12-16 |
 | **BE-16** | A model the price list does not know cannot slip past the daily limits | Marcel refuses to start when the main, fallback or side-chat model is not in the model library's price list, in one line naming the setting and the model, instead of counting that model's replies as free (as the review proposed; the library's other choice, refusing every reply of such a model, would have stopped the family mid-conversation). A known model under a provider that does not sell it is refused too; the library's stand-in model is let through. Tests of each setting with the exact message. 802 tests | 2026-12-16 |
 | **BE-11b** | Say which entry is wrong when the family file cannot be read | A family file that cannot be read stops the start with one line naming the file, the member's place in it and their id: a missing or empty field, an unknown role, a daily limit that is not an amount, a pairing that cannot be read, an entry that is no member at all; a file that is not JSON says the line and column, and one that is not a list says so. Tests of each case, with the exact message. 798 tests | 2026-12-16 |
 | **BE-4** | Daily spending counts survive a restart | What each member spent is kept in `spending.sqlite` in the data folder instead of in memory. Test on the real server start-up: Ann spends past her daily limit, the server restarts, and her next message is refused with the daily-limit message. Tests of the store: counts add up, a new day starts at zero, a count without an end is kept, a reply presented twice is counted once (for an hour, never past its window). 787 tests | 2026-12-15 |

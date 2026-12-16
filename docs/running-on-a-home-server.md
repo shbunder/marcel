@@ -68,7 +68,7 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
   say `--role parent` or `--role owner`.
 - `--daily-budget` is what they may spend per day, in US dollars. Leave it out for no limit.
 - Each member has their own assistant with its own name. `--assistant-name` sets it: 1 to 30
-  characters, on one line. Leave it out and it is called Marcel.
+  characters, on one line, without `<` or `>`. Leave it out and it is called Marcel.
 - `--tone` is how their assistant speaks to them: `plain` (clear and to the point, the
   default), `warm` (kind and encouraging) or `playful` (light, with a touch of humour).
 - No restart is needed; the running backend knows the new member at once.
