@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
+from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord
 from pydantic_ai.messages import (
     CompactionPart,
     DataCapabilityPart,
@@ -29,6 +29,8 @@ from pydantic_ai.messages import (
     UserPromptPart,
     UserSource,
 )
+
+from marcel_agent.conversations import MemberConversations
 
 # What marks a stored conversation as a side chat, in its record's metadata.
 _MARK = {'kind': 'side_chat'}
@@ -132,19 +134,21 @@ class WaitingForAnAnswerError(Exception):
 
 
 class SideChats:
-    """A member's side chats, in the store that holds their conversation. Every call names the member,
-    and a side chat of anyone else is treated as one that does not exist."""
+    """A member's side chats, in the member's own store, beside their conversation (DATA-2). Every call
+    names the member, and a side chat of anyone else is treated as one that does not exist."""
 
-    def __init__(self, store: ConversationStore) -> None:
-        self._store = store
+    def __init__(self, conversations: MemberConversations) -> None:
+        self._conversations = conversations
 
     async def of(self, member_id: str) -> list[ConversationRecord]:
         """The member's side chats, the one changed last first."""
-        records = await self._store.list_conversations(scope=member_id)
+        # The member's own database holds no one else's side chats, so the scope here cannot change
+        # what is listed. Kept as a second lock. DATA-2.
+        records = await self._conversations.of(member_id).list_conversations(scope=member_id)  # pragma: no mutate
         return [record for record in records if record.metadata == _MARK]
 
     async def find(self, member_id: str, side_chat_id: str) -> ConversationRecord | None:
-        record = await self._store.read_record(side_chat_id)
+        record = await self._conversations.of(member_id).read_record(side_chat_id)
         if record is None or record.scope != member_id or record.metadata != _MARK:
             return None
         return record
@@ -154,25 +158,31 @@ class SideChats:
         side_chat_id = str(uuid.uuid4())
         # The member's main conversation is stored under their id and their scope only, so the
         # scope here cannot change what is read. Kept as a second lock. SIDE-1.
-        main = await self._store.load(member_id, scope=member_id)  # pragma: no mutate
+        main = await self._conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
         start = where_it_stood(main.messages if main else [])
         messages: list[ModelMessage] = [] if start is None else [ModelRequest(parts=[start])]
-        await self._store.save(Conversation(conversation_id=side_chat_id, messages=messages), scope=member_id)
+        await self._conversations.of(member_id).save(
+            Conversation(conversation_id=side_chat_id, messages=messages), scope=member_id
+        )
         # Saved under this member's scope on the line above, so the scope here cannot change what
         # is written. Kept as a second lock. SIDE-1.
-        return await self._store.update(side_chat_id, metadata=dict(_MARK), scope=member_id)  # pragma: no mutate
+        return await self._conversations.of(member_id).update(
+            side_chat_id, metadata=dict(_MARK), scope=member_id
+        )  # pragma: no mutate
 
     async def name_after(self, member_id: str, record: ConversationRecord, first_message: str) -> None:
         """Title a side chat after the first message sent in it. The caller checks it has no title yet."""
         if (title := title_from(first_message)) is not None:
             # Only ever called for a side chat just found under this member's scope, so the scope here
             # cannot change what is written. Kept as a second lock. SIDE-1.
-            await self._store.update(record.conversation_id, title=title, scope=member_id)  # pragma: no mutate
+            await self._conversations.of(member_id).update(
+                record.conversation_id, title=title, scope=member_id
+            )  # pragma: no mutate
 
     async def delete(self, member_id: str, side_chat_id: str) -> None:
         # Only ever called for a side chat just found under this member's scope, so the scope here
         # cannot change what is written. Kept as a second lock. SIDE-1.
-        await self._store.delete(side_chat_id, scope=member_id)  # pragma: no mutate
+        await self._conversations.of(member_id).delete(side_chat_id, scope=member_id)  # pragma: no mutate
 
     async def send_to_the_conversation(
         self, member_id: str, record: ConversationRecord, text: str
@@ -185,7 +195,7 @@ class SideChats:
         """
         # The member's main conversation is stored under their id and their scope only, so the
         # scope here cannot change what is read. Kept as a second lock. SIDE-1.
-        main = await self._store.load(member_id, scope=member_id)  # pragma: no mutate
+        main = await self._conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
         main = main or Conversation(conversation_id=member_id)
         if main.deferred_tool_requests is not None:
             raise WaitingForAnAnswerError
@@ -193,5 +203,5 @@ class SideChats:
             content=text, source=UserSource(), side_chat_id=record.conversation_id, title=record.title
         )
         main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
-        [entry] = await self._store.save(main, scope=member_id)
+        [entry] = await self._conversations.of(member_id).save(main, scope=member_id)
         return entry

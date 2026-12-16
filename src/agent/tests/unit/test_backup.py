@@ -1,6 +1,7 @@
 import os
 import shutil
 import sqlite3
+import threading
 from collections.abc import Generator
 from contextlib import closing
 from datetime import date
@@ -142,6 +143,123 @@ def test_a_database_marcel_is_writing_to_is_copied_whole(data_dir: Path, tmp_pat
     target = tmp_path / 'backups' / '2026-12-12'
     assert notes_in(target / 'conversations.sqlite') == 4
     assert sorted(path.name for path in target.iterdir()) == ['conversations.sqlite', 'family.json', 'memory.sqlite']
+
+
+def test_a_members_conversation_database_is_copied_whole_while_marcel_writes_to_it(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    # DATA-2: each member's conversation is a database in their folder. A plain file copy, as the
+    # rest of the folder gets, would miss what sits in SQLite's side file.
+    folder = data_dir / 'members' / 'ann'
+    folder.mkdir(parents=True)
+    make_database(folder / 'conversation.sqlite', rows=2)
+    with closing(sqlite3.connect(folder / 'conversation.sqlite')) as in_use:
+        in_use.execute('pragma journal_mode=wal')
+        in_use.execute("insert into notes (text) values ('said a moment ago')")
+        in_use.commit()
+
+        copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    copy = tmp_path / 'backups' / '2026-12-12' / 'members' / 'ann'
+    # Once, and through SQLite only: neither the database nor its side files as plain files.
+    assert [path for path in copies if 'members' in path.parts] == [copy / 'conversation.sqlite']
+    assert notes_in(copy / 'conversation.sqlite') == 3
+    assert is_whole(copy / 'conversation.sqlite')
+    assert sorted(path.name for path in copy.iterdir()) == ['conversation.sqlite']
+    assert (copy / 'conversation.sqlite').stat().st_mode & 0o777 == 0o600
+
+
+def test_every_database_in_a_members_folder_is_copied_through_sqlite_however_deep(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    # One Marcel made in the member's work folder, in use: its newest rows sit in SQLite's side file.
+    ledger = data_dir / 'members' / 'ann' / 'work' / 'budget' / 'ledger.sqlite'
+    ledger.parent.mkdir(parents=True)
+    make_database(ledger, rows=2)
+    with closing(sqlite3.connect(ledger)) as in_use:
+        in_use.execute('pragma journal_mode=wal')
+        in_use.execute("insert into notes (text) values ('paid the baker')")
+        in_use.commit()
+
+        copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    copy = tmp_path / 'backups' / '2026-12-12' / 'members' / 'ann' / 'work' / 'budget'
+    assert [path for path in copies if 'members' in path.parts] == [copy / 'ledger.sqlite']
+    assert notes_in(copy / 'ledger.sqlite') == 3
+    assert is_whole(copy / 'ledger.sqlite')
+    assert sorted(path.name for path in copy.iterdir()) == ['ledger.sqlite']
+    assert (copy / 'ledger.sqlite').stat().st_mode & 0o777 == 0o600
+
+
+def test_a_members_conversation_written_to_all_through_the_backup_comes_out_whole(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    # Marcel answers while the nightly copy runs. A file-by-file copy can catch the database and
+    # its side file at different moments; SQLite's own backup cannot.
+    conversation = data_dir / 'members' / 'ann' / 'conversation.sqlite'
+    conversation.parent.mkdir(parents=True)
+    make_database(conversation, rows=2000)
+    with closing(sqlite3.connect(conversation)) as database:
+        database.execute('pragma journal_mode=wal')
+    started, done = threading.Event(), threading.Event()
+    written: list[int] = []
+
+    def answer_all_the_while() -> None:
+        with closing(sqlite3.connect(conversation, timeout=30)) as in_use:
+            while not done.is_set() or not written:
+                in_use.execute("insert into notes (text) values ('one more line')")
+                in_use.commit()
+                written.append(1)
+                started.set()
+
+    writer = threading.Thread(target=answer_all_the_while)
+    writer.start()
+    try:
+        started.wait(timeout=10)
+        back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+    finally:
+        done.set()
+        writer.join()
+
+    copy = tmp_path / 'backups' / '2026-12-12' / 'members' / 'ann' / 'conversation.sqlite'
+    assert is_whole(copy)
+    assert 2001 <= notes_in(copy) <= 2000 + len(written)
+
+
+def test_a_file_in_a_members_folder_named_as_a_database_that_is_none_fails_the_backup_and_names_it(
+    data_dir: Path, tmp_path: Path
+) -> None:
+    (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
+    (data_dir / 'members' / 'ann' / 'work' / 'plan.sqlite').write_text('not a database at all, just words')
+
+    with pytest.raises(BackupError, match=r'^members/ann/work/plan\.sqlite is not a database SQLite can read$'):
+        back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    assert not (tmp_path / 'backups' / '2026-12-12').exists()
+
+
+def test_a_members_own_file_named_like_the_conversation_is_copied_as_any_file(data_dir: Path, tmp_path: Path) -> None:
+    # Only a file ending in .sqlite is left to SQLite's backup.
+    (data_dir / 'members' / 'ann' / 'work').mkdir(parents=True)
+    (data_dir / 'members' / 'ann' / 'work' / 'conversation.sqlite.txt').write_text('my own notes')
+
+    copies = back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    copy = tmp_path / 'backups' / '2026-12-12' / 'members' / 'ann' / 'work' / 'conversation.sqlite.txt'
+    assert copy in copies
+    assert copy.read_text() == 'my own notes'
+
+
+def test_a_damaged_members_conversation_database_fails_the_backup_and_names_it(data_dir: Path, tmp_path: Path) -> None:
+    folder = data_dir / 'members' / 'ann'
+    folder.mkdir(parents=True)
+    make_database(folder / 'conversation.sqlite', rows=3)
+    damage(folder / 'conversation.sqlite')
+
+    with pytest.raises(BackupError, match=r'members/ann/conversation\.sqlite'):
+        back_up(data_dir, tmp_path / 'backups', day=TODAY, keep=14)
+
+    assert not (tmp_path / 'backups' / '2026-12-12').exists()
 
 
 def test_a_damaged_database_fails_the_backup(data_dir: Path, tmp_path: Path) -> None:

@@ -144,12 +144,13 @@ What is in it:
 |---|---|
 | `family.json` | Members, roles, daily limits, each member's assistant name and tone. Written by the add-member command and by pairing |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
-| `conversations.sqlite` | Every member's conversation |
+| `conversations.sqlite.split` | Every member's conversation and side chats as they were kept before 2026-12-15, in one database for all members, `conversations.sqlite`. At the first start after the update each member's part is moved into their own database (below), checked to be whole, and this file is renamed, so the move is done once. Not used after that, and not in the nightly backup. Delete it once the members' conversations are there in the app |
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
 | `memory.sqlite.copied` | Each member's notes as they were kept before 2026-12-15, in `memory.sqlite`. At the first start after the update its notes are copied into each member's `memory/` folder and the file is renamed, so the copy is done once and a note forgotten later does not come back. Not used after that, and not in the nightly backup (it takes `*.sqlite`). It also still holds notes members later asked Marcel to forget: delete it once you have checked the members' `memory/` folders |
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
-| `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. Made the first time Marcel uses its file tools for that member, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
+| `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
+| `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
 | `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
 
 marcel-agent will not start without `family.json`; adding the first member creates it. It also
@@ -194,9 +195,11 @@ docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
 - **Create that folder yourself, before starting Marcel:** `mkdir -p -m 700 ~/marcel-backups`.
   If Docker has to create it, it belongs to root and the backup fails with "permission
   denied". It must be writable by user id 1000, which is the first user on most Linux servers.
-- **What a copy is:** the two databases, each copied whole even while Marcel is answering and
-  checked for damage, plus `family.json` and every member's folder of files (`members/`). A
-  link inside a member's folder is copied as a link, never followed.
+- **What a copy is:** every database (a file ending in `.sqlite`), wherever it is in the
+  folder, each member's conversation included, copied whole even while Marcel is answering and
+  checked for damage, plus `family.json` and every member's folder of files (`members/`). A link
+  inside a member's folder is copied as a link, never followed. A file in a member's folder that
+  ends in `.sqlite` but is not a database fails the backup, and the error names it.
 - **When something is wrong the command fails,** and the earlier copies stay as they were. A
   day's folder only appears once every file in it is good.
 - **How many are kept:** the newest 14 days (`MARCEL_BACKUPS_TO_KEEP`). Running it twice on one
@@ -260,6 +263,11 @@ docker compose run --rm --no-deps -u root marcel-agent sh -c \
   'test -d /backup/2026-12-12 && rm -rf /data/members /data/*.sqlite-wal /data/*.sqlite-shm && cp -a /backup/2026-12-12/. /data/ && chown -R marcel:marcel /data'
 docker compose start marcel-agent
 ```
+
+A copy from before 15 December 2026 holds `conversations.sqlite`, all members' conversations in
+one database. Marcel splits it into each member's own at the next start, but not while
+`conversations.sqlite.split` from the earlier split is still in the data folder: it stops and
+says so, rather than write over that file. Move the file somewhere else first.
 
 ## The connection service
 

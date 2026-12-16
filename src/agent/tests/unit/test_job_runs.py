@@ -43,7 +43,7 @@ def stored_notes(marcel: AppDriver, member: str = 'ann') -> list[str]:
     """What jobs added to the conversation as the model is sent it, apart from what the app is shown."""
     portal = marcel.client.portal
     assert portal is not None
-    kept = portal.call(functools.partial(marcel.conversations.load, member, scope=member))
+    kept = portal.call(functools.partial(marcel.conversations.of(member).load, member, scope=member))
     return [] if kept is None else [note.content for message in kept.messages if (note := job_note_in(message))]
 
 
@@ -192,14 +192,14 @@ def test_no_message_from_the_member_starts_while_the_note_is_written(
     marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     busy_while_saving: list[bool] = []
-    save = marcel.conversations.save
+    save = marcel.conversations.of('ann').save
 
     async def watched(conversation: Any, *, scope: str) -> Any:
         busy_while_saving.append(marcel.server.state.turns.running('ann'))
         return await save(conversation, scope=scope)
 
     marcel.jobs.add('ann', BINS, NOW, 'once')
-    monkeypatch.setattr(marcel.conversations, 'save', watched)
+    monkeypatch.setattr(marcel.conversations.of('ann'), 'save', watched)
 
     marcel.run_due_jobs()
 
@@ -476,7 +476,7 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
         async def broken(conversation: Any, *, scope: str) -> None:
             raise OSError('the disk is full')
 
-        monkeypatch.setattr(marcel.conversations, 'save', broken)
+        monkeypatch.setattr(marcel.conversations.of('ann'), 'save', broken)
         marcel.jobs.add('ann', BINS, NOW, 'once')
         deadline = time.monotonic() + 3
         while not caplog.records and time.monotonic() < deadline:
@@ -616,7 +616,7 @@ def test_the_phone_is_told_once_the_note_is_in_the_conversation(
     in_when_told: list[int] = []
 
     async def told(member: Any, *, body: str) -> None:
-        kept = await marcel.conversations.load('ann', scope='ann')
+        kept = await marcel.conversations.of('ann').load('ann', scope='ann')
         in_when_told.append(0 if kept is None else len(kept.messages))
         await answered(member, body=body)
 

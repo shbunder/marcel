@@ -21,7 +21,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic_ai import ApprovalRequired, RunContext
-from pydantic_ai.conversation_store import InMemoryConversationStore
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -32,6 +31,7 @@ from marcel_agent.agent import Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
+from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
@@ -134,7 +134,7 @@ class Clock:
 class AppDriver:
     client: TestClient
     agent: MarcelAgent
-    conversations: InMemoryConversationStore
+    conversations: MemberConversations
     model: ScriptedModel
     family: FamilyFile
     clock: Clock
@@ -338,8 +338,10 @@ def start_marcel(
         return 'booked'
 
     clock = Clock()
-    jobs = Jobs(Path(tempfile.mkdtemp()), settings.timezone, now=clock)
-    conversations = InMemoryConversationStore()
+    # The members' folders: their jobs, and each one's own conversation (DATA-2).
+    members = Path(tempfile.mkdtemp())
+    jobs = Jobs(members, settings.timezone, now=clock)
+    conversations = MemberConversations(members)
     agent = build_agent(
         settings,
         memory_store=InMemoryMemoryStore(),

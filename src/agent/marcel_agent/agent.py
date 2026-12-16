@@ -13,7 +13,6 @@ from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback
-from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.anthropic import AnthropicCompaction
@@ -26,6 +25,7 @@ from pydantic_ai_harness.spend_limits import BatchSpendStore, Budget, InMemorySp
 from pydantic_ai_harness.step_persistence import RunRecord
 
 from marcel_agent.config import Settings
+from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles
 from marcel_agent.jobs import JobRefusedError, Jobs
@@ -324,23 +324,25 @@ MEMORY = 'memory'
 
 
 class MainConversations:
-    """CTX-2: each kept conversation, as the library's conversation search reads history. One run per
-    conversation, named by the conversation's id.
+    """CTX-2: each member's main conversation, as the library's conversation search reads history. One
+    run per member, named by the member's id, which is also their conversation's id.
 
     The search reaches only the run whose conversation is the asking run's, and the server names a member's
-    main conversation after the signed-in member: one member never finds another's words. Only that one
-    conversation is loaded. A side chat is kept under its member, not under its own id, so it finds nothing.
+    main conversation after the signed-in member: one member never finds another's words. Only that
+    member's own database is opened (DATA-2). A side chat has its own id, which names no run, so it finds
+    nothing.
     """
 
-    def __init__(self, store: ConversationStore) -> None:
-        self._store = store
+    def __init__(self, conversations: MemberConversations) -> None:
+        self._conversations = conversations
 
     async def list_runs(self) -> list[RunRecord]:
-        kept = await self._store.list_conversations()
-        return [RunRecord(run_id=record.conversation_id, conversation_id=record.conversation_id) for record in kept]
+        return [RunRecord(run_id=member, conversation_id=member) for member in self._conversations.members()]
 
     async def run_history(self, *, run_id: str) -> list[ModelMessage]:
-        kept = await self._store.load(run_id, scope=run_id)
+        # The member's own database holds no one else's conversation, so the scope here cannot change
+        # what is read. Kept as a second lock. DATA-2.
+        kept = await self._conversations.of(run_id).load(run_id, scope=run_id)  # pragma: no mutate
         return [] if kept is None else kept.messages
 
 
@@ -354,7 +356,7 @@ class Kept:
     """
 
     jobs: Jobs | None = None
-    conversations: ConversationStore | None = None
+    conversations: MemberConversations | None = None
     spending: BatchSpendStore | None = None
 
 

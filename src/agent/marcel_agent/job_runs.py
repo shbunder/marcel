@@ -29,11 +29,11 @@ from typing import Any
 
 from pydantic_ai import DeferredToolRequests, RunContext
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.messages import AgentStreamEvent, DataCapabilityPart, ModelMessage, ModelRequest, ModelSource
 from pydantic_ai.usage import UsageLimits
 
 from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.jobs import Job, Jobs, Outcome, UnreadableJobsError
 from marcel_agent.push import Push
@@ -96,7 +96,7 @@ class JobRuns:
     jobs: Jobs
     agent: MarcelAgent
     family: FamilyFile
-    conversations: ConversationStore
+    conversations: MemberConversations
     turns: Turns
     push: Push
     max_seconds: float
@@ -215,22 +215,22 @@ class JobRuns:
     async def _add(self, member_id: str, done: list[tuple[str, str]]) -> bool:
         # Stored under the member's id and scope only, so the scope here cannot change what is
         # read. Kept as a second lock. JOB-1.
-        main = await self.conversations.load(member_id, scope=member_id)  # pragma: no mutate
+        main = await self.conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
         if main is not None and main.deferred_tool_requests is not None:
             return False
         main = main or Conversation(conversation_id=member_id)
         for instruction, text in done:
             note = JobNotePart(content=text, source=ModelSource('job'), instruction=instruction)
             main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
-        await self.conversations.save(main, scope=member_id)
+        await self.conversations.of(member_id).save(main, scope=member_id)
         return True
 
 
-async def owes_an_answer(conversations: ConversationStore, member_id: str) -> bool:
+async def owes_an_answer(conversations: MemberConversations, member_id: str) -> bool:
     """Whether the member's conversation waits for them: for the phone's answer, or their yes to a step."""
     # The member's main conversation is stored under their id and their scope only, so the
     # scope here cannot change what is read. Kept as a second lock. JOB-1.
-    main = await conversations.load(member_id, scope=member_id)  # pragma: no mutate
+    main = await conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
     return main is not None and main.deferred_tool_requests is not None
 
 

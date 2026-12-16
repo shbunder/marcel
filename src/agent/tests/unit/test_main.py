@@ -16,7 +16,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai import Conversation
+from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
@@ -63,7 +64,7 @@ def _say(data_dir: Path, text: str) -> str:
 
 
 def _stored_messages(data_dir: Path) -> int:
-    store = SqliteConversationStore(database=data_dir / 'conversations.sqlite')
+    store = SqliteConversationStore(database=data_dir / 'members' / 'ann' / 'conversation.sqlite')
     conversation = asyncio.run(store.load('ann', scope='ann'))
     return 0 if conversation is None else len(conversation.messages)
 
@@ -73,8 +74,11 @@ def test_a_turn_runs_end_to_end_with_everything_kept_in_the_data_folder(data_dir
 
     assert '"outcome":{"type":"success"}' in stream
     # Exact names: the Mac's file system ignores letter case, the NUC's does not.
-    assert {'conversations.sqlite', 'family.json'} <= {path.name for path in data_dir.iterdir()}
-    assert (data_dir / 'conversations.sqlite').stat().st_size > 0
+    assert 'family.json' in {path.name for path in data_dir.iterdir()}
+    # The conversation is in the member's own database, in their folder (DATA-2).
+    assert 'conversations.sqlite' not in {path.name for path in data_dir.iterdir()}
+    assert 'conversation.sqlite' in {path.name for path in (data_dir / 'members' / 'ann').iterdir()}
+    assert (data_dir / 'members' / 'ann' / 'conversation.sqlite').stat().st_size > 0
     # Memory is plain Markdown files in the member's own folder (MEM-1).
     notes = [path for path in (data_dir / 'members' / 'ann' / 'memory').rglob('*') if path.is_file()]
     assert [note.read_text() for note in notes if not note.name.startswith('.')]
@@ -105,6 +109,25 @@ def test_the_conversation_survives_a_restart(data_dir: Path) -> None:
 
     assert before > 0
     assert _stored_messages(data_dir) > before
+
+
+def test_a_conversation_kept_in_the_shared_database_goes_on_in_the_members_own(data_dir: Path) -> None:
+    """DATA-2: a server updated from before keeps every member's conversation."""
+    shared = SqliteConversationStore(database=data_dir / 'conversations.sqlite')
+    earlier = Conversation(conversation_id='ann', messages=[ModelRequest(parts=[UserPromptPart('Chez Lola')])])
+    asyncio.run(shared.save(earlier, scope='ann'))
+
+    _say(data_dir, 'And after the update')
+
+    own = SqliteConversationStore(database=data_dir / 'members' / 'ann' / 'conversation.sqlite')
+    kept = asyncio.run(own.load('ann', scope='ann'))
+    assert kept is not None
+    first = kept.messages[0].parts[0]
+    assert isinstance(first, UserPromptPart)
+    assert first.content == 'Chez Lola'
+    assert len(kept.messages) > 1
+    assert 'conversations.sqlite.split' in {path.name for path in data_dir.iterdir()}
+    assert 'conversations.sqlite' not in {path.name for path in data_dir.iterdir()}
 
 
 def test_the_assembled_backend_lets_marcel_search_the_stored_conversation(data_dir: Path) -> None:

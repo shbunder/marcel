@@ -1,11 +1,11 @@
 """Copies everything Marcel keeps into a dated folder. Run it nightly:  python -m marcel_agent.backup
 
 That is the databases, the family file, the key Marcel signs its notes to connection services
-with, and each member's folder of files.
+with, and each member's folder: their files, their own conversation database (DATA-2) among them.
 
-Databases are copied with SQLite's own backup, so a copy taken while Marcel is answering is
-still whole, and each copy is checked before it counts. A run that fails leaves the earlier
-copies as they were.
+Databases, wherever they are in the folder, are copied with SQLite's own backup, so a copy
+taken while Marcel is answering is still whole, and each copy is checked before it counts.
+A run that fails leaves the earlier copies as they were.
 """
 
 import re
@@ -20,6 +20,8 @@ from marcel_agent.files import MEMBERS
 
 _DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 _CHECK_FOR_DAMAGE = 'PRAGMA integrity_check'
+_DATABASE = '.sqlite'
+_SIDE_FILES = tuple(f'{_DATABASE}-{side}' for side in ('wal', 'shm', 'journal'))
 
 
 class BackupError(Exception):
@@ -36,7 +38,10 @@ def back_up(data_dir: Path, backup_dir: Path, *, day: date, keep: int) -> list[P
     unfinished = backup_dir / f'.{target.name}.unfinished'
     shutil.rmtree(unfinished, ignore_errors=True)
     unfinished.mkdir(mode=0o700, parents=True)
-    copies = [_copy_database(database, unfinished / database.name) for database in sorted(data_dir.glob('*.sqlite'))]
+    copies = [
+        _copy_database(database, unfinished / database.name, database.name)
+        for database in sorted(data_dir.glob(f'*{_DATABASE}'))
+    ]
     copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.json'))]
     copies += [Path(shutil.copy2(file, unfinished / file.name)) for file in sorted(data_dir.glob('*.pem'))]
     # Apple's push key (PUSH-1): Apple lets the owner download it once only.
@@ -50,18 +55,25 @@ def back_up(data_dir: Path, backup_dir: Path, *, day: date, keep: int) -> list[P
     return [target / copy.relative_to(unfinished) for copy in copies]
 
 
-def _copy_database(source: Path, copy: Path) -> Path:
+def _copy_database(source: Path, copy: Path, name: str) -> Path:
+    """`name`: the database's place in the data folder, for the error. The copy is the owner's alone."""
     with closing(sqlite3.connect(source)) as original, closing(sqlite3.connect(copy)) as duplicate:
-        original.backup(duplicate)
+        try:
+            original.backup(duplicate)
+        except sqlite3.DatabaseError as error:
+            raise BackupError(f'{name} is not a database SQLite can read') from error
         verdict = duplicate.execute(_CHECK_FOR_DAMAGE).fetchone()[0]
+    copy.chmod(0o600)
     if verdict != 'ok':
-        raise BackupError(f'the copy of {source.name} failed its integrity check')
+        raise BackupError(f'the copy of {name} failed its integrity check')
     return copy
 
 
 def _copy_members_files(source: Path, copy: Path) -> list[Path]:
     """Copy every member's folder as it is, folder modes included. Returns the files copied.
 
+    Every database in it, however deep, goes through SQLite's own backup: a plain copy of a
+    database Marcel is writing to can catch it and its side file at different moments.
     A link is copied as a link: followed, it could pull a place outside the data folder into the backup.
     """
     if not source.is_dir():
@@ -69,9 +81,17 @@ def _copy_members_files(source: Path, copy: Path) -> list[Path]:
     copied: list[Path] = []
 
     def copy_file(original: str, duplicate: str) -> None:
-        copied.append(Path(shutil.copy2(original, duplicate)))
+        if original.endswith(_DATABASE):
+            name = f'{MEMBERS}/{Path(original).relative_to(source)}'
+            copied.append(_copy_database(Path(original), Path(duplicate), name))
+        else:
+            copied.append(Path(shutil.copy2(original, duplicate)))
 
-    shutil.copytree(source, copy, symlinks=True, copy_function=copy_file)
+    def but_not_sqlites_side_files(_folder: str, names: list[str]) -> set[str]:
+        # What they hold is in the copy SQLite makes of the database itself.
+        return {name for name in names if name.endswith(_SIDE_FILES)}
+
+    shutil.copytree(source, copy, symlinks=True, copy_function=copy_file, ignore=but_not_sqlites_side_files)
     return copied
 
 

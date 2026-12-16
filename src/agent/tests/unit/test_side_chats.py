@@ -34,7 +34,7 @@ BEN = {'Authorization': 'Bearer ben-app-token'}
 
 
 def _stored(marcel: AppDriver, conversation: str, scope: str) -> list[ModelMessage]:
-    loaded = asyncio.run(marcel.conversations.load(conversation, scope=scope))
+    loaded = asyncio.run(marcel.conversations.of(scope).load(conversation, scope=scope))
     assert loaded is not None
     return loaded.messages
 
@@ -227,7 +227,7 @@ def test_a_deleted_side_chat_is_gone(marcel: AppDriver) -> None:
     assert [chat['id'] for chat in _side_chats(marcel)] == [kept]
     assert marcel.client.get(f'/side-chats/{deleted}', headers=ANN).status_code == 404
     assert marcel.post_side_turn(deleted, 'Again', token='ann-app-token').status_code == 404
-    assert asyncio.run(marcel.conversations.load(deleted)) is None
+    assert asyncio.run(marcel.conversations.of('ann').load(deleted)) is None
     assert marcel.client.delete(f'/side-chats/{deleted}', headers=ANN).status_code == 404
 
 
@@ -643,7 +643,7 @@ def test_another_member_cannot_list_read_send_to_send_from_or_delete_a_side_chat
 
     assert marcel.client.get(f'/side-chats/{side}', headers=ANN).json() == ann_before
     assert _dump(_stored(marcel, 'ben', 'ben')) == ben_main_before
-    assert asyncio.run(marcel.conversations.load('ann', scope='ann')) is None
+    assert asyncio.run(marcel.conversations.of('ann').load('ann', scope='ann')) is None
     assert marcel.say_on_the_side('ann', side, 'Still mine') == 'Heard 2. Last: Still mine'
 
 
@@ -672,10 +672,10 @@ def _stored_after(marcel: AppDriver, member: str, message: ModelMessage) -> None
     """Add a message to the end of the member's stored conversation, as a model's answer would be."""
 
     async def add() -> None:
-        conversation = await marcel.conversations.load(member, scope=member)
+        conversation = await marcel.conversations.of(member).load(member, scope=member)
         assert conversation is not None
         conversation.messages.append(message)
-        await marcel.conversations.save(conversation, scope=member)
+        await marcel.conversations.of(member).save(conversation, scope=member)
 
     portal = marcel.client.portal
     assert portal is not None

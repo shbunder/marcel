@@ -122,10 +122,9 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
   location or mail text could land in the notes that are always shown to Marcel.
 - MEM-2 Delete `memory.sqlite.copied` on the home server by 2027-01-15, once the owner has looked
   at the members' `memory/` folders. It still holds notes members later asked Marcel to forget.
-- DATA-2 Each member's conversation and side chats in their own folder
-  (`members/<id>/conversation.sqlite`), not in one database for all members; the shared one is
-  split once at start and kept until checked. Needed for PRIV-1, and for taking along or removing a
-  member. Plan in `project/design/data.md`.
+- DATA-5 Delete `conversations.sqlite.split` on the home server by 2027-01-15, once the owner has
+  seen every member's conversation in the app after DATA-2. Until then it is the only copy of
+  conversations that belong to no member, and it is not in the nightly backup.
 - DATA-3 Each member's gateway token out of `family.json` into a secrets file (mode 600), so the
   family file holds no secret.
 - DATA-4 A member's data to take along: a command writes their conversation as Markdown beside
@@ -387,6 +386,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **DATA-2** | Each member's conversation in their own database | Owner: "It's vital we do this correct" (design in `project/design/data.md`). Each member's conversation and side chats are now kept in `members/<id>/conversation.sqlite` instead of one database for the whole family, so a member's folder holds everything that is theirs. At the first start after the update the shared `conversations.sqlite` is split: each member's part is copied into their own database, checked to be whole, and the shared file renamed `conversations.sqlite.split` and kept (DATA-5). The split refuses, and Marcel does not start, rather than guess: unknown tables or columns, a member who already talked in their own database, a shared database that is not whole, a kept `.split` already there. A conversation that belongs to no member stays behind and is logged. The nightly backup copies every database in the data folder, however deep, with SQLite's own backup (review P-7); a test writes to a member's conversation all through the backup and the copy comes out whole. Marcel's file tools cannot reach the database. Reviewed by the review and test agents; every finding fixed. 847 tests, 3,965 of 3,965 planted bugs caught | 2026-12-16 |
 | **KIT-5b** | A family service's settings hold no usable personal token | The door also accepts `sha256:<hex>` in `MARCEL_KIT_PERSONAL_TOKENS`, hashes what a caller sends and compares that, so a leaked `.env.local` or backup lets nobody in; a setting with the tokens themselves still works. `python -m marcel_kit.tokens` now prints hashes only (new, remove) and has `hash` to rewrite an older line; `list` shows the same fingerprint for a token and its hash. Also fixed: a token with a letter outside ASCII crashed the door instead of being refused. Tests: a hash lets its member in, the hash itself does not, a malformed hash stops the start with one sentence, the printed line opens the door for a new and an old token | 2026-12-16 |
 | **BE-17** | A conversation and a note kept from an older library version are opened on every test run | `tests/support/kept/` holds a short conversation (a question, a tool call, a reply, a note written) and its memory note, made once with pydantic-ai-slim 2.81.0 and pydantic-ai-harness 0.81.0 through Marcel's own agent, and never remade. Tests: it reads back word for word; Marcel carries on from it and the longer conversation is kept; today's memory tools read the note. Shown to fail when one stored part's kind is renamed, as a library upgrade could do. 812 tests | 2026-12-16 |
 | **BE-5** | Marcel still answers when the connection service is down | Built with KIT-8 (2026-12-14), closed on the board now: a service that cannot be reached leaves the turn going without its tools, and Marcel is told which service is not answering, so it can say so when asked for it. Test through the real start-up and the app's endpoint with the gateway and both kit services down: the member gets "Still here.", and the instructions name each service as not answering | 2026-12-16 |

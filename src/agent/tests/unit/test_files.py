@@ -235,6 +235,26 @@ async def test_a_file_beside_the_three_folders_is_not_read_either(data_dir: Path
     assert answer == "Path 'stray.txt' does not match any allowed pattern.\n---\ninbox/\noutputs/\nwork/"
 
 
+async def test_the_members_conversation_database_cannot_be_read_or_overwritten_with_the_file_tools(
+    data_dir: Path,
+) -> None:
+    # DATA-2: the conversation is a database in the member's folder, reached only through the store.
+    # Written over by a file tool, the conversation would be lost.
+    database = data_dir / 'members' / 'ann' / 'conversation.sqlite'
+    database.write_bytes(b'SQLite format 3')
+
+    answer = await run(
+        marcel_with_files(data_dir),
+        ANN,
+        read('conversation.sqlite'),
+        write('conversation.sqlite', 'gone'),
+        ('edit_file', {'path': 'conversation.sqlite', 'old_text': 'SQLite', 'new_text': 'gone'}),
+    )
+
+    assert database.read_bytes() == b'SQLite format 3'
+    assert answer.split('\n---\n') == ["Path 'conversation.sqlite' does not match any allowed pattern."] * 3
+
+
 @pytest.mark.usefixtures('ordinary_permissions')
 async def test_a_members_folder_is_made_when_first_needed_and_closed_to_others(tmp_path: Path) -> None:
     data_dir = tmp_path / 'data'

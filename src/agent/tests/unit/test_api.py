@@ -26,12 +26,14 @@ def test_the_reply_is_an_event_stream(marcel: AppDriver) -> None:
     assert '"type":"RUN_FINISHED"' in response.text
 
 
-def test_the_conversation_is_stored_on_the_server_under_the_members_id(marcel: AppDriver) -> None:
+def test_the_conversation_is_stored_on_the_server_in_the_members_own_database(marcel: AppDriver) -> None:
     marcel.say('ben', 'Hello')
 
-    assert asyncio.run(marcel.conversations.load('ben', scope='ben')) is not None
-    assert asyncio.run(marcel.conversations.load('ben', scope='ann')) is None
-    assert asyncio.run(marcel.conversations.load('from-the-app', scope='ben')) is None
+    # DATA-2: only Ben has a database, in his own folder.
+    assert marcel.conversations.members() == ['ben']
+    assert asyncio.run(marcel.conversations.of('ben').load('ben', scope='ben')) is not None
+    assert asyncio.run(marcel.conversations.of('ann').load('ben')) is None
+    assert asyncio.run(marcel.conversations.of('ben').load('from-the-app', scope='ben')) is None
 
 
 def test_a_long_conversation_is_not_cut_off_by_a_request_cap(marcel: AppDriver) -> None:
@@ -155,7 +157,7 @@ def test_a_phone_that_pairs_is_told_the_name_and_tone_of_its_members_assistant(m
 
 def _stored(marcel: AppDriver, member: str) -> bytes:
     """The member's conversation exactly as the server keeps it."""
-    conversation = asyncio.run(marcel.conversations.load(member, scope=member))
+    conversation = asyncio.run(marcel.conversations.of(member).load(member, scope=member))
     assert conversation is not None
     return ModelMessagesTypeAdapter.dump_json(conversation.messages)
 

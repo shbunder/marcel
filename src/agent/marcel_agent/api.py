@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import UsageLimits
-from pydantic_ai.conversation_store import ConversationRecord, ConversationStore
+from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
 from starlette.responses import JSONResponse, Response, StreamingResponse
@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitService, Relayed, a_connection_id
+from marcel_agent.conversations import MemberConversations
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
@@ -71,7 +72,7 @@ def create_app(
     answering: Answering,
     family: FamilyFile,
     notes: Notes,
-    conversations: ConversationStore,
+    conversations: MemberConversations,
     push: Push,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
@@ -219,7 +220,7 @@ def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
         return []
 
 
-async def _announce(push: Push, conversations: ConversationStore, member: Member) -> None:
+async def _announce(push: Push, conversations: MemberConversations, member: Member) -> None:
     """A reply that ended while nobody watched. One that waits for the phone or the member's yes says to
     open the app (PUSH-2): until then nothing goes on."""
     waits = await owes_an_answer(conversations, member.id)
@@ -227,7 +228,7 @@ async def _announce(push: Push, conversations: ConversationStore, member: Member
 
 
 def _conversation(
-    answering: Answering, family: FamilyFile, conversations: ConversationStore, turns: Turns, push: Push
+    answering: Answering, family: FamilyFile, conversations: MemberConversations, turns: Turns, push: Push
 ) -> APIRouter:
     door = APIRouter()
 
@@ -244,7 +245,7 @@ def _conversation(
             deps=_deps(member),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
-            conversation_store=conversations,
+            conversation_store=conversations.of(member.id),
             conversation_scope=member.id,
             conversation_id=member.id,
             # The library's default cap counts requests over the whole conversation, which would
@@ -302,7 +303,7 @@ def _conversation(
         Nothing is asked of the model. `limit` counts stored messages, newest last.
         """
         member = member_for(credentials)
-        entries = await conversations.load_entries(member.id, scope=member.id, limit=limit)
+        entries = await conversations.of(member.id).load_entries(member.id, scope=member.id, limit=limit)
         so_far = history.for_the_app(entries or [], running=turns.running(member.id))
         so_far = history.with_waiting_jobs(so_far, _waiting(answering.jobs, member))
         # Read again on every load, so the app shows a new name as soon as the owner has changed it.
@@ -355,7 +356,7 @@ def _texts_in(content: Sequence[object]) -> list[str]:
 class _SideChatDoor:
     """What the side chat endpoints share: who may see which side chat, and the side chats' turns."""
 
-    def __init__(self, family: FamilyFile, conversations: ConversationStore) -> None:
+    def __init__(self, family: FamilyFile, conversations: MemberConversations) -> None:
         self.family = family
         self.side_chats = SideChats(conversations)
         # One turn at a time per side chat, by side chat id.
@@ -372,7 +373,7 @@ class _SideChatDoor:
         return member, record
 
 
-def _side_chats(conversations: ConversationStore, side: _SideChatDoor) -> APIRouter:
+def _side_chats(conversations: MemberConversations, side: _SideChatDoor) -> APIRouter:
     """A member's side chats (ADR-017), kept until deleted, apart from the one conversation: list,
     start, read and delete."""
     door = APIRouter()
@@ -396,7 +397,7 @@ def _side_chats(conversations: ConversationStore, side: _SideChatDoor) -> APIRou
     ) -> _SideChatSoFar:
         """The newest part of a side chat, shaped like `/conversation`."""
         member, record = await found(credentials, side_chat_id)
-        entries = await conversations.load_entries(side_chat_id, scope=member.id, limit=limit)
+        entries = await conversations.of(member.id).load_entries(side_chat_id, scope=member.id, limit=limit)
         so_far = history.for_the_app(entries or [], running=turns.running(side_chat_id))
         return {**so_far, **_shown(record)}
 
@@ -412,7 +413,7 @@ def _side_chats(conversations: ConversationStore, side: _SideChatDoor) -> APIRou
 
 
 def _side_chat_turns(
-    answering: Answering, conversations: ConversationStore, side: _SideChatDoor, main_turns: Turns
+    answering: Answering, conversations: MemberConversations, side: _SideChatDoor, main_turns: Turns
 ) -> APIRouter:
     """A side chat's turns, and "Send this to the conversation"."""
     door = APIRouter()
@@ -427,7 +428,7 @@ def _side_chat_turns(
             agent=answering.agent,
             deps=_deps(member),
             model=answering.side_chat_model,
-            conversation_store=conversations,
+            conversation_store=conversations.of(member.id),
             conversation_scope=member.id,
             conversation_id=side_chat_id,
             usage_limits=UsageLimits(request_limit=None),

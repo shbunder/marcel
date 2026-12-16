@@ -265,9 +265,10 @@ Everything lives in one data folder on the home server, `~/.marcel` unless the o
 another, so the owner can open it without Docker or root:
 
 - `family.json`: members, roles, limits, each member's assistant name and tone.
-- `conversations.sqlite`: every member's conversation, in full. When a conversation grows
-  large, Claude sees a summary of the older part; the full text stays here for search. Each
-  member's side chats are kept here too, under the member's own scope, until they delete them.
+- `members/<id>/conversation.sqlite`: the member's conversation, in full, in a database of
+  their own (DATA-2; until then one database held every member's). When a conversation grows
+  large, Claude sees a summary of the older part; the full text stays here for search. The
+  member's side chats are kept here too, until they delete them.
 - `spending.sqlite`: what each member spent, counted by the model library against the daily
   limit and the per-turn cap (BE-4), so a restart does not give a member a fresh day. A count is
   dropped once its window has ended.

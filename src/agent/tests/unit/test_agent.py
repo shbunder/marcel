@@ -14,7 +14,6 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RequestUsage
-from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 
@@ -30,6 +29,7 @@ from marcel_agent.agent import (
     member_id,
 )
 from marcel_agent.config import Settings
+from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member
 from marcel_agent.jobs import Jobs
 
@@ -366,7 +366,7 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
         connections=[replace(group, defer_loading=True)],
         kept=Kept(
             jobs=Jobs(tmp_path, 'Europe/Brussels'),
-            conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite'),
+            conversations=MemberConversations(tmp_path),
         ),
     )
     with agent.override(model=FunctionModel(reply)):

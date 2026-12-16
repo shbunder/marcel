@@ -34,6 +34,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.toolsets import FunctionToolset
 
 from marcel_agent.config import Settings
+from marcel_agent.conversations import CONVERSATION
 from marcel_agent.costs import Answer, answers_in
 from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
@@ -190,7 +191,8 @@ def run_task(task: Task, folder: Path, *, spending: Spending | None = None, mode
         endings=tuple(endings),
         tools=tuple(tools),
         memory=_texts(member / _MEMORY),
-        files={path: text for path, text in _texts(member).items() if not path.startswith(f'{_MEMORY}/')},
+        # The member's files, without the notes above and their conversation's database (DATA-2).
+        files=_texts(member, leaving_out=(f'{_MEMORY}/', CONVERSATION)),
     )
     capped = spending.refused > refused_before
     answers = tuple(answers_in(spending.lines[lines_before:]))
@@ -301,12 +303,15 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
-def _texts(folder: Path) -> dict[str, str]:
-    """Every file below `folder` by its path there, except the bookkeeping files whose names start with a dot."""
+def _texts(folder: Path, *, leaving_out: tuple[str, ...] = ()) -> dict[str, str]:
+    """Every file below `folder` by its path there, except the bookkeeping files whose names start with a dot,
+    and those whose path starts with one of `leaving_out`."""
     return {
         str(path.relative_to(folder)): path.read_text()
         for path in sorted(folder.rglob('*'))
-        if path.is_file() and not any(part.startswith('.') for part in path.relative_to(folder).parts)
+        if path.is_file()
+        and not any(part.startswith('.') for part in path.relative_to(folder).parts)
+        and not str(path.relative_to(folder)).startswith(leaving_out)
     }
 
 

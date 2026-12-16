@@ -63,7 +63,7 @@ one member's data and nothing else.
 | What | Where today | Form | Verdict |
 |---|---|---|---|
 | The family: members, roles, limits, assistant names and tones | `family.json` | JSON | **Keep.** Household, managed by parents. But it also holds each member's gateway token as plain text: move those to the secrets (DATA-3) |
-| Each member's conversation and side chats | `conversations.sqlite`, **one database for all members** | The model library's SQLite store | **Change: one database per member, in their folder** (DATA-2). See below |
+| Each member's conversation and side chats | `members/<id>/conversation.sqlite`, since DATA-2 (before: `conversations.sqlite`, one database for all members) | The model library's SQLite store | **Changed (DATA-2): one database per member, in their folder.** See below |
 | Memory notes | `members/<id>/memory/*.md` | Markdown | **Keep.** Add the note conventions below (MEM-3) |
 | Jobs | `members/<id>/jobs.json` | JSON | **Keep.** The job tools check every job before it is kept (at most 20, a valid time and repeat), a boundary worth a narrow tool |
 | Member files | `members/<id>/inbox/`, `work/`, `outputs/` | Ordinary files | **Keep** |
@@ -76,8 +76,8 @@ one member's data and nothing else.
 
 ## The conversation: one database per member
 
-Today every member's conversation is in one shared database. That is the one place where the
-rule is broken, and it matters more than it looks:
+Until DATA-2 every member's conversation was in one shared database. That was the one place where
+the rule was broken, and it matters more than it looks:
 
 - **PRIV-1 needs it.** Locking a member's data with a key kept on their phone works on a folder,
   not on some rows of a shared database.
@@ -92,10 +92,23 @@ has no store in files. A store of our own in files is possible, but it is code t
 library that renames things every few days, to gain a format that is still the library's own and
 that no other tool reads. Not worth it today.
 
-**A readable copy, when wanted, is made on request** (DATA-4): a command writes a member's
+**A readable copy, when wanted, is made on request** (DATA-4; owner, 2026-12-15: "on request,
+no need to keep the data duplicate there for no reason"): a command writes a member's
 conversation as Markdown beside their notes and files, for them to keep or take along. It is not
 kept up to date in the folder: a second copy would have to follow every deletion, and a copy
 that falls behind is worse than none.
+
+**Built (DATA-2, 2026-12-15).** `members/<id>/conversation.sqlite`, the library's own store, one
+per member. At the first start after the update the shared database is split: each member's
+records, the entries their conversations reach, those entries' messages, branches and pictures
+are copied into a new database beside its place, which takes its place only once SQLite finds
+nothing missing in it. The shared database is then renamed `conversations.sqlite.split` and kept
+until the owner has checked. The split refuses, and Marcel does not start, rather than guess:
+for tables or columns this version does not know, for a member who already talked in their own
+database, and for a shared database that is not whole. A start cut off halfway finishes the
+split at the next start, and the kept file from an earlier split is never written over.
+Marcel's file tools cannot reach the database. The nightly backup copies every database in the
+data folder, however deep, with SQLite's own backup, so one Marcel is writing to is not torn.
 
 ## Memory: conventions for the notes (MEM-3)
 

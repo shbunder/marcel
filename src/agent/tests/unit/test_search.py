@@ -10,11 +10,11 @@ from pathlib import Path
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
-from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import Kept, build_agent
 from marcel_agent.config import Settings
+from marcel_agent.conversations import MemberConversations
 from tests.support.app_driver import AppDriver
 
 SEARCH = 'search_conversation_history'
@@ -78,5 +78,17 @@ def test_the_search_is_set_up_without_a_warning(tmp_path: Path) -> None:
             Settings(),
             memory_store=InMemoryMemoryStore(),
             toolsets=[],
-            kept=Kept(conversations=SqliteConversationStore(database=tmp_path / 'conversations.sqlite')),
+            kept=Kept(conversations=MemberConversations(tmp_path)),
         )
+
+
+def test_a_member_whose_app_looked_before_they_said_anything_finds_nothing(marcel: AppDriver) -> None:
+    # Opening the app reads the conversation, which makes the member's own database (DATA-2)
+    # before there is a conversation in it.
+    opened = marcel.client.get('/conversation', headers={'Authorization': 'Bearer ann-app-token'})
+    assert opened.status_code == 200
+
+    with marcel.agent.override(model=searching_for('restaurant Lola')):
+        found = marcel.say('ann', 'What was that restaurant again?')
+
+    assert found.startswith('No persisted history in this conversation yet.')

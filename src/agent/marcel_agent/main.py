@@ -14,12 +14,12 @@ from fastapi import FastAPI
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import parse_model_id
 from pydantic_ai.toolsets import AbstractToolset
-from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
+from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
 from marcel_agent.jobs import Jobs
@@ -162,8 +162,10 @@ def assemble(
     (data / MEMBERS).mkdir(mode=0o700, exist_ok=True)
     clear_staged(data / MEMBERS)
     copy_old_notes(data)
+    # Before anything reads a conversation: from the database all members shared into each one's own (DATA-2).
+    split_shared_conversations(data)
     jobs = Jobs(data / MEMBERS, settings.timezone)
-    conversations = SqliteConversationStore(database=data / 'conversations.sqlite')
+    conversations = MemberConversations(data / MEMBERS)
     agent = build_agent(
         settings,
         memory_store=memory_store(data / MEMBERS),

@@ -5,6 +5,9 @@ few days. `tests/support/kept/` holds a short conversation and a note, made once
 pydantic-ai-slim 2.81.0 and pydantic-ai-harness 0.81.0 through Marcel's own agent, and never made
 again: Ann asked the time (Marcel used `current_time`) and asked Marcel to remember a wine (it used
 `write_memory`). After an upgrade these tests say whether a family's kept conversations still open.
+
+The conversation was kept as it was then, in one database for the family. Each test first splits it
+into Ann's own database (DATA-2), as the server does at its first start after that change.
 """
 
 import shutil
@@ -21,10 +24,10 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.agent import Kept, MarcelAgent, build_agent
 from marcel_agent.config import Settings
+from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.files import MEMBERS, memory_store
 from tests.unit.test_files import ANN
 
@@ -49,8 +52,15 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
-    """A copy, so no test changes the kept files."""
-    return Path(shutil.copytree(KEPT, tmp_path / 'data'))
+    """A copy, so no test changes the kept files, split as the server splits it."""
+    data = Path(shutil.copytree(KEPT, tmp_path / 'data'))
+    split_shared_conversations(data)
+    return data
+
+
+@pytest.fixture
+def conversations(data_dir: Path) -> MemberConversations:
+    return MemberConversations(data_dir / MEMBERS)
 
 
 def _words(messages: list[ModelMessage]) -> list[tuple[str, str]]:
@@ -67,17 +77,17 @@ def _words(messages: list[ModelMessage]) -> list[tuple[str, str]]:
     return said
 
 
-def _marcel(data_dir: Path, store: SqliteConversationStore) -> MarcelAgent:
+def _marcel(data_dir: Path, conversations: MemberConversations) -> MarcelAgent:
     return build_agent(
         Settings(data_dir=data_dir),
         memory_store=memory_store(data_dir / MEMBERS),
         toolsets=[],
-        kept=Kept(conversations=store),
+        kept=Kept(conversations=conversations),
     )
 
 
-async def test_the_kept_conversation_reads_back_word_for_word(data_dir: Path) -> None:
-    store = SqliteConversationStore(database=data_dir / 'conversations.sqlite')
+async def test_the_kept_conversation_reads_back_word_for_word(conversations: MemberConversations) -> None:
+    store = conversations.of('ann')
 
     kept = await store.load('ann', scope='ann')
 
@@ -85,8 +95,10 @@ async def test_the_kept_conversation_reads_back_word_for_word(data_dir: Path) ->
     assert _words(kept.messages) == WORDS_KEPT
 
 
-async def test_marcel_carries_on_from_the_kept_conversation_and_keeps_it(data_dir: Path) -> None:
-    store = SqliteConversationStore(database=data_dir / 'conversations.sqlite')
+async def test_marcel_carries_on_from_the_kept_conversation_and_keeps_it(
+    data_dir: Path, conversations: MemberConversations
+) -> None:
+    store = conversations.of('ann')
     shown: list[list[ModelMessage]] = []
 
     def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -95,7 +107,7 @@ async def test_marcel_carries_on_from_the_kept_conversation_and_keeps_it(data_di
 
     kept = await store.load('ann', scope='ann')
     assert kept is not None
-    agent = _marcel(data_dir, store)
+    agent = _marcel(data_dir, conversations)
     with agent.override(model=FunctionModel(answer)):
         result = await agent.run('Which wine do I like?', deps=ANN, conversation=kept)
     await store.save(result, scope='ann')
@@ -112,8 +124,7 @@ async def test_marcel_carries_on_from_the_kept_conversation_and_keeps_it(data_di
     ]
 
 
-async def test_the_kept_note_is_read_by_todays_memory_tools(data_dir: Path) -> None:
-    store = SqliteConversationStore(database=data_dir / 'conversations.sqlite')
+async def test_the_kept_note_is_read_by_todays_memory_tools(data_dir: Path, conversations: MemberConversations) -> None:
 
     def read_the_note(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         last = messages[-1]
@@ -124,7 +135,7 @@ async def test_the_kept_note_is_read_by_todays_memory_tools(data_dir: Path) -> N
             return ModelResponse(parts=[TextPart(str(returned[0].content))])
         return ModelResponse(parts=[ToolCallPart('read_memory', {'file': 'MEMORY.md'})])
 
-    agent = _marcel(data_dir, store)
+    agent = _marcel(data_dir, conversations)
     with agent.override(model=FunctionModel(read_the_note)):
         result = await agent.run('What do you know about me?', deps=ANN)
 
