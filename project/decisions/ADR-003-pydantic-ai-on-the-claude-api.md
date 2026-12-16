@@ -1,6 +1,6 @@
 # ADR-003: The agent is built with pydantic-ai and its harness, on the Claude API
 
-Date: 2026-12-12 · Status: decided (by the owner)
+Date: 2026-12-12 · Status: decided (by the owner); the provider part replaced by ADR-020
 
 ## Decision
 The agent uses pydantic-ai 2.81.0 with pydantic-ai-harness 0.81.0, calling the Claude API with

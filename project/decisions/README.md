@@ -7,7 +7,7 @@ new file; the old one is marked "replaced by".
 |---|---|---|
 | [001](ADR-001-one-backend-is-one-family.md) | One backend is one family; every member has their own Marcel | decided |
 | [002](ADR-002-one-agent-one-conversation.md) | One agent, one continuous conversation per member, kept on the server | decided; amended by 017 and 018 |
-| [003](ADR-003-pydantic-ai-on-the-claude-api.md) | The agent is built with pydantic-ai and its harness, on the Claude API | decided |
+| [003](ADR-003-pydantic-ai-on-the-claude-api.md) | The agent is built with pydantic-ai and its harness, on the Claude API | decided; provider part replaced by 020 |
 | [004](ADR-004-connections-live-in-harry.md) | Every connection lives in Harry; the agent knows none | amended by 016: the family's own connection service |
 | [005](ADR-005-open-standards-first.md) | Open standards first: AG-UI, A2UI, MCP, OAuth, OpenTelemetry | decided |
 | [006](ADR-006-sandbox-then-connections.md) | Code runs in a sandbox; the home server is reached only through connections | decided; amended by 016 |
@@ -24,3 +24,4 @@ new file; the old one is marked "replaced by".
 | [017](ADR-017-side-chats-behind-the-swipe.md) | Side chats, kept, behind a swipe; the main conversation stays one (amends 002) | decided; details open |
 | [018](ADR-018-each-member-names-their-assistant.md) | Each member names their own assistant; the fixed instructions no longer say "Marcel" | decided |
 | [019](ADR-019-parental-control-for-children.md) | A child can be under parental control, and then a parent can read their conversation, memory and files | decided; not built |
+| [020](ADR-020-any-major-model-provider.md) | Marcel works with any major model provider, chosen by the family | decided; not built |
