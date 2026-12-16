@@ -34,5 +34,7 @@ Each is worth adding when a real failure shows the need. A gate nobody understan
 ## What follows
 - `make check` is the fast gate (about 20 seconds). `make check-all` adds mutation testing.
 - A hook runs the fast gate whenever an agent wants to finish with changed code.
-- Hooks can be bypassed; CI runs the same commands and is the real gate.
+- Hooks can be bypassed; CI runs the same commands and is the real gate. Not yet so in practice
+  (2026-12-16): `main` is not protected on GitHub, so a failing check stops nothing (GATE-2,
+  the owner's).
 - Still missing: real-model checks for the agent's behaviour, and the same gates for the iPhone app.

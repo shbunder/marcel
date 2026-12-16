@@ -40,7 +40,9 @@ the phone, its own GPS")
   the AG-UI stream. Marcel gets one broad tool, `show`, that takes an A2UI description; the app
   draws A2UI's basic parts (text, image, rows and columns, a list, a button) in the app's own
   look. Today Marcel can only write a file (it drew a week's weather as a picture in its own
-  folder, which the phone cannot open).
+  folder, which the phone cannot open). A card only shows (review, 2026-12-15): Marcel draws it,
+  so it must never pass for an approval or a sign-in form. Its buttons only put words in the
+  message field, the member still sends them; a card never asks for a password or a code.
 - CARDS-2 Charts: a line and bar chart part for A2UI cards (A2UI's basic parts have none), drawn
   by the app with Swift Charts in the app's colours: a week's weather, spending, anything with
   numbers over time.
@@ -104,7 +106,9 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
 - DREAM-1 Dreaming: once a night, for members who talked that day, a separate run rereads the
   member's notes next to that day's conversation; merges, corrects and removes notes and keeps
   `MEMORY.md` a short index. Yesterday's notes are kept so a dream can be undone. About $0.15 to
-  $0.45 per active member per night on Opus; after CTX-0 shows real sizes.
+  $0.45 per active member per night on Opus; after CTX-0 shows real sizes. The dream reads only
+  what the member and Marcel said, not what tools returned (review, 2026-12-15): otherwise health,
+  location or mail text could land in the notes that are always shown to Marcel.
 - MEM-2 Delete `memory.sqlite.copied` on the home server by 2027-01-15, once the owner has looked
   at the members' `memory/` folders. It still holds notes members later asked Marcel to forget.
 - DATA-2 Each member's conversation and side chats in their own folder
@@ -133,12 +137,16 @@ passwords filled in by code, never seen by the AI; few broad tools; plan in
   which links may be fetched, on uses and page size, and a switch per member (review, 2026-12-15).
 - WEB-2 One `browse` tool in the family's connection service: a browser in its own container
   that reaches a goal by clicking and reading, without signing in. Asks before it submits.
+  WEB-2 and WEB-3 go against `design/product.md`'s "not building" list (a browser Marcel drives,
+  purchases), which says each needs a decision record after M3: the owner confirms or changes
+  that list first (review, 2026-12-15).
 - WEB-3 Signing in and buying: the member's site passwords kept by the family's service (KIT-4)
   and typed in by plain code on that exact site only; the AI never sees them. The browser stops
   before paying; the phone shows the basket and total from the shop's own page and the member
   taps Order; a parent's limit per order and month. Needs an ADR first.
 - TOOLS-1 Fewer, broader tools: one shell in a sandbox instead of the eight file tools, once
-  there is a sandbox.
+  there is a sandbox. Same rule as WS-2: the shell sees `inbox/`, `work/` and `outputs/` only;
+  searching the conversation with a query language opens it read-only (review, 2026-12-15).
 
 **From the harness audit** (2026-12-14, Anthropic's `harness-audit`; the report is kept on the laptop)
 - AUDIT-1 Measure, then set, how hard Claude thinks (`effort`): it is not set, so Opus 5.5 runs at
@@ -157,7 +165,9 @@ passwords filled in by code, never seen by the AI; few broad tools; plan in
 **Test and live backends** (owner, 2026-12-14)
 - ENV-1 Two backends on the home server: live (the family's) and test, each with its own data,
   family file, port, public address and connection service (Harry live and Harry test), so a
-  change is tried on test before live. The test backend has a test member. The app keeps a
+  change is tried on test before live. The review (2026-12-15) proposes stand-in connections for
+  the test backend instead of a second Harry, so nobody keeps a second set of sign-ins: the
+  owner's to choose. The test backend has a test member. The app keeps a
   pairing with each; a hidden switch, shown to the family's owner only, moves the phone between
   live and test, and the app shows plainly when it is on test. Live follows tested releases;
   test follows main.
@@ -181,7 +191,7 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   Its key is kept on the server beside Marcel's backups; the volume is not yet backed up.
 - OPS-4 The owner is told when a night's backup fails (fits with M5, Marcel speaks first).
 - IOS-GATES The same quality gates for the Swift code (lint, tests, coverage, CRAP, mutation).
-- OPS-5 Named versions and going back one (`make deploy`, `make rollback` in Harry) for the
+- OPS-6 Named versions and going back one (`make deploy`, `make rollback` in Harry) for the
   whole of Marcel. Left behind in the move.
 
 **One core for every family; each family runs its own connection service** (ADR-016, decided
@@ -224,14 +234,18 @@ by the owner; design in `design/core-and-family.md`)
   turn logs a warning for the three tools both offer, until the old Harry's are switched off.
 - KIT-9 Optional form fields (the app now requires every field), and several values for one field
   (old Harry read several published calendars).
-- WS-2 The offline sandbox per member, with the document libraries.
+- WS-2 The offline sandbox per member, with the document libraries. It gets the member's
+  `inbox/`, `work/` and `outputs/` only, never the member's whole folder, which also holds their
+  memory, jobs and conversation (review, 2026-12-15).
 - WS-1b Loose ends of the members' folders: a refused path shows the model the server's full
   folder path; two refused paths in a row end the turn (the library's retry limit); big tool
   results as files (the library's ToolOutputLimits).
 - WS-3 Files in and out through connections, with the asking card.
 - KIT-7 Sign-in to the family's service by the MCP authorization standard (OAuth 2.1), so a
   member can add it to claude.ai as a custom connector. (Claude Code and Desktop use a personal
-  token per member from KIT-5.)
+  token per member from KIT-5.) The owner's to decide first, in a decision record (review,
+  2026-12-15): claude.ai reaches a custom connector from Anthropic's cloud, so the family's
+  service, which holds every member's sign-ins, would be open to the internet.
 
 **From the architecture review of 2026-12-13**
 
@@ -271,7 +285,12 @@ Before connections for the family (M3), and partly before M2:
   the CI job that flags changed protected files runs on pull requests only and has never run.
 
 **M2 A family**
-- Invites and joining; the first person to join becomes the owner.
+- Invites and joining; the first person to join becomes the owner. A pairing link is a key to
+  the family, so invites, parental control and limits are set in the app (or the server
+  command) only; Marcel may suggest one, never make one (review, 2026-12-15; proposed, the
+  owner's to confirm, see `design/experience.md`).
+- Before M2: a cost estimate for the whole family from the usage log, so the limits are set on
+  real numbers (review, 2026-12-15).
 - "Create your Marcel": name, avatar, tone.
 - Avatar generator: each member's Marcel is one of nine animals drawn by code on the phone
   (giraffe, crocodile, frog, rabbit, narwhal, axolotl, octopus, bat, duck), in two opposing
@@ -281,7 +300,9 @@ Before connections for the family (M3), and partly before M2:
   ADR-015, 2026-12-14). A working
   web prototype exists outside the repository; the Swift version is not started. (Approved by
   the owner on 2026-12-13, from the app design session.)
-- Family management tools for parents: members, daily limits, cost report.
+- Family management tools for parents: members, daily limits, cost report. Never offered to a
+  child, and the server checks the member's role on every call, not only the tool list
+  (review, 2026-12-15).
 - A member who hits their limit can ask a parent for more.
 - APP-ICON The app icon is two square eyes alone, like the avatar's, on the member's main colour,
   with a white light in each eye; no cheeks; the same picture in light and dark mode; named
@@ -338,7 +359,10 @@ then not read the data of other adults, but I can read it from my kids")
   opened by the parent's key. Unlocking is quick (about a millisecond). Limits to decide first: it
   stops reading the disk and the backups, not an owner who changes the server's code; jobs and
   dreaming cannot read a locked member's memory while nobody talks; a lost phone loses the memory
-  without a recovery key. Parents reading a child's content: decided in ADR-019.
+  without a recovery key. Parents reading a child's content: decided in ADR-019. Needs a decision
+  record with a threat model before any code (review, 2026-12-15): the key travels with every
+  message through the tunnel, and it also stops what runs while nobody talks (jobs, quiet-time
+  compaction, dreaming, a reply that outlives the app, checking a backup).
 - PRIV-2 Parental control for children (owner, 2026-12-15: a must; with it, a parent can read the
   child's conversations). Chosen when inviting: the owner's pairing QR code comes in two kinds,
   with parental control and without. The member who pairs sees in their settings whether parental
