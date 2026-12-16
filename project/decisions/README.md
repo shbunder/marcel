@@ -25,3 +25,4 @@ new file; the old one is marked "replaced by".
 | [018](ADR-018-each-member-names-their-assistant.md) | Each member names their own assistant; the fixed instructions no longer say "Marcel" | decided |
 | [019](ADR-019-parental-control-for-children.md) | A child can be under parental control, and then a parent can read their conversation, memory and files | decided; not built |
 | [020](ADR-020-any-major-model-provider.md) | Marcel works with any major model provider, chosen by the family | decided; not built |
+| [021](ADR-021-one-conversation-kept-whole-sent-short.md) | The one conversation is kept whole and sent short, by Marcel's own summaries | decided; not built |
