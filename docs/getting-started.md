@@ -139,6 +139,10 @@ machine, export the ones you need in your shell.
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
 
+Every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL` must be in the
+model library's price list. If one is not, Marcel refuses to start and names the setting: the
+daily dollar limits would count that model's replies as free. A newer marcel-agent brings a newer list.
+
 ## A service built with the kit
 
 A family's own connection service is built with the kit in `src/kit` (see its README). To try

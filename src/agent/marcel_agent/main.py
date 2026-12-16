@@ -11,6 +11,8 @@ from pathlib import Path
 
 import httpx2
 from fastapi import FastAPI
+from pydantic_ai.messages import ModelResponse
+from pydantic_ai.models import parse_model_id
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
@@ -38,7 +40,9 @@ class Backend:
 
 def build() -> FastAPI:
     show_marcels_log()
-    refuse_to_start_without_a_key(Settings())
+    settings = Settings()
+    refuse_to_start_without_a_key(settings)
+    refuse_to_start_with_an_unpriced_model(settings)
     return build_backend().app
 
 
@@ -51,6 +55,32 @@ def refuse_to_start_without_a_key(settings: Settings) -> None:
             'ANTHROPIC_API_KEY is empty. On the home server put it in .env.local beside docker-compose.yml; '
             'elsewhere export it in your shell. Then start Marcel again.'
         )
+
+
+def refuse_to_start_with_an_unpriced_model(settings: Settings) -> None:
+    """Stops at the start, in one sentence, when a model Marcel is set to use has no price in the model
+    library's price list: the daily limits would count its replies as free (BE-16). The library's
+    stand-in, `test`, costs nothing."""
+    for setting, model in (
+        ('MARCEL_MODEL', settings.model),
+        ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
+        ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
+    ):
+        if model not in ('', 'test') and not _priced(model):
+            raise RuntimeError(
+                f'{setting} is {model!r}, a model the price list does not know, so the daily limits would '
+                'count it as free. Choose a model it knows, or update marcel-agent. Then start Marcel again.'
+            )
+
+
+def _priced(model: str) -> bool:
+    """Whether the daily limits can price a reply of `model`, asked the way they ask."""
+    provider, name = parse_model_id(model)
+    try:
+        ModelResponse(parts=[], model_name=name, provider_name=provider).cost()
+    except LookupError:
+        return False
+    return True
 
 
 class _ToStandardError(logging.Handler):

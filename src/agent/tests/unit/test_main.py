@@ -197,6 +197,40 @@ def test_a_family_using_no_anthropic_model_needs_no_anthropic_key(
     assert TestClient(build()).get('/health').json() == {'status': 'ok'}
 
 
+@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+def test_starting_with_a_model_the_price_list_does_not_know_fails_with_one_sentence(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    # BE-16: such a model would count as free, so no daily limit would ever stop it.
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'a-key')
+    monkeypatch.setenv('MARCEL_MODEL', 'anthropic:claude-sonnet-5-5')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'anthropic:claude-haiku-5-5')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'anthropic:claude-opus-4-8')
+    monkeypatch.setenv(setting, 'anthropic:claude-nova-9')
+
+    with pytest.raises(RuntimeError) as stopped:
+        build()
+
+    assert str(stopped.value) == (
+        f"{setting} is 'anthropic:claude-nova-9', a model the price list does not know, so the daily "
+        'limits would count it as free. Choose a model it knows, or update marcel-agent. Then start Marcel again.'
+    )
+
+
+def test_a_known_model_under_a_provider_that_does_not_sell_it_has_no_price(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'a-key')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'openai:claude-sonnet-5-5')
+
+    with pytest.raises(RuntimeError) as stopped:
+        build()
+
+    assert str(stopped.value).startswith("MARCEL_FALLBACK_MODEL is 'openai:claude-sonnet-5-5', a model the price")
+
+
 def test_the_key_for_signing_notes_is_made_at_the_first_start_and_kept(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

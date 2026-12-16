@@ -254,10 +254,6 @@ running. Its proposed order: the phone first (APP-1 to APP-3), then the "before 
 person joins" list, then the "before connections for the family" list. The owner sets the order.
 
 Before a second person joins:
-- BE-16 A model the price list does not know counts as free against the daily dollar limit.
-  Today's models are priced. The owner's to weigh: the library's other setting stops every
-  turn of such a model, for everyone, until the price list is updated. A check at start that
-  the configured models have a price would say so at once instead.
 - EVAL-1 (above) moves here: 20 to 50 real tasks against the real Claude model. Everything
   today is proven against a scripted stand-in.
 - BE-17 A kept database file from an older version is opened by a test on every upgrade of
@@ -380,6 +376,7 @@ then not read the data of other adults, but I can read it from my kids")
 
 | Id | Story | Proven by | Date |
 |---|---|---|---|
+| **BE-16** | A model the price list does not know cannot slip past the daily limits | Marcel refuses to start when the main, fallback or side-chat model is not in the model library's price list, in one line naming the setting and the model, instead of counting that model's replies as free (as the review proposed; the library's other choice, refusing every reply of such a model, would have stopped the family mid-conversation). A known model under a provider that does not sell it is refused too; the library's stand-in model is let through. Tests of each setting with the exact message. 802 tests | 2026-12-16 |
 | **BE-11b** | Say which entry is wrong when the family file cannot be read | A family file that cannot be read stops the start with one line naming the file, the member's place in it and their id: a missing or empty field, an unknown role, a daily limit that is not an amount, a pairing that cannot be read, an entry that is no member at all; a file that is not JSON says the line and column, and one that is not a list says so. Tests of each case, with the exact message. 798 tests | 2026-12-16 |
 | **BE-4** | Daily spending counts survive a restart | What each member spent is kept in `spending.sqlite` in the data folder instead of in memory. Test on the real server start-up: Ann spends past her daily limit, the server restarts, and her next message is refused with the daily-limit message. Tests of the store: counts add up, a new day starts at zero, a count without an end is kept, a reply presented twice is counted once (for an hour, never past its window). 787 tests | 2026-12-15 |
 | **DATA-1** | Marcel's data in a folder the owner can open | Owner: the data should be in `~/.marcel`, not somewhere only root can look. marcel-agent's data is now a plain folder on the server, `~/.marcel` (`MARCEL_DATA_FOLDER` in the committed `.env`, beside `MARCEL_BACKUP_FOLDER`, now written out too), mounted at `/data` as before; the Docker volume `marcel-data` is no longer used. Docker does not make the folder: a folder it makes belongs to root, so a missing one stops the start with "bind source path does not exist" (checked with a throwaway project). The server guide explains the folder and how an existing install copies its data out of the volume once, with marcel-agent stopped; the volume is left for going back. Tests: the committed `.env` names both folders, the compose file mounts the folder without making it and has no volume. Reviewed by the review agent; every finding fixed. 771 tests, 3,560 of 3,560 planted bugs caught | 2026-12-15 |
