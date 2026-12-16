@@ -66,23 +66,79 @@ def test_a_missing_budget_means_no_limit() -> None:
     assert member.daily_budget_usd is None
 
 
-@pytest.mark.parametrize('key', ['id', 'name', 'role', 'connections_token'])
+@pytest.mark.parametrize('key', ['name', 'role', 'connections_token'])
 def test_a_record_without_a_required_field_is_rejected_by_name(key: str) -> None:
     record = _record()
     del record[key]
 
-    with pytest.raises(ValueError, match=f"family member is missing '{key}'"):
-        _load([record])
+    assert _refusal([record]) == f"family.json, member 1 ('ann'): {key!r} is missing"
+
+
+def test_a_member_without_an_id_is_named_by_their_place_in_the_file() -> None:
+    record = _record()
+    del record['id']
+
+    assert _refusal([_record(), record]) == "family.json, member 2: 'id' is missing"
+    assert _refusal([_record(), {**_record(), 'id': ''}]) == "family.json, member 2: 'id' is missing"
 
 
 def test_an_empty_field_counts_as_missing() -> None:
-    with pytest.raises(ValueError, match="family member is missing 'name'"):
-        _load([{**_record(), 'name': ''}])
+    assert (
+        _refusal([_record(), {**_record(), 'id': 'ben', 'name': ''}])
+        == "family.json, member 2 ('ben'): 'name' is missing"
+    )
 
 
 def test_an_unknown_role_is_rejected() -> None:
-    with pytest.raises(ValueError, match="unknown role 'admin': use owner, parent or member"):
-        _load([{**_record(), 'role': 'admin'}])
+    assert _refusal([{**_record(), 'role': 'admin'}]) == (
+        "family.json, member 1 ('ann'): unknown role 'admin': use owner, parent or member"
+    )
+
+
+@pytest.mark.parametrize(('limit', 'shown'), [('lots', "'lots'"), ([1], '[1]'), ({}, '{}')])
+def test_a_daily_limit_that_is_not_an_amount_is_named(limit: object, shown: str) -> None:
+    assert _refusal([{**_record(), 'daily_budget_usd': limit}]) == (
+        f"family.json, member 1 ('ann'): the daily limit {shown} is not an amount"
+    )
+
+
+@pytest.mark.parametrize('pairing', [{}, {'code_sha256': 'x', 'expires': 'soon'}, 'yes'])
+def test_a_pairing_that_cannot_be_read_is_named(pairing: object) -> None:
+    assert _refusal([{**_record(), 'pairing': pairing}]) == "family.json, member 1 ('ann'): its pairing cannot be read"
+
+
+@pytest.mark.parametrize('record', ['ann', ['ann'], None])
+def test_an_entry_that_is_no_member_at_all_is_named_by_its_place(record: object) -> None:
+    assert _refusal([_record(), record]) == "family.json, member 2: not a member's record"
+
+
+def test_a_family_file_that_is_no_list_of_members_says_so() -> None:
+    path = Path(tempfile.mkdtemp()) / 'family.json'
+    path.write_text('{"id": "ann"}')
+
+    with pytest.raises(ValueError) as refused:
+        Family.from_file(path)
+
+    assert str(refused.value) == 'family.json is not a list of members'
+
+
+def test_a_family_file_that_is_no_json_says_where() -> None:
+    path = Path(tempfile.mkdtemp()) / 'family.json'
+    path.write_text('[{"id": "ann",}]')
+
+    with pytest.raises(ValueError) as refused:
+        Family.from_file(path)
+
+    assert (
+        str(refused.value)
+        == 'family.json is not JSON: Expecting property name enclosed in double quotes, line 1, column 15'
+    )
+
+
+def _refusal(records: Sequence[object]) -> str:
+    with pytest.raises(ValueError) as refused:
+        Family.from_file(_file(records))  # type: ignore[arg-type]  # deliberately not records
+    return str(refused.value)
 
 
 def _record() -> dict[str, str | None]:

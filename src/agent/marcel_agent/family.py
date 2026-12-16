@@ -16,7 +16,7 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
@@ -110,8 +110,19 @@ class Family:
 
     @classmethod
     def from_file(cls, path: Path) -> 'Family':
-        """Load the family from a JSON list of members."""
-        return cls(_member_from_record(record) for record in json.loads(path.read_text()))
+        """Load the family from a JSON list of members.
+
+        What cannot be read is named for the owner: the file, the member's place in it and their id (BE-11b).
+        """
+        try:
+            records = json.loads(path.read_text())
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                f'{path.name} is not JSON: {error.msg}, line {error.lineno}, column {error.colno}'
+            ) from None
+        if not isinstance(records, list):
+            raise ValueError(f'{path.name} is not a list of members')
+        return cls(_member_in(path.name, place, record) for place, record in enumerate(records, start=1))
 
     def authenticate(self, token: str) -> Member | None:
         """The member this app token belongs to, or None."""
@@ -306,6 +317,31 @@ def _assistant_from(record: dict[str, str]) -> Assistant:
     return Assistant(record.get('name', default.name), _tone(record.get('tone', default.tone)))
 
 
+def _member_in(file: str, place: int, record: object) -> Member:
+    if not isinstance(record, dict):
+        raise ValueError(f"{file}, member {place}: not a member's record")
+    known = record.get('id')
+    where = f'{file}, member {place} ({known!r})' if isinstance(known, str) and known else f'{file}, member {place}'
+    try:
+        return _member_from_record(record)
+    except ValueError as error:
+        raise ValueError(f'{where}: {error}') from None
+
+
+def _amount(value: object) -> Decimal:
+    try:
+        return Decimal(value)  # type: ignore[arg-type]  # whatever the file holds, checked here
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f'the daily limit {value!r} is not an amount') from None
+
+
+def _pairing(waiting: Any) -> Pairing:
+    try:
+        return Pairing(waiting['code_sha256'], datetime.fromisoformat(waiting['expires']))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('its pairing cannot be read') from None
+
+
 def _member_from_record(record: dict[str, Any]) -> Member:
     budget = record.get('daily_budget_usd')
     waiting = record.get('pairing')
@@ -315,10 +351,8 @@ def _member_from_record(record: dict[str, Any]) -> Member:
         role=_role(_required(record, 'role')),
         token_sha256=record.get('token_sha256') or '',
         connections_token=_required(record, 'connections_token'),
-        daily_budget_usd=None if budget is None else Decimal(budget),
-        pairing=None
-        if waiting is None
-        else Pairing(waiting['code_sha256'], datetime.fromisoformat(waiting['expires'])),
+        daily_budget_usd=None if budget is None else _amount(budget),
+        pairing=None if waiting is None else _pairing(waiting),
         # A family file from before assistants had names: each member's is Marcel, in a plain tone.
         assistant=_assistant_from(record.get('assistant') or {}),
     )
@@ -343,7 +377,7 @@ def _record_from_member(member: Member) -> dict[str, Any]:
 def _required(record: dict[str, Any], key: str) -> str:
     value = record.get(key)
     if not value:
-        raise ValueError(f'family member is missing {key!r}')
+        raise ValueError(f'{key!r} is missing')
     return value
 
 
