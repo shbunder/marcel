@@ -70,7 +70,7 @@ one member's data and nothing else.
 | Phone addresses for notifications | `push.json` | JSON | **Keep.** Machine state nobody reads; small, written whole |
 | Keys | `caller-key.pem`, `apple-push-key.p8` | Key files | **Keep.** Mode 600, outside the member folders, never reachable by a tool |
 | The memory library's record of recent writes | `members/.memory-operations.json` | JSON | **Keep.** The library's own; file names and checksums, no note text |
-| Daily spending | Memory only (lost at a restart) | None | When BE-4 is built: a small JSON file, written whole |
+| Daily spending | `spending.sqlite` at the top (BE-4) | SQLite | **Keep.** The household's accounting against the limits, not a member's content, so at the top (rule 1). A database by rule 3: the model library counts every member's daily and per-turn windows through one store, and a reply's counts must change together in one safe step. Nobody reads it as text |
 | Cost lines | Docker's log | Text | **Keep.** Not a member's data |
 | The old memory database | `memory.sqlite.copied` | SQLite | Delete once the members' notes are checked |
 
@@ -110,9 +110,10 @@ The notes are already Markdown files. What is missing is how each note is writte
 
 These go in the fixed instructions once. That costs one cold cache for every member, once.
 
-**Memory tools or file tools?** Today Marcel has both. Its file tools read the notes; its memory
-tools write, delete and search them. By the broad-tools rule that is an overlap. But the memory
-tools enforce boundaries: the main page cannot be deleted, a note is never half written, and two
+**Memory tools or file tools?** Today only the memory tools reach the notes: they read, write,
+delete and search them, and the file tools reach only `inbox/`, `work/` and `outputs/` (MEM-1).
+Moving the notes to the file tools would follow the broad-tools rule. But the memory tools
+enforce boundaries: the main page cannot be deleted, a note is never half written, and two
 writes cannot collide. Keep them until the real-model checks (EVAL-1a) show the file tools, with
 the same protections, do as well. Measure first, then decide.
 
