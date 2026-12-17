@@ -213,8 +213,13 @@ Not to be started until M1 is accepted. Order within a milestone is not fixed ye
   the app design: APP-3 says "QR or paste").
 - BE-13 A plain page at the pairing link, for a member who taps it in Messages and lands in
   the browser: "Open the Marcel app and paste this link".
-- EVAL-1 First run of the ten real-model checks (EVAL-1a), once the owner agrees a budget; then
-  checks for JOB-1, DREAM-1 and the model choice, and a grader that is itself a model.
+- EVAL-1 First run on 2026-12-17 (owner, $10 cap): 34 of 39 passed, $0.34, each task three times.
+  All five failures were the runner's: Marcel asked the phone for the calendar (twice of three while
+  told to mail Luca), and the runner, unlike the app, did not answer for the phone, so the turn
+  ended without words. Fixed the same day: the runner answers as the app does (an empty calendar,
+  a place in Gent) and judges what Marcel says next. To do: run `asks-the-phone-for-the-calendar`
+  and `says-when-it-cannot-send-a-mail` again (cents); then checks for JOB-1, DREAM-1 and the model
+  choice, and a grader that is itself a model.
 - OPS-2 Tracing with OpenTelemetry, kept on the home server.
 - OPS-3 A copy of the backups on another machine. Needs the owner to name the place.
 - OPS-5 The nightly backup also covers the new Harry's sign-ins (the `harry-kit-data` volume).

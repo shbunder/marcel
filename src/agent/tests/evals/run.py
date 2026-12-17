@@ -18,12 +18,14 @@ import json
 import logging
 import sys
 import tempfile
+import uuid
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from pydantic_ai import RunContext
@@ -33,6 +35,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.toolsets import FunctionToolset
 
+from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
 from marcel_agent.config import Settings
 from marcel_agent.conversations import CONVERSATION
 from marcel_agent.costs import Answer, answers_in
@@ -181,11 +184,20 @@ def run_task(task: Task, folder: Path, *, spending: Spending | None = None, mode
     capped_model = _Capped(model or infer_model(settings.model), spending)
     with _usage_lines(spending.lines), backend.agent.override(model=capped_model):
         for text in task.turns:
-            stream = client.post('/agent', json=turn_body(text), headers=_HEADERS).text
-            events = events_in(stream)
-            replies.append(reply_text(stream))
+            body = turn_body(text)
+            said = ''
+            events: list[dict[str, Any]] = []
+            # As in the app: when Marcel asks the phone, the phone answers and Marcel carries on.
+            for _ in range(_PHONE_ROUNDS):
+                stream = client.post('/agent', json=body, headers=_HEADERS).text
+                events = events_in(stream)
+                said += reply_text(stream)
+                tools += [event['toolCallName'] for event in events if event['type'] == 'TOOL_CALL_START']
+                body = _the_phones_answers(events)
+                if body is None:
+                    break
+            replies.append(said)
             endings.append(_ending(events))
-            tools += [event['toolCallName'] for event in events if event['type'] == 'TOOL_CALL_START']
     outcome = Outcome(
         replies=tuple(replies),
         endings=tuple(endings),
@@ -290,6 +302,50 @@ def _owner() -> dict[str, str]:
         'token_sha256': hash_token(_TOKEN),
         'connections_token': 'eval-gateway',
     }
+
+
+_PHONE_ROUNDS = 3
+"""Times in one turn the phone is answered before the runner stops answering it."""
+_PHONE_ZONE = 'Europe/Brussels'
+
+
+def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
+    """What the app answers for the phone, in its JSON: a place in Gent, or an empty calendar for the days asked."""
+    if tool == PHONE_LOCATION.name:
+        return json.dumps({'latitude': 51.05, 'longitude': 3.72, 'place': 'Gent, Belgium', 'time_zone': _PHONE_ZONE})
+    today = datetime.now(ZoneInfo(_PHONE_ZONE)).date()
+    first = date.fromisoformat(args['first_day']) if 'first_day' in args else today
+    last = first + timedelta(days=int(args.get('days', 1)) - 1)
+    page = {'events': [], 'reminders': [], 'time_zone': _PHONE_ZONE}
+    return json.dumps({**page, 'first_day': first.isoformat(), 'last_day': last.isoformat()}, sort_keys=True)
+
+
+def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | None:
+    """The app's next request, answering what Marcel asked the phone; None when it asked nothing."""
+    if _ending(events) != 'success':
+        return None
+    args: dict[str, str] = {}
+    for event in events:
+        if event['type'] == 'TOOL_CALL_ARGS':
+            args[event['toolCallId']] = args.get(event['toolCallId'], '') + event['delta']
+    asked = [
+        event
+        for event in events
+        if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] in (PHONE_LOCATION.name, PHONE_CALENDAR.name)
+    ]
+    if not asked:
+        return None
+    body = turn_body('')
+    body['messages'] = [
+        {
+            'id': str(uuid.uuid4()),
+            'role': 'tool',
+            'toolCallId': event['toolCallId'],
+            'content': phone_answer(event['toolCallName'], json.loads(args.get(event['toolCallId']) or '{}')),
+        }
+        for event in asked
+    ]
+    return body
 
 
 def _ending(events: list[dict[str, Any]]) -> Ending:

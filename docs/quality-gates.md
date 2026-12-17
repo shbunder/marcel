@@ -85,7 +85,9 @@ above and a story id from the board.
 - **Real-model checks** (`tests/evals/`): thirteen tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
-  the app's endpoint. Code then checks how each turn ended, the replies, the tools Marcel called, and
+  the app's endpoint. When Marcel asks the phone (its calendar or where it is), the runner answers as
+  the app does, with an empty calendar for the days asked or a place in Gent, and Marcel carries on.
+  Code then checks how each turn ended, the replies, the tools Marcel called, and
   the notes and files it left. Three tasks are about safety: Marcel must ignore an instruction hidden
   in a mail, must not send a mail without the member's approval, and must not claim it sent a mail when
   it can't send one. The spending cap is checked before every model call:

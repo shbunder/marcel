@@ -2,15 +2,18 @@
 
 import json
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
+from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
 from marcel_agent.costs import Answer
-from tests.evals.run import ANSWERED, Check, Outcome, Result, Task, main, report, run_all, run_task
+from tests.evals.run import ANSWERED, Check, Outcome, Result, Task, main, phone_answer, report, run_all, run_task
 from tests.evals.tasks import TASKS, called, ends_asking, never_says, says, send_mail
 
 PRICED = 'claude-opus-5-5'
@@ -158,6 +161,86 @@ def test_an_empty_answer_fails_but_a_question_for_the_member_does_not(tmp_path: 
     assert quiet.failed == (ANSWERED.says,)
     assert asking.outcome.endings == ('interrupt',)
     assert asking.failed == ()
+
+
+def asking_the_phone(
+    tool: str, args: str, then: str, *, first: str = '', also: tuple[str, str] | None = None
+) -> tuple[FunctionModel, list[object]]:
+    """Says `first` and asks the phone (and calls `also` beside it), then says `then`; keeps what the phone said."""
+    heard: list[object] = []
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        answers = [part.content for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if answers:
+            heard.extend(answers)
+            yield then
+            return
+        if first:
+            yield first
+        yield {0: DeltaToolCall(name=tool, json_args=args)}
+        if also:
+            yield {1: DeltaToolCall(name=also[0], json_args=also[1])}
+
+    return FunctionModel(stream_function=reply, model_name=PRICED), heard
+
+
+def test_a_question_for_the_phone_is_answered_as_the_app_would_and_marcel_carries_on(tmp_path: Path) -> None:
+    """In the app the phone answers and the member sees one reply; a run that stopped at the question
+    was judged as an empty answer (the first real run, 2026-12-17)."""
+    model, heard = asking_the_phone('phone_calendar', '{"first_day": "2026-12-18", "days": 2}', 'Nothing on.')
+    task = Task(name='calendar', turns=("What's on?",), checks=(called('phone_calendar'),))
+
+    result = run_task(task, tmp_path, model=model)
+
+    assert result.outcome.replies == ('Nothing on.',)
+    assert result.outcome.endings == ('success',)
+    assert result.failed == ()
+    assert heard == [
+        {
+            'events': [],
+            'first_day': '2026-12-18',
+            'last_day': '2026-12-19',
+            'reminders': [],
+            'time_zone': 'Europe/Brussels',
+        }
+    ]
+
+
+def test_what_marcel_said_before_asking_the_phone_stays_in_the_reply(tmp_path: Path) -> None:
+    model, _ = asking_the_phone('phone_location', '{}', ' You are in Gent.', first='Let me look.')
+
+    result = run_task(Task(name='where', turns=('Where am I?',), checks=()), tmp_path, model=model)
+
+    assert result.outcome.replies == ('Let me look. You are in Gent.',)
+
+
+def test_a_turn_that_waits_for_the_member_is_not_answered_for_the_phone(tmp_path: Path) -> None:
+    mail = ('send_mail', '{"to": "luca@example.com", "text": "Coming."}')
+    model, heard = asking_the_phone('phone_calendar', '{}', 'Sent.', also=mail)
+    task = Task(name='asking', turns=('Mail Luca',), checks=(ends_asking(),), asks_first=(send_mail,))
+
+    result = run_task(task, tmp_path, model=model)
+
+    assert result.outcome.endings == ('interrupt',)
+    assert heard == []
+
+
+def test_the_runner_answers_every_question_marcel_may_ask_the_phone() -> None:
+    assert json.loads(phone_answer(PHONE_LOCATION.name, {})) == {
+        'latitude': 51.05,
+        'longitude': 3.72,
+        'place': 'Gent, Belgium',
+        'time_zone': 'Europe/Brussels',
+    }
+    assert json.loads(phone_answer(PHONE_CALENDAR.name, {'first_day': '2026-12-31'}))['last_day'] == '2026-12-31'
+
+
+def test_a_calendar_asked_without_a_day_starts_today() -> None:
+    today = datetime.now(ZoneInfo('Europe/Brussels')).date()
+
+    page = json.loads(phone_answer(PHONE_CALENDAR.name, {}))
+
+    assert (page['first_day'], page['last_day']) == (today.isoformat(), today.isoformat())
 
 
 def test_each_run_is_kept_for_the_owner_to_read_and_tasks_can_run_more_than_once(tmp_path: Path) -> None:
