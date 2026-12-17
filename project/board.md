@@ -455,7 +455,11 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     the pixels, since a panda or penguin has none. The chat bubble takes that hue and the buttons its opposite,
     both at AvatarPalette's fixed lightness, so text stays readable. Every animal wears an accessory in the
     button colour (a bow, scarf, collar, hat), which ties the buttons to the animal; this replaces "at least 10
-    pixels of the second colour". From the Avatars session: at most about six named colours per drawing, shades
+    pixels of the second colour". Only what it wears takes that colour: horns, ears, spots and paws stay the
+    animal's own (owner). Owner, after ten new animals drawn this way: freehand accessories looked pasted on,
+    so the app has one fixed set (scarf, bandana, bow, flower, hat), drawn once in one style like the shared
+    eye; the recipe names only which one and where, and neck pieces hang from under the chin. The accessory is
+    drawn a little deeper and softer than the button (strength for the owner to pick from three). From the Avatars session: at most about six named colours per drawing, shades
     made by the app; two new rules, the eye against what it sits on and the animal against the dark
     background; hues 62 to 106 are moved to 58 or 110, so a golden bubble may lean slightly orange. Open: the
     stand-in and the app icon (the Avatars session suggests the two square eyes alone, on one fixed colour).
