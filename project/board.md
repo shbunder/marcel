@@ -450,14 +450,16 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     avatar moment per reply; plain replies stay plain. Never over the text; off with Reduce Motion. Not: dizzy
     when the phone is shaken (the iPhone's shake-to-undo pops up), raindrops where you are (needs the location
     and weather unasked, against CALM-1 and LOC-1). Decides what a recipe must carry.
-  - AVATAR-RECIPE The nine animals as data recipes the app reads (a version number in the format), proven by
-    the existing checksums; a reader that refuses bad recipes (today bad data crashes the app); words for
+  - AVATAR-RECIPE The fifteen ready-made animals (AVATAR-SKILL) as data recipes the app reads (a version number
+    in the format), proven by a pinned picture of each; a reader that refuses bad recipes (today bad data crashes the app); words for
     VoiceOver per recipe; a short code that names a recipe, which never changes once saved; at least one moving
     part per recipe. A recipe names a main hue and one of AvatarPalette's three shifts of the opposite (0, -15 or
     +15 degrees), not two colours: AvatarPalette works out both, which keeps button text readable for free (its
-    test proves it for 2,000 tints). The nine keep their short code and tint, so not one of them changes (the
-    pink giraffe's teal is the opposite plus 15; the plain opposite would be green). A few fixed detail colours (white, dark brown,
-    orange). The app runs the rules again whenever it reads a saved recipe and shows the pink giraffe if one
+    test proves it for 2,000 tints). Greenfield (owner, 2026-12-17): the nine, their short codes and the pink
+    giraffe go entirely, the owner's phone included; nothing converts an old code. A saved code the app no
+    longer knows shows the stand-in until the member picks again, and the README's picture of the nine is
+    redrawn with the fifteen. A few fixed detail colours (white, dark brown,
+    orange). The app runs the rules again whenever it reads a saved recipe and shows the stand-in if one
     fails, because the home server checks only shape and size. Changed by the owner, 2026-12-17, after a
     golden giraffe drawn three ways in a chat ("I would step away from the pink"): the drawing keeps its own,
     natural colours, and the recipe names the app's hue itself (wheel angle and shift), never worked out from
@@ -492,7 +494,7 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     Swift part is the fallback.) Marcel is shown the nine as examples (their proportions) and draws paws unless
     the animal has none: the working pose types with them. Three options in a card; the member's tap saves one and goes into the
     conversation as their message. Marcel reads the current recipe only when asked to change it (AVATAR-2).
-    "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE. Biggest row of this group. Owner,
+    "Your avatars": the member's own and the fifteen. Needs AVATAR-RECIPE. Biggest row of this group. Owner,
     2026-12-17: few avatars up front. At the first start: "type what you want the avatar to look like", with
     example prompts; a few reference avatars guide the drawing. The nine become those examples, not a picker.
     Owner, same day: a few ready-made avatars to choose from at the start (the unicorn liked), and a prompt
@@ -501,7 +503,7 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     raccoon, owl, bat, unicorn); `research/ready-made-avatars-2026-12-17/`. They replace the nine as the
     ready-made set and as Marcel's examples. Marcel is shown four of them, the same four every time (so the
     prompt stays cached), picked to cover the body shapes: giraffe (four legs), duck (bird), narwhal (no legs),
-    bat (wings). A member who already saved one of the nine keeps it.
+    bat (wings). The nine are not kept (see AVATAR-RECIPE).
 - BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a
   live card, "Watch", and taking over when it is stuck: the member signs in on the live page, Marcel is paused
   and sent nothing, then "Give back to Marcel" and it carries on. The sign-in is kept at home per member and can
