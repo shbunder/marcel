@@ -265,7 +265,8 @@ def test_the_server_runs_due_jobs_on_its_own() -> None:
         marcel.jobs.add('ann', BINS, NOW, 'once')
         deadline = time.monotonic() + 3
         # A job is moved on before it runs, so its note is what shows it ran.
-        while not (notes := job_notes(marcel)) and time.monotonic() < deadline:
+        # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
+        while (not (notes := job_notes(marcel)) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
 
     assert marcel.jobs.of('ann') == []
@@ -327,7 +328,8 @@ def test_the_server_carries_on_after_a_round_of_jobs_fails(
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)
         monkeypatch.setattr(marcel.jobs, 'members', members)
-        while not (notes := job_notes(marcel)) and time.monotonic() < deadline:
+        # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
+        while (not (notes := job_notes(marcel)) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
 
     assert caplog.records[0].getMessage() == 'Running the due jobs failed; trying again later'
