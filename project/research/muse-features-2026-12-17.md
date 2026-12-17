@@ -133,6 +133,17 @@ judge them large and small, because whether three good options come out in one g
 magnifier, a place for a hat), and give the format a version number; (c) then the nine as recipes, then the
 conversation part. The livelier ideas do not need recipes and can come first for the nine.
 
+**The trial (UI session, 2026-12-17): it works.** A throwaway renderer in the style of AvatarKit checked each
+recipe by the rules (nothing cut off standing or hopping, eye on one surface, at least 10 pixels of the second
+colour, one piece). Ten animals: red panda, corgi, cat, owl, penguin, fox, dinosaur, unicorn, robot, sloth. All
+pass every rule. All are recognisable large and at 24 points, after one try (robot), two (red panda, penguin,
+fox, unicorn) or three (corgi, cat, owl, dinosaur, sloth). The model looked at its own picture each round.
+- Weak: animals known mainly from the side (the dinosaur reads as "a dinosaur", not a T-rex); white animals
+  (the light shade disappears on the light background); limbs held across the body (the sloth's body is messy).
+- Sameness: every animal sits in the same front pose, and the second colour is nearly always a neckerchief.
+  The skill needs a few poses and more places for the second colour, or the options will look alike.
+- Not tested: three options in one go, and judging by someone other than the model that drew them.
+
 ## Marcel's browser, and taking over when it is stuck
 
 The owner (2026-12-17): Muse shows the browser it uses; "the strong part is it allows the user to take over when
@@ -154,8 +165,19 @@ model. That agent was removed from ChatGPT in August 2026.
 - It runs at home: the password goes from the member's phone into the browser on the family's home server. The
   sign-in is kept there, per member, so next time Marcel is not stuck; each site can be forgotten.
 - Sending, buying or deleting on a website still asks first. A web page is untrusted text, like a mail.
-- Open questions for the main session: does the browser belong in the family's connection service (it needs the
-  internet, and the sandbox is offline), how the live view reaches the phone, and how input is passed back.
+
+**How it would work (the main session, 2026-12-17):**
+- It is a connection: a browser connector in the family's connection service, never in marcel-agent. The kit
+  needs something new for it: a live channel per connector, from the app through marcel-agent (with the
+  member's token) to the connection service (with a signed note). That gets its own KIT row when the work starts.
+- The live view is the browser's own screen stream (Chromium's `Page.startScreencast`): 2 to 5 pictures a second
+  over one connection per watcher, not through the chat protocol (AG-UI). Taps and keys go back the same way.
+- The refusal sits in the connector: while the member has control, every browser tool answers "paused", and no
+  picture or page text reaches marcel-agent. On hand-back Marcel gets one fresh look, marked as untrusted page
+  text, and a line the server writes: "You took over · You signed in". What the member typed never reaches it.
+- Cookies count as sign-ins: encrypted at home like other secret values (KIT-12), wiped by "forget this site".
+- A browser takes about 300 MB, so the home server runs one per family at a time, closed when idle; other jobs
+  wait. Sending, buying or deleting asks first through the kit's ask.
 
 Sources: [Meta, How your Muse agent browses the web](https://www.meta.com/help/superintelligence/2124746764949121/);
 [Muse web browser manual control](https://www.progressiverobot.com/2026/09/27/muse-web-browser-manual-control-muse-agent-users/);

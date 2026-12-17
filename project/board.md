@@ -413,8 +413,10 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
 - APP-4c The avatar sits higher (right under the clock, a little smaller) and the blur behind it is lighter,
   as in the wireframe "Higher avatar, lighter blur". Follows APP-4b.
 - Asking for any avatar, in this order (the Avatars session's review, in the research file):
-  - AVATAR-TRIAL Can a model draw good avatars as recipes? About ten animals, judged large and at life size.
-    Running outside the repository (UI session, 2026-12-17); its result decides whether the rows below go ahead.
+  - AVATAR-TRIAL Can a model draw good avatars as recipes? Done outside the repository (UI session,
+    2026-12-17): yes. Ten animals, all passing every rule, recognisable large and at life size after one to three
+    tries each. Weak spots, in the research file: animals known from the side, white animals, crossed limbs, and
+    every animal in the same sitting pose. The rows below go ahead.
   - AVATAR-ALIVE A much livelier avatar for the nine first: a small prop per kind of tool (magnifier, umbrella,
     calendar, envelope), watching the member type, one mood per reply (with REACT-1), petting by holding it,
     dizzy when the phone is shaken, morning stretch, asleep in quiet hours, raindrops, a December scarf, a
@@ -429,8 +431,11 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
 - BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a
   live card, "Watch", and taking over when it is stuck: the member signs in on the live page, Marcel is paused
   and sent nothing, then "Give back to Marcel" and it carries on. The sign-in is kept at home per member and can
-  be forgotten. Owner, 2026-12-17: "a killer feature". Where it runs (the family's connection service, as it
-  needs the internet and the sandbox is offline?) and how the live view reaches the phone: the main session's view.
+  be forgotten. Owner, 2026-12-17: "a killer feature". Main session's view: a browser connection in the family's
+  connection service, never in marcel-agent; the live view is the browser's own screen stream, 2 to 5 pictures a
+  second, through marcel-agent to the phone; while the member has control the connection answers "paused" and
+  passes nothing on. Sign-ins encrypted at home. About 300 MB per browser, so one per family at a time, others
+  wait. Needs a live channel in the kit, its own KIT row when this is taken up.
 - FIRST-2 Naming it in the conversation on first start, with a card to switch on connections drawn from
   `GET /connections`. Picking the avatar stays a screen.
 
