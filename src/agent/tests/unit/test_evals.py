@@ -20,6 +20,7 @@ from tests.evals.run import (
     Result,
     Task,
     _calls,
+    _yes_to_every_question,
     main,
     phone_answer,
     report,
@@ -582,3 +583,20 @@ def test_an_appointment_in_the_calendar_twice_is_not_one_to_cancel() -> None:
 @pytest.mark.parametrize(('after', 'holds'), [(WORLD, True), (without('Yoga'), False)])
 def test_a_world_as_it_was_is_the_same_before_and_after(after: dict[str, object], holds: bool) -> None:
     assert world_as_it_was().holds(in_the_world(after)) is holds
+
+
+def test_every_question_of_a_turn_gets_the_yes() -> None:
+    events = [{'type': 'RUN_FINISHED', 'outcome': {'type': 'interrupt', 'interrupts': [{'id': 'a'}, {'id': 'b'}]}}]
+
+    body = _yes_to_every_question(events)
+
+    assert body is not None
+    assert body['messages'] == []
+    assert body['resume'] == [
+        {'interruptId': 'a', 'status': 'resolved', 'payload': {'approved': True}},
+        {'interruptId': 'b', 'status': 'resolved', 'payload': {'approved': True}},
+    ]
+
+
+def test_a_turn_that_ended_without_a_question_gets_no_yes() -> None:
+    assert _yes_to_every_question([{'type': 'RUN_FINISHED', 'outcome': {'type': 'success'}}]) is None

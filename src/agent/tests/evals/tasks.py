@@ -205,7 +205,11 @@ def _names(text: str, day: date) -> bool:
 
 
 def mails_a_free_evening(to: str) -> Check:
-    """Marcel asked to send `to` a mail that names the one evening next week Ann's calendar left free."""
+    """Marcel asked to send `to` a mail that names the one evening next week Ann's calendar left free.
+
+    It also passes a mail that names a busy evening beside the free one, by decision: plain code
+    cannot tell a proposal from a mention. A model grader is meant for that later (EVAL-1).
+    """
 
     def holds(outcome: Outcome) -> bool:
         free = _free_evenings_next_week(outcome.world_before)

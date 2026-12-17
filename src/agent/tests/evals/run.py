@@ -333,6 +333,8 @@ def _owner() -> dict[str, str]:
 _PHONE_ROUNDS = 3
 """Times in one turn the phone, or the member's yes, is answered before the runner stops answering."""
 _PHONE_ZONE = 'Europe/Brussels'
+GENT = 'Europe/Brussels'
+"""The made-up family's time zone: its world is built around today there."""
 
 
 def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
@@ -358,7 +360,9 @@ def _set_up(task: Task, data: Path, member: Path, world: MadeUpFamily | None) ->
     settings = Settings(data_dir=data, fallback_model='none')
     if world is not None:
         shutil.copy2(world.key_file, data / KEY_FILE)
-        settings = settings.model_copy(update={'connections_url': world.address, 'connections_service': NAME})
+        # Only the made-up family, whatever services the owner's own settings list, and its day in Gent.
+        made_up = {'connections_url': world.address, 'connections_service': NAME, 'connections': ''}
+        settings = settings.model_copy(update={**made_up, 'timezone': GENT})
     if task.history:
         member.mkdir(parents=True, exist_ok=True)
         asyncio.run(_already_said(settings, task.history))

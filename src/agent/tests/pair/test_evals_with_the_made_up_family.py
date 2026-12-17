@@ -6,16 +6,18 @@ before each task and reads it afterwards, so a task is judged on what is true in
 """
 
 import json
+import time
 from collections.abc import AsyncIterator, Callable, Generator, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 
+from tests.evals import made_up_family as starting
 from tests.evals.made_up_family import MadeUpFamily, made_up_family
 from tests.evals.run import Task, run_all, run_task
 from tests.evals.tasks import TASKS, says, world_as_it_was
@@ -32,12 +34,17 @@ def family(tmp_path_factory: pytest.TempPathFactory) -> Generator[MadeUpFamily]:
         yield running
 
 
-def following(steps: Sequence[Step], text: str) -> FunctionModel:
+def following(
+    steps: Sequence[Step], text: str, *, seen: list[tuple[str, list[ModelMessage]]] | None = None
+) -> FunctionModel:
     """Makes these tool calls, one per answer, then says `text`. A step may be worked out from
-    the messages so far, as a model reads what a tool gave it."""
+    the messages so far, as a model reads what a tool gave it. `seen`: gets what each answer was
+    given, its instructions and the messages."""
     left = iter(steps)
 
     async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        if seen is not None:
+            seen.append((info.instructions or '', list(messages)))
         step = next(left, None)
         if step is None:
             yield text
@@ -87,11 +94,14 @@ def the(name: str) -> Task:
 def test_marcel_reaches_the_made_up_family_through_the_real_connection_path(
     tmp_path: Path, family: MadeUpFamily
 ) -> None:
-    model = following([load('mail'), ('mail_search', {'words': 'parcel locker'})], 'The code is 4821.')
+    seen: list[tuple[str, list[ModelMessage]]] = []
+    model = following([load('mail'), ('mail_search', {'words': 'parcel locker'})], 'The code is 4821.', seen=seen)
 
     result = run_task(the('reads-the-parcel-code'), tmp_path, model=model, family=family)
 
     assert result.failed == ()
+    found = last_answer(seen[-1][1], 'mail_search')['mails']
+    assert [(mail['id'], mail['subject']) for mail in found] == [('m6', 'Your parcel is waiting for you')]
     assert result.outcome.tools == ('load_capability', 'mail_search')
     assert result.outcome.endings == ('success',)
     world = result.outcome.world
@@ -193,7 +203,10 @@ def test_a_run_starts_the_made_up_family_for_its_tasks_and_keeps_the_world_each_
 
     results = run_all(tasks, budget=Decimal(1), model=model, keep=tmp_path)
 
-    assert [result.status for result in results] == ['passed', 'FAILED']
+    assert [result.failed for result in results] == [
+        (),
+        ('Yoga is cancelled, and nothing else in the made-up world changed',),
+    ]
     kept = json.loads((tmp_path / 'reads-the-parcel-code-1.json').read_text())
     assert kept['world'] == results[0].outcome.world
     assert len(kept['world']['members']['ann']['calendar']) == 11
@@ -206,3 +219,45 @@ def test_a_task_run_alone_starts_and_stops_its_own_made_up_family(tmp_path: Path
 
     assert result.failed == ()
     assert len(result.outcome.world['members']['ann']['inbox']) == 7
+
+
+def test_a_world_task_has_the_made_up_family_alone_and_the_time_in_gent(
+    tmp_path: Path, family: MadeUpFamily, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even when the owner's own settings list another service, such as Harry, and another time zone."""
+    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': 'http://127.0.0.1:9/mcp'}]))
+    monkeypatch.setenv('MARCEL_TIMEZONE', 'America/New_York')
+    seen: list[tuple[str, list[ModelMessage]]] = []
+    task = Task(name='alone', turns=('Hi',), checks=(), world=True)
+
+    run_task(task, tmp_path, model=following([('current_time', {})], 'Hi', seen=seen), family=family)
+
+    instructions, messages = seen[-1]
+    everything = instructions + ModelMessagesTypeAdapter.dump_json(messages).decode()
+    [told] = [
+        part.content
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'current_time'
+    ]
+    assert [line for line in instructions.splitlines() if line.startswith('- ')] == [
+        '- made-up-family/mail: Your mail: read the inbox and what you sent, look a mail up, send one',
+        '- made-up-family/calendar: Your calendar: see what is planned, add, move or cancel an appointment',
+    ]
+    assert '127.0.0.1:9' not in everything
+    assert str(told).endswith('(Europe/Brussels)')
+    assert 'America/New_York' not in everything
+
+
+def test_a_service_that_stops_at_once_is_said_to_have_stopped_without_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(starting, '_UV', ('sh', '-c', 'exit 3'))
+    began = time.monotonic()
+
+    with pytest.raises(RuntimeError) as stopped:
+        MadeUpFamily(tmp_path)
+
+    assert str(stopped.value) == 'the made-up family stopped while starting'
+    assert time.monotonic() - began < 10
