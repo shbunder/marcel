@@ -34,21 +34,21 @@ class MemberConversations:
     """Each member's own conversation store. The member is named by the server, never by the app or the model."""
 
     def __init__(self, members_dir: Path) -> None:
-        self._members_dir = members_dir
+        self.members_dir = members_dir
         self._stores: dict[str, SqliteConversationStore] = {}
 
     def of(self, member_id: str) -> SqliteConversationStore:
         """The member's store. Their folder is made, closed to everyone else, if it is not there yet."""
         store = self._stores.get(member_id)
         if store is None:
-            folder = folder_of(self._members_dir, member_id)
+            folder = folder_of(self.members_dir, member_id)
             folder.mkdir(mode=0o700, exist_ok=True)
             store = self._stores[member_id] = SqliteConversationStore(database=folder / CONVERSATION)
         return store
 
     def members(self) -> list[str]:
         """The members who have a conversation kept."""
-        return sorted(database.parent.name for database in self._members_dir.glob(f'*/{CONVERSATION}'))
+        return sorted(database.parent.name for database in self.members_dir.glob(f'*/{CONVERSATION}'))
 
 
 class SplitError(Exception):

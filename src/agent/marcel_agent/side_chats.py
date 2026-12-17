@@ -129,6 +129,11 @@ def note_in(message: ModelMessage) -> SideChatNotePart | None:
     return next((part for part in message.parts if isinstance(part, SideChatNotePart)), None)
 
 
+def is_side_chat(record: ConversationRecord) -> bool:
+    """Whether a kept conversation is one of the member's side chats, as the app lists them."""
+    return record.metadata == _MARK
+
+
 class WaitingForAnAnswerError(Exception):
     """The main conversation is waiting for the member's answer to a question."""
 
@@ -145,11 +150,11 @@ class SideChats:
         # The member's own database holds no one else's side chats, so the scope here cannot change
         # what is listed. Kept as a second lock. DATA-2.
         records = await self._conversations.of(member_id).list_conversations(scope=member_id)  # pragma: no mutate
-        return [record for record in records if record.metadata == _MARK]
+        return [record for record in records if is_side_chat(record)]
 
     async def find(self, member_id: str, side_chat_id: str) -> ConversationRecord | None:
         record = await self._conversations.of(member_id).read_record(side_chat_id)
-        if record is None or record.scope != member_id or record.metadata != _MARK:
+        if record is None or record.scope != member_id or not is_side_chat(record):
             return None
         return record
 

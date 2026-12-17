@@ -62,7 +62,7 @@ one member's data and nothing else.
 
 | What | Where today | Form | Verdict |
 |---|---|---|---|
-| The family: members, roles, limits, assistant names, tones and avatars | `family.json` | JSON | **Keep.** Household, managed by parents. But it also holds each member's gateway token as plain text: move those to the secrets (DATA-3) |
+| The family: members, roles, limits, assistant names, tones and avatars | `family.json` | JSON | **Keep.** Household, managed by parents. But it also holds each member's gateway token as plain text: used only by a gateway, which the owner's own server no longer has (retired 2026-12-17). How a service signs in, and where its secrets go, is KIT-11's (DATA-3 folded into it) |
 | Each member's conversation and side chats | `members/<id>/conversation.sqlite`, since DATA-2 (before: `conversations.sqlite`, one database for all members) | The model library's SQLite store | **Changed (DATA-2): one database per member, in their folder.** See below |
 | Memory notes | `members/<id>/memory/*.md` | Markdown | **Keep.** Add the note conventions below (MEM-3) |
 | Jobs | `members/<id>/jobs.json` | JSON | **Keep.** The job tools check every job before it is kept (at most 20, a valid time and repeat), a boundary worth a narrow tool |
@@ -97,6 +97,11 @@ no need to keep the data duplicate there for no reason"): a command writes a mem
 conversation as Markdown beside their notes and files, for them to keep or take along. It is not
 kept up to date in the folder: a second copy would have to follow every deletion, and a copy
 that falls behind is worse than none.
+
+Built (DATA-4, 2026-12-17): `python -m marcel_agent.export <member id> <folder>` makes a new
+folder with `conversation.md` (the conversation as the app shows it, by day, in the family's time
+zone), each side chat in `side-chats/`, and a copy of the member's notes, files and jobs. It
+writes nothing into the data folder and never writes over a folder that exists.
 
 **Built (DATA-2, 2026-12-15).** `members/<id>/conversation.sqlite`, the library's own store, one
 per member. At the first start after the update the shared database is split: each member's

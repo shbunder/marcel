@@ -280,6 +280,33 @@ one database. Marcel splits it into each member's own at the next start, but not
 `conversations.sqlite.split` from the earlier split is still in the data folder. In that case it stops
 with a message so that the file isn't overwritten. Move the file somewhere else and start again.
 
+## A member's data to take along
+
+When a member wants their data, to keep or to take to another assistant, one command writes it
+all into a new folder, in plain files:
+
+```sh
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.export ann /backup/ann-2026-12-17
+# Wrote Ann's conversation, 2 side chats and files to /backup/ann-2026-12-17
+```
+
+`/backup` is the backups folder, so the copy appears on the server in
+`~/marcel-backups/ann-2026-12-17`. The nightly backup leaves a folder named like this alone; it
+only removes folders named after a day. The folder holds:
+
+- `conversation.md`: the member's conversation as their app shows it, under a heading for each
+  day, with the time of each message in the family's time zone. Marcel's tool steps are named,
+  not what they returned; notes sent from a side chat, what a job answered and jobs added or
+  cancelled are quoted.
+- `side-chats/`: each side chat the same way, numbered in the order they were last used.
+- A copy of everything else in the member's folder: `memory/` (their notes), `inbox/`, `work/`,
+  `outputs/` and `jobs.json`. A link is copied as a link.
+
+Only you can open it (folders 700, files 600). It is a copy of that moment and is not kept up to
+date: delete it once the member has it. The command never writes over a folder that already
+exists, refuses a folder inside the data folder (in a member's folder, their Marcel could read
+it), and leaves nothing behind when it fails halfway.
+
 ## The connection service
 
 Marcel reaches every outside service through a connection service. Each member's own token
