@@ -25,6 +25,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
+from marcel_agent import export as export_module
 from marcel_agent.export import ExportError, as_markdown, export, main
 from marcel_agent.job_runs import JobNotePart
 from marcel_agent.side_chats import SideChatNotePart
@@ -522,3 +523,26 @@ def test_the_command_stops_with_the_reason_when_it_cannot_write(
 
     with pytest.raises(SystemExit, match=r"^The family has no member with the id 'ann'\.$"):
         main(['ann', str(tmp_path / 'out')])
+
+
+def test_the_command_reads_the_family_from_family_json_in_the_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The exact name, letter case too: a Mac's disk opens FAMILY.JSON as family.json, a Linux one does not.
+    opened: list[Path] = []
+
+    class Seen(export_module.FamilyFile):
+        def __init__(self, path: Path) -> None:
+            opened.append(path)
+            super().__init__(path)
+
+    data = tmp_path / 'data'
+    data.mkdir()
+    (data / 'family.json').write_text('[]')
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data))
+    monkeypatch.setattr(export_module, 'FamilyFile', Seen)
+
+    with pytest.raises(SystemExit):
+        main(['ann', str(tmp_path / 'out')])
+
+    assert opened == [data / 'family.json']
