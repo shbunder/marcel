@@ -33,12 +33,6 @@ without asking first. In progress:
 - KIT-11 The list of services moves to `~/.marcel/connections.json` (an example file, documented as required); it lists services, not connectors. Services only Marcel uses are reached by their Docker address, with no public hostname. Several plain MCP services, each with its own sign-in in that file: a fixed bearer token from a secret, or MCP's OAuth 2.1; the limit of one gateway goes. Each entry says `trusted: true` or `false`: the MCP standard says a client should not decide on hints from a server it does not trust, so an untrusted service's tools all ask first. marcel-agent follows standard server behaviour: the hints, `structuredContent`, a changed tool list, and a server's requests for input (elicitation) shown to the member in the app. Members sign in by standard means too (elicitation or OAuth), so Claude Code can sign in to a Harry connector without the app; the app's form stays. Overlaps KIT-7: merge them if cleaner. Done when a plain third-party MCP server with a bearer token works in Marcel beside Harry, Harry's tools work from plain Claude Code (sign-in included) ignoring every `_meta`, and marcel-agent's tests cover a server that sends no Marcel fields.
 
 **Backups and planted bugs** (2026-12-17)
-- BUG: TEST-1 Seven planted bugs timed out on the NUC instead of failing (six in
-  `history.with_waiting_jobs`, one in `api.create_app`). Found by the NUC session: a job test that fails
-  while it holds a job never let it go, so stopping the server waited out the whole turn limit (900 s).
-  Fixed 2026-12-17: the held jobs come from a fixture that lets them end on the way out, pass or fail.
-  Shown on the laptop with the turn limit at 30 s: the `turns` bug planted by hand took 30 s in the old
-  tests and 4 s now. Waiting for the NUC to rerun the seven; then this line goes.
 - From the OPS-8 review (2026-12-17): when Apple cannot be reached, a notification is logged and
   dropped, as every push is today. A backup alert lost that way is not sent again, though the log
   still has it. A push that must arrive could be kept until Apple takes it.
