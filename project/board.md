@@ -427,8 +427,9 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
 - Asking for any avatar, in this order (the Avatars session's review, in the research file):
   - AVATAR-TRIAL Can a model draw good avatars as recipes? Done outside the repository (UI session, 2026-12-17),
     in two rounds. Ten new animals in natural colours, then the eight of the nine other than the giraffe redrawn
-    blind in the app's two opposite colours: all recognisable in one to three tries, all on style. Not yet
-    shown: the app's full rules (moving parts, every mood, readable button text). Details in the research file.
+    blind in two opposite colours: all recognisable in two or three tries, all on style. Still to check: the
+    eight drawn through AvatarPalette, and the app's full rules (moving parts, every mood). Details in the
+    research file.
   - AVATAR-ALIVE A much livelier avatar for the nine first: a small prop per kind of tool (magnifier, umbrella,
     calendar, envelope), watching the member type, a mood only when a reply calls for one (with REACT-1),
     petting by holding it, morning stretch, asleep in quiet hours, a December scarf, a birthday hat. At most one
@@ -438,8 +439,10 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
   - AVATAR-RECIPE The nine animals as data recipes the app reads (a version number in the format), proven by
     the existing checksums; a reader that refuses bad recipes (today bad data crashes the app); words for
     VoiceOver per recipe; a short code that names a recipe, which never changes once saved; at least one moving
-    part per recipe. If the owner agrees that a member's wish changes the hue only, a recipe's colours are hues,
-    not free colour values.
+    part per recipe. A recipe names a hue, not two colours: AvatarPalette works out both, which keeps button text
+    readable for free (its test proves it for 2,000 tints). A few fixed detail colours (white, dark brown,
+    orange). The app runs the rules again whenever it reads a saved recipe and shows the pink giraffe if one
+    fails, because the home server checks only shape and size.
   - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)`, drawn on the phone the way `phone_location` works: the
     app checks the recipe by its own rules, draws it and answers with the picture for Marcel to look at; the
     home server checks only the recipe's shape and size. (A Python copy of the drawing was dropped: it would

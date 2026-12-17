@@ -157,8 +157,8 @@ each round.
 crocodile, frog, rabbit, narwhal, axolotl, octopus, bat and duck blind (it could not see the app's drawings), in
 the app's palette: one main colour, its exact opposite as the second, their shades, pink and dark brown. The
 giraffe was left out, being the style example. The real eight were drawn by the same renderer beside them.
-- All eight are recognisable large and at 24 points, in two tries (frog, rabbit, narwhal, axolotl, duck) or three
-  (crocodile, octopus, bat). All pass the renderer's four rules. They are more detailed than ours and fill the box
+- All eight are recognisable large and at 24 points, in two tries (frog, rabbit, narwhal, axolotl) or three
+  (crocodile, octopus, bat, duck; the duck's second try was the best and is the one shown). All pass the renderer's four rules. They are more detailed than ours and fill the box
   more, and still look like one family.
 - The two-colour palette works when the second colour has an obvious job: the narwhal's tusk, the rabbit's bow,
   the frog's spots, the axolotl's gills. It is weakest where an animal needs a fixed colour: the duck's orange
@@ -168,6 +168,14 @@ giraffe was left out, being the style example. The real eight were drawn by the 
   hue; ours are shown in the default pink. The real ones lack the app's one-pixel shading.
 - So: drawing in the app's palette is not the problem. Free colours are a choice about buttons, bubbles and the
   family look, not about whether the model can draw.
+- The Avatars session's check of this round: it was not quite the app's palette (free colour values, opposite
+  on the ordinary colour wheel, not AvatarPalette's). Button text on the second colour (the app asks 6.75):
+  axolotl 11.54, octopus 8.45, bat 7.86, narwhal 7.16 pass; rabbit 5.71, duck 3.97, frog 2.90, crocodile 2.74
+  do not. AvatarPalette fixes the lightness of both colours, so a recipe that names only a hue passes for free.
+  The cost: no true brown or grey animal by default (the sandy rabbit would come out more orange). Its
+  recommendation: two opposite colours by default, the main hue chosen to fit the animal, plus a few fixed
+  detail colours (white, dark brown, orange); free colours only on explicit request. The final frog, like the
+  sloth, has no moving part. Still missing: the eight drawn through AvatarPalette.
 - Weak: animals known mainly from the side (the dinosaur reads as "a dinosaur", not a T-rex); white animals
   (the light shade disappears on the light background); limbs held across the body (the sloth's body is messy).
 - Sameness: every animal sits in the same front pose, and the second colour is nearly always a neckerchief.
