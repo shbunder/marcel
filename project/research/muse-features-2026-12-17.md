@@ -1,0 +1,131 @@
+# Meta's Muse, feature by feature, and what Marcel could do better
+
+Written 2026-12-17, after the owner tried Muse on their phone. The goal the owner set: "be a Muse challenger in
+functionality. Not to copy Muse, but be an even better and more fun alternative." Muse launched on 8 September
+2026 in the US. Facts below come from articles and guides; third-party guides are marked. Meta's own help pages
+did not load, so where they are cited, their content was quoted by another site. The owner's own screenshots
+confirmed three things no article covered: emoji reactions on the user's messages, picking a new avatar from
+options in the chat, and a "share my avatar" card after it.
+
+The wireframes for the ideas below are on two pages of the private wireframes canvas: "Idea: better than Muse"
+and "Idea: ask for any avatar".
+
+## What Muse has
+
+**Avatar**
+- A mascot that moves: waiting, working, making a file, celebrating. One guide says it "can be 2D or 3D".
+- Changed by asking in the chat ("Change avatar to…", any style, even from a photo). It makes options and the
+  user picks one; there is no fixed gallery. A new one takes a few dozen seconds.
+- A "share my avatar" card sends the moving avatar and an intro card to stories and chats. It doubles as an invite.
+- Video chat with the avatar since 5 November (US): it reacts while you talk, with expressions and gestures.
+
+**Identity and memory**
+- Three files: IDENTITY.md (name, role, vibe, an emoji), SOUL.md (personality, values, habits, limits),
+  MEMORY.md (lasting facts). Opened from a fingerprint icon behind the avatar, after a warning to open with care.
+- Memory is read at the start of a conversation and tidied overnight. The soul slowly rewrites itself and says so.
+- Facts can be added, deleted or forgotten by asking. Memory can be imported (paste a summary from another AI,
+  or a .zip of chats from ChatGPT, Claude or Gemini) and downloaded. There is no switch to turn memory off.
+
+**Navigation**
+- A bar under the chat with five places: chat, a feed (short posts it writes, news and mail alerts, thumbs up
+  or down), ideas ("You can…" suggestions from past chats and mail), goals (seven kinds, with progress), and a
+  library of what it made (documents, dashboards, spreadsheets, images). Matching icons to places is a guide's
+  reading (third-party).
+- Behind the avatar: activity, approvals, its computer (live view), scheduled tasks, identity.
+- A side menu: connectors, side chats (topic chats that share context with the main one), search, settings.
+- "Spaces": small apps made by asking, such as a water tracker.
+
+**Work**
+- Its own Linux computer in Meta's cloud with a browser. You can watch it, take over, or stop it.
+- Keeps working after the app is closed. Scheduled tasks and reminders. Its own @muse.ai mail address.
+
+**Connections and asking first**
+- Gmail, Calendar, Outlook, bank accounts, Instagram, Messenger and more; later Notion, GitHub, Slack.
+  Connected by asking in the chat or in settings, read-only or with sending.
+- A separate checker ("Sentinel") must approve every action; Muse cannot approve itself. The approval card
+  offers once, for this task, for this site, always, or no.
+- Purchases with a one-time card number per merchant and amount.
+
+**Other**
+- An invite button at the top right, with a bonus for the new user. One-to-one chat on WhatsApp.
+- Onboarding asks first for a new name, and the avatar can change at the same time.
+- Voice and video chat, calls to businesses (paid plans), a Mac app, glasses, home-screen widgets.
+- Free, $20 and $100 a month, with a weekly usage bar.
+
+**What reviewers dislike:** how much it guesses about you from Instagram and Facebook; training on your chats
+by default; costly mistakes (deleted mail, a checkout that failed for 16 minutes, closed restaurants, an event in
+the past); too many notifications; distrust of Meta. Shared chat links were paused after about 6,800 turned up
+in search results.
+
+## Where Marcel already stands apart
+
+- It runs on the family's own home server. Nothing is used to train anyone's AI.
+- A family, not one person: one Marcel each, limits, and parental control.
+- Side chats, asking first with "don't ask again", undo in Activity, connections the family builds itself.
+- A pixel avatar that already breathes, blinks, glances and has nine temperaments (AVATAR-1).
+
+## Ideas, in the order I would build them
+
+1. **Reactions.** Marcel puts one emoji on your message now and then; you react to its replies. 👎 asks what was
+   wrong. The avatar plays the same feeling for a second.
+2. **"Your Marcel" behind the avatar.** Name, look, tone, soul and memory, all editable; what it may do without
+   asking; jobs; its computer. The soul grows the block that already carries the assistant's name and tone; the
+   fixed instructions do not change. Marcel suggests changes to its soul and you approve them; earlier versions
+   are kept.
+3. **Memory you can trust.** Each fact says where and when Marcel learned it. Not stored per fact today: this
+   needs a change to how memory is saved first. Import from another assistant, one tick per fact; download all.
+4. **Ask for any avatar** (see below).
+5. **A much livelier avatar** (see below).
+6. **Naming it in the conversation** on first start, with a card to switch on connections.
+7. **The bar under the chat.** Reverses ADR-015 ("no tab bar"); the owner's call.
+8. Later, to weigh: a feed and ideas Marcel offers by itself (careful: Muse is criticised for too many
+   notifications), goals, watching and taking over its computer, voice.
+
+## Ask for any avatar
+
+The owner wants to keep pixel art and let a member ask for any avatar. Marcel draws options, the member picks,
+and keeps their own ones. How it could work:
+
+- **A recipe, not a picture.** The nine animals in `src/ios/AvatarKit` are already made of pieces: rows of
+  letters for pixels in a 32 by 32 box, the face's places, and which pieces are ears, tail or wings. A new
+  avatar is the same thing written as data. So it moves with the same brain: breathing, blinks, moods, gestures.
+- **A skill for Marcel.** Marcel writes three recipes in its sandbox, runs the app's own rules on them (nothing
+  cut off in any pose, the shared eye, the second colour showing, readable at 24 points), draws each one large
+  and looks at the pictures, and redraws what fails. The three options appear in the conversation; "number 2
+  with a yellow bow" makes a new version.
+- **Kept at home.** The chosen recipe is saved with the member's assistant on the home server, beside the short
+  code AVATAR-2 already keeps. The home server refuses a recipe that is too large or uses an unknown piece.
+- **Your avatars.** A list of the member's own ones and the nine, to switch, change by asking, or delete.
+- **What it needs in the app:** the nine animals become recipes too, so the app reads one form.
+
+## A much livelier avatar
+
+Already in the app: breathing, blinks, glances, gestures (smile, hop, twitch, wag, yawn, hum, wink, ponder,
+doze), moods (happy, laughing, love, surprised, worried and more), and states (thinking, working, talking, done).
+New ideas, each a second or two, never over the text, and off with Reduce Motion:
+
+- Shows what it is doing: a magnifier when it searches, an umbrella for the weather, a calendar, an envelope.
+- Watches you type and perks up when you send.
+- Feels the answer: each reply carries one mood, played at its end.
+- Likes to be petted (hold the avatar), gets dizzy when you shake the phone.
+- Lives your day: stretches in the morning, sleeps in quiet hours, raindrops when it rains where you are,
+  a scarf in December, a party hat on your birthday.
+
+## Sources
+
+- https://www.nbcnews.com/tech/tech-news/meta-muse-ai-agent-response-animated-avatar-cute-rcna599736
+- https://en.kocpc.com.tw/archives/29046
+- https://freeaicommand.com/en/guide/change-muse-avatar-ideas (third-party)
+- https://www.testingcatalog.com/meta-is-working-on-avatar-sharing-for-muse-assistant/
+- https://thenextweb.com/news/meta-muse-ai-voice-chat-animated-avatars
+- https://smartscope.blog/en/blog/meta-muse-screen-guide-features-main-chat-feed-2026/ (third-party)
+- https://agentwikis.com/wiki/muse/wiki/concepts/memory-and-personality.md (quotes Meta's help pages)
+- https://techpp.app/explained/muse-icons-symbols (third-party)
+- https://muse.ai/blog/how-we-designed-muse
+- https://muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse
+- https://www.datacamp.com/tutorial/meta-muse-tutorial
+- https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/
+- https://techcrunch.com/2026/09/08/meta-debuts-its-muse-ai-agent-will-consumers-trust-it/
+- https://www.engadget.com/2256577/how-to-get-started-with-meta-s-new-ai-agent-muse/
+- https://sanbi.ai/blog/meta-muse-controversy-privacy-security (third-party)
+- https://mob.so/blog/official-muse-breakdown
