@@ -5,10 +5,21 @@ name: check
 on:
   push:
     branches: [main]
+    # Only when something the jobs below test has changed. A change to the board or the docs starts nothing;
+    # the nightly run covers everything.
+    paths:
+      - "src/agent/**"
+      - "src/kit/**"
+      - ".github/workflows/**"
   pull_request:
   schedule:
     # Every night at 03:00 UTC: the full run, so a slow drift is caught within a day.
     - cron: "0 3 * * *"
+
+# One run at a time on main. While one runs, only the newest push waits: it holds the earlier ones too.
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   agent-fast:

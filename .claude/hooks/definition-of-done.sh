@@ -4,9 +4,11 @@
 #   src/agent  ->  make check-agent   lint, types, tests with coverage, CRAP score, layering rules
 #   src/kit    ->  make check-kit     lint, types, tests with coverage, CRAP score, layering rules (seconds)
 #                                     also when src/agent/factory changed: the kit runs those scripts
-# Mutation testing is slower and runs in `make check-all` and CI.
+# Mutation testing is slower and runs when a story lands (`make land`) and in CI.
+# It checks the copy of the code this session works in, never another session's.
 
-root="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+. "$(dirname "$0")/which-tree.sh"
+root=$(tree_of "$(jq -r '.cwd // empty')")
 cd "$root" || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 mkdir -p .claude/.cache

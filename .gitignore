@@ -35,6 +35,7 @@ mutants/
 .claude/settings.local.json
 .claude/guard-unlocked
 .claude/.cache/
+.claude/worktrees/
 CLAUDE.local.md
 
 # macOS / Xcode

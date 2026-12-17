@@ -115,6 +115,8 @@ def test_read_only_must_be_said() -> None:
 def type_errors(tmp_path: Path, code: str) -> tuple[list[int], int]:
     """The lines the kit's type checker finds errors on, with its usual settings (not the loose "basic"),
     and the line of the last `@notes.tool(`: where a wrong declaration should be pointed at."""
+    # Without settings beside the file, pyrefly reads the whole temporary folder: 19 seconds a check.
+    (tmp_path / 'pyrefly.toml').touch()
     written = tmp_path / 'family.py'
     text = textwrap.dedent(code)
     written.write_text(text)

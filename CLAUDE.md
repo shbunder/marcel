@@ -22,7 +22,7 @@ per decision), `project/board.md` (what is being built now). Read the board befo
   sign-in, OpenTelemetry for tracing. Do not invent a protocol where one exists.
 - **Private by default.** A member's conversation, memory and connections are theirs.
   Parents manage limits, not content, except for a member under parental control (ADR-019).
-- **Small steps.** One story at a time, finished and proven, before the next. Version 1 is
+- **Small steps.** One story per builder, at most four at once, each finished and proven. Version 1 is
   one real chat on a real iPhone; nothing outside the board gets built.
 
 ## Where things go
@@ -44,8 +44,9 @@ Run from the repo root.
 | Command | What it does |
 |---|---|
 | `make check` | Fast gates of marcel-agent and the kit |
-| `make check-agent` | marcel-agent only, about 20 seconds: lint, types, tests with coverage, CRAP score, layering rules |
-| `make check-all` | Everything, including mutation testing and the tests as another provider. Required before a story is done |
+| `make check-agent` | marcel-agent only, about a minute: lint, types, tests with coverage, CRAP score, layering rules |
+| `make check-all` | Everything, including mutation testing and the tests as another provider |
+| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on main |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
 | `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |
@@ -54,10 +55,18 @@ Run from the repo root.
 
 ## How work is done here
 
-1. Pick the story from `project/board.md`. `/story` walks through the start.
-2. Write the failing test first and watch it fail. Then the code. Then tidy.
-3. `make check-all` must pass. `/finish-story` walks through the end.
-4. Docs and the board change in the same commit as the code.
+Building and testing are separate, and go on side by side:
+
+1. **Build**, up to four stories in parallel. Each builder has one story, a new session and its own copy of
+   the code in `.claude/worktrees/`. Test first. `/story` walks through the start, `/finish-story` through
+   handing over.
+2. **Technical tests**, per group. The coordinator lands built stories together with `make land`. Nothing
+   a builder made reaches main without every check its changes need.
+3. **Functional tests**, deep, on what landed: is Marcel clever enough, and does the app work for a member?
+   On a test Marcel, never on the family's live one.
+4. **Findings** go to the coordinator, who turns them into stories and starts builders again (`/coordinate`).
+
+Docs change in the same branch as the code.
 
 The gates decide whether work is done, not this file: whenever you try to finish with changed
 code, a hook runs the fast gate of each service you changed, and blocks edits to protected files.
