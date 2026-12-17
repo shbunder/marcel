@@ -1,0 +1,189 @@
+{
+ "name": "Owl",
+ "words": "a brown owl with a cream face in a woolly hat",
+ "colours": {
+  "main": "#9a6b3f",
+  "extra": {
+   "e": "#f2e3c6",
+   "f": "#f0a23a"
+  },
+  "app": {
+   "wheel": 75,
+   "shift": 15
+  }
+ },
+ "mouth": "bill",
+ "face": {
+  "eyeL": [
+   9,
+   8
+  ],
+  "eyeR": [
+   21,
+   8
+  ],
+  "mouth": [
+   16,
+   12
+  ]
+ },
+ "parts": [
+  {
+   "x": 7,
+   "y": 29,
+   "blob": {
+    "w": 18,
+    "h": 3,
+    "letter": "S",
+    "top": [
+     3
+    ],
+    "bottom": [
+     3
+    ]
+   },
+   "outline": "none"
+  },
+  {
+   "x": 7,
+   "y": 0,
+   "rows": [
+    "b...",
+    "bb..",
+    "bbb.",
+    "bbbb"
+   ],
+   "mirror": true,
+   "group": "head",
+   "tag": "ear"
+  },
+  {
+   "x": 5,
+   "y": 3,
+   "blob": {
+    "w": 22,
+    "h": 25,
+    "letter": "b",
+    "top": [
+     5,
+     3,
+     1,
+     1
+    ],
+    "bottom": [
+     1,
+     2,
+     3,
+     6
+    ]
+   },
+   "group": "body"
+  },
+  {
+   "x": 7,
+   "y": 17,
+   "rows": [
+    ".BBBBBBBBBBBBBBBB.",
+    "BB..............BB"
+   ],
+   "outline": "none",
+   "group": "body"
+  },
+  {
+   "x": 10,
+   "y": 19,
+   "blob": {
+    "w": 12,
+    "h": 8,
+    "letter": "e",
+    "top": [
+     2
+    ],
+    "bottom": [
+     1,
+     3
+    ]
+   },
+   "outline": "none",
+   "group": "body"
+  },
+  {
+   "x": 12,
+   "y": 21,
+   "rows": [
+    "B..BB..B",
+    "........",
+    "..B..B.."
+   ],
+   "outline": "none",
+   "group": "body"
+  },
+  {
+   "x": 7,
+   "y": 6,
+   "blob": {
+    "w": 7,
+    "h": 7,
+    "letter": "e",
+    "top": [
+     2,
+     1
+    ],
+    "bottom": [
+     1,
+     2
+    ]
+   },
+   "mirror": true,
+   "outline": "none",
+   "group": "head"
+  },
+  {
+   "x": 15,
+   "y": 11,
+   "rows": [
+    "ff",
+    "ff"
+   ],
+   "group": "head"
+  },
+  {
+   "x": 4,
+   "y": 18,
+   "rows": [
+    ".BB.",
+    "BBBB",
+    "BBBB",
+    "BBBB",
+    "BBBB",
+    ".BBB",
+    "..BB"
+   ],
+   "mirror": true,
+   "group": "body",
+   "tag": "wing"
+  },
+  {
+   "x": 10,
+   "y": 28,
+   "rows": [
+    "fff"
+   ],
+   "mirror": true,
+   "group": "body"
+  },
+  {
+   "x": 11,
+   "y": -1,
+   "rows": [
+    "....AA....",
+    "..aaaaaa..",
+    ".aaaaaaaa.",
+    "aaaaaaaaaa",
+    "AaAaAaAaAa"
+   ],
+   "group": "head",
+   "accessory": "beanie"
+  }
+ ]
+}

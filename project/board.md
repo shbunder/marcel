@@ -410,6 +410,8 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
   Connections and Settings (Family for parents). Starts with the rows that exist today (name, look, tone,
   Connections, Settings) and grows. Replaces the sheet behind the avatar (APP-SHEET). Name, look and tone live
   here only; Settings keeps notifications and This phone (today's Settings screen also has them: move them).
+  Owner, 2026-12-17: this is where a member changes Marcel later, avatar and name included; "Look" opens the
+  same chooser as the first start (FIRST-2).
 - SOUL-1 A member's own soul text: who their Marcel is, how it talks, what it cares about, editable. It grows
   the existing `AnnounceAssistant` block (name and tone, after INSTRUCTIONS); INSTRUCTIONS stays fixed.
   Marcel may suggest a change, the member approves it; earlier versions are kept. Asking first stays on the
@@ -476,6 +478,12 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     background; hues 62 to 106 are moved to 58 or 110, so a golden bubble may lean slightly orange. The
     stand-in, for a member without an avatar and for a recipe that fails: the two square eyes alone, on gold
     (`#ebc141`, buttons `#8faffc`), as on the app icon (owner, 2026-12-17; ADR-015). It replaces the pink giraffe.
+    The fixed set after the owner's last round, 2026-12-17: the flower redrawn round with a yellow centre (the
+    first looked like a cog), a bow worn on the head (the narwhal's hat looked like a plunger), the bow kept
+    small (a bigger one swallowed the giraffe's neck). Learned: a softened yellow, peach or gold button colour
+    turns brownish, so the app hue is chosen so the button is none of those. The fifteen ready-made avatars
+    (AVATAR-SKILL) are the first recipes to convert; trial recipes and picture in
+    `research/ready-made-avatars-2026-12-17/`.
   - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)`, drawn on the phone the way `phone_location` works: the
     app checks the recipe by its own rules, draws it and answers with the picture for Marcel to look at; the
     home server checks only the recipe's shape and size. (A Python copy of the drawing was dropped: it would
@@ -487,7 +495,12 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     2026-12-17: few avatars up front. At the first start: "type what you want the avatar to look like", with
     example prompts; a few reference avatars guide the drawing. The nine become those examples, not a picker.
     Owner, same day: a few ready-made avatars to choose from at the start (the unicorn liked), and a prompt
-    for anything custom.
+    for anything custom. The owner chose fifteen, 2026-12-17, in three rows of five: Savanna (giraffe,
+    elephant, rhino, lion, tiger), Water (duck, frog, axolotl, crocodile, narwhal), Night and stories (hedgehog,
+    raccoon, owl, bat, unicorn); `research/ready-made-avatars-2026-12-17/`. They replace the nine as the
+    ready-made set and as Marcel's examples. Marcel is shown four of them, the same four every time (so the
+    prompt stays cached), picked to cover the body shapes: giraffe (four legs), duck (bird), narwhal (no legs),
+    bat (wings). A member who already saved one of the nine keeps it.
 - BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a
   live card, "Watch", and taking over when it is stuck: the member signs in on the live page, Marcel is paused
   and sent nothing, then "Give back to Marcel" and it carries on. The sign-in is kept at home per member and can
@@ -502,6 +515,9 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
 - FIRST-2 After the first message, a card to switch on connections, drawn from `GET /connections`. Naming,
   look and tone stay the screens AVATAR-3 built (the Review session; naming in the chat is open for the owner).
   Once AVATAR-SKILL exists, the look step becomes the description box above; until then the shuffle stays.
+  Owner, 2026-12-17: the look step is redone: the fifteen ready-made avatars in their three rows, and a box
+  to describe your own, with example prompts. The same screen opens from "Look" on PROFILE-1's page, so the
+  avatar can be changed later. Needs a wireframe the owner approves first.
   The ready-made avatars are also the way out when drawing takes too long, fails or the model is unreachable.
   Open: what shows while the three options are drawn (about a minute).
 

@@ -1,0 +1,190 @@
+{
+ "name": "Narwhal",
+ "words": "a grey-blue narwhal with a cream tusk and a bow on its head",
+ "colours": {
+  "main": "#8ea6c4",
+  "extra": {
+   "e": "#f3e7c4",
+   "f": "#5f7896"
+  },
+  "app": {
+   "wheel": 165,
+   "shift": 0
+  }
+ },
+ "mouth": "drawn",
+ "face": {
+  "eyeL": [
+   10,
+   16
+  ],
+  "eyeR": [
+   20,
+   16
+  ],
+  "mouth": [
+   16,
+   20
+  ]
+ },
+ "parts": [
+  {
+   "x": 7,
+   "y": 29,
+   "blob": {
+    "w": 18,
+    "h": 3,
+    "letter": "S",
+    "top": [
+     3
+    ],
+    "bottom": [
+     3
+    ]
+   },
+   "outline": "none"
+  },
+  {
+   "x": 27,
+   "y": 12,
+   "rows": [
+    "ff...ff",
+    "fbb.bbf",
+    ".bbbbb.",
+    "..bbb..",
+    ".bbb...",
+    "bbb...."
+   ],
+   "group": "head",
+   "tag": "tail"
+  },
+  {
+   "x": 2,
+   "y": 20,
+   "rows": [
+    ".bb",
+    "bbb",
+    "bbb",
+    "bb."
+   ],
+   "mirror": true,
+   "group": "head"
+  },
+  {
+   "x": 15,
+   "y": -2,
+   "rows": [
+    "e.",
+    "ee",
+    "eE",
+    "Ee",
+    "ee",
+    "eE",
+    "Ee",
+    "ee",
+    "eE",
+    "Ee",
+    "ee",
+    "eE"
+   ],
+   "group": "head"
+  },
+  {
+   "x": 5,
+   "y": 9,
+   "blob": {
+    "w": 22,
+    "h": 20,
+    "letter": "b",
+    "top": [
+     6,
+     4,
+     2,
+     1,
+     1
+    ],
+    "bottom": [
+     1,
+     1,
+     2,
+     3,
+     5
+    ]
+   },
+   "group": "head"
+  },
+  {
+   "x": 10,
+   "y": 23,
+   "blob": {
+    "w": 12,
+    "h": 6,
+    "letter": "c",
+    "top": [
+     2,
+     1
+    ],
+    "bottom": [
+     0,
+     1,
+     3
+    ]
+   },
+   "outline": "none",
+   "group": "head"
+  },
+  {
+   "x": 9,
+   "y": 13,
+   "rows": [
+    "ff"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 21,
+   "y": 12,
+   "rows": [
+    "f"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 12,
+   "y": 11,
+   "rows": [
+    "f"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 7,
+   "y": 19,
+   "rows": [
+    "rr"
+   ],
+   "outline": "none",
+   "group": "head"
+  },
+  {
+   "x": 23,
+   "y": 19,
+   "rows": [
+    "rr"
+   ],
+   "outline": "none",
+   "group": "head"
+  },
+  {
+   "x": 6,
+   "y": 8,
+   "rows": [
+    "aaa..aaa",
+    "aaaAAaaa",
+    "AAa..aAA"
+   ],
+   "group": "head",
+   "accessory": "hairbow"
+  }
+ ]
+}
