@@ -1,6 +1,8 @@
 # ADR-015: The app is one clean conversation, coloured by the member's own avatar
 
-Date: 2026-12-13 · Status: decided by the owner, on wireframes. Not built yet. Changed the same
+Date: 2026-12-13 · Status: decided by the owner, on wireframes. Partly replaced by
+[ADR-022](ADR-022-a-bar-for-what-is-active-settings-behind-the-avatar.md) (2026-12-17): there is now a bar under the
+chat, the avatar opens a page instead of a sheet, and the colours are a guideline a member may break on request. Changed the same
 day: buttons take the avatar's second colour, where the first version gave them the main colour.
 
 This answers the two open points of [ADR-007](ADR-007-native-app-chat-first.md): navigation and colours.

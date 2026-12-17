@@ -6,10 +6,12 @@ in [`../research/notes/assistant_ux_sota.md`](../research/notes/assistant_ux_sot
 
 ## The idea in five lines
 
-- Opening the app opens **the conversation**. There is no chat list and no tab bar.
+- Opening the app opens **the conversation**. There is no chat list. A bar under the chat holds what is
+  active: the conversation, the side chats, what Marcel made (decided, ADR-022; not built).
 - Marcel's work shows as **one quiet line** you can open, not as a flood of steps.
 - Anything that needs you arrives as **a card** in the conversation and waits in one "Needs you" list.
-- Everything else lives behind **one button**: Today, Activity, Memory, Connections, Family, Settings.
+- Setting Marcel up lives behind **the avatar**: its name, look and tone, then Skills, Jobs, Soul, Memory and
+  Connections (ADR-022). Family and Settings sit there too.
 - Marcel **asks before it changes anything**, and you can loosen that per kind of action.
 
 ## What we already have
@@ -80,10 +82,21 @@ message)**.
 
 ## Behind the one button
 
-A single button (your Marcel's avatar, top centre) slides up a sheet: "Needs you" on top, then
-the places below, with Files added between Memory and Connections. A badge on the button shows
-how many things need you. There is no tab bar (decided, ADR-015). In version 1 the sheet holds
-only "This phone" and "Disconnect this phone"; places appear as they are built.
+Decided on 2026-12-17 (ADR-022, replacing ADR-015's sheet; not built): the avatar opens a page,
+"Your Marcel", for setting it up: the name, look and tone, then Skills, Jobs, Soul, Memory and
+Connections. What is active (the conversation, the side chats, what Marcel made) is in a bar under
+the chat. Today the app still has the sheet: the avatar and the assistant's name, then Connections,
+This phone and Disconnect. The places below are what the page and the bar will hold.
+
+### Soul (decided 2026-12-17, not built)
+Who the member's Marcel is, in plain words they can read and change: who it is, how it talks, what
+it cares about. Marcel may suggest a change ("use the 24-hour clock: you corrected me twice this
+week"); the member adds it or not, and earlier versions are kept. Asking before Marcel sends, buys
+or deletes is kept by the home server, whatever the soul says.
+
+### Skills (decided 2026-12-17, not built)
+What Marcel can do beyond talking, each in one line, such as drawing a new avatar on request.
+Marcel has no skills mechanism yet.
 
 ### Today
 One finite daily brief, written once in the morning: what is on, what changed, what Marcel
@@ -265,6 +278,9 @@ Signing in is handled by Harry, not by Marcel. What Harry needs for this is list
 
 ## Marcel speaks first, carefully
 
+Marcel is calm (owner, 2026-12-17, ADR-022): it works in the background only on what the member asked
+for, and every such piece of work is a job they can see and cancel. No feed, no stream of suggestions.
+
 - One brief a day. Scheduled tasks you asked for. A notification only for: something needs
   your approval, something you asked for is finished, or something time-critical changed.
 - A hard daily cap on unprompted notifications, and quiet hours. People drop assistants that
@@ -305,7 +321,8 @@ in the backend today)**, their Marcel says so plainly and offers to ask a parent
 - Colours follow the member's avatar (decided, [ADR-015](../decisions/ADR-015-the-look-of-the-app.md)):
   your bubble is a soft tint of the avatar's main colour; the send button and the main button
   of a card take the avatar's second colour with dark text, so one thing on the screen draws
-  the eye. Everything else is neutral, from the brand set in
+  the eye. The second colour is normally the main colour's opposite; that is a guideline, and a
+  member who explicitly asks for another colour gets it (ADR-022). Everything else is neutral, from the brand set in
   [`palette.json`](palette.json). Before a member has chosen an avatar (welcome,
   pairing), the default pink giraffe's colours stand in. The brand rose stays for the app icon.
 - The name a member gives their assistant is used everywhere the app speaks of it. "Marcel"

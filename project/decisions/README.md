@@ -19,10 +19,11 @@ new file; the old one is marked "replaced by".
 | [012](ADR-012-claude-sessions-as-a-connection.md) | Claude sessions are a connection; marcel-conn relays and never thinks | direction and API key decided; mechanics proposed |
 | [013](ADR-013-marcel-conn-serves-each-user-separately.md) | marcel-conn serves each user separately, and the owner's own Claude is one of its users | partly replaced by 016; separate sign-ins still hold |
 | [014](ADR-014-children-with-fewer-connections-and-a-parents-say.md) | Children may have a Marcel, with fewer connections and a parent's say over some | direction decided; how it works is open |
-| [015](ADR-015-the-look-of-the-app.md) | The app is one clean conversation, coloured by the member's own avatar | decided on wireframes; not built |
+| [015](ADR-015-the-look-of-the-app.md) | The app is one clean conversation, coloured by the member's own avatar | decided; partly replaced by 022 |
 | [016](ADR-016-core-library-and-family-connections.md) | One core for every family; each family runs its own connection service, built with Marcel's kit | decided; kit details proposed |
 | [017](ADR-017-side-chats-behind-the-swipe.md) | Side chats, kept, behind a swipe; the main conversation stays one (amends 002) | decided; details open |
 | [018](ADR-018-each-member-names-their-assistant.md) | Each member names their own assistant; the fixed instructions no longer say "Marcel" | decided |
 | [019](ADR-019-parental-control-for-children.md) | A child can be under parental control, and then a parent can read their conversation, memory and files | decided; not built |
 | [020](ADR-020-any-major-model-provider.md) | Marcel works with any major model provider, chosen by the family | decided; not built |
 | [021](ADR-021-one-conversation-kept-whole-sent-short.md) | The one conversation is kept whole and sent short, by Marcel's own summaries | decided; not built |
+| [022](ADR-022-a-bar-for-what-is-active-settings-behind-the-avatar.md) | A bar under the chat for what is active; Marcel's settings behind the avatar; a calmer Marcel | decided on wireframes; not built |

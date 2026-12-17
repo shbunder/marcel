@@ -388,6 +388,47 @@ then not read the data of other adults, but I can read it from my kids")
   owner turns parental control on or off; the child is not told each time (ADR-019). Goes with PRIV-1: a child with parental control has their data opened by the parent's
   key too.
 
+**Marcel's own page, a bar for what is active, a calmer Marcel, avatars on request** (owner, 2026-12-17,
+after trying Meta's Muse; ADR-022; research in `research/muse-features-2026-12-17.md`; wireframes "Idea: better
+than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session writes these rows.)
+- REACT-1 Reactions. Marcel now and then puts one emoji on the member's message; the member can react to a
+  reply, and a thumbs down asks what was wrong. The avatar plays the same feeling for a second. Needs a field
+  on the stored message and a way for Marcel to set it.
+- PROFILE-1 "Your Marcel": tapping the avatar opens a page with the name, look and tone, then Skills, Jobs,
+  Soul, Memory and Connections (and Family, Settings). Replaces the sheet behind the avatar (APP-SHEET).
+- SOUL-1 A member's own soul text: who their Marcel is, how it talks, what it cares about, editable. It grows
+  the existing `AnnounceAssistant` block (name and tone, after INSTRUCTIONS); INSTRUCTIONS stays fixed.
+  Marcel may suggest a change, the member approves it; earlier versions are kept. Asking first stays on the
+  server whatever the soul says.
+- MEM-UI The memory page: each fact can be read, corrected and forgotten; download all. Showing where and when
+  a fact was learned needs a memory change first: the notes in `members/<id>/` do not store it per fact today.
+- MEM-IMPORT Bring memory from another assistant: a question to copy into it, a box to paste the answer, one
+  tick per fact before anything is kept.
+- SKILLS-1 The Skills page: what Marcel can do beyond talking, each in one line. marcel-agent has no skills
+  mechanism yet; the model library ships one (`skills`), unused so far.
+- BAR-1 A bar under the chat for what is active: the conversation, the side chats, what Marcel made. Not
+  settings. Whether side chats also keep the pull-up of ADR-017 is open for the owner.
+- CALM-1 Marcel is calm: background work only on what the member asked for, each piece a job they can see and
+  cancel (JOB-3); no feed, no stream of suggestions. Check every place Marcel speaks first against this.
+- APP-4c The avatar sits higher (right under the clock, a little smaller) and the blur behind it is lighter,
+  as in the wireframe "Higher avatar, lighter blur". Follows APP-4b.
+- Asking for any avatar, in this order (the Avatars session's review, in the research file):
+  - AVATAR-TRIAL Can a model draw good avatars as recipes? About ten animals, judged large and at life size.
+    Running outside the repository (UI session, 2026-12-17); its result decides whether the rows below go ahead.
+  - AVATAR-ALIVE A much livelier avatar for the nine first: a small prop per kind of tool (magnifier, umbrella,
+    calendar, envelope), watching the member type, one mood per reply (with REACT-1), petting by holding it,
+    dizzy when the phone is shaken, morning stretch, asleep in quiet hours, raindrops, a December scarf, a
+    birthday hat. Never over the text; off with Reduce Motion. Decides what a recipe must carry.
+  - AVATAR-RECIPE The nine animals as data recipes the app reads (a version number in the format), proven by
+    the existing checksums; a reader that refuses bad recipes (today bad data crashes the app); words for
+    VoiceOver per recipe; a short code that names a recipe, which never changes once saved.
+  - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)` on the home server: checks the recipe by every
+    rule, draws it in Python (held to the same pictures as the app by shared test files) and gives the picture
+    back to Marcel to look at; three options in a card; the member's tap saves one. Free colours when the
+    member explicitly asks (ADR-022). "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE.
+- FIRST-2 Naming it in the conversation on first start, with a card to switch on connections drawn from
+  `GET /connections`. Picking the avatar stays a screen.
+
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.
 
