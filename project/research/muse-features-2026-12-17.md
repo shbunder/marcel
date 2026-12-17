@@ -105,6 +105,34 @@ and keeps their own ones. How it could work:
   description in `src/ios/AvatarKit` is already shaped like data (pieces, the face's places, the kind of mouth,
   what it wears), so this is a realistic step. It comes first: asking for an avatar depends on it.
 
+**What the Avatars session found in AvatarKit** (it built it; it read the code again on 2026-12-17):
+- The form fits: an animal is already a plain value that one part draws and another moves, and checksums of the
+  nine's drawings and movements prove that turning them into data changes no pixel.
+- A recipe needs more than rows, face places and tags: per piece the order, mirroring, group, outline, shade and
+  light; per animal one of five mouth kinds (these are code, so a recipe picks one, it cannot invent one),
+  what it wears, paw colour, blush, and whether it twitches or wags.
+- Bad data crashes the app today (an empty piece, an unknown letter). A reader that refuses bad recipes is needed.
+- The rules are more than three: each eye on one surface and never covered in any mood, no floating mark touching
+  the animal, at least 10 pixels of the second colour. "Readable when small" and "recognisable" have no test;
+  they were judged by eye. The server or the app must run all rules again before saving, whatever Marcel checked.
+- The rules are Swift tests and the drawing code needs Apple's libraries, so they cannot run on the home server as
+  they are. Either split out a plain Swift part that builds on Linux, or a Python twin held to the same checksums.
+- "With a yellow bow" does not fit ADR-015: a piece has a role (main, second, belly), not a colour, and the
+  second colour is always opposite the main one. Free colours would be the owner's decision, because bubbles
+  and buttons take their colours from the avatar.
+- The short code has no room for a recipe. Suggestion: its first part names a recipe; a saved recipe never
+  changes, an edit makes a new one; an app that does not know the name shows the pink giraffe.
+- A recipe needs its own words for VoiceOver ("a pink giraffe with teal spots" is written per animal today).
+- The assistant is deliberately never told its avatar (AVATAR-2). So Marcel's tool only proposes; the member's
+  tap in the app saves.
+- Movement is small today: an ear goes up one pixel, a tail one sideways, wings one outwards.
+
+**The order it proposes:** (a) a throwaway trial first: have the model draw about ten animals as recipes and
+judge them large and small, because whether three good options come out in one go is the biggest unknown;
+(b) then decide the livelier movements, because they decide what a recipe must carry (an arm that holds a
+magnifier, a place for a hat), and give the format a version number; (c) then the nine as recipes, then the
+conversation part. The livelier ideas do not need recipes and can come first for the nine.
+
 ## A much livelier avatar
 
 Already in the app: breathing, blinks, glances, gestures (smile, hop, twitch, wag, yawn, hum, wink, ponder,
