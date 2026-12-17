@@ -4,7 +4,8 @@ connection screens (/connections, see screens.py) and /health.
 Each address is its own FastMCP server over streamable HTTP, so a client that adds only
 `/mcp/media` sees only the media tools. What travels (see `meta` and `description` below):
 
-- Standard MCP wherever it exists: the tool's title, the four hints, the output schema.
+- Standard MCP wherever it exists: the tool's title, the four hints, the output schema, and
+  the address's `instructions`: what each connector there is for, one line each.
 - Marcel's additions in the tool's `_meta`, under `marcel/`. Other clients ignore them.
 - The service's own description in the `experimental` capability, under `marcel/kit`. The
   library cannot put `_meta` on serverInfo or on the initialize result, and the newer
@@ -60,7 +61,12 @@ async def _health(_: Request) -> JSONResponse:
 
 
 def _server(service: Service, connectors: Sequence[Connector], door: Door, keep: Keep | None) -> FastMCP:
-    server = FastMCP(service.name, auth=door, experimental_capabilities={DESCRIPTION: description(service, connectors)})
+    server = FastMCP(
+        service.name,
+        instructions=instructions(connectors),
+        auth=door,
+        experimental_capabilities={DESCRIPTION: description(service, connectors)},
+    )
     for connector in connectors:
         for tool in connector.tools:
             server.add_tool(
@@ -78,6 +84,11 @@ def _server(service: Service, connectors: Sequence[Connector], door: Door, keep:
                 )
             )
     return server
+
+
+def instructions(connectors: Sequence[Connector]) -> str:
+    """The standard MCP instructions at one address: what each connector there is for, one line each."""
+    return '\n'.join(f'{connector.name}: {connector.description}' for connector in connectors)
 
 
 def description(service: Service, connectors: Sequence[Connector]) -> dict[str, Any]:

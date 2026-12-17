@@ -50,7 +50,8 @@ and Marcel's own needs are additions that other clients ignore.
 
 - **Plain MCP over streamable HTTP**, which Claude's apps and Claude Code all speak.
 - **The standard wherever it exists**: a tool's `title`; the read-only, destructive, idempotent
-  and open-world hints; a typed answer (`outputSchema`, structured content); big results and
+  and open-world hints; a typed answer (`outputSchema`, structured content); the address's
+  `instructions`, saying what each connector there is for; big results and
   files as resource links; sign-in by the MCP authorization standard (OAuth 2.1).
 - **Marcel's additions in `_meta`** under `marcel/`: the question and button for a writing
   tool, the group, the one-line summary, who may have it. Claude ignores them; Marcel needs them.

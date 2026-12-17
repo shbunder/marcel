@@ -237,6 +237,29 @@ async def test_a_writing_tool_answers_with_its_declared_shape(service: Service) 
     assert result.structured_content == {'title': 'Up', 'kind': 'series', 'status': 'requested'}
 
 
+@pytest.mark.parametrize('mode', ['legacy', 'auto'])
+@pytest.mark.parametrize(
+    ('path', 'instructions'),
+    [
+        (
+            '/mcp',
+            'Media: Films and series: look one up, ask for one\n'
+            'Notes: The family notes: read them, add a line\n'
+            'Admin: Looking after this service: what it holds\n'
+            'Vault: A pretend outside vault, for trying sign-ins: one test password opens it',
+        ),
+        ('/mcp/notes', 'Notes: The family notes: read them, add a line'),
+    ],
+)
+async def test_every_address_says_what_its_connectors_are_for_in_the_standard_instructions(
+    service: Service, path: str, instructions: str, mode: Literal['legacy', 'auto']
+) -> None:
+    async with connect(service, path, mode=mode) as client:
+        said = client.instructions
+
+    assert said == instructions
+
+
 @pytest.mark.parametrize('path', ['/mcp', '/mcp/media'])
 async def test_every_address_gives_the_services_name(service: Service, path: str) -> None:
     async with connect(service, path) as client:

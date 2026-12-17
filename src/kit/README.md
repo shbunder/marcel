@@ -344,7 +344,8 @@ form has one. Signing in again replaces the values and clears a stop.
 ## What a client receives
 
 - Standard MCP: the tool's `title`; `readOnlyHint`, `destructiveHint`, `idempotentHint`,
-  `openWorldHint` (all four always sent); `outputSchema` and structured answers.
+  `openWorldHint` (all four always sent); `outputSchema` and structured answers; and each
+  address's `instructions`: one line per connector there, its name and description.
 - In the tool's `_meta`: `marcel/summary`, `marcel/group`, `marcel/for`, `marcel/startsLoaded`,
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
