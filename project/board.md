@@ -107,6 +107,19 @@ jobs, a hidden job "dreaming" that cleans up memory; plan in
 - JOB-3b A list of the member's jobs in the app (review of JOB-1).
 - JOB-4 Job runs on a cheaper model and with a much smaller token cap than a turn, marked as jobs in
   the cost report (review of JOB-1). A child's jobs spend the child's daily limit: decide with ARCH-2.
+- Every job runs in Marcel (owner, 2026-12-17, via the Harry session: "Jobs run in Marcel. ... Marcel
+  can run fixed internal jobs; all other jobs are defined in data, and can be either user-specific or
+  family-wide"). The old Harry, with its own scheduler, stopped that day.
+- JOB-5 Marcel's own fixed jobs, defined in code. Dreaming (DREAM-1) is one. A morning check ("no
+  morning page today", told on the phone) could be another, or follow from JOB-2's announced missed job.
+- JOB-6 Family-wide jobs, kept as data in Marcel's data folder beside each member's `jobs.json`
+  (JOB-1). To decide: who may add one, who is told, whose daily limit pays.
+- JOB-7 The morning page again: at 06:30 Marcel writes it and sends it to the reMarkable, as a family
+  or owner job run by the model. Needs the reMarkable and the morning page's tools in Harry first (the
+  Harry session's work). Until then there is no morning page; the owner accepted that.
+- On hold, the owner is reconsidering: jobs without a model that call one connector tool on a
+  schedule (news every 30 minutes, fetched and kept by the connector), or such background work as a
+  connector's own task in the kit, out of Marcel's view.
 - DREAM-1 Dreaming: once a night, for members who talked that day, a separate run rereads the
   member's notes next to that day's conversation; merges, corrects and removes notes and keeps
   `MEMORY.md` a short index. Yesterday's notes are kept so a dream can be undone. About $0.15 to
