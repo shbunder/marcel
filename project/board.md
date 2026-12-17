@@ -429,7 +429,9 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     in two rounds. Ten new animals in natural colours, then the eight of the nine other than the giraffe redrawn
     blind in two opposite colours: all recognisable in two or three tries, all on style. Still to check: the
     eight drawn through AvatarPalette, and the app's full rules (moving parts, every mood). Details in the
-    research file.
+    research file. Owner, 2026-12-17, comparing them with the app's own: ours look better (the duck's
+    proportions, the bat's wings, the octopus, axolotl and narwhal), and most blind ones lost their paws. So the
+    nine stay as drawn, and Marcel draws only new animals.
   - AVATAR-ALIVE A much livelier avatar for the nine first: a small prop per kind of tool (magnifier, umbrella,
     calendar, envelope), watching the member type, a mood only when a reply calls for one (with REACT-1),
     petting by holding it, morning stretch, asleep in quiet hours, a December scarf, a birthday hat. At most one
@@ -447,7 +449,8 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     app checks the recipe by its own rules, draws it and answers with the picture for Marcel to look at; the
     home server checks only the recipe's shape and size. (A Python copy of the drawing was dropped: it would
     rebuild about 2,000 lines of movement and double every AVATAR-ALIVE addition; a Linux build of a plain
-    Swift part is the fallback.) Three options in a card; the member's tap saves one and goes into the
+    Swift part is the fallback.) Marcel is shown the nine as examples (their proportions) and draws paws unless
+    the animal has none: the working pose types with them. Three options in a card; the member's tap saves one and goes into the
     conversation as their message. Marcel reads the current recipe only when asked to change it (AVATAR-2).
     "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE. Biggest row of this group.
 - BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a

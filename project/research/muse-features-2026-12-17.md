@@ -181,6 +181,13 @@ giraffe was left out, being the style example. The real eight were drawn by the 
 - Sameness: every animal sits in the same front pose, and the second colour is nearly always a neckerchief.
   The skill needs a few poses and more places for the second colour, or the options will look alike.
 - Not tested: three options in one go, and judging by someone other than the model that drew them.
+- The owner's verdict, on the app's own nine (cut from the README's picture, in their real colours) beside
+  the blind eight: ours are better. The duck's proportions, the bat's wings, the octopus, the axolotl and the
+  narwhal all look better in the app. Most blind ones lost their paws, which the owner liked; the working pose
+  needs them (`AvatarArtist.drawLaptop`: the paws type on the laptop). So the nine stay as drawn; Marcel draws
+  only new animals, shown the nine as examples, with paws unless the animal has none. Asked: would the giraffe
+  get "normal colours" too? No: a recipe names one hue and the app adds its opposite, which is exactly today's
+  pink giraffe with teal spots. A hue that fits the animal is only Marcel's first suggestion for a new one.
 
 ## Marcel's browser, and taking over when it is stuck
 
