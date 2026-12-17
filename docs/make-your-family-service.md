@@ -1,22 +1,21 @@
 # Make your family's connection service
 
-For the developer in the family. By the end, Marcel (and your own Claude Code) can use tools
-you wrote, running on your home server beside Marcel.
+This guide is for the developer in the family. It takes you from a copy of the template to a service on
+your home server whose tools Marcel and your own Claude Code can use.
 
 ## What the service is
 
-- Marcel's AI knows no outside service. Every tool it uses (your notes, the library, the
-  calendar) comes from a **connection service**: a small program you build and run yourself.
-- It lives in **your own private git repository**, not in Marcel's. You can use any Python
-  library in it, and your sign-ins never touch Marcel's code.
-- You build it with **Marcel's connection kit** (`marcel-kit`, in Marcel's `src/kit`). The kit
-  does the hard parts: checking who is calling, asking first before a change, keeping each
-  member's sign-ins encrypted, and checking every tool against its rules.
-- It is an ordinary **MCP server** (MCP: the open standard AI apps use to reach tools), so
-  Claude Code can use it too.
+Marcel gets its tools for outside services, such as your notes, the library or the calendar, from a
+connection service. This is a small program that you write and run yourself. It has its own private git
+repository, so you can use any Python library you like, and the members' sign-ins stay out of Marcel's
+code.
 
-Everything the kit does is described in [src/kit/README.md](../src/kit/README.md). This page is
-the path from nothing to running.
+You build it with Marcel's connection kit (`marcel-kit`, in `src/kit`). The kit checks who is calling,
+makes Marcel ask for approval before a tool changes something, encrypts each member's sign-ins and checks
+your tools against its rules. The result is an MCP server (MCP is the open standard that AI apps use for
+tools), which is why Claude Code can use it too.
+
+The [kit's README](../src/kit/README.md) is the full reference.
 
 ## 1. Copy the template
 
@@ -41,38 +40,37 @@ What you get:
 | `Dockerfile`, `compose.yml` | How it runs on the home server |
 | `.gitignore` | Keeps `.env.local` and Python's caches out of git |
 
-**How the kit gets in.** `pyproject.toml` takes it straight from Marcel's repository on GitHub,
-from the `src/kit` folder, at one named version (a git tag):
+`pyproject.toml` installs the kit from the `src/kit` folder of Marcel's GitHub repository, at a fixed
+version (a git tag):
 
 ```toml
 [tool.uv.sources]
 marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.2.0" }
 ```
 
-To move to a newer kit: change the tag, run `uv lock`, run the tests.
+To upgrade the kit, change the tag, run `uv lock` and run the tests.
 
 Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
 marcel-agent calls it by that name.
 
-## 2. Two layers: the client, and the connector
+## 2. Separate the client from the connector
 
-Keep these apart. The kit only sees the second one.
+The client is the code that talks to the outside service, for example the library's website, your
+calendar or a file. It is plain Python that you can structure as you like. The AI does not see it, and it
+can have more methods than your tools use.
 
-- **The client** is how your service reaches the outside: the library's website, your calendar,
-  a file. It is plain Python, written however you like, and never shown to the AI. It may do
-  much more than the tools use.
-- **The connector** is what a member connects, in the app: who may have it, how they sign in,
-  and its **tools**. A tool is one of the few things someone would ask for ("what do I have on
-  loan?"), not every method of the client.
+The connector is what a member switches on in the app. It defines who may use it, how they sign in and
+which tools it has. Make tools for the few questions people will ask, such as "what do I have on loan?",
+and leave the client's other methods out.
 
-A connector is not always one outside system: a calendar on iCloud and a calendar from a
-published link can be two connectors that share one client. (Older code, Harry's included, may
+Two connectors can share a client. An iCloud calendar and a calendar from a published link could be
+separate connectors, for example. (Older code, Harry's included, may
 call the client a "connector". In the kit, a connector is what the member connects.)
 
 ## 3. Declare a connector and its tools
 
-A **tool** is either **read-only** (runs at once) or changes something (Marcel asks the member
-first, with the question and button you give).
+A read-only tool runs immediately. When a tool changes something, Marcel first asks the member, using the
+question and button text that you provide.
 
 ```python
 from typing import TypedDict
@@ -100,23 +98,23 @@ def notes_add(line: str) -> Added:
 service = serve('our-family', notes, kit=1)  # every connector, in the order the app lists them
 ```
 
-- **Who it is for**: `for_` is `everyone`, `adults`, `owner` or `children-with-permission`. The
-  kit refuses a call from anyone else, and the tool does not run.
-- **The answer** has a shape (a `TypedDict` or a pydantic model). The kit checks every answer
-  against it before it leaves.
-- **`read_only` must be said.** A tool that changes something cannot be declared without `ask`
-  and `button`, and a read-only one cannot have them. Your type checker points at the mistake
-  as you write it, and the service refuses to start.
-- Each connector can live in its own module: build it there, and list it in `serve` once.
+- `for_` is `everyone`, `adults`, `owner` or `children-with-permission`. The kit rejects calls from
+  anyone else without running the tool.
+- The return type is a `TypedDict` or a pydantic model. The kit checks every answer against it before
+  sending it.
+- `read_only` is required. A tool that changes something also needs `ask` and `button`, and a read-only
+  tool can't have them. Your type checker reports a mistake while you write it, and the service does not
+  start with one.
+- You can put each connector in its own module and list it in `serve`.
   `serve` refuses a connector or tool named twice.
 - The full rules (names, lengths, at most 10 tools a connector) are in the kit's README, under
   "Declaring tools".
 
 ## 4. Add a sign-in and a client
 
-When a connector needs each member's own password or account, it declares a form. The member
-fills it in, in the Marcel app. The AI never sees the values. The connector's `client` builds
-your client from them, for each call, for the member who is calling.
+If a connector needs each member's own account, declare a form for it. The member fills it in in the
+Marcel app, and the AI does not see the values. For every call, the function you pass as `client` builds
+your client with the values of the member who is calling.
 
 ```python
 from dataclasses import dataclass
@@ -169,13 +167,13 @@ def library_loans(library: Library) -> Loans:
   every call, from the calling member's own sign-in, and never shared with another member.
 - `client` needs that return type (so a `lambda` will not do), or is the class itself. Without
   a sign-in, it takes no argument: a weather client built from the family's settings, say.
-- A plain (not async) `client` runs in a worker thread, so a slow sign-in holds up no one else.
-- A tool may instead take the member's values directly, with a parameter typed `SignIn`.
-- A member who has not signed in gets a plain "not connected" answer; the tool does not run.
-- When the outside refuses the values, in the client or in a tool, raise `SignInRefused('why')`.
-  The member is told, and asked to sign in again.
-- A tool learns who is calling by taking a parameter typed `Caller` (`caller.member`, `caller.role`).
-- The template's library is a pretend one that accepts PIN `0000`. Replace `Library` in
+- A `client` that is not async runs in a worker thread, so a slow sign-in does not block other calls.
+- A tool can also take the member's values directly, with a parameter typed `SignIn`.
+- If a member has not signed in, the tool does not run and the answer says "not connected".
+- If the outside service rejects the values, raise `SignInRefused('why')` in the client or the tool. The
+  member then sees the reason and is asked to sign in again.
+- To find out who is calling, add a parameter typed `Caller` (`caller.member`, `caller.role`).
+- The library in the template is fake and accepts PIN `0000`. Replace `Library` in
   `service.py` with the real calls.
 
 ## 5. Run the tests
@@ -185,11 +183,11 @@ uv run pytest
 uv run ruff format . && uv run ruff check .
 ```
 
-- `check(service)` in the tests checks every tool against the kit's rules, the way a real client
-  sees them. A new tool is checked without a test of its own.
-- `connect(service, '/mcp/notes')` gives a real MCP client, to call a tool as Marcel does.
-  `running(service, keep=keep)` gives a web client, to sign in the way the app does. The
-  template's tests show both.
+- `check(service)` checks every tool against the kit's rules through a real MCP client. New tools are
+  included automatically.
+- `connect(service, '/mcp/notes')` gives you an MCP client for calling tools as Marcel does, and
+  `running(service, keep=keep)` gives you a web client for signing in as the app does. The template's
+  tests use both.
 
 ## 6. Run it on the home server, beside Marcel
 
@@ -234,18 +232,16 @@ export MARCEL_CONNECTIONS_SERVICE=our-family      # the name in serve('our-famil
 
 and in Marcel's folder: `docker compose up -d marcel-agent`.
 
-**How the two trust each other.** For every call, marcel-agent writes a note that says which
-member is asking, signs it with its private key, and sends it along. Your service checks the
-signature with the public key you copied in step 3. No password is shared, and the note runs
-out after a minute. If marcel-agent's key is ever replaced, copy the new public key again.
+With every call, marcel-agent sends a note that names the member and is signed with its private key. Your
+service checks the signature with the public key from step 3. The note expires after a minute. If
+marcel-agent's key is ever replaced, copy the new public key to your service.
 
 The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted with the
 family's key. Back up the volume and the key.
 
 ## 7. Add it to Claude Code with a personal token
 
-Claude Code cannot sign notes the way marcel-agent does. It sends a fixed **personal token**
-instead, one per member.
+Claude Code can't sign notes as marcel-agent does, so each member gets a fixed personal token for it.
 
 1. Make a token (on the server; the member id is the one `members list` shows, the role is
    `owner`, `parent` or `member`):
@@ -254,10 +250,8 @@ instead, one per member.
    docker compose exec family-kit /app/.venv/bin/python -m marcel_kit.tokens new ann owner
    ```
 
-   It prints the token once, and a line `MARCEL_KIT_PERSONAL_TOKENS='...'` holding a hash of every
-   token, never the tokens themselves. Put that line in `.env.local` in place of the old one, and
-   restart: `docker compose up -d`. A line written before the command wrote hashes still works;
-   `python -m marcel_kit.tokens hash` prints it with hashes only.
+   It prints the token once, followed by a line `MARCEL_KIT_PERSONAL_TOKENS='...'` with a hash of every
+   token. Replace the old line in `.env.local` with it and restart with `docker compose up -d`.
 
 2. On the laptop, open a tunnel to the server (the service listens on the server itself only,
    at port 7440):
@@ -275,21 +269,20 @@ instead, one per member.
 
    `/mcp` gives every connector at once; `/mcp/<connector>` only that one.
 
-`python -m marcel_kit.tokens list` shows who has a token (with a short fingerprint, never the
-token). `python -m marcel_kit.tokens remove ann` takes away all of Ann's tokens and prints the
-new line. A lost laptop: remove, make a new one.
+`python -m marcel_kit.tokens list` shows who has a token, with a short fingerprint of each.
+`python -m marcel_kit.tokens remove ann` removes all of Ann's tokens and prints the new line. If a
+laptop is lost, remove that member's tokens and make a new one.
 
-A line the command printed holds only a hash of each token: the service hashes what Claude
-sends and compares that, so the line itself lets nobody in. A line written before the command
-wrote hashes still holds the tokens themselves until you run `python -m marcel_kit.tokens hash`.
-Treat `.env.local` as a secret all the same: it also holds the family's key.
+Older versions of the command wrote the tokens themselves into the line. Those lines still work, and
+`python -m marcel_kit.tokens hash` converts one to hashes. Nobody can get in with a hash, but
+`.env.local` also contains the family's key, so keep the file secret.
 
 ## What is not built yet
 
-- **Sign-in by OAuth** (the "sign in with Google" kind): a connector can declare it, but its tools
-  answer "not connected" for now.
-- **claude.ai as a custom connector** needs the MCP sign-in standard (OAuth 2.1). That is story
-  KIT-7. Claude Code works today with a personal token; Claude Desktop is not tried yet.
-- **The library of ready connections** (weather, calendars, mail, and so on) that you switch on
-  in your service: story KIT-6. Today you write each connection yourself.
-- **Asking a parent** for a child's connection.
+- OAuth sign-in, as in "sign in with Google". A connector can declare it, but its tools answer "not
+  connected" for now.
+- Using the service as a custom connector in claude.ai, which needs the MCP sign-in standard (OAuth 2.1,
+  story KIT-7). Claude Code works with a personal token. Claude Desktop has not been tried.
+- Ready-made connections such as weather, calendars and mail (story KIT-6). For now you write each
+  connection yourself.
+- Asking a parent to approve a child's connection.

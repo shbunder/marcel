@@ -5,7 +5,7 @@
 - macOS or Linux
 - [uv](https://docs.astral.sh/uv/) (it installs the right Python, 3.12, by itself)
 - `make`, `git` and `jq`
-- An Anthropic API key, only for talking to the real model. The checks need none.
+- An Anthropic API key if you want to talk to the real model. The checks run without one.
 
 ## Install and check
 
@@ -19,7 +19,7 @@ make check-all   # the above plus mutation testing
 with coverage, CRAP score, layering rules; about 20 seconds) and `make check-kit` (the same
 gates for the connection kit in `src/kit`).
 
-If `make check` passes, your setup works. Nothing in the checks calls a real model or costs money.
+If `make check` passes, your setup works. The checks never call a real model, so they cost nothing.
 
 ## Start marcel-agent on your machine
 
@@ -31,9 +31,8 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    ```
 
    It asks for this member's token for the connection service (what you type stays hidden)
-   and prints a pairing link. The first member is the owner. The member is kept in
-   `src/agent/data/family.json`, which the command writes; nobody edits it by hand. The
-   `data/` folder is never committed.
+   and prints a pairing link. The first member you add is the owner. The command writes the member
+   to `src/agent/data/family.json`; don't edit that file by hand. Git ignores the `data/` folder.
 
 2. Start it.
 
@@ -42,13 +41,13 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    make run                       # http://127.0.0.1:7420
    ```
 
-   The connection service is expected at `http://localhost:7430/mcp`; set
-   `MARCEL_CONNECTIONS_URL` if yours is elsewhere. Today marcel-agent needs an older-style
-   service, one that takes each member's own connections token, to be reachable to answer a
-   message (a service built with the kit need not be).
+   marcel-agent looks for the connection service at `http://localhost:7430/mcp`. If yours is
+   somewhere else, set `MARCEL_CONNECTIONS_URL`. With an older-style service (one that takes each
+   member's own connections token), marcel-agent can only answer messages while that service is
+   running. A service built with the kit may be down.
 
-   To try it with the connection kit's example service, see "A service built with the kit"
-   below.
+   [A service built with the kit](#a-service-built-with-the-kit) explains how to try the kit's
+   example service.
 
 3. Pair, as a new phone would. The code is the part of the link after the `#`.
 
@@ -56,9 +55,9 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    curl -s http://127.0.0.1:7420/pair -H "Content-Type: application/json" -d '{"code":"<the code>"}'
    ```
 
-   The answer holds the app token. It is shown this once; the backend keeps only its hash.
-   The link works once, and for 24 hours. It also says who the phone belongs to and what they
-   call their assistant:
+   The response contains the app token. Save it, because the backend stores only a hash and cannot
+   show it again. A pairing link can be used once and expires after 24 hours. The response also has
+   the member and the name, tone and avatar of their assistant:
    `{"token": "...", "member": {"id": "ann", "name": "Ann", "role": "owner"}, "assistant": {"name": "Marcel", "tone": "plain", "avatar": null}}`.
 
 4. Send a message, as the app would.
@@ -73,26 +72,26 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    The reply arrives as a stream of events (the AG-UI format). Send another message with a new
    `runId` and message `id` and Marcel remembers the first.
 
-5. Lose the connection, as a phone does.
+5. Drop the connection, as a phone sometimes does.
 
-   Press Ctrl-C while a reply is arriving. Marcel finishes the turn on the server anyway. Ask
-   for it again, and the whole reply comes back from its first event:
+   Press Ctrl-C while a reply is arriving. The server still finishes the turn. This request then
+   replays the whole reply from its first event:
 
    ```sh
    curl -N http://127.0.0.1:7420/agent -H "Authorization: Bearer <the app token>"
    ```
 
-   - If Marcel is still answering, this follows along to the end. During a long silence (a slow
-     tool) a comment line `: still working` is sent every 15 seconds, so the connection is not
-     taken for dead; readers of server-sent events skip it.
-   - Before the member's first message it answers `204`, with nothing.
+   - If Marcel is still answering, the request stays open until the reply is complete. While a slow
+     tool runs, the server sends the comment line `: still working` every 15 seconds so that clients
+     don't assume the connection is dead. Readers of server-sent events ignore such lines.
+   - Before the member's first message, the response is an empty `204`.
    - A new message while Marcel is still answering is refused with `409`.
    - A turn that is still not finished after 15 minutes is ended, and nothing from that turn
      is kept.
    - A turn that ends in an error ends with a `RUN_ERROR` event holding one plain sentence for
      the member (`message`) and a code the app can act on (`code`): `took_too_long`,
-     `daily_limit` or `failed`. What really went wrong is in the server's log, never in the reply.
-   - Only the latest turn is kept, in memory; a restart of marcel-agent forgets it.
+     `daily_limit` or `failed`. The technical cause is only in the server's log.
+   - Only the latest turn can be replayed. It is kept in memory, so restarting marcel-agent clears it.
 
 6. Load the conversation so far, as the app does when it starts.
 
@@ -125,15 +124,16 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    - What the member typed keeps the id the app sent. Every other message keeps the same id
      from one load to the next. Those ids are not the ones used while a reply was streaming,
      so after a reconnect the app replaces what it shows with what it loads.
-   - Nothing is asked of the model. Marcel's instructions and its notes about the member are
-     never in the answer.
+   - This request does not call the model. The response leaves out Marcel's instructions and its notes
+     about the member.
 
 ## Settings
 
 All settings are environment variables. Defaults in brackets. On the home server, Docker Compose
 takes them from `.env` and `.env.local` at the top of the repository (see
-[Running on a home server](running-on-a-home-server.md#settings)); for `make run` on your own
-machine, export the ones you need in your shell.
+[Running on a home server](running-on-a-home-server.md#settings)). `make run` on your own machine
+reads neither file, so export the settings you need in your shell, at least `ANTHROPIC_API_KEY`. Don't
+load `.env` there, because its connection address, `host.docker.internal`, only works inside Docker.
 
 | Variable | Meaning |
 |---|---|
@@ -153,10 +153,11 @@ machine, export the ones you need in your shell.
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
 
 Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`
-at the start. When the provider's key is missing, it refuses to start and names the key, for
+when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
 example `OPENAI_API_KEY is empty, and MARCEL_MODEL ('openai:gpt-5') needs it`. Every such model must
-also be in the model library's price list. If one is not, Marcel refuses to start and names the setting: the
-daily dollar limits would count that model's replies as free. A newer marcel-agent brings a newer list.
+also be in the model library's price list. If one is missing, Marcel does not start and the log names
+the setting, because the daily dollar limits would count that model's replies as free. Updating
+marcel-agent also updates the list.
 
 ## A service built with the kit
 
@@ -177,40 +178,44 @@ it with the kit's example service:
 3. Point marcel-agent at it by address and name, and start it again:
    `MARCEL_CONNECTIONS_URL=http://127.0.0.1:7430/mcp MARCEL_CONNECTIONS_SERVICE=example-family`.
 
-marcel-agent then signs a note for every call: the member, their role, the service's name,
-valid for one minute. The service lets nothing else in. A writing tool's question and button
-reach the app with the approval request; a group for the owner is not offered to anyone else.
+marcel-agent signs a note for every call with the member, their role and the service's name. The note
+is valid for one minute, and the service rejects calls without one (or without a personal token, if
+you set those up). When a tool changes something, its question and button are sent to the app with
+the approval request. Connectors meant for the owner are only offered to the owner.
 
-What the AI sees of a kit service:
+### What the AI sees of a kit service
 
-- **When marcel-agent starts**, it reads the service's groups and tools once, at `/mcp`, and
-  keeps a copy in memory. Showing the AI its tools never calls the service after that.
-- **At first, one line per group** the member may have, as `<service>/<group>: <description>`,
-  in the service's own order, plus the one tool marked to start loaded (in the example,
-  `media_search`). The list is the same from one message to the next, so Claude's prompt cache
-  holds. Above 15 groups the lines show names only, and the AI gets a `find_groups` tool.
-- **The AI loads a group when it needs one** (the model library's `load_capability` tool).
-  Then that group's tools are offered. Loading checks the group's tools at its own address,
-  `/mcp/<group>`, and reads the copy again if they changed; the new tools are offered from the
-  next message. Every call goes to the group's own address too.
-- **A service that is down**: Marcel still answers. If it was down when marcel-agent started,
-  the AI sees one line for the whole service ("Not answering right now"), and marcel-agent tries
-  again at every message until it answers. Loading a group, or calling a tool, while the
-  service is down gives the AI one plain sentence: the service is not answering, nothing was
-  done, try again later.
+marcel-agent reads the service's connectors and tools from `/mcp` when it starts and keeps a copy in
+memory. In this part of the code a connector is called a group.
+
+At the start of a conversation the AI sees one line for each group the member may use, written as
+`<service>/<group>: <description>` and in the service's own order. It also gets the one tool that is
+marked to start loaded (`media_search` in the example). The list stays the same between messages, which
+keeps Claude's prompt cache valid. With more than 15 groups the lines only show names, and the AI gets
+a `find_groups` tool.
+
+To use a group, the AI loads it with the model library's `load_capability` tool, and from then on it
+has that group's tools. Loading also checks the tools at the group's own address, `/mcp/<group>`. If
+they have changed, marcel-agent reads them again and offers the new ones from the next message. Tool
+calls go to the group's own address as well.
+
+Marcel keeps answering when a service is down. If the service was already down when marcel-agent
+started, the AI sees the line "Not answering right now" for it, and marcel-agent tries again at every
+message. If the AI loads a group or calls a tool while the service is down, it is told that the service
+is not answering, that nothing was done, and to try again later.
 
 ## Where the code is
 
 ```
 src/agent/
   marcel_agent/    the product
-    api.py           the door the app talks to
+    api.py           the endpoints the app uses
     turns.py         keeps a turn going when the app's connection drops, and keeps the latest one
     history.py       the conversation so far, in the form the app is handed it
     family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
     members.py       the owner's command for adding a member
     agent.py         the one agent
-    connections.py   the only place that knows a connection service exists; reads a kit service's declarations and offers its groups one at a time
+    connections.py   all code for connection services: reads what a kit service declares and offers its groups to the AI
     notes.py         the signed note that tells a kit service who is calling, and the key it is signed with
     errors.py        a failed turn in plain words; a question in its tool's own words
     files.py         each member's own folder, and Marcel's file tools on it
@@ -229,11 +234,11 @@ src/agent/
 
 - Write the failing test first. Run one file with
   `cd src/agent && uv run pytest tests/unit/test_family.py -q`.
-- Add a library with `cd src/agent && uv add <name>`, never by editing `pyproject.toml`.
+- Add a library with `cd src/agent && uv add <name>`. Don't edit `pyproject.toml` by hand.
 - Before you commit, `make check` must pass; the git hook runs the gate of each part you
   changed.
-- The model library is pinned to an exact version and changes fast. Upgrade it on purpose,
-  both packages together, and run `make check-all` afterwards. The tests open a conversation
-  and a memory note kept from an older version (`tests/support/kept/`, made once, never again),
-  so an upgrade that can no longer read what a family already has fails there. Never remake
-  those files to get past such a failure: the family's own files would not be remade either.
+- The model library changes often, so its two packages are pinned to exact versions. Upgrade both
+  together and run `make check-all` afterwards. The tests open a conversation and a memory note that
+  were saved with an older version (`tests/support/kept/`). They fail if an upgrade can no longer read
+  data that families already have. Don't regenerate those files to make the tests pass, because you
+  can't regenerate a family's own data either.

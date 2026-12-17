@@ -1,19 +1,17 @@
 # marcel-kit: the connection kit
 
-A Python package a family uses to build its own connection service: the program that gives
-Marcel (and Claude) tools such as "look up a film" or "add a line to the notes". The service is
-an ordinary MCP server, so any MCP client can use it. Marcel's own needs ride along in places
-other clients ignore.
+`marcel-kit` is a Python package for building a family's own connection service: the program that gives
+Marcel and Claude tools such as "look up a film" or "add a line to the notes". The service is an MCP
+server, so any MCP client can use it. Extra information for Marcel is sent in metadata that other
+clients ignore.
 
-What it does today: declare tools, serve them, check every answer, check a whole service
-(KIT-1), let in only calls that say who is calling (KIT-2), and keep each member's sign-ins,
-with a small web interface for the app's connection screens (KIT-4), and a template a family
-copies to start its own service, with personal tokens for Claude Code (KIT-5). A service is a
-list of connectors, each with its own tools and, if it likes, its own client (KIT-10).
+With the kit you declare connectors and their tools and serve them over MCP. It checks the caller and
+every answer, stores each member's sign-ins, provides the web interface behind the app's connection
+screens, and supports personal tokens for Claude Code.
 
-**Making your family's own service?** Start with the guide:
-[Make your family's connection service](../../docs/make-your-family-service.md). It copies
-`template/`, a small working service with its own tests, `Dockerfile` and `compose.yml`.
+To make your own service, start with the guide
+[Make your family's connection service](../../docs/make-your-family-service.md). It uses `template/`, a
+small working service with tests, a `Dockerfile` and a `compose.yml`. This page is the reference.
 
 ## Declaring tools
 
@@ -47,9 +45,9 @@ def media_request(title: str) -> Requested:
 service = serve('our-family', media, kit=1)
 ```
 
-- A **connector** is what a member connects: one audience, one sign-in, its own tools. It is
-  built on its own, in its own module if you like. `serve` lists the family's connectors, in the
-  order the app shows them, and checks the rules that span them.
+- A connector is what a member switches on in the app. It has one audience, one sign-in and its own
+  tools, and it can be in its own module. `serve` takes the family's connectors in the order the app
+  shows them and checks the rules that apply across connectors.
 - `read_only` has no default. A read-only tool runs without asking. A tool that changes
   something (`read_only=False`) must have `ask` (the question, with `{argument}` blanks and
   `[optional parts]`) and `button` (the words on the yes button); a read-only one may not.
@@ -58,10 +56,10 @@ service = serve('our-family', media, kit=1)
   `destructive` (True unless said otherwise, the careful side, as in MCP) and `idempotent`.
   `open_world` (whether it reaches outside the family) and `title` fit both kinds;
   `starts_loaded` only a read-only one.
-- The docstring is what the AI reads. The `summary` is what the member reads.
-- The return type (a `TypedDict` or a pydantic model) is the shape of the answer. Every answer
-  is checked against it before it leaves. A wrong answer becomes an error that says where it is
-  wrong, never the value, and for a writing tool, that the change may already have happened.
+- The AI reads the docstring, and the member sees the `summary`.
+- Every answer is checked against the return type (a `TypedDict` or a pydantic model) before it is sent.
+  If it doesn't match, the caller gets an error that says where, without the value itself. For a tool
+  that changes something, the error adds that the change may already have happened.
 
 The rules, checked the moment a connector or tool is declared, and by `serve` for the whole service:
 
@@ -82,7 +80,7 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 
 `service.app()` is one web app with:
 
-- `/mcp`: every tool, over MCP (streamable HTTP), behind the door (below).
+- `/mcp`: every tool, over MCP (streamable HTTP), for accepted callers only (see "Who is calling").
 - `/mcp/<connector>`: only that connector's tools. A Claude user adds just the connectors they want.
 - `/connections`: the app's connection screens (see "Sign-ins" below). Not MCP, so the AI cannot reach it.
 - `/health`: answers `{"status": "ok"}`.
@@ -93,24 +91,23 @@ uv run uvicorn --factory example.service:service.app --host 127.0.0.1 --port 743
 
 ## Who is calling
 
-Nothing reaches a tool without a bearer token the service accepts. A call without one, or with
-a wrong one, is answered 401 before any tool runs. `/health` answers anyone. Two kinds are
-accepted, both set in the service's environment:
+Every call needs a bearer token that the service accepts. Without a valid one, the response is 401 and no
+tool runs. Only `/health` works without a token. The service accepts two kinds, both set in its
+environment:
 
 | Setting | What it holds |
 |---|---|
 | `MARCEL_KIT_AGENT_KEYS` | marcel-agent's public key set, exactly as marcel-agent publishes it at `/.well-known/jwks.json`. With it, the service accepts marcel-agent's notes. |
 | `MARCEL_KIT_PERSONAL_TOKENS` | For a member's own Claude Code or Claude Desktop: `{"sha256:<hex>": {"member": "ann", "role": "owner"}}`, the SHA-256 of each token, so the setting holds nothing a caller could send (the token itself in place of `sha256:<hex>` still works). The client sends the token as `Authorization: Bearer <token>`. |
 
-Without either, no one gets in. A setting that cannot be read stops the start.
+If neither is set, the service rejects every call. If a setting can't be read, the service does not start.
 
 **marcel-agent's note** is a standard JSON Web Token, signed with Ed25519 (EdDSA). It names the
 member (`sub`) and their `role`, is for this service (`aud`: the name given to `serve(...)`),
 comes from `marcel-agent` (`iss`), and runs out a minute after it was made (`exp`). marcel-agent
-makes a new one for every call. A note that is expired, for another service, from someone
-else, signed with another key, changed, or missing any of those is refused. The public key is
-given as a setting rather than fetched, so the service needs no network path to marcel-agent
-and starts in any order.
+makes a new one for every call. The service rejects a note that has expired, was changed, misses one of
+these fields, is for another service, or is signed with another key. Because the public key is a setting,
+the service does not need to reach marcel-agent, and you can start the two in any order.
 
 **A tool learns who is calling** by taking a parameter typed `Caller`:
 
@@ -124,9 +121,9 @@ def notes_add(line: str, caller: Caller) -> Added:
     ...  # caller.member is the member's id, caller.role their role
 ```
 
-The kit fills it in for every call and leaves it out of what the AI sees, so the AI can neither
-see nor choose it. The tool stays a plain function: in a family's own tests, pass a `Caller`
-like any other argument. A question may not use it as a blank.
+The kit fills in this parameter for every call and hides it from the AI. In your own tests you can call
+the tool as a normal function and pass a `Caller` yourself. The parameter can't be used as a blank in
+`ask`.
 
 **A tool runs only for a member the connector is for**, with or without a sign-in. An `owner` connector's
 tools refuse anyone but the owner; an `adults` or `children-with-permission` connector's tools refuse
@@ -145,17 +142,17 @@ settings are (in its container: `docker compose exec family-kit /app/.venv/bin/p
 | `python -m marcel_kit.tokens remove <member>` | Prints the line without any of that member's tokens |
 | `python -m marcel_kit.tokens hash` | Prints the line with each token replaced by its hash, for a setting written before the command wrote hashes; the tokens keep working |
 
-It writes no file; restart the service after changing the line. The line it prints holds each
-token's SHA-256, never the token: the door hashes what a caller sends and compares that. A
-leaked `.env.local` or backup then lets nobody in with a personal token. `<member>` is the id
+The command does not write any file. Put the line in place yourself and restart the service. It contains
+only the SHA-256 of each token, so nobody can use a leaked `.env.local` or backup to call the service
+with a personal token. `<member>` is the id
 marcel-agent's `members list` shows; `<role>` is `owner`, `parent`, `member` or `child`.
 
 Not yet: sign-in by the MCP authorization standard for claude.ai (KIT-7).
 
 ## Sign-ins
 
-A connector can say what each member signs in to it with. The connector is the connection: it already
-has the description and audience the app shows, and it is what a member or Claude adds.
+A connector can declare what each member needs to sign in. In the app, each connector appears as one
+connection, with the connector's description and audience.
 
 ```python
 from marcel_kit import Field, Form, SignIn, SignInRefused
@@ -223,9 +220,9 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 
 ### The client
 
-A connector may name a **client**: how the service reaches the outside, as plain Python. The kit
-builds it for each call, for the member who is calling, and hands it to any tool that asks for it
-by its type. The AI never sees it, and it is never kept from one call (or member) to the next.
+A connector can have a client: your own Python code that talks to the outside service. The kit builds a
+new one for each call, for the member who is calling, and passes it to every tool with a parameter of that
+type. The AI does not see it.
 
 ```python
 @dataclass
@@ -249,9 +246,9 @@ def icloud_calendar(day: str, icloud: ICloud) -> Events:
     return {'events': icloud.events(day)}
 ```
 
-- `client` must say its return type: that is how a tool asks for it. A `lambda` has none and is
-  refused. It may be the class itself, and it may be async. A plain one runs in a worker thread,
-  so a slow sign-in holds up no other call.
+- `client` needs a return type, because the kit uses it to match the tools' parameters. That rules out a
+  `lambda`. It can be the class itself, and it can be async. If it isn't async it runs in a worker
+  thread, so a slow sign-in does not block other calls.
 - A tool that asks for another connector's client, which its own connector does not build, is
   refused by `serve`: the AI would otherwise be asked to fill it in.
 - With a sign-in it takes the member's `SignIn`; without one it takes nothing (a weather client
@@ -259,9 +256,9 @@ def icloud_calendar(day: str, icloud: ICloud) -> Events:
 - `SignInRefused` raised while building or using it stops the member's connection, as from a tool.
 - A form's `check` may ask for the client instead of the `SignIn`: then opening the client is the
   check.
-- Not every method of a client becomes a tool. A tool is one of the few things a member would
-  ask for. One client may serve two connectors (iCloud with a password, and a published calendar
-  link, say).
+- Make tools only for what a member would ask for; the client can have more methods than that. Two
+  connectors can use the same client, for example for iCloud with a password and for a published calendar
+  link.
 
 ### States
 
@@ -279,7 +276,7 @@ def icloud_calendar(day: str, icloud: ICloud) -> Events:
 In the service's own data folder, under `sign-ins/`: one file per member, named by a SHA-256
 hash of the member's id, and one named `family` for the family settings. Each file is encrypted
 whole with Fernet (AES with a check that it was not changed, from the `cryptography` library),
-readable only by the service's own user. Nothing stays in memory between calls.
+readable only by the service's own user. The service does not keep sign-ins in memory between calls.
 
 | Setting | What it holds |
 |---|---|
@@ -299,9 +296,8 @@ server's log (logger `marcel_kit`, level error) holds the file's full path.
 ### The connection screens
 
 Plain web requests with JSON, outside MCP. marcel-agent relays them from the app with its signed
-note for the member; a member's own Claude can use their personal token. The note decides whose
-connections they are, never the request. Without a note or token the door accepts, the answer is
-401.
+note for the member, and a member's own Claude can use their personal token. The member is always taken
+from the note or token. Without a valid one, the response is 401.
 
 | Request | Body | Answer |
 |---|---|---|

@@ -48,7 +48,7 @@ counts the rest.
 
 ## Accessibility
 
-- Every piece reads as plain words; symbols drawn as pixel pictures are hidden from VoiceOver.
+- VoiceOver reads every piece as plain words and skips symbols drawn as pixel pictures.
 - Every text and background pair is listed in `PixelTheme.textPairs` and must reach 4.5 to 1 in both themes.
 - At the largest text sizes, cards stack their lines instead of squeezing them side by side.
 

@@ -1,124 +1,127 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-hello-dark.gif">
-  <img src="docs/images/marcel-hello-light.gif" width="252" height="252" alt="Marcel, a pink pixel-art giraffe with a teal bow tie, blinking and looking around">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-characters-dark.webp">
+  <img src="docs/images/marcel-characters-light.webp" width="483" alt="Nine pixel-art animals, each in its own colour, hopping and blinking: a yellow duck, an orange octopus, a turquoise rabbit, a blue narwhal, a pink giraffe, a green frog, a violet bat, a teal crocodile and a purple axolotl">
 </picture>
 
 # Marcel
 
-**A personal AI assistant your family runs at home.**
+**A personal AI assistant for your family, running on your own server.**
 
-Everyone in the family gets their own Marcel on their iPhone: one conversation that never
-starts over, a memory of their own, and their own sign-ins. The AI runs on the family's own
-home server, and what each person says to it stays theirs.
+Everyone in the family has their own Marcel on their iPhone, with its own memory and its own
+sign-ins. You talk to it in one long conversation that picks up where you left it.
 
-[Run it at home](docs/running-on-a-home-server.md) ·
-[Build on it](docs/getting-started.md) ·
-[What it is becoming](project/design/product.md) ·
-[What is being built now](project/board.md)
+[What it does](#what-marcel-does) ·
+[Coming next](#coming-next) ·
+[Run it at home](#run-it-at-home) ·
+[For developers](docs/README.md)
 
 </div>
 
 <br>
 
+## What Marcel does
+
+### Conversation and memory
+
+There is one conversation, so there are no old chats to look through. Marcel makes notes about
+things that matter to you and can search back through everything you have said to it. If your
+connection drops or you close the app while it is answering, the answer is there when you come back.
+
+### An assistant of your own
+
+After you join, you create your own Marcel in three steps. You shuffle through the nine animals at the
+top of this page, in all kinds of colours, until you find one you like. Then you give it a name and
+choose whether it speaks in a plain, warm or playful tone. The app takes on your avatar's colours, and
+you can change all of it later in Settings.
+
+### Reminders and jobs
+
+Ask for something like "remind me every Monday at 8". A job can run once, daily or weekly, and the
+conversation shows each one that is added or cancelled. When an answer is ready and you don't have
+the app open, you get a notification. It leaves out the answer itself, because notifications pass
+through Apple.
+
+### Calendar and location
+
+Marcel can look up your calendar and reminders from every account on your iPhone. It can also ask
+where you are, to about a kilometre, for questions like "what's the weather here?". The phone asks
+your permission the first time.
+
+### Connections
+
+Weather, news, a shared calendar: your family decides what Marcel can reach and builds those
+connections with the kit in this repository. When a connection needs an account, each person signs in with their own, in the app.
+New connections show up without an app update.
+
+### Your choice of AI provider
+
+You pick the company whose AI model writes the answers: Anthropic, OpenAI, Google, Mistral, Groq, xAI,
+Cohere or Amazon Bedrock. Marcel uses Anthropic's Claude unless you
+[set another model](docs/getting-started.md#settings), and you only need an account with the provider
+you use.
+
+### Family and privacy
+
+You join by scanning a code or pasting a link. Members can't open each other's conversation or
+memory in Marcel, and that includes parents. Each member can have a daily spending limit.
+
+Everything Marcel keeps is in one folder on your server, and you can set up a nightly backup of it.
+Whoever runs the server can open the files in that folder. Your messages also go to the
+AI provider you chose.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="src/ios/Marcel/Welcome/Tests/MarcelWelcomeTests/__Snapshots__/Welcome.dark.png">
+    <img width="280" alt="The app's welcome screen: the giraffe above &quot;Welcome to Marcel&quot;, with the buttons &quot;Scan the code&quot; and &quot;Paste the link&quot;" src="src/ios/Marcel/Welcome/Tests/MarcelWelcomeTests/__Snapshots__/Welcome.light.png">
+  </picture>
+</p>
+
+## Marcel reacts to your requests
+
 <table align="center">
   <tr>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-thinking-dark.gif"><img src="docs/images/marcel-thinking-light.gif" width="126" height="126" alt="Marcel thinking"></picture><br><sub><b>thinking</b></sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-working-dark.gif"><img src="docs/images/marcel-working-light.gif" width="126" height="126" alt="Marcel typing on a laptop"></picture><br><sub><b>working</b></sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-talking-dark.gif"><img src="docs/images/marcel-talking-light.gif" width="126" height="126" alt="Marcel talking"></picture><br><sub><b>answering</b></sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-needs-you-dark.gif"><img src="docs/images/marcel-needs-you-light.gif" width="126" height="126" alt="Marcel with an exclamation mark, waiting for you"></picture><br><sub><b>needs you</b></sub></td>
-    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-done-dark.gif"><img src="docs/images/marcel-done-light.gif" width="126" height="126" alt="Marcel with starry eyes, done"></picture><br><sub><b>done</b></sub></td>
+    <td align="center" width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-thinking-dark.webp"><img src="docs/images/marcel-thinking-light.webp" width="126" alt="Marcel thinking"></picture><br><sub><b>thinking</b></sub></td>
+    <td align="center" width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-working-dark.webp"><img src="docs/images/marcel-working-light.webp" width="126" alt="Marcel typing on a laptop"></picture><br><sub><b>working</b></sub></td>
+    <td align="center" width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-talking-dark.webp"><img src="docs/images/marcel-talking-light.webp" width="126" alt="Marcel talking"></picture><br><sub><b>talking</b></sub></td>
+    <td align="center" width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/marcel-done-dark.webp"><img src="docs/images/marcel-done-light.webp" width="126" alt="Marcel with starry eyes, done"></picture><br><sub><b>done</b></sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>Marcel sits at the top of the conversation and shows what it is doing, drawn pixel by pixel.</sub></p>
+<p align="center"><sub>The avatar at the top of the conversation changes while Marcel thinks, uses a tool or answers. You get the starry eyes after signing in to a connection.</sub></p>
 
-## What Marcel does today
+## Coming next
 
-<img align="right" width="300" alt="The app's welcome screen: the giraffe above &quot;Welcome to Marcel&quot;, with the buttons &quot;Scan the code&quot; and &quot;Paste the link&quot;" src="src/ios/Marcel/Welcome/Tests/MarcelWelcomeTests/__Snapshots__/Welcome.light.png">
+- Long conversations with every provider. Marcel shortens old history before it sends it to the model,
+  which only works with Claude today. With another provider, a conversation will in time grow too long
+  for the model.
+- Approving a change in the app before Marcel makes it.
+- Side chats, for a quick question outside the main conversation.
+- Web search.
+- Cards and charts in the conversation.
 
-- **Your own Marcel, on your own phone.** The person who runs Marcel at home adds you with one
-  command. It prints a pairing link; you scan or paste it in the app, and you are in.
-- **One conversation that carries on.** Replies appear as they are written. The conversation
-  survives restarts and dropped connections, and each family member's is their own.
-- **It remembers.** Each member has their own memory, which Marcel keeps up as you talk.
-- **It asks your phone.** What is in your calendar and reminders: the phone answers itself,
-  only for a question that needs it.
-- **It reaches the outside through your family's own connections.** Weather and news today,
-  from a connection service the family builds and runs itself.
-- **Side chats** for a quick question beside the conversation, on a lighter model if you like.
-- **Parents set limits, not read content.** A daily spending limit per member, and Marcel asks
-  first before a tool that changes something.
-- **Named by you.** Each member names their assistant and picks its tone: plain, warm or playful.
-- **Everything in one folder you can open,** `~/.marcel` on the home server, with nightly backups
-  beside it.
+The [board](project/board.md) has the full list and what is being worked on now. The
+[product description](project/design/product.md) covers the longer plan.
 
-It runs on the owner's own home server and iPhone today. Next on the [board](project/board.md):
-the conversation continuing the next day on that phone, asking the phone where it is,
-notifications when a reply arrives while the app is closed, and searching the web.
+## Run it at home
 
-<br clear="right">
+One person in the family sets Marcel up, and should be comfortable with a terminal. The others only
+install the app.
 
-## How it fits together
+You need:
 
-```mermaid
-flowchart LR
-    app["iPhone app<br/>(SwiftUI)"] -- "AG-UI, over HTTPS" --> agent["marcel-agent<br/>the AI, on the home server"]
-    agent -- "Claude API" --> claude["Claude"]
-    agent -- "MCP, with a signed note<br/>naming the member" --> conn["The family's own<br/>connection service"]
-    conn --> world["weather · news · calendar · …"]
-```
+- a home server with Docker
+- a web address that reaches the server (a tunnel works)
+- an API key from your AI provider, such as [Anthropic](https://platform.claude.com) for Claude
+- a Mac with Xcode, because the app is not in the App Store and you install it on the iPhones
+  yourself
+- a paid Apple developer membership, if you want notifications
 
-- **One Marcel per person.** One agent, one continuous conversation. No chat list.
-- **The AI knows no outside service.** Every connection and sign-in lives in the family's own
-  connection service, built with the connection kit in [`src/kit`](src/kit/README.md). Marcel
-  only sees the tools it offers. On the owner's server an older one, **Harry**, still serves too.
-- **Private by default.** A member's conversation, memory and connections are theirs.
-- **Open standards** where they exist: AG-UI between the app and the AI, MCP to the connections.
+Then:
 
-## For developers
+1. [Start the server](docs/running-on-a-home-server.md) and add yourself and your family.
+2. [Build the app](src/ios/README.md) and install it on your iPhone.
+3. [Build your own connections](docs/make-your-family-service.md) when you want Marcel to reach more.
 
-```sh
-make install      # libraries and the git hook
-make check        # the fast quality gates of marcel-agent and the connection kit, in seconds
-make check-all    # everything, including mutation testing
-```
-
-### Settings: `.env` and `.env.local`
-
-Marcel's settings live in two files at the top of the repository. Docker Compose reads both,
-and every line starts with `export`, so a shell can read them too.
-
-| File | In git | What it holds |
-|---|---|---|
-| `.env` | Yes | Every setting, with the value that works out of the box. Never a secret |
-| `.env.local` | No | Your own values and every secret, such as `ANTHROPIC_API_KEY`. A line here wins over the same line in `.env` |
-
-To change a setting, copy its line from `.env` into `.env.local` and change it there. Leave
-`.env` as it is. The settings themselves are described in
-[Running on a home server](docs/running-on-a-home-server.md#settings).
-
-The two files are for Docker Compose on the home server. `make run` on your own machine reads
-neither: export what you need in your shell, at least `ANTHROPIC_API_KEY`. Do not load `.env`
-there: its connection address, `host.docker.internal`, only works inside Docker.
-
-### Find your way
-
-| You want to | Go to |
-|---|---|
-| Install it, run it, or change the code | [docs/](docs/README.md) |
-| Understand what Marcel is and where it is going | [project/design/product.md](project/design/product.md) |
-| See what is being built now | [project/board.md](project/board.md) |
-| Know why something is the way it is | [project/decisions/](project/decisions/README.md) |
-
-### Layout
-
-```
-src/        all code          src/agent    the AI service (Docker service: marcel-agent)
-                              src/kit      the connection kit: what a family builds its own connection service with
-                              src/ios      the iPhone app (SwiftUI)
-docs/       for developers who install, run or change Marcel
-project/    working material: research, design, decisions, the board
-refs/       read-only links to earlier attempts and to Harry's own repository (not in git)
-```
+The [developer documentation](docs/README.md) explains how Marcel works inside and how to change it.

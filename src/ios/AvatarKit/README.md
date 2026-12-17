@@ -12,13 +12,13 @@ Three ways to show an avatar:
 The same code is the same avatar on every phone. `AvatarLook.shuffled()` makes a new one; `shuffled(keeping:)` keeps
 the animal or the colours. `look.main` and `look.second` are the two colours the app takes from it (ADR-015).
 
-`LivingAvatarView(look:state:box:)` shows it. Nothing plays in a loop: it breathes, blinks, glances around and dozes
-off when left alone, as often as its temperament says. It reacts to a tap when the screen counts one up in `taps`.
+`LivingAvatarView(look:state:box:)` shows it. The avatar does not repeat a fixed loop. It breathes, blinks, glances
+around and dozes off when left alone, and its temperament decides how often. It reacts to a tap when the screen counts one up in `taps`.
 
 `look.inWords` says it in words, "A pink giraffe with teal spots", and `look.shortName` "pink giraffe". Screens find the
 member's own avatar in the environment (`\.memberAvatar`); until one is picked it is `AvatarLook.pinkGiraffe`.
 
-| File | What it holds |
+| File | Contents |
 |---|---|
 | `AvatarLook` | The code, the shuffle |
 | `AvatarColours` | The two colours and the shades made from them, light and dark |
@@ -53,7 +53,7 @@ ones the test reports, once the new drawing has been looked at.
   end, then the new loop starts on its first frame.
 - **Sharp pixels.** `AvatarSize` is 24, 32, 44 or 120 points. The sprite is drawn at the largest whole number of
   screen pixels per sprite pixel that fits, so every sprite pixel stays a crisp square.
-- **Quiet when unseen.** The animation pauses off screen and in the background. With Reduce Motion the avatar
+- **Pausing.** The animation pauses off screen and in the background. With Reduce Motion the avatar
   shows each state's first frame and does not move.
 
 ### The sheet

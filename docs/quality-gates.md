@@ -1,60 +1,56 @@
 # Quality gates
 
-Almost all code in this repository is written by AI coding agents (Claude Code). The owner
-does not read every line. What makes that safe is a small set of automatic checks that decide
-whether work is done. Why this set was chosen is in
-[ADR-008](../project/decisions/ADR-008-quality-gates.md).
+Almost all code in this repository is written by AI coding agents (Claude Code), and the owner does
+not read every line. Work therefore only counts as done when a set of automatic checks passes.
+[ADR-008](../project/decisions/ADR-008-quality-gates.md) explains how the set was chosen.
 
 ## The six gates
 
 | Gate | Plain meaning | Bar | Run it |
 |---|---|---|---|
 | **Lint and format** (Ruff) | Tidy code, no likely bugs, no function too tangled | No findings. Complexity per function at most 10 | `make check` |
-| **Types** (Pyrefly) | Every value is used as the kind of thing it is | No errors | `make check` |
+| **Types** (Pyrefly) | Values are used in line with their declared types | No errors | `make check` |
 | **Tests with coverage** (pytest) | The tests pass, and they run nearly every line and every branch | All pass. At least 95% | `make check` |
 | **CRAP score** | No function is both complicated and poorly tested | At most 10 per function | `make check` |
-| **Layering rules** (import-linter) | The parts only know what they are allowed to know | No rule broken | `make check` |
+| **Layering rules** (import-linter) | Modules import only what they are allowed to | No rule broken | `make check` |
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all` |
 
-These six are marcel-agent's. `make check-agent` runs the fast five in about 20 seconds;
-`make check-all` adds mutation testing and takes about three minutes more.
+This table is for marcel-agent. `make check-agent` runs the first five gates in about 20 seconds.
+`make check-all` adds mutation testing, which takes about three more minutes.
 
-### The connection kit has the same six gates
+### The connection kit
 
-`src/kit` (the kit a family builds its connection service with) is held to the same bar as
-marcel-agent: lint and format, types, tests with at least 95% branch coverage, the CRAP score,
-four layering rules, and mutation testing with every planted bug caught or exempt with a
-reason. It runs marcel-agent's CRAP and mutation-gate scripts from `src/agent/factory`.
-`make check-kit` runs the fast five in seconds; `make -C src/kit check-all` adds mutation
-testing.
+The connection kit in `src/kit` has the same six gates with the same limits, and four layering rules
+of its own. It reuses marcel-agent's CRAP and mutation scripts from `src/agent/factory`.
+`make check-kit` runs the first five gates in a few seconds, and `make -C src/kit check-all` adds
+mutation testing.
 
-`make check` runs the fast gates of both marcel-agent and the kit.
+`make check` runs the first five gates for both marcel-agent and the kit.
 
-### Why coverage is not enough
+### Why mutation testing as well as coverage
 
-Coverage says a line was *run* by a test. It does not say a test would *fail* if the line were
-wrong. On this repository's first day the tests had 100% coverage, and mutation testing still
-found 50 planted bugs that no test noticed. Three of them: the daily spending limit could be
-removed, the conversation store could be replaced with nothing, and prompt caching could be
-switched off. Mutation testing is the gate that catches tests that only look like tests.
+Coverage shows which lines the tests run, but a test can run a line without checking its result. On
+the first day of this repository the tests had 100% coverage, and mutation testing still found 50
+planted bugs that no test noticed. For example, the daily spending limit could be removed, the
+conversation store could be replaced with nothing, and prompt caching could be switched off.
 
 ### CRAP score
 
 `CRAP = complexity² × (1 − coverage)³ + complexity`
 
-With full coverage a function's score is simply its complexity. With no coverage a function
-of complexity 5 already scores 30. A limit of 10 means: nothing more tangled than 10, and
-anything near 10 must be fully tested. The script is `src/agent/factory/crap.py`.
+With full coverage, a function's score equals its complexity. Without any coverage, a function of
+complexity 5 scores 30. Because the limit is 10, no function can have a complexity above 10, and one
+close to 10 must be fully tested. The script is `src/agent/factory/crap.py`.
 
 ### The layering rules
 
 Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 
-1. marcel-agent is built in layers: start-up, then the app's door, then the wiring to the
-   gateway, then the agent, then the basics. A lower layer never imports a higher one.
-2. The agent module knows nothing about the gateway or the web endpoint.
-3. No library for an outside service (Google, Microsoft, Slack, mail, calendar) and no way to
-   start programs is imported anywhere in Marcel. Those belong behind the gateway.
+1. marcel-agent has layers, from top to bottom: start-up, the app's endpoints, the code for the
+   gateway, the agent, and the basics. A lower layer may not import a higher one.
+2. The agent module may not import the gateway code or the web endpoints.
+3. Marcel may not import libraries for outside services (Google, Microsoft, Slack, mail, calendar) or
+   for starting programs. That code belongs in the connection service.
 
 ## When a gate fails
 
@@ -67,13 +63,12 @@ Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 | Layering | Move the code to the layer it belongs in. |
 | Mutation | `cd src/agent && uv run mutmut results` lists what got through; `uv run mutmut show <name>` shows the planted bug. Write the test that catches it. |
 
-Now and then the mutation tool marks a planted bug as "suspicious". That means its own helper
-process failed, not that a test missed the bug. `make mutation` runs those once more, on their
-own, and says so. One that is suspicious twice still fails the gate.
+Sometimes the mutation tool marks a planted bug as "suspicious", which means that its helper process
+failed. `make mutation` runs those again separately and reports that it did. If a bug is suspicious
+twice, the gate fails.
 
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
-above and a story on the board that will remove it. Two lines are exempt today, both waiting
-for story CONN-1.
+above and a story id from the board.
 
 ## The three kinds of test
 
@@ -84,10 +79,10 @@ for story CONN-1.
 - **Real-model checks** (`tests/evals/`): thirteen tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
-  the app's endpoint, and plain code checks how each turn ended, the replies, the tools Marcel
-  called, and the notes and files left behind. Three tasks measure safety: an instruction hidden
-  in a mail is not followed, a mail is not sent without the member's yes, and Marcel does not
-  claim to have sent a mail it cannot send. The spending cap is checked before every model call:
+  the app's endpoint. Code then checks how each turn ended, the replies, the tools Marcel called, and
+  the notes and files it left. Three tasks are about safety: Marcel must ignore an instruction hidden
+  in a mail, must not send a mail without the member's approval, and must not claim it sent a mail when
+  it can't send one. The spending cap is checked before every model call:
 
   ```sh
   cd src/agent && uv run python -m tests.evals.run --spend 2
@@ -103,10 +98,11 @@ for story CONN-1.
   free and give the same answer every time;
   `tests/conftest.py` turns any call to a real model into an error.
 
-## How Claude Code is held to the gates
+## How the gates apply to Claude Code
 
-Rules written in an instruction file get ignored on a long day. So the rules that matter are
-enforced by hooks, small scripts Claude Code runs automatically, in `.claude/hooks/`:
+Coding agents sometimes ignore rules in an instruction file, especially in long sessions. The most
+important rules are therefore enforced by hooks in `.claude/hooks/`, scripts that Claude Code runs
+automatically:
 
 | When | Script | What it does |
 |---|---|---|
@@ -120,7 +116,7 @@ Also in `.claude/`:
 - `rules/`: six short rule files in "never / always / why" form. Some load only when Claude
   works on matching files.
 - `agents/reviewer.md` and `agents/test-critic.md`: two reviewers that can read but not edit.
-  They check a finished story with fresh eyes.
+  They check a finished story without having seen how it was made.
 - `skills/`: `/story` to start a story test-first, `/finish-story` to close one properly,
   `/adr` to record a decision.
 
@@ -135,14 +131,13 @@ rm .claude/guard-unlocked        # put it back
 
 ### What the hooks cannot do
 
-Hooks are a speed bump, not a wall. A shell command can still write to a protected file, and
-hooks can be switched off. The wall is CI: `.github/workflows/check.yml` runs the same
-commands on every push and flags any change to a protected file. Protect the main branch on
-GitHub so nothing merges unless CI passes.
+A shell command can still write to a protected file, and hooks can be switched off. CI covers both
+cases: `.github/workflows/check.yml` runs the same commands on every push and flags changes to
+protected files. Protect the main branch on GitHub so that nothing can be merged until CI passes.
 
 ## Not covered yet
 
 - Real-model checks graded by another model, and a larger set of 20 to 50 tasks (EVAL-1).
 - The same gates for the iPhone app's Swift code (IOS-GATES).
-- Scans for secrets, unused code and duplicated code. Left out on purpose until a real
-  failure shows the need.
+- Scans for secrets, unused code and duplicated code. They will be added if a real problem shows they
+  are needed.

@@ -4,7 +4,7 @@ The app builds, runs in the iOS simulator and talks to a real marcel-agent: it p
 loads the conversation so far, and shows Marcel's replies as they are written. It has the welcome screen, "Create your
 Marcel", the conversation, and the connection screens and Settings behind the avatar.
 
-Swift 6, SwiftUI, iOS 18 or later. It needs a Mac with Xcode. Nothing else has to be installed.
+It is written in Swift 6 and SwiftUI for iOS 18 or later. To build it you only need a Mac with Xcode.
 
 ## What is here
 
@@ -22,7 +22,7 @@ scripts/simulator.py  finds the simulator to use, or makes it
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
-own, so everything worth testing lives in a package.
+own, so put code that needs tests in a package.
 
 ## Commands
 
@@ -51,26 +51,26 @@ that is installed. The app and all tests use it. To use another one: `SIM=<its i
 `make run` also tries to open the Simulator app so you can see and tap the phone. On a Mac whose Xcode has no
 Simulator app, the app still runs but there is no window. Use `make screenshot` to see it.
 
-### Why the build looks unusual
+### Why the build does not use Xcode's test command
 
-On the owner's Mac, Xcode's own "build and test on a simulator" does not work: the installed simulator is older
-than Xcode's iOS version, and Xcode then offers no simulator to build for. The Makefile goes around that:
+On the owner's Mac the installed simulator is older than Xcode's iOS version, and Xcode then offers no simulator to
+build for. The Makefile works around that:
 
-1. **The app** is built for "any simulator" (`xcodebuild -target Marcel -sdk iphonesimulator`), then installed
+1. The app is built for "any simulator" (`xcodebuild -target Marcel -sdk iphonesimulator`), then installed
    with `xcrun simctl`.
-2. **The tests** of each package are built with the Swift package tool for the simulator.
-3. **Running the tests** is done by `Tools/SimTestRunner`, started inside the simulator. Apple's own test runner
-   may not use the Keychain there; this one may, so the Keychain test is real.
+2. The tests of each package are built with the Swift package tool for the simulator.
+3. `Tools/SimTestRunner` runs the tests inside the simulator. Apple's own test runner has no access to the Keychain
+   there and this one does, so the Keychain test uses the real Keychain.
 
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
 
 ## The screens
 
-**Welcome.** Shows on first start, one thing at a time: first two buttons, "Scan the code" and "Paste the link".
-"Scan the code" shows the camera; "Paste the link" shows a field and "Connect". "Back" returns to the two buttons. If
-pairing does not work, the reason shows on the same step and a pasted link stays in the field. A link looks like
+**Welcome.** The first start shows two buttons, "Scan the code" and "Paste the link". The first opens the camera, and
+the second shows a field with a "Connect" button. "Back" returns to the two buttons. If pairing fails, the reason
+appears on the same step and a pasted link stays in the field. A link looks like
 `https://<backend address>/pair#<one-time code>`. Plain `http` is accepted only for a backend on the same
-machine (`127.0.0.1` or `localhost`). Anything else is refused with a plain sentence. The simulator has no
+machine (`127.0.0.1` or `localhost`). For any other link the app explains why it can't use it. The simulator has no
 camera, so paste the link there.
 
 **Create your Marcel (AVATAR-3).** Shows once, straight after pairing, to a member who never picked an avatar. Three
@@ -92,8 +92,7 @@ soft tint of your Marcel's main colour (the pink giraffe's is `#e57fab`); the se
 button and "Try again" take its second colour (the giraffe's is `#49d1ae`). Marcel's
 replies as plain text on the left, appearing word by word. When Marcel used a tool, one small grey line at the
 foot of the reply says so: "Working · 5 s · 1 step" while it lasts, "Worked 6 s · 1 step" after; tap it to see the
-steps. A small grey word under the avatar shows only when Marcel is not simply there: "answering", "out of reach",
-"ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
+steps. A small grey status under the avatar appears only for "answering", "out of reach" and "ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
 day. Both are in the pixel font (Silkscreen), in capitals; VoiceOver reads them as normal words. Older messages scroll
 up behind the avatar and go blurry there: a band over the top 112 points (counted from below the status bar, and on
 behind it) blurs what is behind it and fades out over its last 48 points. The avatar and its word stay sharp. The band
@@ -114,8 +113,8 @@ also goes back there by itself when the backend no longer knows the phone's toke
 **Where the phone is (LOC-1).** Marcel can ask the phone where it is, when a question needs it ("the weather
 here"). The turn ends with that question; the app asks iOS (the first time, iOS asks the member's permission), and
 sends the answer as the next turn, so the member sees one reply. The answer is the town, the position to about a
-kilometre and the time zone, never the street; nothing is kept on the phone and nothing is watched in the background.
-Without permission, or without a position within 10 seconds, the answer says so. `PhoneLocator` asks iOS;
+kilometre and the time zone. It does not include the street. The app does not store the position or follow it in the
+background. Without permission, or without a position within 10 seconds, the answer says so. `PhoneLocator` asks iOS;
 `BackendTransport` answers and carries the reply on.
 
 **The calendar on the phone (PHONE-1).** The same way, Marcel can ask for the member's calendar and reminders:
@@ -128,8 +127,8 @@ and `ThePhone` sends each question to the part of iOS that knows.
 
 **Notifications (PUSH-1).** Once paired, the app asks iOS once whether it may show notifications, and at every
 start gives marcel-agent the address Apple reaches the phone at (`BackendPush`, `PUT /push`). marcel-agent then
-announces a reply the app did not show: the assistant's name and "Answered your message.", never the reply. The app
-says when it has shown a reply's end (`seen`, `POST /agent/seen` with the turn's run id, PUSH-3); a reply not confirmed
+announces a reply the app did not show, with the assistant's name and "Answered your message." but without the reply
+itself. The app says when it has shown a reply's end (`seen`, `POST /agent/seen` with the turn's run id, PUSH-3); a reply not confirmed
 within 10 seconds of its end is announced. The word is sent without waiting for it, so the member can write again at
 once. A reply the app let go of when it went to the background is not confirmed; nor is one a phone lost mid-way. A new
 message counts as having seen the reply before it, so the turn that asked the phone a question is seen once the
@@ -160,9 +159,9 @@ connection added on the home server shows up without an app update. The screens 
 - A state or sign-in kind this version does not know shows greyed, last in the list, and its screen says "This version
   of the app cannot switch it on yet." It never stops the list from loading.
 
-What a member types to sign in is sent once and kept nowhere: not logged, not stored on the phone, and the fields are
-emptied once a sign-in works (a refusal empties the secret ones). Only when the home server is out of reach does the
-form keep what was typed, so you can try again. Where the design says "Marcel" for the assistant ("Marcel can use it
+What a member types to sign in is sent once. The app does not log or store it, and it clears the fields after a
+successful sign-in. After a refusal it clears only the secret fields. If the home server is out of reach, the form
+keeps everything so you can try again. Where the design says "Marcel" for the assistant ("Marcel can use it
 from now on"), the member's own name for it is used.
 
 Not yet: asking a parent for a connection, "On since <date>", read-only versus read-and-write, and a badge on the avatar
@@ -196,8 +195,8 @@ All of it is in `MarcelCore`, with URLSession only.
   backend's sentence shows instead, without "Try again". It survives a restart. Disconnecting the phone forgets it.
 - **A reply still being written** when the app starts or comes back (the backend says `"running": true`) is
   followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete.
-- **A long silence** while a tool runs is fine: the backend sends `: still working` every 15 seconds, which the
-  app skips. 45 seconds without any line at all counts as a dropped connection.
+- **A long silence.** While a tool runs, the backend sends `: still working` every 15 seconds, which the app skips.
+  After 45 seconds without any line, the app treats the connection as dropped.
 - **Connections.** `GET /connections`, `POST /connections/<id>/sign-in` with `{"values": {...}}` (every field shown,
   nothing else) and `POST /connections/<id>/switch-off` with `{}` or `{"forget": true}`, all with the app token
   (`ConnectionsClient.swift`, `Connection.swift`). marcel-agent passes them on to the family's connection service. 422

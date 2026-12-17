@@ -1,12 +1,13 @@
 # Running on a home server
 
-One home server is one family. The family's technical member installs Marcel once; everyone
-else only needs the app and the server's address. This page covers `marcel-agent`, the AI
-service, and how it reaches the family's connection service.
+Each family runs its own Marcel on its own server. One person installs it, and the others only need
+the app and a pairing link. This page covers `marcel-agent`, the AI service, and how it connects to
+the family's connection service.
 
 ## Start it
 
-Marcel does not start with nobody in the family, so the order is: build, add yourself, start.
+Marcel needs at least one family member before it can start, so add yourself after building it and
+before starting it.
 
 ```sh
 install -m 600 /dev/null .env.local   # this server's own settings; git keeps the file out
@@ -20,31 +21,32 @@ docker compose ps            # marcel-agent should say "healthy"
 
 ## Settings
 
-Two files beside `docker-compose.yml` hold marcel-agent's settings:
+marcel-agent's settings are in two files next to `docker-compose.yml`:
 
-| File | In git | What it holds |
+| File | In git | Contents |
 |---|---|---|
-| `.env` | Yes | Every setting, with the value that works out of the box. Secrets are empty |
-| `.env.local` | No | This server's own values and every secret. A line here wins over the same line in `.env` |
+| `.env` | Yes | Every setting with its default value. Secrets are empty |
+| `.env.local` | No | The values and secrets for this server. These override `.env` |
 
-Copy a line from `.env` into `.env.local` and change it there; never change `.env` itself. Every
-line starts with `export`, so both files also work in a shell. A server needs at least:
+To change a setting, copy its line from `.env` to `.env.local` and edit it there. Leave `.env` as it
+is. Every line starts with `export`, so you can also load both files in a shell. A server needs at
+least:
 
 ```sh
 export ANTHROPIC_API_KEY=sk-ant-...
 export MARCEL_PUBLIC_URL=https://marcel.example.org
 ```
 
-After a change, run `docker compose up -d marcel-agent`: the running container only sees new
-values after that. marcel-agent does not start without the key of its model's provider
-(`ANTHROPIC_API_KEY` for Claude, `OPENAI_API_KEY` for OpenAI, and so on), and says so in one
-line of its log. To use another provider, set `MARCEL_MODEL` to one of its models, put its key in
-`.env.local`, and set `MARCEL_FALLBACK_MODEL` to `none` or to a model of that provider; see
+Run `docker compose up -d marcel-agent` after a change, because a running container keeps its old
+values. If the key of its model's provider is missing (`ANTHROPIC_API_KEY` for Claude,
+`OPENAI_API_KEY` for OpenAI, and so on), marcel-agent does not start and its log says why. To use
+another provider, set `MARCEL_MODEL` to one of its models, put its key in `.env.local`, and set
+`MARCEL_FALLBACK_MODEL` to `none` or to a model of that provider; see
 [Settings](getting-started.md#settings).
 
-**Installed before the settings moved to these two files?** Your own settings are in `.env`,
-which is now part of the repository, so `git pull` stops with "untracked working tree files
-would be overwritten". Rename yours first, then pull:
+If you installed Marcel before the settings were split into two files, your own settings are in
+`.env`. That file is now part of the repository, so `git pull` stops with "untracked working tree
+files would be overwritten". Rename yours before you pull:
 
 ```sh
 mv .env .env.local && chmod 600 .env.local
@@ -64,27 +66,26 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Cas" --assistant-name Juno --tone playful
 ```
 
-- The command asks for that member's token for the connection service. What you type stays hidden.
-- It prints a **pairing link**. Give it to the member: they open the Marcel app and scan or
-  paste it. The link works once, and for 24 hours.
-- The first member added is the owner. After that a new member is a plain member unless you
-  say `--role parent` or `--role owner`.
+- The command asks for that member's token for the connection service and hides what you type.
+- It then prints a pairing link for the member to scan or paste in the Marcel app. The link can be
+  used once and expires after 24 hours.
+- The first member you add is the owner. Later members have the role `member` unless you pass
+  `--role parent` or `--role owner`.
 - `--daily-budget` is what they may spend per day, in US dollars. Leave it out for no limit.
-- Each member has their own assistant with its own name. `--assistant-name` sets it: 1 to 30
-  characters, on one line, without `<` or `>`. Leave it out and it is called Marcel.
+- `--assistant-name` sets the name of the member's assistant: 1 to 30 characters, on one line, without
+  `<` or `>`. The default is Marcel.
 - `--tone` is how their assistant speaks to them: `plain` (clear and to the point, the
   default), `warm` (kind and encouraging) or `playful` (light, with a touch of humour).
-- No restart is needed; the running backend knows the new member at once.
+- You don't need to restart marcel-agent.
 - `MARCEL_PUBLIC_URL` in `.env.local` must hold the address phones reach Marcel at, starting with
-  `https://`, for example `https://marcel.example.org`. The link is built from it. After you
-  put it in `.env.local` on a Marcel that is already running, run `docker compose up -d` once: the
-  running container only sees the new value after that.
+  `https://`, for example `https://marcel.example.org`, because the pairing link is built from it. If
+  you add it while Marcel is running, run `docker compose up -d` before you add a member.
 
 ## Side chats and their model
 
-Behind the conversation, each member can open side chats for a quick question on the side
-(ADR-017). They are kept until the member deletes them, stored with the conversations in the
-data folder, and they count against the same daily limit as the conversation.
+marcel-agent supports side chats, separate from the main conversation, for quick questions (ADR-017).
+The app has no screen for them yet. They are stored with the conversations until the member deletes
+them, and they count towards the same daily limit.
 
 Side chats can use a lighter, cheaper model than the conversation. Set it in `.env.local` and run
 `docker compose up -d`:
@@ -95,7 +96,7 @@ MARCEL_SIDE_CHAT_MODEL=anthropic:claude-sonnet-5-5
 
 Leave it out, or empty, and side chats use the same model as the conversation (`MARCEL_MODEL`).
 
-## A lost phone, a link that ran out, someone leaving
+## Changing or removing a member
 
 ```sh
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members list
@@ -107,41 +108,44 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members r
 
 - `list` shows every member: id, name, role, daily limit, whether their phone is paired, and
   their assistant's name and tone.
-- `relink` cuts that member's phone off at once and prints a new pairing link. Use it for a
-  lost or replaced phone, and for a link that ran out before it was used.
+- `relink` disconnects that member's phone immediately and prints a new pairing link. Use it when a
+  phone is lost or replaced, or when a link expired before it was used.
 - `change` sets a member's role (`--role`), daily limit (`--daily-budget`), or takes the limit
   away (`--no-daily-limit`), and renames their assistant (`--assistant-name`) or changes its
-  tone (`--tone`). What is not given stays as it was. The only owner cannot stop being one.
+  tone (`--tone`). Options you leave out keep their value. You cannot change the role of the only owner.
   A new name reaches the assistant with the member's next message, and the app shows it the
   next time it loads the conversation.
-- `remove` takes the member out of the family; their phone is let in no longer. Their
-  conversation and what Marcel remembers about them stay on the server. The only owner
-  cannot be removed.
+- `remove` takes the member out of the family and blocks their phone. Their conversation and Marcel's
+  notes about them stay on the server. The only owner cannot be removed.
 
-- **Service and container name:** `marcel-agent`
-- **Port:** 7420, bound to the server itself only (`127.0.0.1`). Put your tunnel or reverse
-  proxy in front of it; do not open the port to the internet directly.
-- **Health check:** `GET /health` answers `{"status":"ok"}`.
-- **Without an app token** only two addresses answer: `/health`, and `/pair`, which needs a
-  pairing code that has not been used.
+## Network access
+
+The service and its container are both called `marcel-agent`. It listens on port 7420 on `127.0.0.1`,
+so it can only be reached from the server itself. Put your tunnel or reverse proxy in front of it
+and don't open the port to the internet directly.
+
+`GET /health` returns `{"status":"ok"}`. The only other address that works without an app token is
+`/pair`, which needs an unused pairing code.
 
 ## The data folder
 
 Everything Marcel keeps is in one folder on the server: `~/.marcel`, in the home folder of the
 user who runs Marcel (`MARCEL_DATA_FOLDER` in `.env`; inside the container it is `/data`).
 
-- **It is a plain folder.** Look in it with `ls`, read a member's notes with any editor, copy it
-  like any other folder. Change a file only while marcel-agent is stopped
-  (`docker compose stop marcel-agent`): Marcel does not expect files to change under it.
-- **Create it yourself, before the first start:** `mkdir -p -m 700 ~/.marcel`. Docker does not
-  create it: a folder Docker makes belongs to root, and Marcel could not write to it. Without the
-  folder, `docker compose up` stops with "bind source path does not exist".
-- **Marcel writes as user id 1000**, the first user on most Linux servers. If that is you, every
-  file in it is yours. If not, give the folder to user 1000: `sudo chown 1000 ~/.marcel`.
-- **Treat it as a secret.** It holds every conversation, `family.json` holds each member's
-  gateway token, and the key files are here. Keep the folder open to you only (mode 700).
+Create the folder before the first start with `mkdir -p -m 700 ~/.marcel`. Docker does not create it,
+because a folder made by Docker belongs to root and Marcel could not write to it. If the folder is
+missing, `docker compose up` stops with "bind source path does not exist".
 
-What is in it:
+Marcel writes as user id 1000, the first user on most Linux servers. If your own id is different, give
+the folder to user 1000 with `sudo chown 1000 ~/.marcel`.
+
+You can open the files with ordinary tools, for example to read a member's notes in an editor. Stop
+marcel-agent first if you want to change anything (`docker compose stop marcel-agent`).
+
+Keep the folder readable by you only (mode 700). It contains every conversation, the key files, and
+each member's gateway token in `family.json`.
+
+Contents:
 
 | File | What |
 |---|---|
@@ -156,9 +160,10 @@ What is in it:
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
 | `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
 
-marcel-agent will not start without `family.json`; adding the first member creates it. It also
-will not start on a `family.json` it cannot read, and its log says what is wrong and where, for
-example `family.json, member 2 ('ben'): 'name' is missing`. Marcel writes the file itself; change a member with the command rather than by hand.
+Adding the first member creates `family.json`, and marcel-agent does not start without it. If the file
+can't be read, marcel-agent does not start either, and the log says what is wrong and where, for
+example `family.json, member 2 ('ben'): 'name' is missing`. Use the commands above to change a member
+instead of editing the file.
 
 ### Moving from the Docker volume
 
@@ -177,9 +182,9 @@ git pull
 docker compose up -d --build marcel-agent
 ```
 
-The volume is left as it was, so going back is `git checkout` of the earlier commit and
-`docker compose up -d marcel-agent`. Once Marcel runs from the folder and the members'
-conversations are there, remove the volume: `docker volume rm marcel-data`.
+This does not change the volume. To go back, check out the earlier commit and run
+`docker compose up -d marcel-agent`. When Marcel runs from the folder and you have checked that the
+conversations are there, remove the volume with `docker volume rm marcel-data`.
 
 ## Backups
 
@@ -190,29 +195,31 @@ docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup
 # Backed up to /backup/2026-12-12, files: 3   (plus one for each file in the members' folders)
 ```
 
-- **Where the copies go:** the folder `marcel-backups` in your home folder on the server (set
-  `MARCEL_BACKUP_FOLDER` in your shell when you run `docker compose` for another place; Docker
-  Compose needs it before it reads `.env.local`). It is a folder of its own, apart from the
-  data folder, so a mistake with one does not take the other.
-- **Create that folder yourself, before starting Marcel:** `mkdir -p -m 700 ~/marcel-backups`.
-  If Docker has to create it, it belongs to root and the backup fails with "permission
-  denied". It must be writable by user id 1000, which is the first user on most Linux servers.
-- **What a copy is:** every database (a file ending in `.sqlite`), wherever it is in the
-  folder, each member's conversation included, copied whole even while Marcel is answering and
-  checked for damage, plus `family.json` and every member's folder of files (`members/`). A link
-  inside a member's folder is copied as a link, never followed. A file in a member's folder that
-  ends in `.sqlite` but is not a database fails the backup, and the error names it.
-- **Before copying, it removes old long tool results:** files in a member's
-  `.pydantic-ai-harness/tool-output/` kept longer than a week, and the folders that leaves empty. Nothing else is removed.
-- **When something is wrong the command fails,** and the earlier copies stay as they were. A
-  day's folder only appears once every file in it is good.
-- **How many are kept:** the newest 14 days (`MARCEL_BACKUPS_TO_KEEP`). Running it twice on one
-  day replaces that day's copy. Folders it did not make are left alone.
-- **Treat the folder as a secret.** `family.json` holds each member's gateway token. What
-  keeps other users of the server out is that the folder, and each day's folder in it, can be
-  opened by you only (mode 700). Keep it that way.
-- **The copies are on the same disk as the data.** They protect against a mistake or a bad
-  update, not against a dead disk. Copy the folder to another machine yourself for that.
+The copies go to `~/marcel-backups` on the server. Create that folder before you start Marcel with
+`mkdir -p -m 700 ~/marcel-backups`. If Docker creates it, it belongs to root and the backup fails with
+"permission denied". User id 1000 must be able to write to it. To use another folder, set
+`MARCEL_BACKUP_FOLDER` in the shell where you run `docker compose`, because Docker Compose needs it
+before it reads `.env.local`.
+
+A backup contains every database in the data folder (files ending in `.sqlite`, including each
+member's conversation), the `.json` files such as `family.json`, the key files and the members' files. Databases are copied
+safely while Marcel is running and then checked for damage. Links in a member's folder are copied as
+links. If a member's folder contains a `.sqlite` file that is not a database, the backup fails and the
+error names the file.
+
+Before copying, the command deletes long tool results older than a week from the members'
+`.pydantic-ai-harness/tool-output/` folders, and any folders this leaves empty. It deletes nothing
+else from the data folder.
+
+The day's folder only appears when every file in it is complete. If something goes wrong, the command
+fails and leaves earlier copies alone. A second backup on the same day replaces the first. The newest
+14 days are kept (`MARCEL_BACKUPS_TO_KEEP`), and folders that the command did not make are left alone.
+
+Keep the backup folder readable by you only (mode 700), as it contains the same secrets as the data
+folder.
+
+The copies are on the same disk as the data, so they help after a mistake or a bad update but are lost
+if the disk fails. Copy the folder to another machine to cover that.
 
 ### Every night
 
@@ -253,9 +260,9 @@ loginctl enable-linger "$USER"     # so it also runs when you are not logged in
 systemctl --user start marcel-agent-backup.service && systemctl --user status marcel-agent-backup.service
 ```
 
-Nobody is told when a night's backup fails; look at
-`systemctl --user status marcel-agent-backup.service` now and then. Between runs it says
-"inactive (dead)" with `status=0/SUCCESS`. That is the good state.
+You don't get a message when a backup fails, so check
+`systemctl --user status marcel-agent-backup.service` from time to time. Between runs, "inactive
+(dead)" with `status=0/SUCCESS` is normal.
 
 ### Putting a copy back
 
@@ -270,18 +277,17 @@ docker compose start marcel-agent
 
 A copy from before 15 December 2026 holds `conversations.sqlite`, all members' conversations in
 one database. Marcel splits it into each member's own at the next start, but not while
-`conversations.sqlite.split` from the earlier split is still in the data folder: it stops and
-says so, rather than write over that file. Move the file somewhere else first.
+`conversations.sqlite.split` from the earlier split is still in the data folder. In that case it stops
+with a message so that the file isn't overwritten. Move the file somewhere else and start again.
 
 ## The connection service
 
 Marcel reaches every outside service through a connection service. Each member's own token
 for it goes in `family.json`.
 
-`docker compose up` starts marcel-agent only. The connection service runs on its own, and
-marcel-agent reaches it at `MARCEL_CONNECTIONS_URL`. By default that is port 7430 on the
-server, which on the owner's server is the older Harry. To start or update only the agent:
-`docker compose up -d --build marcel-agent`.
+`docker compose up` only starts marcel-agent. You run the connection service separately, and
+marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7430 on the server, which
+is where the older Harry runs on the owner's server.
 
 ### A service built with the connection kit
 
@@ -289,13 +295,13 @@ A family can run its own connection service, built with the kit in `src/kit`. Ho
 and run it here: [Make your family's connection service](make-your-family-service.md).
 Point marcel-agent at it with two settings in `.env.local`:
 
-| Setting | What it holds |
+| Setting | Value |
 |---|---|
 | `MARCEL_CONNECTIONS_URL` | The service's MCP address, for example `http://family-kit:7430/mcp` |
 | `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)` |
 
-The app's connection screens go through marcel-agent. It passes three requests on to the
-service, for the member whose phone asks, with a signed note naming them:
+The app's connection screens go through marcel-agent, which forwards three requests to the service
+with a signed note that names the member:
 
 | The app asks | What it does |
 |---|---|
@@ -305,24 +311,24 @@ service, for the member whose phone asks, with a signed note naming them:
 
 - marcel-agent sends them to the same host and port as the service's MCP address, at
   `/connections`. The service must serve both from there; the kit does.
-- The service's answers reach the app unchanged. If the service does not answer within 20
-  seconds, the app is told so in one sentence (status 503).
+- The app gets the service's responses unchanged. If the service does not respond within 20 seconds,
+  the app gets status 503 with a one-sentence explanation.
 - With several kit services (next section), the app gets one list of all their connections,
   and a sign-in or switch-off goes to the service the connection belongs to.
 - Without a kit service, the app shows no connections.
-- The AI never sees any of it.
+- These requests do not go through the AI.
 
-**The sign-ins are kept by the family's service, not by marcel-agent.** Its settings
-`MARCEL_KIT_SECRET_KEY` (the family's key the sign-ins are encrypted with) and `MARCEL_KIT_DATA`
-(the folder they are kept in) go in that service's own environment. marcel-agent never holds
-them and never needs them. Keep a copy of the key: without it every member signs in again.
+The family's service stores the sign-ins, and marcel-agent has no copy of them. Set
+`MARCEL_KIT_SECRET_KEY` (the key that encrypts the sign-ins) and `MARCEL_KIT_DATA` (the folder they are
+stored in) in that service's own environment. Keep a copy of the key, because without it every member
+has to sign in again.
 
 ### Two connection services side by side
 
-marcel-agent can use more than one connection service at once. This is for a move from one to
-another, such as from the older Harry (reached with each member's own connections token) to a
-Harry built with the connection kit: while the new one has weather, news and calendar, and the
-old one still has reMarkable, Slack and the morning page, Marcel uses both.
+marcel-agent can use more than one connection service at once, which helps when you move from one to
+another. On the owner's server, for example, the older Harry uses each member's own connections token
+and is being replaced by a Harry built with the kit. During the move, Marcel can get weather, news and
+calendar from the new one while reMarkable, Slack and the morning page still come from the old one.
 
 Keep the old service where it is, and add the new one in `MARCEL_CONNECTIONS` in `.env.local`:
 
@@ -338,22 +344,24 @@ Use the new Harry's real address and name. Keep the single quotes around the lis
 also needs marcel-agent's public key, as in [Make your family's connection service](make-your-family-service.md).
 Then restart the agent: `docker compose up -d marcel-agent`.
 
-- **Order.** The service in the two older settings comes first, then those in
-  `MARCEL_CONNECTIONS`, in their order. Each entry is `{"url": ..., "service": ...}`; leave
-  `"service"` out (or empty) for a service reached with each member's own token. At most one such
-  service can be used.
-- **Refused at the start**, with one sentence in the log saying why: a list that is not written
-  as above, an address that does not start with `http://` or `https://`, the same address twice,
-  two kit services with the same name, or two services without a name.
-- **Two tools with the same name.** Both Harrys may have a tool by the same name, such as the
-  weather. Only one is offered: a kit service's wins over the older kind, and between two kit
-  services the one listed first wins. The log says once which one was left out. So as each
-  connection moves to the new Harry, Marcel uses the new one for it without any change here.
-- **One service down.** Marcel still answers, with the tools of the services that are up, and
-  says plainly which one is not answering.
-- **The app's connections.** The list holds the connections of every kit service, each saying
-  which service it belongs to. If one kit service does not answer, the app still gets the
-  others'. The older Harry has no connection screens, so it adds nothing to the list.
+The service in the two older settings comes first, followed by the ones in `MARCEL_CONNECTIONS` in the
+order you list them. Each entry is `{"url": ..., "service": ...}`. Leave `"service"` out or empty for a
+service that uses each member's own token. You can have at most one of those.
+
+marcel-agent does not start, and gives the reason in its log, if the list has the wrong format, if an
+address does not start with `http://` or `https://`, if an address or a kit service's name appears
+twice, or if two services have no name.
+
+Two services may have a tool with the same name, such as the weather. Marcel then uses the one from the
+kit service. If both are kit services, it uses the one listed first. The log mentions once which tool
+was left out. This means you don't have to change any setting here each time a connection moves to the
+new Harry.
+
+If one service is down, Marcel keeps answering with the tools of the others and says which service is
+not responding.
+
+The app lists the connections of all kit services that respond and shows which service each belongs to.
+The older Harry has no connection screens, so its connections are not in the list.
 
 When the move is done, point the two older settings at the new Harry
 (`MARCEL_CONNECTIONS_URL` its address, `MARCEL_CONNECTIONS_SERVICE=harry`) and remove
@@ -366,8 +374,8 @@ git pull
 docker compose up -d --build
 ```
 
-Conversations and memory are in the data folder and are not touched by an update. Run the
-backup command first anyway.
+Updating does not change the conversations or memory in the data folder, but run the backup command
+first anyway.
 
 If your install is from before 15 December 2026, its data is still in the Docker volume: follow
 [Moving from the Docker volume](#moving-from-the-docker-volume) instead of the two lines above,
@@ -378,40 +386,50 @@ If your install is from before backups existed (12 December 2026), run
 
 ## What it costs
 
-Each model answer leaves one line in marcel-agent's log with its tokens, never the conversation.
-This prints them per member and day, in UTC: answers, tokens by how they are billed, how often the
-cache had gone cold, the pauses longer than five minutes, the largest prompt, and the dollars:
+marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
+The command below adds them up per member and day (UTC). It prints the number of answers, the tokens by
+how they are billed, how often the prompt cache had expired, the number of pauses longer than five
+minutes, the largest prompt and the cost in dollars:
 
 ```sh
 docker compose logs --timestamps --no-log-prefix marcel-agent \
   | docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.costs
 ```
 
-Docker keeps the log until the container is made again (an update recreates it), so run it before
-updating if you want the days so far.
+Docker deletes the log when it recreates the container, for example during an update. Run the command
+before you update if you want to keep the numbers.
 
 ## Notifications
 
-When Marcel finishes a reply the app did not show, the member's phone shows a notification:
-the assistant's name and "Answered your message.", never the reply itself (what is in a
-notification passes through Apple). A reply that stopped to wait for the phone (its location or
-calendar) or for the member's yes says "Open Marcel to go on." instead. A job the member asked for
-says "Did something you asked for.", "Something you asked for needs you." or "Something you asked
-for could not be done." Nothing is shown while the app is open. The app tells marcel-agent when it
-has shown a reply to its end; a reply it has not confirmed within 10 seconds of its end is
-announced, so a phone that lost its signal or was switched off mid-reply still hears of it. An app
-from before 16 December 2026 never confirms, so every reply is announced; while it is open the
-notification is not shown. Each phone gives its
-address when the app starts; marcel-agent keeps it in `push.json`. A phone cut off with
-`members relink` is told nothing any more.
+When Marcel finishes a reply that the app did not show, the member gets a notification with the
+assistant's name and one of these texts:
 
-This needs the paid Apple developer membership and a key from it, made once:
+| Text | When |
+|---|---|
+| "Answered your message." | The reply is ready |
+| "Open Marcel to go on." | Marcel is waiting for the phone (location or calendar) or for the member's approval |
+| "Did something you asked for." | A job ran |
+| "Something you asked for needs you." | A job is waiting for the member |
+| "Something you asked for could not be done." | A job failed |
+
+Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
+app is open.
+
+The app tells marcel-agent when it has shown a complete reply. If that does not happen within 10
+seconds after the reply ends, marcel-agent sends the notification. This also covers a phone that lost
+its signal or was switched off during the reply. App versions from before 16 December 2026 do not
+confirm replies, so marcel-agent sends a notification for every reply to those.
+
+Each phone sends its push address when the app starts, and marcel-agent stores it in `push.json`. After
+`members relink`, the old phone gets no more notifications.
+
+Notifications need a paid Apple developer membership and a key that you create once:
 
 1. At developer.apple.com, under Certificates, Identifiers & Profiles, then Keys, add a key with
    "Apple Push Notifications service (APNs)" ticked. Download it: a file named
-   `AuthKey_<key id>.p8`. Apple lets you download it once only; keep a copy somewhere safe. If you
-   copy it onto the server, close it to other users there (`chmod 600 AuthKey_<key id>.p8`); the
-   repository ignores `*.p8` files, so it is never committed by accident.
+   `AuthKey_<key id>.p8`. You can only download it once, so keep a copy somewhere safe. If you copy it
+   to the server, make it readable by you only (`chmod 600 AuthKey_<key id>.p8`). Git ignores `*.p8`
+   files in this repository.
 2. Put a copy in the data folder as `apple-push-key.p8`, readable by you only:
 
    ```sh
@@ -422,11 +440,11 @@ This needs the paid Apple developer membership and a key from it, made once:
    `MARCEL_PUSH_TEAM_ID` (your team's id, top right of the developer site), then
    `docker compose up -d marcel-agent`.
 
-Without the key or either id, nothing is sent and everything else works as before. The key is in
-the data folder, so the nightly backup keeps a copy of it.
+If the key or one of the ids is missing, Marcel works normally but sends no notifications. The key is in
+the data folder, so the nightly backup includes it.
 
 ## What is not there yet
 
-- The backups stay on the server's own disk, and nobody is told when one fails.
-- After a reboot the missed backup runs at once, possibly before Marcel is up. That run then
-  fails and the next one is the following night.
+- Backups are only stored on the server's own disk, and there is no alert when one fails.
+- If the server was off at backup time, the backup runs right after it starts, possibly before Marcel is
+  running. It then fails, and the next attempt is the following night.
