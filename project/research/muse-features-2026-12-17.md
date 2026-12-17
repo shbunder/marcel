@@ -186,8 +186,10 @@ giraffe was left out, being the style example. The real eight were drawn by the 
   narwhal all look better in the app. Most blind ones lost their paws, which the owner liked; the working pose
   needs them (`AvatarArtist.drawLaptop`: the paws type on the laptop). So the nine stay as drawn; Marcel draws
   only new animals, shown the nine as examples, with paws unless the animal has none. Asked: would the giraffe
-  get "normal colours" too? No: a recipe names one hue and the app adds its opposite, which is exactly today's
-  pink giraffe with teal spots. A hue that fits the animal is only Marcel's first suggestion for a new one.
+  get "normal colours" too? No: the nine keep their short code and tint, so the pink giraffe keeps its teal spots.
+  (Corrected by the Avatars session: the second colour is the opposite shifted by 0, -15 or +15 degrees; the
+  giraffe's teal is the opposite plus 15, and the plain opposite would be green. A recipe names a main hue and
+  one of those three shifts.) A hue that fits the animal is only Marcel's first suggestion for a new one.
 
 ## Marcel's browser, and taking over when it is stuck
 

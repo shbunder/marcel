@@ -441,8 +441,10 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
   - AVATAR-RECIPE The nine animals as data recipes the app reads (a version number in the format), proven by
     the existing checksums; a reader that refuses bad recipes (today bad data crashes the app); words for
     VoiceOver per recipe; a short code that names a recipe, which never changes once saved; at least one moving
-    part per recipe. A recipe names a hue, not two colours: AvatarPalette works out both, which keeps button text
-    readable for free (its test proves it for 2,000 tints). A few fixed detail colours (white, dark brown,
+    part per recipe. A recipe names a main hue and one of AvatarPalette's three shifts of the opposite (0, -15 or
+    +15 degrees), not two colours: AvatarPalette works out both, which keeps button text readable for free (its
+    test proves it for 2,000 tints). The nine keep their short code and tint, so not one of them changes (the
+    pink giraffe's teal is the opposite plus 15; the plain opposite would be green). A few fixed detail colours (white, dark brown,
     orange). The app runs the rules again whenever it reads a saved recipe and shows the pink giraffe if one
     fails, because the home server checks only shape and size.
   - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)`, drawn on the phone the way `phone_location` works: the
