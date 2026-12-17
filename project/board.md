@@ -454,7 +454,10 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     so the app has one fixed set (scarf, bandana, bow, flower, hat), drawn once in one style like the shared
     eye; the recipe names only which one and where, and neck pieces hang from under the chin. The accessory is
     drawn a little deeper and softer than the button: the button's hue, about 0.12 darker and a quarter less
-    intense in OKLCH (owner picked the middle of three strengths). From the Avatars session: at most about six named colours per drawing, shades
+    intense in OKLCH (owner picked the middle of three strengths). The trial's scarf, a wide bar with one short end at the
+    bottom right, looks a bit like a chat bubble (owner); so does the app's rabbit's scarf, which gets the new
+    one when the accessories are built. The Avatars session proposes stripes all along and one long, wide end
+    with a fringe; the owner has not chosen yet. From the Avatars session: at most about six named colours per drawing, shades
     made by the app; two new rules, the eye against what it sits on and the animal against the dark
     background; hues 62 to 106 are moved to 58 or 110, so a golden bubble may lean slightly orange. The
     stand-in, for a member without an avatar and for a recipe that fails: the two square eyes alone, on gold
