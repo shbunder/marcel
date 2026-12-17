@@ -303,6 +303,8 @@ def test_the_checks_install_then_run_and_stop_at_the_first_failure(
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv('GIT_DIR', 'somewhere')
+        # As inside a landing, which has a folder of its own already: the checks must get theirs.
+        patch.setenv('PYTEST_DEBUG_TEMPROOT', str(tmp_path / 'not-there'))
         assert run_checks(tree, (AGENT, KIT)) is passes
     assert (tree / 'ran').read_text() == ran
 
