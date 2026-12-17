@@ -133,6 +133,35 @@ judge them large and small, because whether three good options come out in one g
 magnifier, a place for a hat), and give the format a version number; (c) then the nine as recipes, then the
 conversation part. The livelier ideas do not need recipes and can come first for the nine.
 
+## Marcel's browser, and taking over when it is stuck
+
+The owner (2026-12-17): Muse shows the browser it uses; "the strong part is it allows the user to take over when
+it's blocked (to log in for example) and then the user can give back control and Muse continues working. This is
+a killer feature." Wireframes: page "Idea: Marcel's browser".
+
+**How others do it.** Muse: "Open browser" in the chat opens a viewer to watch; "Take control of the browser"
+pauses the agent; "Stop the task" ends it. Meta: "When the user takes over control of the browser ... the agent is
+paused and can't act at all"; the agent then carries on inside a session it could not open itself. ChatGPT's agent
+worked the same way: screenshots were off while the person had control, and what they typed was not seen by the
+model. That agent was removed from ChatGPT in August 2026.
+
+**The Marcel way (proposal):**
+- The browser is used only for a job the member asked for (ADR-022), and shows as a live card in the
+  conversation: what it is doing and on which website, with "Watch".
+- Stuck at a sign-in, Marcel asks with a "Needs you" card: "Sign in at the library for me? I never see what you
+  type." Take over: the member sees the live page and the keyboard; Marcel is paused and is sent nothing. "Give
+  back to Marcel": it gets one fresh look and carries on. The conversation records "You took over · you signed in".
+- It runs at home: the password goes from the member's phone into the browser on the family's home server. The
+  sign-in is kept there, per member, so next time Marcel is not stuck; each site can be forgotten.
+- Sending, buying or deleting on a website still asks first. A web page is untrusted text, like a mail.
+- Open questions for the main session: does the browser belong in the family's connection service (it needs the
+  internet, and the sandbox is offline), how the live view reaches the phone, and how input is passed back.
+
+Sources: [Meta, How your Muse agent browses the web](https://www.meta.com/help/superintelligence/2124746764949121/);
+[Muse web browser manual control](https://www.progressiverobot.com/2026/09/27/muse-web-browser-manual-control-muse-agent-users/);
+[AlphaSignal on ChatGPT's agent and sign-in](https://alphasignal.ai/news/openai-s-chatgpt-work-agent-can-now-access-password-protected-sites);
+[Wikipedia, OpenAI Operator](https://en.wikipedia.org/wiki/OpenAI_Operator).
+
 ## A much livelier avatar
 
 Already in the app: breathing, blinks, glances, gestures (smile, hop, twitch, wag, yawn, hum, wink, ponder,

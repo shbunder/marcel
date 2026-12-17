@@ -426,6 +426,11 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     rule, draws it in Python (held to the same pictures as the app by shared test files) and gives the picture
     back to Marcel to look at; three options in a card; the member's tap saves one. Free colours when the
     member explicitly asks (ADR-022). "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE.
+- BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a
+  live card, "Watch", and taking over when it is stuck: the member signs in on the live page, Marcel is paused
+  and sent nothing, then "Give back to Marcel" and it carries on. The sign-in is kept at home per member and can
+  be forgotten. Owner, 2026-12-17: "a killer feature". Where it runs (the family's connection service, as it
+  needs the internet and the sandbox is offline?) and how the live view reaches the phone: the main session's view.
 - FIRST-2 Naming it in the conversation on first start, with a card to switch on connections drawn from
   `GET /connections`. Picking the avatar stays a screen.
 
