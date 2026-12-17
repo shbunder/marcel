@@ -130,8 +130,8 @@ async def test_past_the_share_of_its_window_a_conversation_is_sent_the_summary_a
     assert all(f'message {number} ' in kept for number in range(10))
 
 
-def _with_tool_results(count: int, *, sent_last: int) -> list[ModelMessage]:
-    """`count` exchanges in which Marcel read a long page with a tool before answering."""
+def _tool_results(count: int, *, sent_last: int, words: int = 20_000, said: int = 0) -> list[ModelMessage]:
+    """`count` exchanges in which Marcel read a page of `words` words with a tool, then answered in `said` more."""
     history: list[ModelMessage] = []
     for number in range(count):
         history.append(ModelRequest(parts=[UserPromptPart(f'message {number}')]))
@@ -140,23 +140,28 @@ def _with_tool_results(count: int, *, sent_last: int) -> list[ModelMessage]:
         )
         history.append(
             ModelRequest(
-                parts=[
-                    ToolReturnPart('read_page', f'page {number} ' + 'words ' * 20_000, tool_call_id=f'call-{number}')
-                ]
+                parts=[ToolReturnPart('read_page', f'page {number} ' + 'words ' * words, tool_call_id=f'call-{number}')]
             )
         )
         history.append(
             ModelResponse(
-                parts=[TextPart(f'answer {number}')], usage=RequestUsage(input_tokens=sent_last, output_tokens=10)
+                parts=[TextPart(f'answer {number} ' + 'words ' * said)],
+                usage=RequestUsage(input_tokens=sent_last, output_tokens=10),
             )
         )
     return history
 
 
+def _pages(messages: list[ModelMessage]) -> list[int]:
+    """The pages whose whole text was sent."""
+    return [number for number in range(12) if f'page {number} words' in _texts(messages)]
+
+
 async def test_a_summary_never_splits_a_tool_call_from_its_result(conversations: MemberConversations) -> None:
     model = StandIn()
     agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
-    await _seeded(conversations, _with_tool_results(12, sent_last=270_000))
+    # Short results and long answers: leaving the results out is not enough, so a summary is written.
+    await _seeded(conversations, _tool_results(12, sent_last=270_000, words=100, said=3_000))
 
     for text in ['the new message', 'and one more']:
         await _turn(conversations, agent, model, text)
@@ -233,9 +238,9 @@ def test_claudes_conversations_are_still_summarised_by_anthropic() -> None:
     claude = build_agent(Settings(fallback_model='none'), memory_store=InMemoryMemoryStore(), toolsets=[])
     other = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
 
-    summarising = {'AnthropicCompaction', 'SummarizingCompaction', 'CompactionThreshold'}
+    summarising = {'AnthropicCompaction', 'TieredCompaction', 'CompactionThreshold'}
     assert _kinds(claude) & summarising == {'AnthropicCompaction'}
-    assert _kinds(other) & summarising == {'SummarizingCompaction', 'CompactionThreshold'}
+    assert _kinds(other) & summarising == {'TieredCompaction', 'CompactionThreshold'}
 
 
 def _kinds(agent: MarcelAgent) -> set[str]:
@@ -790,4 +795,187 @@ def test_claude_reached_through_another_service_gets_marcels_own_summaries(model
     )
 
     assert 'AnthropicCompaction' not in _kinds(agent)
-    assert 'SummarizingCompaction' in _kinds(agent)
+    assert 'TieredCompaction' in _kinds(agent)
+
+
+# MODEL-1f: old tool results are left out first; a summary is written only when that is not enough.
+
+
+async def test_past_the_share_old_tool_results_are_left_out_and_no_summary_is_written() -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    # Twelve pages of about 30,000 tokens each: leaving out all but the last four takes it under half the window.
+    history = _tool_results(12, sent_last=270_000)
+
+    with agent.override(model=_answering(model)):
+        result = await agent.run('the new message', message_history=history, deps=ANN)
+
+    assert model.summaries == []
+    [sent] = model.answered
+    # The results of the last four exchanges and of this one stay; the older ones are left out.
+    assert _pages(sent) == [8, 9, 10, 11]
+    assert '8 earlier tool results were cleared to save context. Call the tool again' in _texts(sent)
+    # Every answer is still sent, and the calls with them: only the results are left out.
+    assert all(f'answer {number}' in _texts(sent) for number in range(12))
+    assert 'the new message' in _texts(sent)
+    # The whole conversation keeps every result, for the app and the search.
+    assert _pages(result.conversation.messages) == list(range(12))
+    # With no summary, a side chat is told only the last two messages: never the note.
+    told = where_it_stood(result.all_messages())
+    assert told is not None
+    assert told.content.startswith('The last two messages of the main conversation:')
+
+
+async def test_when_leaving_out_old_tool_results_is_not_enough_a_summary_is_written_too() -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    # Leaving out eight pages of about 15,000 tokens from 390,000 is still above half of GPT-5's 400,000.
+    history = _tool_results(12, sent_last=390_000, words=10_000)
+
+    with agent.override(model=_answering(model)):
+        await agent.run('the new message', message_history=history, deps=ANN)
+
+    assert len(model.summaries) == 1
+    # The summary is written from what was left after the old results were left out; the last page is
+    # among the messages kept word for word after it.
+    assert _pages(model.summaries[0]) == [8, 9, 10]
+    [sent] = model.answered
+    assert SUMMARY in _texts(sent)
+    assert _pages(sent) == [11]
+    assert 'answer 0' not in _texts(sent)
+
+
+async def test_a_conversation_just_past_the_share_with_short_tool_results_is_summarised() -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    # Long answers and short results: leaving the results out frees almost nothing, so the summary is written.
+    history = _tool_results(12, sent_last=270_000, words=10, said=3_000)
+
+    with agent.override(model=_answering(model)):
+        await agent.run('the new message', message_history=history, deps=ANN)
+
+    assert len(model.summaries) == 1
+
+
+async def test_after_old_tool_results_are_left_out_the_next_turns_are_sent_without_them(
+    conversations: MemberConversations,
+) -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    await _seeded(conversations, _tool_results(12, sent_last=270_000))
+
+    for text in ['the new message', 'and one more']:
+        await _turn(conversations, agent, model, text)
+
+    assert model.summaries == []
+    assert [_pages(sent) for sent in model.answered] == [[8, 9, 10, 11], [8, 9, 10, 11]]
+    assert 'the new message' in _texts(model.answered[1])
+    whole = await conversations.of('ann').load('ann', scope='ann')
+    assert whole is not None
+    assert _pages(whole.messages) == list(range(12))
+    assert '[tool result cleared]' not in _texts(whole.messages)
+    assert _texts(whole.messages).count('the new message') == 1
+    assert _texts(whole.messages).count('and one more') == 1
+
+
+async def test_the_app_shows_every_tool_result_and_no_note_that_any_were_left_out(
+    conversations: MemberConversations,
+) -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    await _seeded(conversations, _tool_results(12, sent_last=270_000))
+    await _turn(conversations, agent, model, 'the new message')
+
+    shown = for_the_app(await conversations.of('ann').load_entries('ann', scope='ann') or [])['messages']
+
+    assert 'cleared' not in str(shown)
+    assert [number for number in range(12) if f'page {number} words' in str(shown)] == list(range(12))
+
+
+async def test_a_side_chat_is_told_the_summary_without_the_note_that_tool_results_were_left_out() -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    # A real summary has a blank line between its sections: all of it is told, only the note is left out.
+    sections = '## People\nnone\n\n## Promises\nnone'
+    summarised = [ModelRequest(parts=[CompactionPart(content=sections)]), *_tool_results(12, sent_last=270_000)]
+
+    with agent.override(model=_answering(model)):
+        result = await agent.run('the new message', message_history=summarised, deps=ANN)
+
+    told = where_it_stood(result.all_messages())
+    assert model.summaries == []
+    assert 'cleared to save context' in _texts(result.all_messages())
+    assert told is not None
+    assert told.content.startswith(f'The latest summary of the main conversation:\n{sections}\n\nThe last two messages')
+
+
+@pytest.mark.parametrize(
+    ('sent', 'summaries'),
+    [
+        # Leaving out eight pages of about 15,000 tokens frees about 120,000: from 310,000 that is under half
+        # of GPT-5's 400,000, from 330,000 it is not.
+        (310_000, 0),
+        (330_000, 1),
+    ],
+)
+async def test_a_summary_is_written_only_when_leaving_out_old_results_stays_above_half_the_window(
+    sent: int, summaries: int
+) -> None:
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    with agent.override(model=_answering(model)):
+        await agent.run('the new message', message_history=_tool_results(12, sent_last=sent, words=10_000), deps=ANN)
+
+    assert len(model.summaries) == summaries
+
+
+async def test_half_the_window_is_half_the_assumed_one_for_a_model_with_no_known_window() -> None:
+    model = StandIn()
+    agent = build_agent(
+        Settings(model='mistral:mistral-large-latest', fallback_model='none'),
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[],
+    )
+    # Past 65% of the 128,000 tokens assumed; leaving out eight pages of about 3,000 tokens leaves about
+    # 86,000: above half of 128,000.
+    history = _tool_results(12, sent_last=110_000, words=2_000)
+
+    with agent.override(model=_answering(model, None)):
+        await agent.run('the new message', message_history=history, deps=ANN)
+
+    assert len(model.summaries) == 1
+
+
+async def test_a_turns_own_tool_result_is_kept_once_beside_the_copy_the_library_hands_back(
+    conversations: MemberConversations,
+) -> None:
+    await _seeded(conversations, _exchanges(1, sent_last=100))
+    store = conversations.for_the_model('ann')
+    loaded = await store.load('ann', scope='ann')
+    assert loaded is not None
+    page = ToolReturnPart('read_page', 'page 1 words', tool_call_id='c1')
+    read = ModelRequest(parts=[page])
+    # The library's cleared copy is the same result with other content: same call, same time.
+    cleared = ModelRequest(parts=[replace(page, content='[tool result cleared]')])
+    loaded.messages.extend([read, cleared])
+
+    await store.save(loaded, scope='ann')
+
+    assert (await _whole(conversations)).count('page 1 words') == 1
+    assert '[tool result cleared]' not in await _whole(conversations)
+
+
+async def test_a_result_for_a_call_id_a_server_used_before_is_kept(conversations: MemberConversations) -> None:
+    # Some servers number their calls per turn, so `call_0` comes back in a later turn for another call.
+    earlier = ModelRequest(parts=[ToolReturnPart('read_page', 'page 1 words', tool_call_id='call_0')])
+    await _seeded(conversations, [*_exchanges(1, sent_last=100), earlier])
+    store = conversations.for_the_model('ann')
+    loaded = await store.load('ann', scope='ann')
+    assert loaded is not None
+    loaded.messages.append(ModelRequest(parts=[ToolReturnPart('read_page', 'page 2 words', tool_call_id='call_0')]))
+
+    await store.save(loaded, scope='ann')
+
+    whole = await _whole(conversations)
+    assert (whole.count('page 1 words'), whole.count('page 2 words')) == (1, 1)

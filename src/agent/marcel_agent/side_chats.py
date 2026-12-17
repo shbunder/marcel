@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord
@@ -104,12 +105,24 @@ def _said(messages: Sequence[ModelMessage]) -> Iterator[str]:
 
 def _latest_summary(messages: Sequence[ModelMessage]) -> str | None:
     summaries = [
-        part.content
+        _own_text(part.content, part.metadata)
         for message in messages
         for part in message.parts
         if isinstance(part, CompactionPart) and part.kind == 'summary' and part.content
     ]
     return summaries[-1] if summaries else None
+
+
+# Where the model library notes, in a summary's own data, that old tool results were left out after it (MODEL-1f).
+_CLEARED_NOTE = 'pydantic-ai-harness.compaction.cleared-results.v1'
+
+
+def _own_text(summary: str, metadata: dict[str, Any] | None) -> str:
+    """The summary's own text. A note that old tool results were left out, which the library adds as the last
+    paragraph, tells the main conversation's model to call a tool again: not something for a side chat."""
+    if _CLEARED_NOTE in (metadata or {}):
+        return summary.rpartition('\n\n')[0]
+    return summary
 
 
 def where_it_stood(messages: Sequence[ModelMessage]) -> MainConversationPart | None:

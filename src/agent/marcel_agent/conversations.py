@@ -14,6 +14,7 @@ import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ from pydantic_ai.conversation_store import (
     ConversationRecord,
     ConversationStore,
 )
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
@@ -137,7 +138,7 @@ class TwoCopies(ConversationStore):
             raise ConversationConflict(conversation.conversation_id, message=_SENT_AGAIN)
         added = replace(
             conversation,
-            messages=[*whole.messages, *conversation.messages[start:]],
+            messages=[*whole.messages, *_not_kept_yet(whole.messages, conversation.messages[start:])],
             # Without it the store compares every stored message instead, and adds the same ones. MODEL-1b.
             new_message_index=len(whole.messages),  # pragma: no mutate
         )
@@ -205,6 +206,26 @@ class TwoCopies(ConversationStore):
 
 
 _SENT_AGAIN = 'A message the conversation already holds was sent again. Send it as a new message.'
+
+
+def _not_kept_yet(kept: list[ModelMessage], added: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """`added` without the copies of messages already kept: when old tool results are left out of what is
+    sent, the model library hands back the cleared copies of those messages too (MODEL-1f). A copy holds
+    a result for the same call at the same time as one already kept; a server may use a call's id again."""
+    answered = {_answer(part) for message in kept for part in message.parts if isinstance(part, ToolReturnPart)}
+    new: list[ModelMessage] = []
+    for message in added:
+        results = {_answer(part) for part in message.parts if isinstance(part, ToolReturnPart)}
+        if results & answered:
+            continue
+        answered |= results
+        new.append(message)
+    return new
+
+
+def _answer(result: ToolReturnPart) -> tuple[str, datetime]:
+    """Which call a result answers, and when: what a copy of it keeps."""
+    return result.tool_call_id, result.timestamp
 
 
 def _caught_up(copy: list[ModelMessage], whole: list[ModelMessage]) -> list[ModelMessage] | None:

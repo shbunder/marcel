@@ -10,9 +10,10 @@ the last messages in view after compacting; research the whole of memory, contex
 - The prompt cache (Claude keeps what it has already read, so re-reading it is cheap) lives
   5 minutes.
 - Compaction (Claude summarises the older part of the conversation) happens only when a message
-  would send more than 150,000 tokens. That holds for Claude only. On any other provider Marcel
-  writes its own summary once a message would send more than 65% of the model's window
-  (MODEL-1b, ADR-021, which decides where this goes next).
+  would send more than 150,000 tokens. That holds for Claude only. On any other provider, once a message would send more than 65% of
+  the model's window, Marcel first leaves the results of old tool calls out of what is sent, and
+  writes its own summary only when that does not bring it under half the window (MODEL-1b,
+  MODEL-1f, ADR-021, which decides where this goes next).
 - Memory: Marcel's own notes per member, with tools to read, write, delete and search them.
 
 So a conversation grows to about 150,000 tokens and stays there. Every pause longer than
@@ -87,8 +88,8 @@ done yet, people, dates and preferences not yet in memory. The text is fixed, so
 **6. Keep tool answers small at the source.** A calendar month or a news page stays in the
 conversation until the next compaction, and is re-read on every message. Tools return only what
 the question needs (the phone tools already do). Idle compaction then clears what is left. Clearing
-old tool results between compactions would also break the cache from that point on, so it is not
-worth it for a chat.
+old tool results between compactions would also break the cache from that point on, so Marcel
+does it only at the point it would otherwise write a summary (MODEL-1f).
 
 **7. Measure first, on the home server.** The usage log line added today (tokens per answer: new,
 written to the cache, read from the cache, written as an answer) shows what each member's
