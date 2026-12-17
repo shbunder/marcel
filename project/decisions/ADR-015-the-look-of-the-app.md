@@ -47,6 +47,16 @@ A tab bar with Chat, Today and Activity: one tap closer to those two places, but
 screen and taking room from the conversation. And one fixed brand colour for every member:
 simpler to build, but the owner wants the app to feel like each member's own Marcel.
 
+## Changed on 2026-12-17
+The owner stepped away from the pink giraffe and approved the two square eyes for both the app icon and anyone who
+has no avatar yet, and left the colour open to us. It is **gold** (`#ebc141`, dark outline `#372108`), with blue
+buttons (`#8faffc`).
+- Gold is warm, belongs to no animal in particular, and the eyes stand out on it more than on the five other colours
+  compared (8.8:1; today's pink 5.8:1). Dark text on the blue button measures 7.1:1.
+- Teal and turquoise were set aside because their buttons turn pink again.
+- **One icon for every member.** It no longer follows the avatar's colour, so the 22 built-in icons below are not made.
+- Built: the icon. Not built: the two eyes as stand-in (AVATAR-RECIPE). Until then the pink giraffe below stands in.
+
 ## What follows
 - The design kit needs two colours per member: the main colour, with a soft tint derived from
   it for the bubble, and the second colour for buttons. Until a member picks an

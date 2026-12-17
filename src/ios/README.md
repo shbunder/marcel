@@ -279,7 +279,8 @@ The October 2026 app (linked at `refs/marcel-src/ios`, about 42,000 lines) was t
 - All three screens follow ADR-015: the plain neutral background of the brand set, your bubble in a soft tint of
   your Marcel's main colour, and what you tap to act ("Scan the code", "Connect", "Unlock", send, "Try again") in its second colour
   with dark text. Every screen reads these from one setting (`memberLook`, set in `Marcel/App/RootView.swift`). Links in Marcel's replies are
-  underlined in the text colour. The brand rose is left for the app icon.
+  underlined in the text colour. The app icon is the same for every
+  member: the two square eyes on gold.
 - The avatar thinks, works on its laptop while a tool runs, and talks while the words arrive. The giraffe's old bundled
   picture sheet (`AvatarKit/Sources/AvatarKit/Resources/marcel-giraffe*.png`) is no longer shown by any screen.
 - The first conversation does not greet the new member or offer to connect a calendar (wireframe "Create: first").
