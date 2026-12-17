@@ -45,7 +45,7 @@ Run from the repo root.
 |---|---|
 | `make check` | Fast gates of marcel-agent and the kit |
 | `make check-agent` | marcel-agent only, about 20 seconds: lint, types, tests with coverage, CRAP score, layering rules |
-| `make check-all` | Everything, including mutation testing. Required before a story is done |
+| `make check-all` | Everything, including mutation testing and the tests as another provider. Required before a story is done |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
 | `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |
@@ -64,11 +64,13 @@ code, a hook runs the fast gate of each service you changed, and blocks edits to
 
 ## Protected files
 
-The acceptance tests in `src/agent/tests/acceptance/`, the gate numbers in
-`src/agent/pyproject.toml` and `src/kit/pyproject.toml`, the three Makefiles (top level,
-`src/agent`, `src/kit`), `.claude/hooks/`, `.claude/settings.json`,
-`.githooks/` and `.github/workflows/` belong to the owner. A hook blocks edits to them.
-If one needs to change, stop and say what and why. Never work around the block.
+`.claude/hooks/`, `.claude/settings.json`, `.githooks/` and `.github/workflows/` belong to the
+owner. A hook blocks edits to them. If one needs to change, stop and say what and why. Never work
+around the block.
+
+The acceptance tests in `src/agent/tests/acceptance/`, both `pyproject.toml` files and the three
+Makefiles are open to edit (owner, 2026-12-17). The bar does not move: never lower a gate number,
+never loosen or delete an acceptance test, and name any change to them in the commit and to the owner.
 
 ## Things that are easy to get wrong
 

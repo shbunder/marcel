@@ -1,7 +1,7 @@
 # marcel-agent, the AI service. Run from here, or from the repo root, which passes these on.
 # The limits (coverage floor, CRAP limit, complexity) are the bar. Lowering one needs the owner's say-so.
 
-.PHONY: install fmt lint types test crap arch check mutation check-all run
+.PHONY: install fmt lint types test crap arch check other-provider mutation check-all run
 
 install:  ## Install the pinned libraries
 	uv sync
@@ -41,7 +41,10 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 	uv run mutmut export-cicd-stats
 	uv run python -m factory.mutation_gate mutants/mutmut-cicd-stats.json
 
-check-all: check mutation  ## Everything. Run before calling a story done.
+other-provider:  ## The tests again, as a family on another provider. Free: still the scripted stand-in model.
+	MARCEL_MODEL=openai:gpt-5 uv run pytest
+
+check-all: check other-provider mutation  ## Everything. Run before calling a story done.
 	@echo "check-all: every gate passed"
 
 run:  ## Start marcel-agent on this machine (needs ANTHROPIC_API_KEY and a data folder with family.json)

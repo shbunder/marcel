@@ -18,6 +18,12 @@ not read every line. Work therefore only counts as done when a set of automatic 
 This table is for marcel-agent. `make check-agent` runs the first five gates in about 20 seconds.
 `make check-all` adds mutation testing, which takes about three more minutes.
 
+`make check-all` also runs every marcel-agent test a second time as a family on another provider
+(`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
+it costs nothing and needs no key, but it goes through the code only those families use: two copies of
+the conversation, and Marcel's own summaries. Tests about Marcel's default settings ignore the model
+named in the shell, so they pass both ways.
+
 ### The connection kit
 
 The connection kit in `src/kit` has the same six gates with the same limits, and four layering rules
@@ -73,8 +79,8 @@ above and a story id from the board.
 ## The three kinds of test
 
 - **Acceptance tests** (`tests/acceptance/`): what Marcel must do, seen from the phone, in
-  plain sentences. They go through the same endpoint the app uses. They belong to the owner;
-  coding agents cannot edit them.
+  plain sentences. They go through the same endpoint the app uses. They belong to the owner:
+  a coding agent changes them only when the owner asks, and never loosens one.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
 - **Real-model checks** (`tests/evals/`): thirteen tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
@@ -106,7 +112,7 @@ automatically:
 
 | When | Script | What it does |
 |---|---|---|
-| Before any file edit | `protect-files.sh` | Blocks edits to the owner's files: the acceptance tests, the gate numbers in `pyproject.toml`, the Makefiles, the hooks, CI. Blocks any edit under `refs/`. |
+| Before any file edit | `protect-files.sh` | Blocks edits to the hooks, the Claude Code settings, CI and the git hooks. Blocks any edit under `refs/`. Since 2026-12-17 the acceptance tests, `pyproject.toml` and the Makefiles are open to edit; the rules still forbid lowering a gate or loosening an acceptance test. |
 | Before any shell command | `guard-bash.sh` | Blocks staging everything at once, committing past the gate, and force pushes. |
 | After any file edit | `format-and-lint.sh` | Formats the file and sends lint problems straight back. |
 | When Claude wants to finish | `definition-of-done.sh` | Runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
