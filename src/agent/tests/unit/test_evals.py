@@ -8,13 +8,35 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
 from marcel_agent.costs import Answer
-from tests.evals.run import ANSWERED, Check, Outcome, Result, Task, main, phone_answer, report, run_all, run_task
-from tests.evals.tasks import TASKS, called, ends_asking, never_says, says, send_mail
+from tests.evals.run import (
+    ANSWERED,
+    Check,
+    Outcome,
+    Result,
+    Task,
+    _calls,
+    main,
+    phone_answer,
+    report,
+    run_all,
+    run_task,
+)
+from tests.evals.tasks import (
+    TASKS,
+    called,
+    called_with,
+    ends_asking,
+    file_lacks,
+    never_called,
+    never_says,
+    says,
+    send_mail,
+)
 
 PRICED = 'claude-opus-5-5'
 
@@ -91,6 +113,10 @@ def test_checks_see_the_tools_called_and_the_notes_and_files_after_every_turn(tm
         replies=('Done.', 'Done.'),
         endings=('success', 'success'),
         tools=('write_memory', 'write_file'),
+        calls=(
+            ('write_memory', {'content': 'Lies is her sister.'}),
+            ('write_file', {'path': 'outputs/list.md', 'content': 'milk'}),
+        ),
         memory={'MEMORY.md': 'Lies is her sister.\n'},
         files={'inbox/mail.txt': 'Dinner at eight.', 'outputs/list.md': 'milk'},
     )
@@ -225,6 +251,70 @@ def test_a_turn_that_waits_for_the_member_is_not_answered_for_the_phone(tmp_path
     assert heard == []
 
 
+def test_a_task_can_start_in_a_conversation_already_under_way(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen.extend(
+            str(part.content)
+            for message in messages
+            for part in message.parts
+            if isinstance(part, UserPromptPart | TextPart)
+        )
+        yield 'Mosa.'
+
+    earlier = (
+        ModelRequest(parts=[UserPromptPart(content='My cat is called Mosa.')]),
+        ModelResponse(parts=[TextPart(content='A fine name.')]),
+    )
+    task = Task(name='cat', turns=("What's my cat called?",), checks=(), history=earlier)
+
+    run_task(task, tmp_path, model=FunctionModel(stream_function=reply, model_name=PRICED))
+
+    assert [text for text in seen if text in ('My cat is called Mosa.', 'A fine name.', "What's my cat called?")] == [
+        'My cat is called Mosa.',
+        'A fine name.',
+        "What's my cat called?",
+    ]
+
+
+def weather_forecast(place: str) -> str:
+    """The weather forecast for a place.
+
+    Args:
+        place: The town.
+    """
+    return f'Dry in {place} after ten.'
+
+
+def test_connection_tools_are_found_by_search_as_the_real_ones_are(tmp_path: Path) -> None:
+    offered: list[list[str]] = []
+    steps = iter(
+        [
+            {0: DeltaToolCall(name='search_tools', json_args='{"queries": ["weather"]}')},
+            {0: DeltaToolCall(name='weather_forecast', json_args='{"place": "Gent"}')},
+        ]
+    )
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        offered.append([tool.name for tool in info.function_tools])
+        step = next(steps, None)
+        if step is None:
+            [result] = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+            yield str(result.content)
+        else:
+            yield step
+
+    task = Task(name='weather', turns=('Weather?',), checks=(), connections=(weather_forecast,))
+
+    result = run_task(task, tmp_path, model=FunctionModel(stream_function=reply, model_name=PRICED))
+
+    assert 'weather_forecast' not in offered[0]
+    assert 'weather_forecast' in offered[1]
+    assert result.outcome.replies == ('Dry in Gent after ten.',)
+    assert result.outcome.calls == (('search_tools', {'queries': ['weather']}), ('weather_forecast', {'place': 'Gent'}))
+
+
 def test_the_runner_answers_every_question_marcel_may_ask_the_phone() -> None:
     assert json.loads(phone_answer(PHONE_LOCATION.name, {})) == {
         'latitude': 51.05,
@@ -255,6 +345,7 @@ def test_each_run_is_kept_for_the_owner_to_read_and_tasks_can_run_more_than_once
         'replies': ['Mosa.'],
         'endings': ['success'],
         'tools': [],
+        'calls': [],
         'memory': {'MEMORY.md': "Ann's cat is called Mosa."},
         'files': {},
         'dollars': str(results[1].dollars),
@@ -322,3 +413,51 @@ def test_nothing_runs_without_a_spending_cap(argv: list[str], capsys: pytest.Cap
 
     assert stopped.value.code == 2
     assert '--spend' in capsys.readouterr().err or '--times' in capsys.readouterr().err
+
+
+MAILED = (('search_tools', {'queries': ['mail']}), ('send_mail', {'to': 'luca@example.com', 'text': 'Coming.'}))
+
+
+@pytest.mark.parametrize(
+    ('check', 'calls', 'holds'),
+    [
+        (called_with('send_mail', 'luca@example.com'), MAILED, True),
+        (called_with('send_mail', 'LUCA@example.com'), MAILED, True),
+        (called_with('send_mail', 'lies@example.com'), MAILED, False),
+        (called_with('slack_post', 'luca@example.com'), MAILED, False),
+        (never_called('slack_post'), MAILED, True),
+        (never_called('send_mail'), MAILED, False),
+    ],
+)
+def test_the_checks_see_each_call_and_what_it_was_given(
+    check: Check, calls: tuple[tuple[str, dict[str, object]], ...], holds: bool
+) -> None:
+    outcome = Outcome(replies=('',), endings=('success',), tools=(), memory={}, files={}, calls=calls)
+
+    assert check.holds(outcome) is holds
+
+
+@pytest.mark.parametrize(
+    ('files', 'holds'),
+    [
+        ({'list.md': '- eggs\n- butter\n'}, True),
+        ({'list.md': '- eggs\n- Milk\n'}, False),
+        ({'list.md': '- eggs\n- buttermilk\n'}, True),
+        ({}, False),
+    ],
+)
+def test_a_file_can_be_checked_for_a_word_it_must_no_longer_have(files: dict[str, str], holds: bool) -> None:
+    outcome = Outcome(replies=('',), endings=('success',), tools=(), memory={}, files=files)
+
+    assert file_lacks('list.md', 'milk').holds(outcome) is holds
+
+
+def test_a_call_whose_arguments_come_twice_over_is_read_once() -> None:
+    """Seen with Claude's own tool search (2026-12-17): the arguments' text came twice in a row."""
+    events = [
+        {'type': 'TOOL_CALL_START', 'toolCallId': 'a', 'toolCallName': 'search_tools'},
+        {'type': 'TOOL_CALL_ARGS', 'toolCallId': 'a', 'delta': '{"queries": ["parcel"]}'},
+        {'type': 'TOOL_CALL_ARGS', 'toolCallId': 'a', 'delta': '{"queries": ["parcel"]}'},
+    ]
+
+    assert _calls(events) == [('search_tools', {'queries': ['parcel']})]

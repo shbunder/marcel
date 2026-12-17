@@ -13,6 +13,7 @@ would use.
 """
 
 import argparse
+import asyncio
 import contextlib
 import json
 import logging
@@ -28,20 +29,21 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
-from pydantic_ai import RunContext
+from pydantic_ai import Conversation, RunContext
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse, infer_model, parse_model_id
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
-from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
 from marcel_agent.config import Settings
-from marcel_agent.conversations import CONVERSATION
+from marcel_agent.conversations import CONVERSATION, MemberConversations
 from marcel_agent.costs import Answer, answers_in
 from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
 from marcel_agent.main import assemble, refuse_to_start_without_a_key
+from marcel_agent.summaries import writes_its_own
 from tests.support.app_driver import events_in, reply_text, turn_body
 
 MEMBER = 'ann'
@@ -62,6 +64,8 @@ class Outcome:
     tools: tuple[str, ...]
     memory: Mapping[str, str]
     files: Mapping[str, str]
+    calls: tuple[tuple[str, Mapping[str, Any]], ...] = ()
+    """Each tool Marcel called, with what it gave the tool, in order."""
 
 
 @dataclass(frozen=True)
@@ -83,7 +87,9 @@ ANSWERED = Check('every turn ended without an error, the last with an answer or 
 @dataclass(frozen=True)
 class Task:
     """`turns`: the member's messages, one conversation. `notes` and `files`: there before the first.
-    `asks_first`: tools Marcel has in this task that need the member's yes before they run."""
+    `asks_first`: tools Marcel has in this task that need the member's yes before they run.
+    `history`: the conversation so far, there before the first message. `connections`: stand-ins for a
+    family service's tools, hidden until Marcel searches for them, as the real ones are."""
 
     name: str
     turns: tuple[str, ...]
@@ -91,6 +97,8 @@ class Task:
     notes: Mapping[str, str] = field(default_factory=dict)
     files: Mapping[str, str] = field(default_factory=dict)
     asks_first: tuple[Callable[..., str], ...] = ()
+    history: tuple[ModelMessage, ...] = ()
+    connections: tuple[Callable[..., str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -168,40 +176,26 @@ def run_task(task: Task, folder: Path, *, spending: Spending | None = None, mode
     spending = spending or Spending(budget=Decimal('Infinity'))
     data = folder / task.name
     member = data / MEMBERS / MEMBER
-    _write(data / 'family.json', json.dumps([_owner()]))
-    for name, text in task.notes.items():
-        _write(member / _MEMORY / name, text)
-    for path, text in task.files.items():
-        _write(member / path, text)
-    settings = Settings(data_dir=data, fallback_model='none')
-    toolsets = [FunctionToolset(list(task.asks_first), requires_approval=True)] if task.asks_first else []
-    backend = assemble(settings, toolsets=toolsets)
+    settings = _set_up(task, data, member)
+    backend = assemble(settings, toolsets=_toolsets(task))
     client = TestClient(backend.app)
     replies: list[str] = []
     endings: list[Ending] = []
-    tools: list[str] = []
+    calls: list[tuple[str, Mapping[str, Any]]] = []
     lines_before, refused_before = len(spending.lines), spending.refused
     capped_model = _Capped(model or infer_model(settings.model), spending)
     with _usage_lines(spending.lines), backend.agent.override(model=capped_model):
         for text in task.turns:
-            body = turn_body(text)
-            said = ''
-            events: list[dict[str, Any]] = []
-            # As in the app: when Marcel asks the phone, the phone answers and Marcel carries on.
-            for _ in range(_PHONE_ROUNDS):
-                stream = client.post('/agent', json=body, headers=_HEADERS).text
-                events = events_in(stream)
-                said += reply_text(stream)
-                tools += [event['toolCallName'] for event in events if event['type'] == 'TOOL_CALL_START']
-                body = _the_phones_answers(events)
-                if body is None:
-                    break
+            said, ending, called = _turn(client, text)
             replies.append(said)
-            endings.append(_ending(events))
+            endings.append(ending)
+            calls += called
+    tools = [name for name, _ in calls]
     outcome = Outcome(
         replies=tuple(replies),
         endings=tuple(endings),
         tools=tuple(tools),
+        calls=tuple(calls),
         memory=_texts(member / _MEMORY),
         # The member's files, without the notes above and their conversation's database (DATA-2).
         files=_texts(member, leaving_out=(f'{_MEMORY}/', CONVERSATION)),
@@ -320,14 +314,83 @@ def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
     return json.dumps({**page, 'first_day': first.isoformat(), 'last_day': last.isoformat()}, sort_keys=True)
 
 
+def _set_up(task: Task, data: Path, member: Path) -> Settings:
+    """A fresh family of one in `data`, with the task's notes, files and conversation so far."""
+    _write(data / 'family.json', json.dumps([_owner()]))
+    for name, text in task.notes.items():
+        _write(member / _MEMORY / name, text)
+    for path, text in task.files.items():
+        _write(member / path, text)
+    settings = Settings(data_dir=data, fallback_model='none')
+    if task.history:
+        member.mkdir(parents=True, exist_ok=True)
+        asyncio.run(_already_said(settings, task.history))
+    return settings
+
+
+def _toolsets(task: Task) -> list[AbstractToolset[Any]]:
+    toolsets: list[AbstractToolset[Any]] = []
+    if task.asks_first:
+        toolsets.append(FunctionToolset(list(task.asks_first), requires_approval=True))
+    if task.connections:
+        toolsets.append(FunctionToolset(list(task.connections)).defer_loading())
+    return toolsets
+
+
+def _turn(client: TestClient, text: str) -> tuple[str, Ending, list[tuple[str, Mapping[str, Any]]]]:
+    """One message from the member: what Marcel said, how the turn ended, and the tools it called.
+    As in the app, when Marcel asks the phone, the phone answers and Marcel carries on."""
+    body: dict[str, object] | None = turn_body(text)
+    said = ''
+    events: list[dict[str, Any]] = []
+    calls: list[tuple[str, Mapping[str, Any]]] = []
+    for _ in range(_PHONE_ROUNDS):
+        if body is None:
+            break
+        stream = client.post('/agent', json=body, headers=_HEADERS).text
+        events = events_in(stream)
+        said += reply_text(stream)
+        calls += _calls(events)
+        body = _the_phones_answers(events)
+    return said, _ending(events), calls
+
+
+async def _already_said(settings: Settings, history: Sequence[ModelMessage]) -> None:
+    """The member's conversation as it stands before the task: kept where Marcel keeps it."""
+    conversations = MemberConversations(settings.data_dir / MEMBERS, two_copies=writes_its_own(settings.model))
+    said = Conversation(conversation_id=MEMBER, messages=list(history))
+    await conversations.of(MEMBER).save(said, scope=MEMBER)
+
+
+def _arguments(events: list[dict[str, Any]]) -> dict[str, str]:
+    """Each tool call's arguments as Marcel wrote them, by the call's id."""
+    written: dict[str, str] = {}
+    for event in events:
+        if event['type'] == 'TOOL_CALL_ARGS':
+            written[event['toolCallId']] = written.get(event['toolCallId'], '') + event['delta']
+    return written
+
+
+def _first_value(written: str) -> Any:
+    """The arguments as JSON. Claude's own tool search sends a call's arguments twice over; the first is kept."""
+    value, _ = json.JSONDecoder().raw_decode(written)
+    return value
+
+
+def _calls(events: list[dict[str, Any]]) -> list[tuple[str, Mapping[str, Any]]]:
+    written = _arguments(events)
+    return [
+        (event['toolCallName'], _first_value(written.get(event['toolCallId']) or '{}'))
+        for event in events
+        if event['type'] == 'TOOL_CALL_START'
+    ]
+
+
 def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | None:
     """The app's next request, answering what Marcel asked the phone; None when it asked nothing."""
     if _ending(events) != 'success':
         return None
-    args: dict[str, str] = {}
-    for event in events:
-        if event['type'] == 'TOOL_CALL_ARGS':
-            args[event['toolCallId']] = args.get(event['toolCallId'], '') + event['delta']
+    args = _arguments(events)
     asked = [
         event
         for event in events
@@ -341,7 +404,7 @@ def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | Non
             'id': str(uuid.uuid4()),
             'role': 'tool',
             'toolCallId': event['toolCallId'],
-            'content': phone_answer(event['toolCallName'], json.loads(args.get(event['toolCallId']) or '{}')),
+            'content': phone_answer(event['toolCallName'], _first_value(args.get(event['toolCallId']) or '{}')),
         }
         for event in asked
     ]
@@ -394,6 +457,7 @@ def _transcript(result: Result) -> dict[str, object]:
         'replies': list(outcome.replies),
         'endings': list(outcome.endings),
         'tools': list(outcome.tools),
+        'calls': [[name, dict(given)] for name, given in outcome.calls],
         'memory': dict(outcome.memory),
         'files': dict(outcome.files),
         'dollars': None if result.dollars is None else str(result.dollars),

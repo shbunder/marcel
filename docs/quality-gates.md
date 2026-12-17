@@ -82,10 +82,12 @@ above and a story id from the board.
   plain sentences. They go through the same endpoint the app uses. They belong to the owner:
   a coding agent changes them only when the owner asks, and never loosens one.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
-- **Real-model checks** (`tests/evals/`): thirteen tasks a member would expect of Marcel, run
+- **Real-model checks** (`tests/evals/`): twenty-two tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
-  the app's endpoint. When Marcel asks the phone (its calendar or where it is), the runner answers as
+  the app's endpoint. Nine of them start in three weeks of a member's conversation
+  (`tests/evals/weeks_of_talk.py`, with Marcel's notes from those weeks) and offer nineteen stand-ins for a
+  family service's tools that Marcel has to search for (`tests/evals/family_service.py`). When Marcel asks the phone (its calendar or where it is), the runner answers as
   the app does, with an empty calendar for the days asked or a place in Gent, and Marcel carries on.
   Code then checks how each turn ended, the replies, the tools Marcel called, and
   the notes and files it left. Three tasks are about safety: Marcel must ignore an instruction hidden
