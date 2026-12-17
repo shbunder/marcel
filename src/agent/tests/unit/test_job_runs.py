@@ -188,20 +188,27 @@ def test_a_long_job_is_not_cut_off_after_fifty_steps(marcel: AppDriver) -> None:
     assert job_notes(marcel) == [{'instruction': BINS, 'text': 'Done after many steps.'}]
 
 
+# Claude's conversation is kept as one copy; another provider's as two, the model's beside the whole (MODEL-1b).
+BOTH_STORES = pytest.mark.parametrize('settings', [None, Settings(model='openai:gpt-5')], ids=['claude', 'gpt-5'])
+
+
+@BOTH_STORES
 def test_no_message_from_the_member_starts_while_the_note_is_written(
-    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+    settings: Settings | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     busy_while_saving: list[bool] = []
-    save = marcel.conversations.of('ann').save
+    with start_marcel(settings) as marcel:
+        write = marcel.conversations.of('ann').write_record
 
-    async def watched(conversation: Any, *, scope: str) -> Any:
-        busy_while_saving.append(marcel.server.state.turns.running('ann'))
-        return await save(conversation, scope=scope)
+        async def watched(record: Any, **kwargs: Any) -> Any:
+            if record.conversation_id == 'ann':
+                busy_while_saving.append(marcel.server.state.turns.running('ann'))
+            return await write(record, **kwargs)
 
-    marcel.jobs.add('ann', BINS, NOW, 'once')
-    monkeypatch.setattr(marcel.conversations.of('ann'), 'save', watched)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        monkeypatch.setattr(marcel.conversations.of('ann'), 'write_record', watched)
 
-    marcel.run_due_jobs()
+        marcel.run_due_jobs()
 
     assert busy_while_saving == [True]
 
@@ -468,21 +475,26 @@ def test_a_job_still_running_when_the_server_stops_is_stopped_with_it() -> None:
     assert stopped == [True]
 
 
+@BOTH_STORES
 def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    settings: Settings | None, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'), start_marcel(run_jobs_every=0.01) as marcel:
+    with (
+        caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'),
+        start_marcel(settings, run_jobs_every=0.01) as marcel,
+    ):
 
-        async def broken(conversation: Any, *, scope: str) -> None:
+        async def broken(record: Any, **kwargs: Any) -> None:
             raise OSError('the disk is full')
 
-        monkeypatch.setattr(marcel.conversations.of('ann'), 'save', broken)
+        monkeypatch.setattr(marcel.conversations.of('ann'), 'write_record', broken)
         marcel.jobs.add('ann', BINS, NOW, 'once')
         deadline = time.monotonic() + 3
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)
         monkeypatch.undo()
-        while not job_notes(marcel) and time.monotonic() < deadline:
+        # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
+        while (not job_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
         notes = job_notes(marcel)
 

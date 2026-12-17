@@ -26,7 +26,7 @@ from pydantic_ai.conversation_store import (
     ConversationRecord,
     ConversationStore,
 )
-from pydantic_ai.messages import ModelMessage, ToolReturnPart
+from pydantic_ai.messages import CompactionPart, ModelMessage, ToolReturnPart
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
@@ -209,18 +209,25 @@ _SENT_AGAIN = 'A message the conversation already holds was sent again. Send it 
 
 
 def _not_kept_yet(kept: list[ModelMessage], added: Sequence[ModelMessage]) -> list[ModelMessage]:
-    """`added` without the copies of messages already kept: when old tool results are left out of what is
-    sent, the model library hands back the cleared copies of those messages too (MODEL-1f). A copy holds
-    a result for the same call at the same time as one already kept; a server may use a call's id again."""
+    """`added`, as the whole conversation keeps it, when old tool results were left out of what is sent
+    (MODEL-1f). Without the cleared copies of messages already kept, which the model library can hand back
+    too: a copy holds a result for the same call at the same time as one already kept, since a server may
+    use a call's id again. And without the note that results were left out: in the whole conversation,
+    which may be sent whole again, none were."""
     answered = {_answer(part) for message in kept for part in message.parts if isinstance(part, ToolReturnPart)}
     new: list[ModelMessage] = []
     for message in added:
         results = {_answer(part) for part in message.parts if isinstance(part, ToolReturnPart)}
-        if results & answered:
+        if results & answered or any(_left_out_note(part) for part in message.parts):
             continue
         answered |= results
         new.append(message)
     return new
+
+
+def _left_out_note(part: object) -> bool:
+    """Whether `part` is the library's note that messages or results were left out, not a summary."""
+    return isinstance(part, CompactionPart) and part.kind == 'truncation'
 
 
 def _answer(result: ToolReturnPart) -> tuple[str, datetime]:
