@@ -6,8 +6,15 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    NativeToolSearchCallPart,
+    NativeToolSearchReturnPart,
+    TextPart,
+    ToolReturnPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
@@ -83,6 +90,73 @@ def test_the_phones_answer_reaches_marcel_who_carries_on(marcel: AppDriver) -> N
     assert response.status_code == 200, response.text
     assert reply_text(response.text) == 'You are in Gent.'
     assert [(part.tool_name, part.content) for part in heard] == [('phone_location', PLACE)]
+
+
+def test_after_a_search_of_the_models_own_and_a_question_for_the_phone_its_answer_is_still_answered(
+    marcel: AppDriver,
+) -> None:
+    """LIB-1: Claude searched for tools with its own search and asked the phone in the same step, and the
+    search's result came only with Claude's next reply. The library's stream had not seen the search start
+    there, so the phone's answer ended in an error (seen with the real model, 2026-12-17)."""
+    asked: list[str] = []
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls | Any]:
+        answered = any(isinstance(part, ToolReturnPart) for part in messages[-1].parts)
+        if answered:
+            # As Claude does: the search's result comes at the start of the next reply.
+            yield {
+                0: NativeToolSearchReturnPart(
+                    content={'discovered_tools': []}, tool_call_id='srvtoolu_1', provider_name='anthropic'
+                )
+            }
+            yield 'You are in Gent.'
+            return
+        yield {
+            0: NativeToolSearchCallPart(
+                args={'queries': ['weather']}, tool_call_id='srvtoolu_1', provider_name='anthropic'
+            )
+        }
+        yield {1: DeltaToolCall(name='phone_location', json_args='{}', tool_call_id='ask-1')}
+
+    with marcel.agent.override(model=FunctionModel(stream_function=reply)):
+        first = marcel.post_turn('Where am I?', token='ann-app-token')
+        [question] = [
+            event
+            for event in events_in(first.text)
+            if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] == 'phone_location'
+        ]
+        asked.append(question['toolCallId'])
+        body = turn_body('')
+        body['messages'] = [
+            {'id': str(uuid.uuid4()), 'role': 'tool', 'toolCallId': question['toolCallId'], 'content': WHERE}
+        ]
+        answer = marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ann-app-token'})
+
+    assert [event['type'] for event in events_in(answer.text) if event['type'] == 'RUN_ERROR'] == []
+    assert reply_text(answer.text) == 'You are in Gent.'
+
+
+def test_a_search_of_the_models_own_that_ends_in_the_same_reply_reaches_the_app(marcel: AppDriver) -> None:
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls | Any]:
+        yield {
+            0: NativeToolSearchCallPart(
+                args={'queries': ['weather']}, tool_call_id='srvtoolu_2', provider_name='anthropic'
+            )
+        }
+        yield {
+            1: NativeToolSearchReturnPart(
+                content={'discovered_tools': []}, tool_call_id='srvtoolu_2', provider_name='anthropic'
+            )
+        }
+        yield 'Nothing found.'
+
+    with marcel.agent.override(model=FunctionModel(stream_function=reply)):
+        response = marcel.post_turn('Weather?', token='ann-app-token')
+
+    events = events_in(response.text)
+    [started] = [event['toolCallId'] for event in events if event['type'] == 'TOOL_CALL_START']
+    assert [event['toolCallId'] for event in events if event['type'] == 'TOOL_CALL_RESULT'] == [started]
+    assert reply_text(response.text) == 'Nothing found.'
 
 
 def test_a_new_message_instead_of_the_phones_answer_is_still_answered(marcel: AppDriver) -> None:
