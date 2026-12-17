@@ -391,55 +391,75 @@ then not read the data of other adults, but I can read it from my kids")
 **Marcel's own page, a bar for what is active, a calmer Marcel, avatars on request** (owner, 2026-12-17,
 after trying Meta's Muse; ADR-022; research in `research/muse-features-2026-12-17.md`; wireframes "Idea: better
 than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session writes these rows.)
-- REACT-1 Reactions. Marcel now and then puts one emoji on the member's message; the member can react to a
-  reply, and a thumbs down asks what was wrong. The avatar plays the same feeling for a second. Needs a field
-  on the stored message and a way for Marcel to set it.
-- PROFILE-1 "Your Marcel": tapping the avatar opens a page with the name, look and tone, then Skills, Jobs,
-  Soul, Memory and Connections (and Family, Settings). Replaces the sheet behind the avatar (APP-SHEET).
+- REACT-1 Reactions. Marcel now and then puts a small pixel sign (heart, star, laugh) on the member's message, in
+  the avatar's style, not an emoji: at most about one message in ten, never on a serious one. The member can
+  react to a reply; "Something is not right" in the same menu asks what was wrong (no separate thumbs down). The
+  avatar plays the feeling for a second. Main session: the reaction is a field of Marcel's reply, not a tool call
+  (that would cost a second model request); reactions are stored beside the conversation, never in what the model
+  is sent; "Something is not right" reaches Marcel as a new message.
+- PROFILE-1 "Your Marcel": tapping the avatar opens a page with the name, look and tone, then Jobs, Soul, Memory,
+  Connections and Settings (Family for parents). Starts with the rows that exist today (name, look, tone,
+  Connections, Settings) and grows. Replaces the sheet behind the avatar (APP-SHEET). Name, look and tone live
+  here only; Settings keeps notifications and This phone (today's Settings screen also has them: move them).
 - SOUL-1 A member's own soul text: who their Marcel is, how it talks, what it cares about, editable. It grows
   the existing `AnnounceAssistant` block (name and tone, after INSTRUCTIONS); INSTRUCTIONS stays fixed.
   Marcel may suggest a change, the member approves it; earlier versions are kept. Asking first stays on the
-  server whatever the soul says.
-- MEM-UI The memory page: each fact can be read, corrected and forgotten; download all. Showing where and when
-  a fact was learned needs a memory change first: the notes in `members/<id>/` do not store it per fact today.
+  server whatever the soul says. Suggestions come only from the member's own words, never from mail or web
+  text (as DREAM-1). The same checks as the name (no < or >) and a length limit. Main session: watch out,
+  on_change='append' adds the whole soul again on every edit.
+- MEM-UI The memory page: each fact can be read, corrected and forgotten; download all.
+- MEM-SOURCE Where and when each fact was learned, shown on the memory page. A change to how memory is saved:
+  the notes in `members/<id>/` do not store it per fact today.
 - MEM-IMPORT Bring memory from another assistant: a question to copy into it, a box to paste the answer, one
   tick per fact before anything is kept.
-- SKILLS-1 The Skills page: what Marcel can do beyond talking, each in one line. marcel-agent has no skills
-  mechanism yet; the model library ships one (`skills`), unused so far.
+- SKILLS-1 The Skills page: what Marcel can do beyond talking, each in one line. On hold until there is a skill
+  a member can switch on or off (drawing an avatar would be the first). marcel-agent has no skills mechanism
+  yet; the model library ships one (`skills`), unused so far.
 - BAR-1 A bar under the chat for what is active: the conversation, the side chats, Marcel's work (what it is
-  doing now, its browser too, and what it made). Not
-  settings. Whether side chats also keep the pull-up of ADR-017 is open for the owner.
+  doing now, its browser too, and what it made). Not settings. Needs SIDE-1b and a list of what Marcel made,
+  or the bar has one working place. Whether side chats also keep the pull-up of ADR-017 is open for the owner.
 - CALM-1 Marcel is calm: background work only on what the member asked for, each piece a job they can see and
-  cancel (JOB-3); no feed, no stream of suggestions. Check every place Marcel speaks first against this.
+  cancel (JOB-3); no feed, no stream of suggestions. Check every place Marcel speaks first against this. Open
+  for the owner: the wording clashes with DREAM-1, JOB-5, MODEL-1d and KIT-13, which do background work nobody
+  asked for (the Review session's suggested wording is in its tracker).
 - APP-4c The avatar sits higher (right under the clock, a little smaller) and the blur behind it is lighter,
   as in the wireframe "Higher avatar, lighter blur". Follows APP-4b.
 - Asking for any avatar, in this order (the Avatars session's review, in the research file):
-  - AVATAR-TRIAL Can a model draw good avatars as recipes? First round done outside the repository (UI session,
-    2026-12-17): it draws recognisable animals in one to three tries. Not yet shown: the app's full rules (moving
-    parts, every mood, readable button text) and the app's two-colour palette; the ten used natural colours.
-    Details in the research file. Natural colours by default or two opposite colours is the owner's call.
+  - AVATAR-TRIAL Can a model draw good avatars as recipes? Done outside the repository (UI session, 2026-12-17),
+    in two rounds. Ten new animals in natural colours, then the eight of the nine other than the giraffe redrawn
+    blind in the app's two opposite colours: all recognisable in one to three tries, all on style. Not yet
+    shown: the app's full rules (moving parts, every mood, readable button text). Details in the research file.
   - AVATAR-ALIVE A much livelier avatar for the nine first: a small prop per kind of tool (magnifier, umbrella,
-    calendar, envelope), watching the member type, one mood per reply (with REACT-1), petting by holding it,
-    dizzy when the phone is shaken, morning stretch, asleep in quiet hours, raindrops, a December scarf, a
-    birthday hat. Never over the text; off with Reduce Motion. Decides what a recipe must carry.
+    calendar, envelope), watching the member type, a mood only when a reply calls for one (with REACT-1),
+    petting by holding it, morning stretch, asleep in quiet hours, a December scarf, a birthday hat. At most one
+    avatar moment per reply; plain replies stay plain. Never over the text; off with Reduce Motion. Not: dizzy
+    when the phone is shaken (the iPhone's shake-to-undo pops up), raindrops where you are (needs the location
+    and weather unasked, against CALM-1 and LOC-1). Decides what a recipe must carry.
   - AVATAR-RECIPE The nine animals as data recipes the app reads (a version number in the format), proven by
     the existing checksums; a reader that refuses bad recipes (today bad data crashes the app); words for
-    VoiceOver per recipe; a short code that names a recipe, which never changes once saved.
-  - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)` on the home server: checks the recipe by every
-    rule, draws it in Python (held to the same pictures as the app by shared test files) and gives the picture
-    back to Marcel to look at; three options in a card; the member's tap saves one. Free colours when the
-    member explicitly asks (ADR-022). "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE.
+    VoiceOver per recipe; a short code that names a recipe, which never changes once saved; at least one moving
+    part per recipe. If the owner agrees that a member's wish changes the hue only, a recipe's colours are hues,
+    not free colour values.
+  - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)`, drawn on the phone the way `phone_location` works: the
+    app checks the recipe by its own rules, draws it and answers with the picture for Marcel to look at; the
+    home server checks only the recipe's shape and size. (A Python copy of the drawing was dropped: it would
+    rebuild about 2,000 lines of movement and double every AVATAR-ALIVE addition; a Linux build of a plain
+    Swift part is the fallback.) Three options in a card; the member's tap saves one and goes into the
+    conversation as their message. Marcel reads the current recipe only when asked to change it (AVATAR-2).
+    "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE. Biggest row of this group.
 - BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a
   live card, "Watch", and taking over when it is stuck: the member signs in on the live page, Marcel is paused
   and sent nothing, then "Give back to Marcel" and it carries on. The sign-in is kept at home per member and can
-  be forgotten. Owner, 2026-12-17: "a killer feature". Main session's view: a browser connection in the family's
-  connection service, never in marcel-agent; the live view is the browser's own screen stream, 2 to 5 pictures a
-  second, through marcel-agent to the phone; while the member has control the connection answers "paused" and
-  passes nothing on. Sign-ins encrypted at home. About 300 MB per browser, so one per family at a time, others
-  wait. Needs a live channel in the kit, its own KIT row when this is taken up. Where it shows (owner,
-  2026-12-17): under the bar, in Marcel's work, not behind the avatar.
-- FIRST-2 Naming it in the conversation on first start, with a card to switch on connections drawn from
-  `GET /connections`. Picking the avatar stays a screen.
+  be forgotten. Owner, 2026-12-17: "a killer feature". Where it shows (owner, 2026-12-17): under the bar, in
+  Marcel's work, not behind the avatar. Main session's view: a browser connection in the family's connection
+  service, never in marcel-agent; while the member has control the connection answers "paused" and passes
+  nothing on; sign-ins encrypted at home. Must: block private and local addresses (the browser sits inside the
+  home network). Typing into a picture of a page loses AutoFill and passkeys, so test first: sign in on the phone
+  in a normal web view and hand the cookies over. "Watch" can be a picture refreshed every few seconds. One
+  browser with a profile per member (about 300 MB), rather than one per family. A live channel in the kit gets
+  its own KIT row when this is taken up.
+- FIRST-2 After the first message, a card to switch on connections, drawn from `GET /connections`. Naming,
+  look and tone stay the screens AVATAR-3 built (the Review session; naming in the chat is open for the owner).
 
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.

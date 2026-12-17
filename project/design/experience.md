@@ -87,7 +87,8 @@ Decided on 2026-12-17 (ADR-022, replacing ADR-015's sheet; not built): the avata
 "Your Marcel", for setting it up: the name, look and tone, then Skills, Jobs, Soul, Memory and
 Connections. What is active (the conversation, the side chats, Marcel's work and its browser) is in a bar under
 the chat. Today the app still has the sheet: the avatar and the assistant's name, then Connections,
-This phone and Disconnect. The places below are what the page and the bar will hold.
+This phone and Disconnect. The places below are what the page and the bar will hold. Name, look and tone
+are set on "Your Marcel" only; Settings keeps notifications, quiet hours and This phone.
 
 ### Soul (decided 2026-12-17, not built)
 Who the member's Marcel is, in plain words they can read and change: who it is, how it talks, what
@@ -97,7 +98,8 @@ or deletes is kept by the home server, whatever the soul says.
 
 ### Skills (decided 2026-12-17, not built)
 What Marcel can do beyond talking, each in one line, such as drawing a new avatar on request.
-Marcel has no skills mechanism yet.
+Marcel has no skills mechanism yet. On hold until there is a skill a member can switch on or off; until
+then there is no Skills row on the page.
 
 ### Today
 One finite daily brief, written once in the morning: what is on, what changed, what Marcel

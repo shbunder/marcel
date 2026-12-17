@@ -152,6 +152,22 @@ each round.
   by default, or two opposite colours, is the owner's call; if it is the second, the trial has to be redone in
   that palette.
 - **Moving parts:** the sloth has none, so it would only breathe, hop and blink. A recipe needs at least one.
+
+**Second round: redrawing the nine we already have (owner's question, 2026-12-17).** The model drew the
+crocodile, frog, rabbit, narwhal, axolotl, octopus, bat and duck blind (it could not see the app's drawings), in
+the app's palette: one main colour, its exact opposite as the second, their shades, pink and dark brown. The
+giraffe was left out, being the style example. The real eight were drawn by the same renderer beside them.
+- All eight are recognisable large and at 24 points, in two tries (frog, rabbit, narwhal, axolotl, duck) or three
+  (crocodile, octopus, bat). All pass the renderer's four rules. They are more detailed than ours and fill the box
+  more, and still look like one family.
+- The two-colour palette works when the second colour has an obvious job: the narwhal's tusk, the rabbit's bow,
+  the frog's spots, the axolotl's gills. It is weakest where an animal needs a fixed colour: the duck's orange
+  bill came out peach. A few fixed colours for details (white, brown, orange) would cover that.
+- Not like for like: the model chose each animal's main colour (green crocodile, blue narwhal), and some with
+  their own lightness (a sandy rabbit). The app keeps lightness and intensity fixed and lets the member pick the
+  hue; ours are shown in the default pink. The real ones lack the app's one-pixel shading.
+- So: drawing in the app's palette is not the problem. Free colours are a choice about buttons, bubbles and the
+  family look, not about whether the model can draw.
 - Weak: animals known mainly from the side (the dinosaur reads as "a dinosaur", not a T-rex); white animals
   (the light shade disappears on the light background); limbs held across the body (the sloth's body is messy).
 - Sameness: every animal sits in the same front pose, and the second colour is nearly always a neckerchief.

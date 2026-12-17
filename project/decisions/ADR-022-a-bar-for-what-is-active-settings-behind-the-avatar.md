@@ -1,7 +1,8 @@
 # ADR-022: A bar under the chat for what is active; Marcel's settings behind the avatar; a calmer Marcel
 
-Date: 2026-12-17 · Status: decided by the owner, on wireframes. Not built. Replaces two points of
-[ADR-015](ADR-015-the-look-of-the-app.md): "there is no tab bar" and "the avatar opens a sheet with the places".
+Date: 2026-12-17 · Status: decided by the owner, on wireframes. Not built. Replaces three points of
+[ADR-015](ADR-015-the-look-of-the-app.md): "there is no tab bar", "the avatar opens a sheet with the places", and
+the colour rule, which is now a guideline.
 
 ## Decision
 - **A bar under the chat holds what is active:** the main conversation, the side chats, and Marcel's work: what
@@ -34,4 +35,7 @@ ADR-015's single button with a sheet: the quietest screen, with nothing below th
 - Side chats move from "pull up past the end" (ADR-017) to the bar, or both: open, for the owner to confirm.
 - Free colours can make a button hard to read. The app must keep the button's text readable whatever the colours
   (dark or light text, whichever passes).
+  The Review session measured that this cannot be promised: on a mid colour neither text reaches 4.5:1 (4 of the
+  trial's 10 colours), and a very light main colour makes the bubble vanish. Its proposal, open for the owner: a
+  member's wish changes the hue only; lightness and intensity stay the app's own steps.
 - Board rows: REACT-1, PROFILE-1, SOUL-1, MEM-UI, MEM-IMPORT, SKILLS-1, BAR-1, the AVATAR rows, FIRST-2, APP-4c.
