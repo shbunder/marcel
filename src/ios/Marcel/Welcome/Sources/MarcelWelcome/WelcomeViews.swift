@@ -145,16 +145,17 @@ struct Scrolling<Content: View>: View {
     }
 }
 
-/// The bundled giraffe, waving hello.
+/// The member's avatar; before a member is known, the pink giraffe.
 struct WelcomeAvatar: View {
     var still: Bool
+    @Environment(\.memberAvatar) private var avatar
 
     var body: some View {
         Group {
             if still {
-                AvatarFrameView(frame: SpriteSheet.giraffe.loop(for: .idle).firstFrame, size: .large)
+                AvatarStillView(look: avatar, box: 120)
             } else {
-                AvatarView(state: .idle, size: .large)
+                LivingAvatarView(look: avatar, state: .idle, box: 120)
             }
         }
         .accessibilityHidden(true)

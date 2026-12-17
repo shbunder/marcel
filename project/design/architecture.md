@@ -253,11 +253,10 @@ server's files, one work folder per member. Anything outside goes through a conn
 - For each member marcel-agent holds that member's **connections token** and passes it on to
   an older gateway service; a kit service gets a signed note instead. The model never sees
   either token.
-- Each member's assistant has its own name, tone and avatar **(built on the server)**. The owner's
-  command sets the name and tone; the app can change all three, though its screens for that are
-  not built yet (AVATAR-3). "Marcel" stays the name of the app and of the home server (ADR-015, ADR-018).
-- Planned for M2: joining with a one-time invite, creating your Marcel (picking the name, avatar and tone in the app),
-  and parents managing members and limits by asking their own Marcel. Those management
+- Each member's assistant has its own name, tone and avatar **(built)**. The owner's command sets
+  the name and tone; the member chooses all three in the app after pairing, and can change each
+  later in Settings. "Marcel" stays the name of the app and of the home server (ADR-015, ADR-018).
+- Planned for M2: joining with a one-time invite, and parents managing members and limits by asking their own Marcel. Those management
   actions are ordinary tools, offered only to parents and the owner, and each asks first.
 
 ## Where things are kept

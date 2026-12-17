@@ -11,15 +11,24 @@ public struct ChatScreen: View {
     var phone: PairedBackend?
     /// The member's connections, for the "Connections" row of the sheet and the screens behind it. Nil: no row.
     var connections: ConnectionsModel?
+    /// The member's own assistant, for Settings behind the avatar.
+    var yours: YourMarcelModel
     var disconnect: () -> Void
 
+    /// The full screens behind the sheet.
+    private enum Place: String, Identifiable {
+        case connections, settings
+        var id: Self { self }
+    }
+
     @State private var showsSheet: Bool
-    @State private var showsConnections = false
-    /// "Connections" was tapped: the sheet closes first, then Connections opens.
-    @State private var opensConnections = false
+    @State private var place: Place?
+    /// What was tapped in the sheet: the sheet closes first, then this opens.
+    @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
     @FocusState private var typing: Bool
+    @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
 
@@ -27,10 +36,11 @@ public struct ChatScreen: View {
     private static let end = "chat.end"
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
+        self.yours = yours
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
@@ -50,23 +60,29 @@ public struct ChatScreen: View {
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
             .sheet(isPresented: $showsSheet, onDismiss: {
-                if opensConnections {
-                    opensConnections = false
-                    showsConnections = true
-                }
+                place = opens
+                opens = nil
             }) {
                 PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
-                    opensConnections = true
+                    opens = .connections
+                    showsSheet = false
+                }, openSettings: {
+                    opens = .settings
                     showsSheet = false
                 }, close: { showsSheet = false }) {
                     showsSheet = false
                     disconnect()
                 }
+                .memberAvatar(avatar)
             }
-            .fullScreenCover(isPresented: $showsConnections) {
-                if let connections {
-                    ConnectionsScreen(model: connections) { showsConnections = false }
-                        .environment(\.memberLook, look)
+            .fullScreenCover(item: $place) { open in
+                switch open {
+                case .connections:
+                    if let connections {
+                        ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
+                    }
+                case .settings:
+                    SettingsScreen(model: yours) { place = nil }
                 }
             }
     }
@@ -102,7 +118,7 @@ public struct ChatScreen: View {
 enum FeedMetrics {
     static let spacing: CGFloat = PixelMetrics.steps(6)
     static let inset: CGFloat = PixelMetrics.steps(7)
-    /// The avatar's box at the top. The 42-pixel giraffe zooms by whole numbers, so a 96 pt box draws it 84 pt wide
+    /// The avatar's box at the top. The 42-pixel avatar zooms by whole numbers, so a 96 pt box draws it 84 pt wide
     /// (ADR-015: about 84 points).
     static let avatar: CGFloat = 96
 }
@@ -114,11 +130,12 @@ struct ChatAvatarButton: View {
     var avatar: AvatarState
     var word: String?
     var open: () -> Void
+    @Environment(\.memberAvatar) private var look
 
     var body: some View {
         Button(action: open) {
             VStack(spacing: 0) {
-                AvatarView(state: avatar, box: FeedMetrics.avatar, name: name)
+                LivingAvatarView(look: look, state: avatar, box: FeedMetrics.avatar, name: name)
                 if let word { StatusWord(text: word) }
             }
             .contentShape(Rectangle())
@@ -128,7 +145,7 @@ struct ChatAvatarButton: View {
         .padding(.bottom, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(word.map { "\(name), \($0)" } ?? name)
-        .accessibilityHint("Shows your connections and this phone")
+        .accessibilityHint("Shows your connections, settings and this phone")
         .accessibilityAddTraits([.isButton, .isHeader])
     }
 }

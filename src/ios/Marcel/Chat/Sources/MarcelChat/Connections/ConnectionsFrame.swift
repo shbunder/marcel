@@ -70,6 +70,8 @@ struct ScreenHeader: View {
                         .foregroundStyle(Neutral.quiet(scheme).color)
                 }
             }
+            // Large text takes more lines, never an ellipsis.
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

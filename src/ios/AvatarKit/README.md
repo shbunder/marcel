@@ -1,10 +1,10 @@
 # AvatarKit: the avatar
 
-Two ways to show an avatar:
+Three ways to show an avatar:
 
-- `LivingAvatarView` draws any avatar from its short code. No screen uses it yet: members choose one in AVATAR-3.
-- `AvatarView` plays the pink giraffe from a sprite sheet (one picture holding every frame). This is what the app
-  shows today.
+- `LivingAvatarView` draws any avatar from its short code, alive. The app shows this one.
+- `AvatarStillView` is the same avatar as one still picture: in a list, on a button, in the app switcher.
+- `AvatarView` plays the pink giraffe from a sprite sheet (one picture holding every frame). No screen uses it any more.
 
 ## Avatars drawn by code
 
@@ -15,6 +15,9 @@ the animal or the colours. `look.main` and `look.second` are the two colours the
 `LivingAvatarView(look:state:box:)` shows it. Nothing plays in a loop: it breathes, blinks, glances around and dozes
 off when left alone, as often as its temperament says. It reacts to a tap when the screen counts one up in `taps`.
 
+`look.inWords` says it in words, "A pink giraffe with teal spots", and `look.shortName` "pink giraffe". Screens find the
+member's own avatar in the environment (`\.memberAvatar`); until one is picked it is `AvatarLook.pinkGiraffe`.
+
 | File | What it holds |
 |---|---|
 | `AvatarLook` | The code, the shuffle |
@@ -23,6 +26,7 @@ off when left alone, as often as its temperament says. It reacts to a tap when t
 | `AvatarFaces` | Eyes, brows, mouths and the marks beside the head |
 | `PixelCanvas`, `AvatarArtist` | Drawing one pose |
 | `AvatarBrain` | Which pose, moment by moment |
+| `AvatarWords` | An avatar in words, and the pink giraffe |
 
 Rules every avatar keeps, each with a test in `AvatarRuleTests`:
 

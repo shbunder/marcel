@@ -1,0 +1,90 @@
+import AvatarKit
+import MarcelCore
+import Observation
+
+/// Who this phone belongs to: nobody until it is paired, then one member until it is disconnected.
+@MainActor
+@Observable
+public final class PhoneModel {
+    public private(set) var member: MemberModel?
+
+    @ObservationIgnored private let pairing: Pairing
+    @ObservationIgnored private let unsent: any UnsentStore
+    @ObservationIgnored private let transport: (PairedBackend) -> any ChatTransport
+    @ObservationIgnored private let connections: (PairedBackend) -> any ConnectionsClient
+    @ObservationIgnored private let assistant: (PairedBackend) -> any AssistantClient
+
+    /// The last three make what talks to the backend this phone is paired with. `creates` starts with "Create your
+    /// Marcel" on a phone that is already paired, for a screenshot.
+    public init(pairing: Pairing, unsent: any UnsentStore, creates: Bool = false,
+                transport: @escaping (PairedBackend) -> any ChatTransport,
+                connections: @escaping (PairedBackend) -> any ConnectionsClient,
+                assistant: @escaping (PairedBackend) -> any AssistantClient) {
+        self.pairing = pairing
+        self.unsent = unsent
+        self.transport = transport
+        self.connections = connections
+        self.assistant = assistant
+        member = pairing.backend.map { member(for: $0, creates: creates) }
+    }
+
+    /// The avatar every screen shows, with its colours.
+    public var avatar: AvatarLook { member?.chat.assistant.look ?? .pinkGiraffe }
+
+    /// The backend no longer knows this phone.
+    public var signedOut: Bool { member?.signedOut ?? false }
+
+    /// Pairs with what was scanned or pasted. Throws the reason it did not work.
+    public func pair(_ text: String) async throws {
+        let backend = try await pairing.pair(text)
+        member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
+    }
+
+    /// "Disconnect this phone", or the backend no longer knows it: the token, the address and the unsent messages go.
+    public func forget() {
+        pairing.forget()
+        unsent.save([])
+        member = nil
+    }
+
+    private func member(for backend: PairedBackend, creates: Bool) -> MemberModel {
+        // It starts with the assistant kept with the pairing, so its name and avatar show at once.
+        let chat = ChatModel(transport: transport(backend), unsent: unsent, assistant: backend.assistant,
+                             remember: { [pairing] in pairing.remember($0) })
+        return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend)),
+                           assistant: assistant(backend), creates: creates)
+    }
+}
+
+/// Everything the app shows of the member this phone belongs to.
+@MainActor
+@Observable
+public final class MemberModel {
+    public let backend: PairedBackend
+    public let chat: ChatModel
+    public let connections: ConnectionsModel
+    /// Their own assistant, to change.
+    public let yours: YourMarcelModel
+    /// "Create your Marcel", from pairing until it is done.
+    public private(set) var create: CreateMarcel?
+
+    init(backend: PairedBackend, chat: ChatModel, connections: ConnectionsModel, assistant: any AssistantClient,
+         creates: Bool) {
+        self.backend = backend
+        self.chat = chat
+        self.connections = connections
+        let yours = YourMarcelModel(assistant: chat.assistant, client: assistant) { chat.take($0) }
+        self.yours = yours
+        create = creates ? CreateMarcel(model: yours) : nil
+        connections.assistantName = chat.assistantName
+        // The conversation hears of every change first, its own loads and what is saved here; the others from it.
+        chat.assistantChanged = { [weak connections, weak yours] now in
+            connections?.assistantName = now.name
+            yours?.heard(now)
+        }
+    }
+
+    public func created() { create = nil }
+
+    var signedOut: Bool { chat.signedOut || connections.signedOut || yours.signedOut }
+}

@@ -49,11 +49,16 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     /// What `follow()` replays.
     func latestTurnIs(_ updates: [TurnUpdate]) { lock.withLock { followed = updates } }
 
+    /// Happens after a load was asked and before its answer arrives.
+    var whileLoading: (@Sendable () async -> Void)?
+
     func conversation() async throws -> Conversation {
-        try lock.withLock {
+        let answer = lock.withLock {
             loads += 1
-            return try (history.count > 1 ? history.removeFirst() : history[0]).get()
+            return history.count > 1 ? history.removeFirst() : history[0]
         }
+        await whileLoading?()
+        return try answer.get()
     }
 
     func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {

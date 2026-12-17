@@ -1,6 +1,5 @@
 import Foundation
 import MarcelCore
-import PixelKit
 
 /// What the app starts with: how it pairs, what answers in the conversation, and where unsent messages are kept.
 /// The development switches below are compiled out of release builds.
@@ -10,6 +9,8 @@ struct AppStart {
     var transport: (PairedBackend) -> any ChatTransport
     /// The connection screens' requests for the backend this phone is paired with.
     var connections: (PairedBackend) -> any ConnectionsClient
+    /// Changes the member's own assistant at the backend this phone is paired with.
+    var assistant: (PairedBackend) -> any AssistantClient
     var unsent: any UnsentStore
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
     var locks = true
@@ -19,10 +20,10 @@ struct AppStart {
     var pairingLink: String?
     /// Opens the sheet behind the avatar at once.
     var showsSheet = false
+    /// Starts with "Create your Marcel", as after pairing.
+    var creates = false
     /// Where this phone's push address goes (PUSH-1). Nil where no real backend is: the demo.
     var push: ((PairedBackend) -> BackendPush)?
-    /// The member's colours, for every screen. The pink giraffe's until "Create your Marcel" exists.
-    var look = MemberLook.pinkGiraffe
 
     /// A normal launch: pairing and the conversation go to the real backend.
     static var normal: AppStart {
@@ -31,6 +32,7 @@ struct AppStart {
             pairing: Pairing(service: BackendPairingService(), tokens: tokens),
             transport: { BackendTransport(address: $0.address, tokens: tokens, phone: ThePhone()) },
             connections: { BackendConnections(address: $0.address, tokens: tokens) },
+            assistant: { BackendAssistant(address: $0.address, tokens: tokens) },
             unsent: UserDefaultsUnsentStore(),
             push: { BackendPush(address: $0.address, tokens: tokens) })
     }
@@ -55,6 +57,8 @@ extension AppStart {
     static let sayArgument = "-MarcelSay"
     /// `-MarcelShowSheet`: open the sheet behind the avatar at once.
     static let sheetArgument = "-MarcelShowSheet"
+    /// `-MarcelCreate`: start with "Create your Marcel". For the demo: on a real backend it changes the member's own.
+    static let createArgument = "-MarcelCreate"
     /// `-MarcelNoLock`: no Face ID or passcode, for a simulator nobody can type a passcode into.
     static let noLockArgument = "-MarcelNoLock"
 
@@ -69,6 +73,7 @@ extension AppStart {
         start.pairingLink = value(after: pairingLinkArgument)
         start.firstMessage = value(after: sayArgument) ?? start.firstMessage
         start.showsSheet = arguments.contains(sheetArgument)
+        start.creates = arguments.contains(createArgument)
         if arguments.contains(noLockArgument) { start.locks = false }
         return start
     }
@@ -88,6 +93,7 @@ extension AppStart {
             pairing: Pairing(service: BackendPairingService(), tokens: DemoTokens(), backends: DemoBackends(backend)),
             transport: { _ in CannedTransport(history: history) },
             connections: { _ in DemoConnections() },
+            assistant: { _ in DemoAssistant() },
             unsent: MemoryUnsentStore(),
             locks: false,
             firstMessage: "What can you do?")
@@ -137,6 +143,16 @@ private actor DemoConnections: ConnectionsClient {
         guard let at = list.firstIndex(where: { $0.id == id }) else { throw ConnectionsError.error("No such connection.") }
         list[at].state = state
         return list[at]
+    }
+}
+
+/// The demo's assistant, kept in memory.
+private actor DemoAssistant: AssistantClient {
+    private var now = Assistant.marcel
+
+    func change(_ change: AssistantChange) async throws -> Assistant {
+        now = Assistant(name: change.name ?? now.name, tone: change.tone ?? now.tone, avatar: change.avatar ?? now.avatar)
+        return now
     }
 }
 

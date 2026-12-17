@@ -109,7 +109,7 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
      answering; if so, follow the reply with `GET /agent`. A reply still being written is not
      in `messages` yet.
    - A paired phone can change its own member's assistant, name, tone or avatar, with
-     `PATCH /assistant`. The app has no screen for it yet.
+     `PATCH /assistant`. The app does this from "Create your Marcel" and from Settings.
 
      ```sh
      curl -s -X PATCH http://127.0.0.1:7420/assistant \

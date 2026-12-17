@@ -41,12 +41,17 @@ public final class ChatModel {
     /// The app went away before the backend surely had the turn: let go as soon as it has.
     @ObservationIgnored private var leaving = false
 
-    /// The name the member gave their assistant (ADR-018), as last heard from the backend; Marcel until it says.
-    public private(set) var assistantName: String
+    /// The member's assistant (ADR-018), as last heard from the backend; Marcel until it says.
+    public private(set) var assistant: Assistant
+    public var assistantName: String { assistant.name }
 
     @ObservationIgnored private let transport: any ChatTransport
     @ObservationIgnored private let store: any UnsentStore
     @ObservationIgnored private let remember: (Assistant) -> Void
+    /// Told each time the assistant is heard of, so the app's other screens follow.
+    @ObservationIgnored var assistantChanged: (Assistant) -> Void = { _ in }
+    /// How often the assistant was heard of, to tell whether a load was overtaken by a change.
+    @ObservationIgnored private var timesHeard = 0
     @ObservationIgnored private let now: () -> Date
 
     /// `assistant` is what pairing kept (nil: Marcel); `remember` keeps a new name the backend gives on a load, so it
@@ -56,7 +61,7 @@ public final class ChatModel {
                 now: @escaping () -> Date = Date.init, messages: [ChatMessage] = []) {
         self.transport = transport
         self.store = unsent
-        self.assistantName = (assistant ?? .marcel).name
+        self.assistant = assistant ?? .marcel
         self.remember = remember
         self.now = now
         self.messages = messages
@@ -252,6 +257,14 @@ public final class ChatModel {
         Task { await transport.seen(runId) }
     }
 
+    /// The member's assistant as it is now, from a load or because the member just changed it.
+    public func take(_ assistant: Assistant) {
+        timesHeard += 1
+        self.assistant = assistant
+        remember(assistant)
+        assistantChanged(assistant)
+    }
+
     // MARK: Loading
 
     /// Loads the conversation from the backend and shows it in place of what was shown. Does nothing while a reply
@@ -261,14 +274,13 @@ public final class ChatModel {
         // Back before the backend had the turn: keep listening to it.
         leaving = false
         guard !answering else { return }
+        let heardBefore = timesHeard
         do {
             let loaded = try await transport.conversation()
             guard !answering else { return }
             messages = loaded.messages
-            if let assistant = loaded.assistant {
-                assistantName = assistant.name
-                remember(assistant)
-            }
+            // A change saved while this load was on its way is newer than what the load says.
+            if let assistant = loaded.assistant, timesHeard == heardBefore { take(assistant) }
             if status == .outOfReach { status = .here }
             if loaded.running {
                 answering = true

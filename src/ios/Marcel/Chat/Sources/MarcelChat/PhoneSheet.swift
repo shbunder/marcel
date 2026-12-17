@@ -6,7 +6,7 @@ import SwiftUI
 /// One row of the sheet behind the avatar: a small sign, a title, a grey second line, and a chevron when the row opens
 /// something (a screen, or the question before disconnecting).
 struct PhoneSheetRow: Identifiable, Equatable {
-    enum ID: Equatable { case connections, thisPhone, disconnect }
+    enum ID: Equatable { case connections, settings, thisPhone, disconnect }
 
     var id: ID
     var sign: String
@@ -14,7 +14,7 @@ struct PhoneSheetRow: Identifiable, Equatable {
     var line: String
     var opens: Bool
 
-    /// The rows in version 1 (ADR-015): "Connections" when the member has them, "This phone" with the backend's address
+    /// The rows (ADR-015): "Connections" when the member has them, "Settings", "This phone" with the backend's address
     /// and since when it is paired, and "Disconnect this phone".
     static func rows(phone: PairedBackend?, connectionsLine: String?, locale: Locale = .autoupdatingCurrent,
                      timeZone: TimeZone = .autoupdatingCurrent) -> [PhoneSheetRow] {
@@ -23,6 +23,8 @@ struct PhoneSheetRow: Identifiable, Equatable {
             rows.append(PhoneSheetRow(id: .connections, sign: "link", title: "Connections", line: connectionsLine,
                                       opens: true))
         }
+        rows.append(PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Avatar, name and tone",
+                                  opens: true))
         rows.append(PhoneSheetRow(id: .thisPhone, sign: "iphone", title: "This phone",
                                   line: thisPhone(phone, locale: locale, timeZone: timeZone), opens: false))
         rows.append(PhoneSheetRow(id: .disconnect, sign: "iphone.slash", title: "Disconnect this phone",
@@ -47,6 +49,7 @@ struct PhoneSheet: View {
     var phone: PairedBackend?
     var connections: ConnectionsModel?
     var openConnections: () -> Void = {}
+    var openSettings: () -> Void = {}
     var close: () -> Void = {}
     var disconnect: () -> Void
 
@@ -59,6 +62,7 @@ struct PhoneSheet: View {
                           close: close) { row in
             switch row {
             case .connections: openConnections()
+            case .settings: openSettings()
             case .disconnect: confirming = true
             case .thisPhone: break
             }
@@ -93,13 +97,14 @@ struct PhoneSheetContent: View {
     var close: () -> Void
     var tap: (PhoneSheetRow.ID) -> Void
 
+    @Environment(\.memberAvatar) private var avatar
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 12) {
                 // Still: the sheet is about the places, not the animal.
-                AvatarFrameView(frame: SpriteSheet.giraffe.loop(for: .idle).firstFrame, box: 48)
+                AvatarStillView(look: avatar, box: 48)
                     .accessibilityHidden(true)
                 Text(name)
                     .font(.title3.weight(.bold))

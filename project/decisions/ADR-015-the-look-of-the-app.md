@@ -47,8 +47,8 @@ simpler to build, but the owner wants the app to feel like each member's own Mar
 
 ## What follows
 - The design kit needs two colours per member: the main colour, with a soft tint derived from
-  it for the bubble, and the second colour for buttons. Until "Create your Marcel" exists,
-  everyone has the pink giraffe (main `#e57fab`, second `#49d1ae`).
+  it for the bubble, and the second colour for buttons. Until a member picks an
+  avatar, they have the pink giraffe (main `#e57fab`, second `#49d1ae`).
 - Every animal must show its second colour, or a member's buttons have a colour that is nowhere
   on their avatar. The frog now shows it on its feet, the crocodile on its toes, and the bat
   only on the edge of its wings.

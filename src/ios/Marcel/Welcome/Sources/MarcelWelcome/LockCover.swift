@@ -1,3 +1,4 @@
+import AvatarKit
 import PixelKit
 import SwiftUI
 import UIKit
@@ -30,6 +31,7 @@ struct AppLockModifier: ViewModifier {
     var paired: Bool
     @Environment(\.scenePhase) private var phase
     /// Read here and handed to the lock's own window, which does not inherit the app's environment.
+    @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
     @State private var window = LockWindow()
 
@@ -45,7 +47,7 @@ struct AppLockModifier: ViewModifier {
                 default: break
                 }
             }
-            .onChange(of: cover, initial: true) { _, cover in window.show(cover, lock: lock, look: look) }
+            .onChange(of: cover, initial: true) { _, cover in window.show(cover, lock: lock, avatar: avatar, look: look) }
     }
 }
 
@@ -54,16 +56,16 @@ struct AppLockModifier: ViewModifier {
 final class LockWindow {
     private(set) var window: UIWindow?
 
-    func show(_ cover: LockCover, lock: AppLock, look: MemberLook = .pinkGiraffe) {
+    func show(_ cover: LockCover, lock: AppLock, avatar: AvatarLook = .pinkGiraffe, look: MemberLook = .pinkGiraffe) {
         guard cover != .none else {
             window?.isHidden = true
             window = nil
             return
         }
         let window = window ?? Self.make()
-        let view: AnyView = cover == .lock
-            ? AnyView(LockView(lock: lock).environment(\.memberLook, look)) : AnyView(PrivacyCover())
-        window.rootViewController = UIHostingController(rootView: view)
+        let view: AnyView = cover == .lock ? AnyView(LockView(lock: lock)) : AnyView(PrivacyCover())
+        window.rootViewController = UIHostingController(
+            rootView: view.environment(\.memberAvatar, avatar).environment(\.memberLook, look))
         window.isHidden = false
         if cover == .lock { window.makeKey() }
         self.window = window

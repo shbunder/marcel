@@ -39,8 +39,8 @@ have only ever run in the simulator. It is linked at `refs/marcel-src/ios`.
 
 **Works today in the backend:** the owner adds a member with a command, which prints a
 pairing link that works once and for 24 hours; the app trades the code in the link for its app
-token. The first member added is the owner. Invites from inside the app, and "Create your
-Marcel", are not built.
+token. The first member added is the owner. "Create your Marcel" follows pairing, in three
+steps: avatar, name, tone. Invites from inside the app, and the first win, are not built.
 
 The app token is kept in the iPhone's Keychain. Face ID to open the app is a setting, on by default.
 
@@ -236,7 +236,7 @@ Invites are created here. No conversations, no memory, no content, except for a 
 parental control, read-only by a parent the owner gave that right (ADR-019, not built).
 
 ### Settings
-Your Marcel's name, avatar and tone. Notifications and quiet hours. Face ID. Which backend
+Your Marcel's name, avatar and tone **(built)**. Notifications and quiet hours. Face ID. Which backend
 this app is connected to.
 
 ## Asking first

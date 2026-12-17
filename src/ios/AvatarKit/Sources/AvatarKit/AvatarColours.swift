@@ -112,6 +112,8 @@ private func turn(from centre: Double, to hue: Double) -> Double { turned(hue - 
 struct AvatarPalette: Sendable {
     let main: AvatarColour
     let second: AvatarColour
+    /// What a person calls the two colours.
+    let words: (main: String, second: String)
     private var inks: [Ink: AvatarColour]
 
     init(tint: Int) {
@@ -119,8 +121,10 @@ struct AvatarPalette: Sendable {
         let wheel = (numbers.next() * 24).rounded(.down) * 15
         let opposite = wheel + 180 + [0, -15, 15][tint % 3]
         let body = Self.clean(wheel)
-        let hue = AvatarColour(wheel: body > 50 && body <= 62 ? 42 : body).hue
+        let bodyWheel = body > 50 && body <= 62 ? 42 : body
+        let hue = AvatarColour(wheel: bodyWheel).hue
         let secondHue = AvatarColour(wheel: Self.clean(opposite)).hue
+        words = (Self.word(bodyWheel), Self.word(Self.clean(opposite)))
 
         func shade(_ lightness: Double, _ intensity: Double, _ hue: Double) -> AvatarColour {
             AvatarColour(lightness: lightness, intensity: intensity, hue: hue)
@@ -168,6 +172,15 @@ struct AvatarPalette: Sendable {
     private static func lift(_ hue: Double) -> Double {
         func near(_ centre: Double, _ width: Double) -> Double { max(0, 1 - abs(turn(from: centre, to: hue)) / width) }
         return near(106, 42) + 0.5 * near(197, 34)
+    }
+
+    /// The word for a place on the colour wheel.
+    private static func word(_ wheel: Double) -> String {
+        let upTo: [(Double, String)] = [
+            (8, "coral"), (38, "orange"), (50, "gold"), (64, "yellow"), (158, "green"), (173, "teal"),
+            (188, "turquoise"), (218, "sky blue"), (248, "blue"), (278, "violet"), (308, "purple"),
+        ]
+        return upTo.first { wheel < $0.0 }?.1 ?? "pink"
     }
 
     /// The band between yellow and green (olive, pear, acid lime) is skipped.

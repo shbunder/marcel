@@ -5,12 +5,15 @@ import Foundation
 /// app and of the family's home server.
 public struct Assistant: Codable, Equatable, Sendable {
     public var name: String
-    /// `plain`, `warm` or `playful`. Kept, not used by the app yet.
+    /// `plain`, `warm` or `playful`.
     public var tone: String
+    /// The short code of the avatar the member picked (`giraffe-00k8-0jeq`); nil until they pick one.
+    public var avatar: String?
 
-    public init(name: String, tone: String = "plain") {
+    public init(name: String, tone: String = "plain", avatar: String? = nil) {
         self.name = name
         self.tone = tone
+        self.avatar = avatar
     }
 
     /// Every member's assistant until they name it, and what an older backend that does not say stands for.
@@ -23,6 +26,7 @@ public struct Assistant: Codable, Equatable, Sendable {
             struct Said: Decodable {
                 var name: String
                 var tone: String?
+                var avatar: String?
             }
 
             var assistant: Said?
@@ -31,6 +35,6 @@ public struct Assistant: Codable, Equatable, Sendable {
         guard let said = (try? JSONDecoder().decode(Answer.self, from: data))?.assistant, !said.name.isEmpty else {
             return nil
         }
-        return Assistant(name: said.name, tone: said.tone ?? "plain")
+        return Assistant(name: said.name, tone: said.tone ?? "plain", avatar: said.avatar)
     }
 }

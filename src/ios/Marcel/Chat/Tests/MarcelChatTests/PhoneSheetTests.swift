@@ -16,10 +16,11 @@ final class PhoneSheetTests: XCTestCase {
         PhoneSheetRow.rows(phone: phone, connectionsLine: connections, locale: british, timeZone: brussels)
     }
 
-    func testThreeRowsConnectionsThisPhoneAndDisconnect() {
+    func testTheRowsConnectionsSettingsThisPhoneAndDisconnect() {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!, pairedAt: pairedAt)
         XCTAssertEqual(rows(phone), [
             PhoneSheetRow(id: .connections, sign: "link", title: "Connections", line: "Your sign-ins", opens: true),
+            PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Avatar, name and tone", opens: true),
             PhoneSheetRow(id: .thisPhone, sign: "iphone", title: "This phone",
                           line: "marcel.example · since 12 December 2026", opens: false),
             PhoneSheetRow(id: .disconnect, sign: "iphone.slash", title: "Disconnect this phone",
@@ -34,13 +35,13 @@ final class PhoneSheetTests: XCTestCase {
 
     func testWithoutConnectionsThereIsNoConnectionsRow() {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!)
-        XCTAssertEqual(rows(phone, connections: nil).map(\.id), [.thisPhone, .disconnect])
+        XCTAssertEqual(rows(phone, connections: nil).map(\.id), [.settings, .thisPhone, .disconnect])
     }
 
     func testThisPhoneShowsTheAddressAloneWithoutAPairingTimeAndNotConnectedWithoutAPhone() {
         let local = PairedBackend(address: URL(string: "http://127.0.0.1:7420")!)
-        XCTAssertEqual(rows(local)[1].line, "http://127.0.0.1:7420")
-        XCTAssertEqual(rows(nil)[1].line, "Not connected")
+        XCTAssertEqual(rows(local).first { $0.id == .thisPhone }?.line, "http://127.0.0.1:7420")
+        XCTAssertEqual(rows(nil).first { $0.id == .thisPhone }?.line, "Not connected")
     }
 }
 

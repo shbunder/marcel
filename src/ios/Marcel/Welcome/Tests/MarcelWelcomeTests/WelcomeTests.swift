@@ -1,3 +1,5 @@
+import AvatarKit
+import PixelKit
 import Foundation
 import SwiftUI
 import UIKit
@@ -99,6 +101,45 @@ final class WelcomeTests: XCTestCase {
         windows.show(.none, lock: lock)
         XCTAssertNil(windows.window)
         XCTAssertEqual(window?.isHidden, true, "gone once unlocked")
+    }
+
+    /// The lock and the app switcher's cover show the member's own avatar. Their window does not inherit it.
+    func testTheCoversShowTheMembersOwnAvatar() throws {
+        let lock = lock(FakeAuthenticator(), FakeClock())
+        let duck = try XCTUnwrap(AvatarLook(code: "duck-0000-0001")), giraffe = AvatarLook.pinkGiraffe
+        // The button's colour, from neither avatar.
+        let look = MemberLook(main: PixelColor(0x123456), second: PixelColor(0x9A37C8))
+        for cover in [LockCover.lock, .privacy] {
+            let windows = LockWindow()
+            windows.show(cover, lock: lock, avatar: duck, look: look)
+            let window = try XCTUnwrap(windows.window)
+            // The avatar is drawn a moment after the window shows.
+            for _ in 0..<50 where !shows(duck.main, in: window) {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+            XCTAssertTrue(shows(duck.main, in: window), "\(cover)")
+            XCTAssertFalse(shows(giraffe.main, in: window), "\(cover)")
+            if cover == .lock { XCTAssertTrue(shows((0x9A, 0x37, 0xC8), in: window), "the Unlock button") }
+            windows.show(.none, lock: lock, avatar: duck, look: look)
+        }
+    }
+
+    private func shows(_ colour: AvatarColour, in window: UIWindow) -> Bool {
+        shows((colour.red, colour.green, colour.blue), in: window)
+    }
+
+    private func shows(_ colour: (UInt8, UInt8, UInt8), in window: UIWindow) -> Bool {
+        let format = UIGraphicsImageRendererFormat()
+        format.preferredRange = .standard
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image {
+            window.layer.render(in: $0.cgContext)
+        }
+        guard let image = image.cgImage else { return false }
+        let bytes = Snapshot.rgba(image)
+        return stride(from: 0, to: bytes.count, by: 4).contains { at in
+            zip(bytes[at..<(at + 3)], [colour.0, colour.1, colour.2]).allSatisfy { abs(Int($0) - Int($1)) <= 2 }
+        }
     }
 
     func testNoLockStraightAfterSigningIn() async {

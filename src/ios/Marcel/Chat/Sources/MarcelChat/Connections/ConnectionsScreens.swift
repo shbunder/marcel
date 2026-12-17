@@ -483,13 +483,13 @@ struct FieldView: View {
 struct SwitchedOnContent: View {
     var form: SignInForm
     var close: () -> Void
+    @Environment(\.memberAvatar) private var avatar
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 12) {
             Spacer()
-            // AvatarKit has no hello loop yet; `done` is its happiest one.
-            AvatarView(state: .done, box: ConnectionMetrics.avatar)
+            LivingAvatarView(look: avatar, state: .done, box: ConnectionMetrics.avatar)
             Text(form.switchedOnTitle)
                 .font(.title2.weight(.bold))
                 .foregroundStyle(Neutral.text(scheme).color)

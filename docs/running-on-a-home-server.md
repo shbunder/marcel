@@ -145,7 +145,7 @@ What is in it:
 
 | File | What |
 |---|---|
-| `family.json` | Members, roles, daily limits, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (`PATCH /assistant`; the app has no screen for it yet) |
+| `family.json` | Members, roles, daily limits, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (in the app's Settings, or `PATCH /assistant`) |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite.split` | Every member's conversation and side chats as they were kept before 2026-12-15, in one database for all members, `conversations.sqlite`. At the first start after the update each member's part is moved into their own database (below), checked to be whole, and this file is renamed, so the move is done once. Not used after that, and not in the nightly backup. Delete it once the members' conversations are there in the app |
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
