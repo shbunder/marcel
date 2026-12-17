@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -720,3 +721,28 @@ def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(d
 
     assert [job['instruction'] for job in kept['jobs']] == ['Say hello.']
     assert so_far[-1]['content'] == {'instruction': 'Say hello.', 'text': 'Hello, Ann.'}
+
+
+def test_the_server_looks_at_the_nightly_backups_on_its_own_from_the_start(
+    data_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    backups = tmp_path / 'backups'
+    # 12:00 UTC on 1 December is 02:00 on 2 December at the family's place, fourteen hours ahead.
+    long_ago = datetime(2026, 12, 1, 12, tzinfo=UTC).timestamp()
+    # Marcel's own backup, and the stamp the connection service's backup touched when it made a copy.
+    (backups / '2026-12-01').mkdir(parents=True)
+    (backups / 'harry.last-backup').touch()
+    for made in (backups / '2026-12-01', backups / 'harry.last-backup'):
+        os.utime(made, (long_ago, long_ago))
+    settings = Settings(fallback_model='none', data_dir=data_dir, backup_dir=backups, timezone='Pacific/Kiritimati')
+    told = data_dir / 'backups-told.json'
+    both = {'late': ['Marcel', 'harry']}
+
+    with caplog.at_level(logging.WARNING, logger='marcel_agent'), TestClient(assemble(settings, toolsets=[]).app):
+        for _ in range(100):
+            if told.exists() and json.loads(told.read_text()) == both:
+                break
+            time.sleep(0.05)
+
+    assert json.loads(told.read_text()) == both
+    assert 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages

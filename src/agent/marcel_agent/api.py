@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
     NO_SUCH_ENTRY,
@@ -73,10 +74,12 @@ def _assistant(member: Member) -> _AssistantShown:
 @dataclass(frozen=True)
 class Answering:
     """What answers the member: the one agent, how long a turn may take, the model side chats use, and
-    the members' jobs.
+    what the server does on its own while it runs.
 
     `side_chat_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
-    `run_jobs_every` seconds while the server runs; None: not on their own.
+    `run_jobs_every` seconds while the server runs; None: not on their own. `backups`: looks at the
+    nightly backups from the start and every hour after, and tells the owner of one that stopped
+    (OPS-8); None: nobody looks.
     """
 
     agent: MarcelAgent
@@ -84,6 +87,7 @@ class Answering:
     side_chat_model: Model | str | None = None
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
+    backups: BackupWatch | None = field(default=None, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
 
@@ -118,7 +122,7 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         for service in services:
             await service.refresh()
-        async with running_every(runs, answering.run_jobs_every):
+        async with running_every(runs, answering.run_jobs_every), watching(answering.backups):
             yield
 
     # No generated API pages: this address is reachable from the internet through the tunnel.

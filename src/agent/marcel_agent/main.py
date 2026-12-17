@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx2
 from fastapi import FastAPI
@@ -17,6 +18,7 @@ from pydantic_ai.toolsets import AbstractToolset
 
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
+from marcel_agent.backup_watch import BackupWatch
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService, connections_toolset
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
@@ -199,8 +201,21 @@ def assemble(
         kept=Kept(jobs=jobs, conversations=conversations, spending=SqliteSpendStore(data / 'spending.sqlite')),
     )
     push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
+    backups = BackupWatch(
+        backups=settings.backup_dir,
+        told=data / BACKUPS_TOLD,
+        family=family,
+        push=push,
+        timezone=ZoneInfo(settings.timezone),
+    )
     app = create_app(
-        answering=Answering(agent, settings.max_seconds_per_turn, side_chat_model=settings.side_chat_model, jobs=jobs),
+        answering=Answering(
+            agent,
+            settings.max_seconds_per_turn,
+            side_chat_model=settings.side_chat_model,
+            jobs=jobs,
+            backups=backups,
+        ),
         family=family,
         notes=notes,
         conversations=conversations,
@@ -209,6 +224,9 @@ def assemble(
     )
     return Backend(app=app, agent=agent, services=tuple(services), push=push)
 
+
+BACKUPS_TOLD = 'backups-told.json'
+"""Which backups the owner was last told had stopped (OPS-8), so a restart does not tell them again."""
 
 OLD_NOTES = 'memory.sqlite'
 """Where memory was kept before MEM-1."""

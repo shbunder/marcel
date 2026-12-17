@@ -155,6 +155,7 @@ Contents:
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
 | `memory.sqlite.copied` | Each member's notes as they were kept before 2026-12-15, in `memory.sqlite`. At the first start after the update its notes are copied into each member's `memory/` folder and the file is renamed, so the copy is done once and a note forgotten later does not come back. Not used after that, and not in the nightly backup (it takes `*.sqlite`). It also still holds notes members later asked Marcel to forget: delete it once you have checked the members' `memory/` folders |
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
+| `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
@@ -260,9 +261,28 @@ loginctl enable-linger "$USER"     # so it also runs when you are not logged in
 systemctl --user start marcel-agent-backup.service && systemctl --user status marcel-agent-backup.service
 ```
 
-You don't get a message when a backup fails, so check
-`systemctl --user status marcel-agent-backup.service` from time to time. Between runs, "inactive
-(dead)" with `status=0/SUCCESS` is normal.
+When a backup stops working, the owner's phone is told, if notifications are set up (below).
+marcel-agent looks at the backups folder when it starts and every hour after. When the newest copy is
+more than 26 hours old, whether the backup failed or never ran, the owner gets one notification: "The
+nightly backup of Marcel has not worked since Saturday 12 December." They get one more when a new copy
+appears: "The nightly backup of Marcel works again." The log says the same. The notification names only
+the backup and the day of its last copy, never the error, because it passes through Apple. To see what
+went wrong, run `systemctl --user status marcel-agent-backup.service`. Between runs, "inactive (dead)"
+with `status=0/SUCCESS` is normal. Before the first copy is made, nothing is told.
+
+Another backup on the server can be watched the same way, such as your connection service's. Keep
+its copies outside `~/marcel-backups`: marcel-agent's container can read everything in that folder,
+and a connection service's copies hold the key to every member's saved sign-ins. Instead, when one of
+its copies has worked, the backup touches an empty file there, named after it:
+
+```bash
+touch ~/marcel-backups/harry.last-backup     # the last line of harry's backup, run only when the copy worked
+```
+
+The file's time is when the last copy was made. The notification names the backup after the file:
+"The nightly backup of harry has not worked since …". Use letters, digits, `-` and `_` in the
+name, and not `marcel`. To stop watching a backup, delete its file. marcel-agent never changes these
+files, and the nightly backup leaves them alone.
 
 ### Putting a copy back
 
