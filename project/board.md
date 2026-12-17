@@ -445,11 +445,16 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     test proves it for 2,000 tints). The nine keep their short code and tint, so not one of them changes (the
     pink giraffe's teal is the opposite plus 15; the plain opposite would be green). A few fixed detail colours (white, dark brown,
     orange). The app runs the rules again whenever it reads a saved recipe and shows the pink giraffe if one
-    fails, because the home server checks only shape and size. Reopened by the owner, 2026-12-17, after a
-    giraffe in giraffe colours: "I would step away from the pink" and natural colours are wanted. Proposed, for
-    the owner: the drawing keeps the colours it was drawn in; buttons and bubbles take their hue at
-    AvatarPalette's fixed lightness, so text stays readable. Open: what replaces the pink giraffe as the
-    stand-in and in the app icon.
+    fails, because the home server checks only shape and size. Changed by the owner, 2026-12-17, after a
+    golden giraffe drawn three ways in a chat ("I would step away from the pink"): the drawing keeps its own,
+    natural colours, and the recipe names the app's hue itself (wheel angle and shift), never worked out from
+    the pixels, since a panda or penguin has none. The chat bubble takes that hue and the buttons its opposite,
+    both at AvatarPalette's fixed lightness, so text stays readable. Every animal wears an accessory in the
+    button colour (a bow, scarf, collar, hat), which ties the buttons to the animal; this replaces "at least 10
+    pixels of the second colour". From the Avatars session: at most about six named colours per drawing, shades
+    made by the app; two new rules, the eye against what it sits on and the animal against the dark
+    background; hues 62 to 106 are moved to 58 or 110, so a golden bubble may lean slightly orange. Open: the
+    stand-in and the app icon (the Avatars session suggests the two square eyes alone, on one fixed colour).
   - AVATAR-SKILL Marcel's own tool `draw_avatar(recipe)`, drawn on the phone the way `phone_location` works: the
     app checks the recipe by its own rules, draws it and answers with the picture for Marcel to look at; the
     home server checks only the recipe's shape and size. (A Python copy of the drawing was dropped: it would
@@ -460,6 +465,8 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
     "Your avatars": the member's own and the nine. Needs AVATAR-RECIPE. Biggest row of this group. Owner,
     2026-12-17: few avatars up front. At the first start: "type what you want the avatar to look like", with
     example prompts; a few reference avatars guide the drawing. The nine become those examples, not a picker.
+    Owner, same day: a few ready-made avatars to choose from at the start (the unicorn liked), and a prompt
+    for anything custom.
 - BROWSER-1 (to think through, not to build yet) Marcel's own browser for a job the member asked for, with a
   live card, "Watch", and taking over when it is stuck: the member signs in on the live page, Marcel is paused
   and sent nothing, then "Give back to Marcel" and it carries on. The sign-in is kept at home per member and can
@@ -474,7 +481,8 @@ than Muse" and "Idea: ask for any avatar". In the owner's order. The UI session 
 - FIRST-2 After the first message, a card to switch on connections, drawn from `GET /connections`. Naming,
   look and tone stay the screens AVATAR-3 built (the Review session; naming in the chat is open for the owner).
   Once AVATAR-SKILL exists, the look step becomes the description box above; until then the shuffle stays.
-  Open: what shows while the three options are drawn (about a minute), and if drawing fails.
+  The ready-made avatars are also the way out when drawing takes too long, fails or the model is unreachable.
+  Open: what shows while the three options are drawn (about a minute).
 
 **Ideas, not planned**
 - Voice (hold to talk). Sub-agents for reading-heavy work. Android or web.
