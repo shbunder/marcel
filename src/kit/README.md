@@ -207,7 +207,7 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
   not check that Apple has the symbol; for a missing or unknown one the app shows a plain plug.
 - **A tool is handed the sign-in** by taking a parameter typed `SignIn`, the same way as `Caller`:
   the AI never sees it. The values are the calling member's own and the family's settings. Only a
-  connector with a form may have such a tool.
+  connector with a form or a list (see "Lists") may have such a tool.
 - **Not connected.** When the member's connection is not on (including a connector they may not
   have, with or without a sign-in), no tool of the connector runs. The
   answer is an MCP error with a sentence the AI can pass on, ending "Nothing was done.", for
@@ -260,12 +260,65 @@ def icloud_calendar(day: str, icloud: ICloud) -> Events:
   connectors can use the same client, for example for iCloud with a password and for a published calendar
   link.
 
+### Lists
+
+A connector can also keep lists: settings a member changes after connecting, each entry a name and
+a value. Each member has their own entries (school, club, work); no one else sees or changes
+them. Adding, renaming and removing an entry never switches the connection off.
+
+```python
+def calendar_answers(entry: Entry) -> None:
+    """Tried on each new entry, before it is kept."""
+    if not link_answers(entry.value):  # your own code
+        raise SignInRefused(f'The calendar could not be read: {entry.name} did not answer')
+
+
+ics = Connector(
+    'ics_calendar',
+    'Calendars you subscribe to with a link',
+    for_='everyone',
+    name='Calendars',
+    lists=[
+        Entries(
+            'calendars',
+            'Calendars',
+            'Calendars you subscribe to with a link',
+            value='Link',
+            value_help='The .ics or webcal address of the calendar',
+            secret=True,
+            check=calendar_answers,
+        ),
+    ],
+)
+
+
+@ics.tool(read_only=True, summary='I read the calendars you subscribe to')
+def ics_calendar_events(day: str, sign_in: SignIn) -> Events:
+    """The events on one day in the member's calendars."""
+    ...  # for entry in sign_in.entries('calendars'): entry.name, entry.value
+```
+
+- **A list** has an `id` (lowercase letters, digits and `_`), a one-line `label` and `help`, and
+  the label of its entries' `value` ("Link"), with optional `value_help`, `example` and `link` as for
+  a field. A `secret` value is kept encrypted, never sent back, and may not have an example.
+- **`check`** is called with each new `Entry` (its `id`, `name` and `value`) before it is
+  kept, and raises `SignInRefused('why')` to refuse it: the app shows the reason, and nothing is
+  kept. A renamed entry is not checked again; its value did not change.
+- **A tool is handed the entries** in its `SignIn`: `sign_in.entries('calendars')` gives the
+  calling member's entries, in the order they were added. The `client` is built from the same `SignIn`, so with lists it takes one argument even without a
+  sign-in.
+- **Without a sign-in**, the connection is on once one of the member's lists has an entry, and off
+  while they are all empty. With a sign-in, the lists are extra: the
+  connection is on once the member has signed in.
+- An entry's name is 1 to 60 characters on one line, and unique among the member's entries in
+  that list.
+
 ### States
 
 | State | Means |
 |---|---|
-| `on` | No sign-in needed, or every field is given |
-| `off` | The member can switch it on by signing in (an OAuth connection is always `off`, for now) |
+| `on` | No sign-in needed (and, with lists, one has an entry), or every field is given |
+| `off` | The member can switch it on by signing in, or by adding an entry to a list (an OAuth connection is always `off`, for now) |
 | `stopped` | The member's sign-in stopped working; `stopped` says when and why |
 | `waiting-for-owner` | A family setting is not given yet, and only the owner gives it |
 | `owner-only` | The connector is for the owner, and the caller is not |
@@ -274,7 +327,8 @@ def icloud_calendar(day: str, icloud: ICloud) -> Events:
 ### Where they are kept
 
 In the service's own data folder, under `sign-ins/`: one file per member, named by a SHA-256
-hash of the member's id, and one named `family` for the family settings. Each file is encrypted
+hash of the member's id, and one named `family` for the family settings. A member's list entries are kept
+in their own file. Each file is encrypted
 whole with Fernet (AES with a check that it was not changed, from the `cryptography` library),
 readable only by the service's own user. The service does not keep sign-ins in memory between calls.
 
@@ -283,7 +337,7 @@ readable only by the service's own user. The service does not keep sign-ins in m
 | `MARCEL_KIT_SECRET_KEY` | The family's key. Make one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and keep a copy: without it the kept sign-ins cannot be read, and everyone signs in again. |
 | `MARCEL_KIT_DATA` | The service's data folder, for example a volume mounted at `/data` |
 
-A service with a form sign-in does not start without both. A key that is not a Fernet key stops
+A service with a form sign-in or a list does not start without both. A key that is not a Fernet key stops
 the start too.
 
 **When the key changed** and no longer opens a member's file, nothing is done and no answer names
@@ -297,17 +351,23 @@ server's log (logger `marcel_kit`, level error) holds the file's full path.
 
 Plain web requests with JSON, outside MCP. marcel-agent relays them from the app with its signed
 note for the member, and a member's own Claude can use their personal token. The member is always taken
-from the note or token. Without a valid one, the response is 401.
+from the note or token. Without a valid one, the response is 401. marcel-agent relays the listing,
+sign-in and switch-off today; the three list requests not yet (story KIT-12b).
 
 | Request | Body | Answer |
 |---|---|---|
 | `GET /connections` | | 200 `{"connections": [<connection>, ...]}`, in the order the connectors are declared |
 | `POST /connections/<id>/sign-in` | `{"values": {"apple_id": "...", "password": "..."}}` | 200 `{"connection": <connection>}`, or 422 `{"refused": "iCloud did not accept that password"}` |
 | `POST /connections/<id>/switch-off` | `{"forget": true}` (`{}` means do not forget) | 200 `{"connection": <connection>}` |
+| `POST /connections/<id>/lists/<list>/entries` | `{"name": "Work", "value": "https://..."}` | 200 `{"connection": <connection>}`, or 422 `{"refused": "<the check's reason>"}` |
+| `POST /connections/<id>/lists/<list>/entries/<entry>/rename` | `{"name": "Office"}` | 200 `{"connection": <connection>}` |
+| `POST /connections/<id>/lists/<list>/entries/<entry>/remove` | `{}` | 200 `{"connection": <connection>}` |
 
 Every other refusal is `{"error": "<what is wrong>"}`: 400 for a body that does not fit (not a
 JSON object, values that are not text, fields missing or extra, a connection without a form),
-403 for a connection the member may not have, 404 for one that does not exist, 500 when the
+403 for a connection the member may not have, 404 for a connection, list or entry that does not exist (another member's entry does not
+exist for this member), 400 also for an entry name that is empty, too long, on more than one line
+or already taken, or an empty value, 500 when the
 service's key cannot open the member's kept sign-ins (see "When the key changed"). The values must
 be exactly the fields the member is shown. The owner is also shown the family fields.
 
@@ -330,16 +390,36 @@ A `<connection>`:
       {"name": "apple_id", "label": "Apple ID", "help": "The email you sign in to Apple with",
        "example": "name@icloud.com", "link": null, "secret": false, "per": "member"}
     ]
-  }
+  },
+  "lists": []
 }
 ```
 
-`signIn` is `{"kind": "none"}`, `{"kind": "oauth"}` or the form as above. `stopped` is null
-unless the state is `stopped`. `icon` and a field's `example` are null when not declared. No answer ever holds a value a member gave.
+A list in `lists`:
 
-Switching off removes the member's values (the owner's removes the family settings too, which
-switches the connection off for everyone) and then calls `switched_off(caller, forget)` if the
-form has one. Signing in again replaces the values and clears a stop.
+```json
+{
+  "id": "calendars",
+  "label": "Calendars",
+  "help": "Calendars you subscribe to with a link",
+  "value": {"label": "Link", "help": "The .ics or webcal address of the calendar",
+            "example": null, "link": null, "secret": true},
+  "entries": [
+    {"id": "1f0c9a2b7d3e", "name": "Work", "value": null},
+    {"id": "8b41d0e6a95c", "name": "Club", "value": null}
+  ]
+}
+```
+
+An entry's `value` is null when the list's values are secret. A member the connector is not for
+is shown its lists without entries.
+
+`signIn` is `{"kind": "none"}`, `{"kind": "oauth"}` or the form as above. `stopped` is null
+unless the state is `stopped`. `icon` and a field's `example` are null when not declared. No answer ever holds a value a member gave in a sign-in, or the value of an entry in a secret list.
+
+Switching off removes the member's values and entries (the owner's removes the family settings
+too, which switches the connection off for everyone) and then calls `switched_off(caller, forget)`
+if the form has one. Signing in again replaces the values and clears a stop; the entries stay.
 
 ## What a client receives
 

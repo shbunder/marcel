@@ -4,9 +4,13 @@ A connector declares its sign-in: nothing (left out), a `Form` the app shows and
 or `OAuth` (declared only, for now: the sign-in flow comes later). Each form field says whether
 it is the member's own or one setting for the whole family, which the owner gives.
 
+A connector may also declare lists (`Entries`): settings a member changes after connecting, each
+entry a name and a value, such as the calendars they subscribe to by link. A member's entries are
+their own: no one else sees or changes them.
+
 A tool that takes a parameter typed `SignIn` is handed the calling member's values (and the
-family's), as kept by the service. The AI never sees that parameter. A tool, or a form's check,
-raises `SignInRefused` when the outside does not accept the values.
+family's) and the entries of each list, as kept by the service. The AI never sees that
+parameter. A tool, or a check, raises `SignInRefused` when the outside does not accept the values.
 """
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -21,13 +25,27 @@ class SignInRefused(Exception):  # noqa: N818 -- it reads as what happened: the 
 
 
 @dataclass(frozen=True)
+class Entry:
+    """One entry of a member's list: its id, the name the member gave it, and its value (never in a repr)."""
+
+    id: str
+    name: str
+    value: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class SignIn:
     """The calling member's sign-in values, read like a mapping: `sign_in['password']`. Never shown in a repr."""
 
     values: Mapping[str, str] = field(repr=False)
+    lists: Mapping[str, Sequence[Entry]] = field(default_factory=dict, repr=False)
 
     def __getitem__(self, name: str) -> str:
         return self.values[name]
+
+    def entries(self, list_id: str) -> Sequence[Entry]:
+        """The member's entries in one of the connector's lists, in the order they were added."""
+        return self.lists[list_id]
 
 
 @dataclass(frozen=True)
@@ -64,6 +82,31 @@ class Form:
     fields: Sequence[Field]
     check: Check | None = None
     switched_off: SwitchedOff | None = None
+
+
+EntryCheck = Callable[[Entry], Awaitable[None] | None]
+
+
+@dataclass(frozen=True)
+class Entries:
+    """A list of named entries the member keeps for a connector, beside its sign-in or instead of one.
+
+    `value`: the label of an entry's value, such as "Link"; `value_help`, `example` and `link`
+    say more about it, as for a form's field. `secret`: kept encrypted and never sent back, so
+    it takes no example. `check` is called with each new entry before it is kept, and raises
+    `SignInRefused` with the reason to refuse it. A renamed entry is not checked again: its
+    value did not change.
+    """
+
+    id: str
+    label: str
+    help: str
+    value: str
+    value_help: str | None = None
+    example: str | None = None
+    link: str | None = None
+    secret: bool = False
+    check: EntryCheck | None = None
 
 
 @dataclass(frozen=True)

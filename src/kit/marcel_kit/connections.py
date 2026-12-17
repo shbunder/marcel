@@ -1,18 +1,24 @@
-"""A member's connection to one connector: whether it is on, and the sign-in a tool is handed.
+"""A member's connection to one connector: whether it is on, the sign-in a tool is handed, and its lists.
 
 The one place that decides it, for the tools (answers.py) and for the app's screens (screens.py):
 
 - `owner-only`: the connector is for the owner, and the caller is not.
 - `not-for-children`: the caller's role is `child`, and the connector is for adults, or for children
   with a parent's permission (asking a parent is not built yet).
-- `on`: the connector needs no sign-in, or every field of its form is kept.
+- `on`: the connector needs no sign-in (and, if it has lists, one has an entry), or every field of its
+  form is kept.
 - `stopped`: the member's sign-in stopped working; when and why are kept with it.
 - `waiting-for-owner`: a setting for the whole family is not given yet, and only the owner gives it.
-- `off`: the member can switch it on by signing in. An OAuth sign-in is always off, for now.
+- `off`: the member can switch it on by signing in, or by adding an entry to a list. An OAuth
+  sign-in is always off, for now.
+
+A list holds the member's own entries: no one else sees or changes them. A new entry is kept once
+the list's check accepts it.
 """
 
 import inspect
 import logging
+import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -20,7 +26,7 @@ from typing import Any, cast
 from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector
 from marcel_kit.kept import Keep, KeyChangedError
-from marcel_kit.signins import Field, Form, SignIn
+from marcel_kit.signins import Entries, Entry, Field, Form, SignIn
 
 _log = logging.getLogger('marcel_kit')
 
@@ -51,18 +57,26 @@ class Look:
     state: str
     stopped: dict[str, str] | None = None
     values: dict[str, str] = field(default_factory=dict, repr=False)
+    lists: dict[str, tuple[Entry, ...]] = field(default_factory=dict, repr=False)
+
+    @property
+    def sign_in(self) -> SignIn:
+        """What a tool, or the connector's client, is handed."""
+        return SignIn(self.values, self.lists)
 
 
 def look(connector: Connector, caller: Caller, keep: Keep | None) -> Look:
     barred = _barred(connector.for_, caller.role)
     if barred is not None:
         return Look(barred)
+    lists = _lists(connector, caller, _kept(keep))
     form = connector.sign_in
     if form is None:
-        return Look('on')
+        return Look('on' if not lists or any(lists.values()) else 'off', lists=lists)
     if not isinstance(form, Form):
         return Look('off')
-    return _form_look(connector.id, form, caller, _kept(keep))
+    seen = _form_look(connector.id, form, caller, _kept(keep))
+    return Look(seen.state, seen.stopped, seen.values, lists)
 
 
 def _form_look(connection: str, form: Form, caller: Caller, kept: Keep) -> Look:
@@ -76,6 +90,17 @@ def _form_look(connection: str, form: Form, caller: Caller, kept: Keep) -> Look:
     if 'family' in missing and caller.role != 'owner':
         return Look('waiting-for-owner')
     return Look('off')
+
+
+def _lists(connector: Connector, caller: Caller, kept: Keep) -> dict[str, tuple[Entry, ...]]:
+    """Each list's entries, the member's own, in the order they were added."""
+    return {
+        listed.id: tuple(
+            Entry(entry['id'], entry['name'], entry['value'])
+            for entry in kept.entries(caller.member, connector.id, listed.id)
+        )
+        for listed in connector.lists
+    }
 
 
 def _barred(audience: str, role: str) -> str | None:
@@ -119,7 +144,8 @@ async def sign_in(connector: Connector, caller: Caller, keep: Keep | None, given
     values = _fitting(connector, fields, given)
     kept = _kept(keep)
     family = {name: value for name, value in values.items() if fields[name] == 'family'}
-    await connector.check(SignIn({**kept.entry(None, connector.id).get('values', {}), **values}))
+    family_values = kept.entry(None, connector.id).get('values', {})
+    await connector.check(SignIn({**family_values, **values}, _lists(connector, caller, kept)))
     if family:
         kept.put(None, connector.id, family)
     kept.put(caller.member, connector.id, {name: value for name, value in values.items() if name not in family})
@@ -136,28 +162,107 @@ def _fitting(connector: Connector, fields: Mapping[str, str], given: object) -> 
 
 def _form_to_fill(connector: Connector, caller: Caller, keep: Keep | None) -> Form:
     """The connector's form, if this member may sign in to it with one."""
-    seen = look(connector, caller, keep)
-    if seen.state in ('owner-only', 'not-for-children'):
-        raise NotAccepted(403, sentence(connector, caller, seen))
+    _may_have(connector, caller, keep)
     if not isinstance(connector.sign_in, Form):
         raise NotAccepted(400, f'{connector.name} ' + ('needs no sign-in' if connector.sign_in is None else _NO_OAUTH))
     return connector.sign_in
+
+
+def _may_have(connector: Connector, caller: Caller, keep: Keep | None) -> None:
+    """Refuse a member the connector is not for."""
+    seen = look(connector, caller, keep)
+    if seen.state in ('owner-only', 'not-for-children'):
+        raise NotAccepted(403, sentence(connector, caller, seen))
 
 
 _NO_OAUTH = 'signs in with OAuth, which is not built yet'
 
 
 async def switch_off(connector: Connector, caller: Caller, keep: Keep | None, forget: bool) -> None:
-    """Remove the member's sign-in; the owner's removes the family's settings too. Then tell the connection."""
+    """Remove the member's sign-in and entries (the owner's, the family's settings too). Then tell the connection."""
     form = connector.sign_in
-    if not isinstance(form, Form):
+    if not isinstance(form, Form) and not connector.lists:
         return
     kept = _kept(keep)
     kept.remove(caller.member, connector.id)
     if caller.role == 'owner':
         kept.remove(None, connector.id)
-    if form.switched_off is not None:
+    if isinstance(form, Form) and form.switched_off is not None:
         await _done(form.switched_off(caller, forget))
+
+
+MAX_NAME = 60
+
+
+async def add_entry(
+    connector: Connector, caller: Caller, keep: Keep | None, list_id: str, given: Mapping[str, object]
+) -> None:
+    """Keep a new entry, {"name", "value"}, in one of the member's lists, once the list's check (if any) accepts it.
+
+    Raises NotAccepted when it cannot be taken, and SignInRefused (from the check) when the
+    outside refuses it. Nothing is kept in either case.
+    """
+    listed = _list_to_change(connector, caller, keep, list_id)
+    name, value = _name(given.get('name')), given.get('value')
+    if not isinstance(value, str) or not value:
+        raise NotAccepted(400, 'value must be text, not empty')
+    kept = _kept(keep)
+    _not_named(listed, kept.entries(caller.member, connector.id, listed.id), name, but=None)
+    entry = Entry(secrets.token_hex(6), name, value)
+    if listed.check is not None:
+        await _done(listed.check(entry))
+    # The check may wait on the outside, while other requests change the list: read it again.
+    entries = kept.entries(caller.member, connector.id, listed.id)
+    _not_named(listed, entries, name, but=None)
+    new = {'id': entry.id, 'name': name, 'value': value}
+    kept.put_entries(caller.member, connector.id, listed.id, [*entries, new])
+
+
+def rename_entry(
+    connector: Connector, caller: Caller, keep: Keep | None, list_id: str, entry_id: str, given: object
+) -> None:
+    """Give one of the member's entries a new name, `given`. Its value stays, so it is not checked again."""
+    listed = _list_to_change(connector, caller, keep, list_id)
+    name = _name(given)
+    entries = _found(connector, caller, _kept(keep), listed, entry_id)
+    _not_named(listed, entries, name, but=entry_id)
+    renamed = [{**entry, 'name': name} if entry['id'] == entry_id else entry for entry in entries]
+    _kept(keep).put_entries(caller.member, connector.id, listed.id, renamed)
+
+
+def remove_entry(connector: Connector, caller: Caller, keep: Keep | None, list_id: str, entry_id: str) -> None:
+    listed = _list_to_change(connector, caller, keep, list_id)
+    entries = _found(connector, caller, _kept(keep), listed, entry_id)
+    left = [entry for entry in entries if entry['id'] != entry_id]
+    _kept(keep).put_entries(caller.member, connector.id, listed.id, left)
+
+
+def _list_to_change(connector: Connector, caller: Caller, keep: Keep | None, list_id: str) -> Entries:
+    """The connector's list, if this member may have the connector."""
+    _may_have(connector, caller, keep)
+    listed = next((listed for listed in connector.lists if listed.id == list_id), None)
+    if listed is None:
+        raise NotAccepted(404, f'{connector.name} has no list {list_id!r}')
+    return listed
+
+
+def _name(given: object) -> str:
+    if not isinstance(given, str) or not given.strip() or len(given) > MAX_NAME or not given.isprintable():
+        raise NotAccepted(400, f'name must be text of 1 to {MAX_NAME} characters on one line')
+    return given
+
+
+def _found(connector: Connector, caller: Caller, kept: Keep, listed: Entries, entry_id: str) -> list[dict[str, str]]:
+    """The member's entries, if the entry is one of them."""
+    entries = kept.entries(caller.member, connector.id, listed.id)
+    if not any(entry['id'] == entry_id for entry in entries):
+        raise NotAccepted(404, f'{listed.label} has no entry {entry_id!r}')
+    return entries
+
+
+def _not_named(listed: Entries, entries: list[dict[str, str]], name: str, but: str | None) -> None:
+    if any(entry['name'] == name and entry['id'] != but for entry in entries):
+        raise NotAccepted(400, f'{listed.label} already has an entry named {name!r}')
 
 
 def stop(connector: Connector, caller: Caller, keep: Keep | None, reason: str) -> None:

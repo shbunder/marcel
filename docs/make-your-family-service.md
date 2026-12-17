@@ -20,7 +20,7 @@ The [kit's README](../src/kit/README.md) is the full reference.
 ## 1. Copy the template
 
 ```sh
-git clone --depth 1 --branch kit-0.2.0 https://github.com/shbunder/marcel /tmp/marcel
+git clone --depth 1 --branch kit-0.3.0 https://github.com/shbunder/marcel /tmp/marcel
 mkdir our-family && cp -R /tmp/marcel/src/kit/template/. our-family/
 cd our-family
 git init
@@ -45,7 +45,7 @@ version (a git tag):
 
 ```toml
 [tool.uv.sources]
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.2.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.3.0" }
 ```
 
 To upgrade the kit, change the tag, run `uv lock` and run the tests.
@@ -176,6 +176,44 @@ def library_loans(library: Library) -> Loans:
 - The library in the template is fake and accepts PIN `0000`. Replace `Library` in
   `service.py` with the real calls.
 
+### Lists the member changes after connecting
+
+Some settings are a list rather than a sign-in, such as the calendars a member subscribes to by
+link. Declare them with `lists=[Entries(...)]`. Each member adds, renames and removes their own
+entries through the service's connection screens; no one else sees them.
+A connector with lists and no sign-in is on once a list has an entry.
+
+```python
+from marcel_kit import Connector, Entries, Entry, SignIn, SignInRefused
+
+
+def calendar_answers(entry: Entry) -> None:
+    """Tried on each new entry, before it is kept."""
+    if not link_answers(entry.value):  # your own code
+        raise SignInRefused(f'The calendar could not be read: {entry.name} did not answer')
+
+
+calendars = Connector(
+    'calendars', 'Calendars you subscribe to with a link', for_='everyone',
+    lists=[
+        Entries(
+            'calendars', 'Calendars', 'Calendars you subscribe to with a link',
+            value='Link', value_help='The .ics or webcal address', secret=True, check=calendar_answers,
+        ),
+    ],
+)
+
+
+@calendars.tool(read_only=True, summary='I read the calendars you subscribe to')
+def calendars_events(day: str, sign_in: SignIn) -> Events:
+    """The events on one day in the member's calendars."""
+    ...  # for entry in sign_in.entries('calendars'): entry.name, entry.value
+```
+
+- `sign_in.entries('calendars')` gives the member's entries. A `client` gets the same `SignIn`.
+- A `secret` value is kept encrypted and never sent back to the app.
+- The kit's README lists every rule and the requests the app sends.
+
 ## 5. Run the tests
 
 ```sh
@@ -286,3 +324,6 @@ Older versions of the command wrote the tokens themselves into the line. Those l
 - Ready-made connections such as weather, calendars and mail (story KIT-6). For now you write each
   connection yourself.
 - Asking a parent to approve a child's connection.
+- Changing a connection's lists from the Marcel app. The service takes the requests, but
+  marcel-agent does not pass them on yet (story KIT-12b) and the app has no screen for them
+  (story KIT-12c).

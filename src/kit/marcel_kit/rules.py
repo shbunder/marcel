@@ -135,15 +135,34 @@ def field_problems(name: object, label: object, help_: object, link: object, per
     return problems
 
 
-def example_problems(name: str, example: object, secret: object) -> list[str]:
-    """The greyed text an empty field shows: one short line, and never on a secret field."""
+def example_problems(where: str, example: object, secret: object) -> list[str]:
+    """The greyed text an empty field shows: one short line, and never on a secret one. `where`: "field 'x'"."""
     if example is None:
         return []
     if secret:
-        return [f'field {name!r}: a secret field may not have an example: an example of a secret invites a real one']
-    problems = one_line_problems(f'field {name!r}: example', example)
+        return [f'{where}: a secret value may not have an example: an example of a secret invites a real one']
+    problems = one_line_problems(f'{where}: example', example)
     if isinstance(example, str) and len(example) > MAX_EXAMPLE:
-        problems.append(f'field {name!r}: example must be at most {MAX_EXAMPLE} characters, it has {len(example)}')
+        problems.append(f'{where}: example must be at most {MAX_EXAMPLE} characters, it has {len(example)}')
+    return problems
+
+
+def list_problems(
+    list_id: object, label: object, help_: object, value: object, value_help: object, link: object
+) -> list[str]:
+    """One list of a connector: an id like a connector's; a one-line label, help and value label; an https link."""
+    if not (isinstance(list_id, str) and CONNECTOR_ID.fullmatch(list_id)):
+        return [f'list id {list_id!r} must be lowercase letters, digits and _, start with a letter, at most 32 long']
+    where = f'list {list_id!r}'
+    problems = (
+        one_line_problems(f'{where}: label', label)
+        + one_line_problems(f'{where}: help', help_)
+        + one_line_problems(f'{where}: value', value)
+    )
+    if value_help is not None:
+        problems += one_line_problems(f'{where}: value_help', value_help)
+    if link is not None:
+        problems += https_problems(f'{where}: link', link)
     return problems
 
 

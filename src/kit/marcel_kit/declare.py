@@ -1,6 +1,7 @@
 """How a family declares its tools: connectors, each with its own tools, and `serve` to put them together.
 
-A connector is what a member connects: one audience, one sign-in, a few tools. It is built on its
+A connector is what a member connects: one audience, one sign-in, a few tools, and perhaps lists
+of named entries the member changes after connecting (`Entries`). It is built on its
 own, in its own module, and needs no service first. `serve` lists the family's connectors and
 checks the rules that span them.
 
@@ -26,7 +27,7 @@ from starlette.applications import Starlette
 from marcel_kit import rules
 from marcel_kit.caller import Caller, Door
 from marcel_kit.kept import Keep
-from marcel_kit.signins import Form, OAuth, SignIn
+from marcel_kit.signins import Entries, Form, OAuth, SignIn
 
 F = typing.TypeVar('F', bound=Callable[..., Any])
 
@@ -80,9 +81,11 @@ class Connector:
     `for_`: everyone, adults, owner or children-with-permission. `name`: what the member calls it,
     made from the id if left out. `sign_in`: what each member signs in with, `Form(...)` or
     `OAuth(...)`; left out, it needs no sign-in. `icon`: the name of the Apple SF Symbol the app
-    shows for it, such as "calendar"; left out, a plain plug. `client`: a function that builds
-    the client the tools reach the outside with, from the member's `SignIn` (or from nothing,
-    without a sign-in). Its return type is how a tool asks for it.
+    shows for it, such as "calendar"; left out, a plain plug. `lists`: lists of named entries,
+    `Entries(...)`, the member changes after connecting; without a sign-in, the connection is on
+    once a list has an entry. `client`: a function that builds the client the tools reach the
+    outside with, from the member's `SignIn` (or from nothing, with neither a sign-in nor lists).
+    Its return type is how a tool asks for it.
     """
 
     def __init__(  # noqa: PLR0913 -- each argument is a separate, named part of the declaration
@@ -94,11 +97,12 @@ class Connector:
         name: str | None = None,
         icon: str | None = None,
         sign_in: Form | OAuth | None = None,
+        lists: Sequence[Entries] = (),
         client: Callable[..., Any] | None = None,
         main: bool = False,
         opt_in: bool = False,
     ) -> None:
-        client_type, client_problems = _client(client, sign_in)
+        client_type, client_problems = _client(client, takes_sign_in=sign_in is not None or bool(lists))
         _refuse(
             f'connector {connector_id!r}',
             rules.connector_id_problems(connector_id)
@@ -107,6 +111,7 @@ class Connector:
             + rules.audience_problems(for_)
             + rules.icon_problems(icon)
             + _sign_in_problems(sign_in)
+            + _lists_problems(lists)
             + client_problems,
         )
         self.id = connector_id
@@ -115,6 +120,7 @@ class Connector:
         self.name = name or _title(connector_id)
         self.icon = icon
         self.sign_in = sign_in
+        self.lists = list(lists)
         self.client = client
         self.client_type = client_type
         self.main = main
@@ -217,8 +223,8 @@ class Connector:
         if len(self.tools) >= rules.MAX_TOOLS_PER_CONNECTOR:
             problems.append(f'connector {self.id!r} may hold at most {rules.MAX_TOOLS_PER_CONNECTOR} tools')
         hidden = self._hidden(function)
-        if hidden['sign_in'] is not None and not isinstance(self.sign_in, Form):
-            problems.append(f'takes a SignIn, but connector {self.id!r} declares no form sign-in')
+        if hidden['sign_in'] is not None and not isinstance(self.sign_in, Form) and not self.lists:
+            problems.append(f'takes a SignIn, but connector {self.id!r} declares no form sign-in and no list')
         _refuse(f'{self.id}.{name}', problems)
         self.tools.append(
             Declared(
@@ -243,15 +249,15 @@ class Connector:
 
         return {'caller': typed(Caller), 'sign_in': typed(SignIn), 'client': typed(self.client_type)}
 
-    async def open(self, values: dict[str, str]) -> Any:
-        """The client, built for one call from the member's sign-in values. May raise SignInRefused.
+    async def open(self, sign_in: SignIn) -> Any:
+        """The client, built for one call from the member's sign-in and lists. May raise SignInRefused.
 
         A plain (not async) builder runs in a worker thread, like a plain tool: signing in to the
         outside may take a while, and must not hold up the other members' calls.
         """
         # Only tells the type checker what asking for the client already made sure of: there is one. KIT-10.
         client = typing.cast(Callable[..., Any], self.client)  # pragma: no mutate
-        given = () if self.sign_in is None else (SignIn(values),)
+        given = () if self.sign_in is None and not self.lists else (sign_in,)
         if inspect.iscoroutinefunction(client):
             return await client(*given)
         return await anyio.to_thread.run_sync(client, *given)
@@ -264,12 +270,12 @@ class Connector:
             return
         # A check's types are read only when there is a client to hand it: some callables have none to read.
         takes_client = self.client_type is not None and self.client_type in typing.get_type_hints(form.check).values()
-        checked = form.check(await self.open(dict(sign_in.values)) if takes_client else sign_in)
+        checked = form.check(await self.open(sign_in) if takes_client else sign_in)
         if inspect.isawaitable(checked):
             await checked
 
 
-def _client(client: Callable[..., Any] | None, sign_in: object) -> tuple[type | None, list[str]]:
+def _client(client: Callable[..., Any] | None, *, takes_sign_in: bool) -> tuple[type | None, list[str]]:
     """The type a tool asks for the client by, and what is wrong with the client builder, if anything."""
     if client is None:
         return None, []
@@ -281,8 +287,8 @@ def _client(client: Callable[..., Any] | None, sign_in: object) -> tuple[type | 
         ]
     parameters = inspect.signature(client).parameters.values()
     takes = sum(parameter.default is inspect.Parameter.empty for parameter in parameters)
-    if sign_in is None:
-        return made, [] if takes == 0 else ['without a sign-in, client= takes no argument']
+    if not takes_sign_in:
+        return made, [] if takes == 0 else ['without a sign-in or a list, client= takes no argument']
     return made, [] if takes == 1 else ["client= takes one argument, the member's SignIn"]
 
 
@@ -302,7 +308,7 @@ def _sign_in_problems(sign_in: object) -> list[str]:
         problems = [] if names else ['a form sign-in needs at least one field']
         for field_ in sign_in.fields:
             problems += rules.field_problems(field_.name, field_.label, field_.help, field_.link, field_.per)
-            problems += rules.example_problems(field_.name, field_.example, field_.secret)
+            problems += rules.example_problems(f'field {field_.name!r}', field_.example, field_.secret)
         return problems + [
             f'two fields are named {name!r}' for name in sorted({n for n in names if names.count(n) > 1})
         ]
@@ -311,6 +317,20 @@ def _sign_in_problems(sign_in: object) -> list[str]:
             'token_url', sign_in.token_url
         )
     return [] if sign_in is None else ['sign_in must be Form(...), OAuth(...) or left out']
+
+
+def _lists_problems(lists: Sequence[object]) -> list[str]:
+    """Each list declared with `Entries(...)`, as the rules say, and named once."""
+    problems = []
+    for listed in lists:
+        if not isinstance(listed, Entries):
+            problems.append('lists= takes only Entries(...)')
+            continue
+        problems += rules.list_problems(
+            listed.id, listed.label, listed.help, listed.value, listed.value_help, listed.link
+        ) + rules.example_problems(f'list {listed.id!r}', listed.example, listed.secret)
+    ids = [listed.id for listed in lists if isinstance(listed, Entries)]
+    return problems + [f'two lists are named {id_!r}' for id_ in _twice(ids)]
 
 
 def _shape(function: Callable[..., Any], where: str) -> type:
@@ -390,16 +410,21 @@ class Service:
 
         `door` decides who may call it. Left out, it is set from the service's environment
         (see caller.py), and without settings no one gets in. `keep` is where the members'
-        sign-ins are kept. Left out, it is set from the environment too (see kept.py), and a
-        service with a form sign-in does not start without those settings.
+        sign-ins and lists are kept. Left out, it is set from the environment too (see kept.py),
+        and a service with a form sign-in or a list does not start without those settings.
         """
         from marcel_kit.app import build_app
         from marcel_kit.caller import door as door_from_environment
         from marcel_kit.kept import keep as keep_from_environment
 
-        if keep is None and any(isinstance(connector.sign_in, Form) for connector in self.connectors):
+        if keep is None and any(_keeps(connector) for connector in self.connectors):
             keep = keep_from_environment()
         return build_app(self, door or door_from_environment(self.name), keep)
+
+
+def _keeps(connector: Connector) -> bool:
+    """Whether the service keeps something for this connector: form sign-ins, or the entries of its lists."""
+    return isinstance(connector.sign_in, Form) or bool(connector.lists)
 
 
 def serve(name: str, *connectors: Connector, kit: int) -> Service:

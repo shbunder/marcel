@@ -22,7 +22,7 @@ package = false
 [tool.uv.sources]
 # The kit, from Marcel's own repository on GitHub, in its src/kit folder, at one named version.
 # To move to a newer kit: change the tag, run `uv lock`, run the tests.
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.2.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.3.0" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

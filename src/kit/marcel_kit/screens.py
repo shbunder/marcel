@@ -1,7 +1,8 @@
 """What the app's connection screens ask the service, over plain web requests outside MCP.
 
 The AI cannot reach these: they are not MCP tools. marcel-agent relays them from the app, with its
-signed note for the member (a member's own Claude may use their personal token). The note, never
+signed note for the member (a member's own Claude may use their personal token); it does not relay
+the list requests yet (KIT-12b). The note, never
 the request, decides whose connections these are. Every answer is JSON:
 
     GET  /connections                     -> 200 {"connections": [<connection>, ...]}
@@ -11,11 +12,20 @@ the request, decides whose connections these are. Every answer is JSON:
     POST /connections/<id>/switch-off     {"forget": true}   (forget may be left out: false)
                                           -> 200 {"connection": <connection>}
 
+A connection's lists (`<connection>.lists`) are changed with three more requests, each answered
+200 {"connection": <connection>}; a new entry the list's check refuses is answered 422 as above:
+
+    POST /connections/<id>/lists/<list>/entries                  {"name": "Work", "value": "..."}
+    POST /connections/<id>/lists/<list>/entries/<entry>/rename   {"name": "Office"}
+    POST /connections/<id>/lists/<list>/entries/<entry>/remove   {}
+
+The entries are the member's own: another member's entry does not exist for them (404).
+
 Anything else is `{"error": "<what is wrong>"}`: 401 without a note or token the door accepts,
 404 for a connection that does not exist, 403 for one the member may not have, 400 for a request
 that does not fit, 500 when the service's key cannot open the member's kept sign-ins (the file's
-path goes to the server's log alone). No answer ever holds a value the member gave: no secret
-ever comes back.
+path goes to the server's log alone). No answer ever holds a value the member gave in a sign-in
+or as a secret entry: no secret ever comes back.
 """
 
 import re
@@ -27,10 +37,22 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from marcel_kit.caller import Caller, Door
-from marcel_kit.connections import KEY_CHANGED, NotAccepted, fields_for, key_changed, look, sign_in, switch_off
+from marcel_kit.connections import (
+    KEY_CHANGED,
+    Look,
+    NotAccepted,
+    add_entry,
+    fields_for,
+    key_changed,
+    look,
+    remove_entry,
+    rename_entry,
+    sign_in,
+    switch_off,
+)
 from marcel_kit.declare import Connector, Service
 from marcel_kit.kept import Keep, KeyChangedError
-from marcel_kit.signins import Form, SignInRefused
+from marcel_kit.signins import Entries, Form, SignInRefused
 
 Handler = Callable[[Request, Caller], Awaitable[dict[str, Any]]]
 WHO = 'who is calling? Send a signed note from marcel-agent or a personal token'
@@ -65,10 +87,29 @@ def routes(service: Service, door: Door, keep: Keep | None) -> list[Route]:
         await switch_off(connector, caller, keep, forget)
         return {'connection': shown(connector, caller, keep)}
 
+    async def adding(request: Request, caller: Caller) -> dict[str, Any]:
+        connector = connector_of(request)
+        await add_entry(connector, caller, keep, request.path_params['list'], await _body(request))
+        return {'connection': shown(connector, caller, keep)}
+
+    async def renaming(request: Request, caller: Caller) -> dict[str, Any]:
+        connector, params = connector_of(request), request.path_params
+        rename_entry(connector, caller, keep, params['list'], params['entry'], (await _body(request)).get('name'))
+        return {'connection': shown(connector, caller, keep)}
+
+    async def removing(request: Request, caller: Caller) -> dict[str, Any]:
+        connector, params = connector_of(request), request.path_params
+        remove_entry(connector, caller, keep, params['list'], params['entry'])
+        return {'connection': shown(connector, caller, keep)}
+
+    entries = '/connections/{id}/lists/{list}/entries'
     return [
         Route('/connections', _answered(listing, door)),  # GET, as for every route not told otherwise
         Route('/connections/{id}/sign-in', _answered(signing_in, door), methods=POST),
         Route('/connections/{id}/switch-off', _answered(switching_off, door), methods=POST),
+        Route(entries, _answered(adding, door), methods=POST),
+        Route(entries + '/{entry}/rename', _answered(renaming, door), methods=POST),
+        Route(entries + '/{entry}/remove', _answered(removing, door), methods=POST),
     ]
 
 
@@ -104,7 +145,7 @@ async def _body(request: Request) -> dict[str, Any]:
 
 
 def shown(connector: Connector, caller: Caller, keep: Keep | None) -> dict[str, Any]:
-    """One connection as the app shows it to this member. Never the values they gave."""
+    """One connection as the app shows it to this member. Never a sign-in's values, nor a secret list's."""
     seen = look(connector, caller, keep)
     return {
         'id': connector.id,
@@ -117,6 +158,29 @@ def shown(connector: Connector, caller: Caller, keep: Keep | None) -> dict[str, 
         'reads': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'reads'],
         'writes': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'writes'],
         'signIn': _sign_in(connector, caller),
+        'lists': [_list(listed, seen) for listed in connector.lists],
+    }
+
+
+def _list(listed: Entries, seen: Look) -> dict[str, Any]:
+    """One list as the app shows it: what it is for, and its entries, a secret value never."""
+    value = {
+        'label': listed.value,
+        'help': listed.value_help,
+        'example': listed.example,
+        'link': listed.link,
+        'secret': listed.secret,
+    }
+    entries = [
+        {'id': entry.id, 'name': entry.name, 'value': None if listed.secret else entry.value}
+        for entry in seen.lists.get(listed.id, ())
+    ]
+    return {
+        'id': listed.id,
+        'label': listed.label,
+        'help': listed.help,
+        'value': value,
+        'entries': entries,
     }
 
 

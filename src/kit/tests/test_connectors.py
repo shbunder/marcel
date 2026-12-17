@@ -447,7 +447,7 @@ def test_a_client_takes_the_sign_in_exactly_when_the_connector_has_one() -> None
 
     fields = [Field('username', 'Username', 'Your name')]
     assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', client=from_sign_in)) == (
-        "connector 'vault': without a sign-in, client= takes no argument"
+        "connector 'vault': without a sign-in or a list, client= takes no argument"
     )
     assert (
         refusal(

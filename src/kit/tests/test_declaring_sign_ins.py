@@ -124,7 +124,7 @@ def test_an_oauth_sign_in_is_declared_with_its_addresses_and_scopes() -> None:
         ),
         pytest.param(
             a_form(Field('password', 'Password', 'Make one', secret=True, example='hunter2')),
-            "field 'password': a secret field may not have an example: an example of a secret invites a real one",
+            "field 'password': a secret value may not have an example: an example of a secret invites a real one",
             id='an example on a secret field',
         ),
     ],
@@ -192,7 +192,10 @@ def test_a_tool_that_takes_a_sign_in_must_be_in_a_connector_with_a_form_sign_in(
             """Open it."""
             return {'ok': True}
 
-    assert refusal(declare) == "vault.vault_open: takes a SignIn, but connector 'vault' declares no form sign-in"
+    assert (
+        refusal(declare)
+        == "vault.vault_open: takes a SignIn, but connector 'vault' declares no form sign-in and no list"
+    )
 
 
 def test_a_question_cannot_name_the_sign_in_as_a_blank() -> None:

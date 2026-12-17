@@ -7,7 +7,9 @@ function: pass a `Caller` like any other argument.
 
 A tool runs only when the calling member's connection to its connector is on: the connector is for them
 (connections.py decides, with or without a sign-in), and a connector with a sign-in has theirs. The
-tool is handed their sign-in in a parameter typed `SignIn`, hidden from the AI in the same way.
+tool is handed their sign-in, with the entries of the connector's lists, in a parameter typed
+`SignIn`, hidden from the AI in the same way. A connector with lists and no sign-in is on once
+one of the member's lists has an entry.
 When the connection is not on, the tool does not run: the answer is an error with a sentence the
 AI can pass on ("Admin is for the owner only.", "ben has not connected Vault yet"), and in its
 `_meta`, under `marcel/notConnected`, the connection, its state and, if it stopped, when and why.
@@ -35,7 +37,7 @@ from marcel_kit.caller import calling
 from marcel_kit.connections import KEY_CHANGED, Look, key_changed, look, sentence, stop
 from marcel_kit.declare import Connector, Declared
 from marcel_kit.kept import Keep, KeyChangedError
-from marcel_kit.signins import Form, SignIn, SignInRefused
+from marcel_kit.signins import Form, SignInRefused
 
 
 def checked(connector: Connector, tool: Declared, keep: Keep | None) -> Callable[..., Any]:
@@ -78,9 +80,9 @@ async def _hand(
         return ToolResult(f'{connector.name} {KEY_CHANGED} Nothing was done.', is_error=True)
     if seen.state != 'on':
         return _not_connected(connector, seen, sentence(connector, caller, seen))
-    hidden = {tool.caller: caller, tool.sign_in: SignIn(seen.values)}
+    hidden = {tool.caller: caller, tool.sign_in: seen.sign_in}
     if tool.client is not None:
-        hidden[tool.client] = await connector.open(seen.values)
+        hidden[tool.client] = await connector.open(seen.sign_in)
     return {**kwargs, **{name: value for name, value in hidden.items() if name is not None}}
 
 

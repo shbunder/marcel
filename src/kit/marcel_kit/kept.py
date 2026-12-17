@@ -2,9 +2,11 @@
 
 One file per member, named by a hash of the member's id, and one for the family's own settings.
 Each file is one Fernet token (AES with an HMAC, from the `cryptography` library) holding, per
-connection, the values given and, if the sign-in stopped working, when and why:
+connection, the values given, if the sign-in stopped working, when and why, and the entries of
+each of its lists:
 
     {"vault": {"values": {"username": "ben", "password": "..."}, "stopped": {"at": "...", "reason": "..."}}}
+    {"ics": {"entries": {"calendars": [{"id": "1f0c9a2b7d3e", "name": "Work", "value": "https://..."}]}}}
 
 Nothing is held in memory between calls: every read goes to the file, so a restart loses nothing.
 """
@@ -42,8 +44,17 @@ class Keep:
         return self._read(whose).get(connection, {})
 
     def put(self, whose: str | None, connection: str, values: dict[str, str]) -> None:
-        """Keep these values, in place of any earlier ones and any mark that they stopped working."""
-        self._change(whose, connection, {'values': values})
+        """Keep these values, in place of any earlier ones and any mark that they stopped working. The lists stay."""
+        self._change(whose, connection, {**_lists_in(self.entry(whose, connection)), 'values': values})
+
+    def entries(self, whose: str | None, connection: str, list_id: str) -> list[dict[str, str]]:
+        """The entries of one list, each {"id", "name", "value"}, in the order they were added."""
+        return self.entry(whose, connection).get('entries', {}).get(list_id, [])
+
+    def put_entries(self, whose: str | None, connection: str, list_id: str, entries: list[dict[str, str]]) -> None:
+        """Keep these entries of one list, in place of the earlier ones. Everything else stays."""
+        kept = self.entry(whose, connection)
+        self._change(whose, connection, {**kept, 'entries': {**kept.get('entries', {}), list_id: entries}})
 
     def stop(self, whose: str | None, connection: str, reason: str) -> None:
         """Mark the sign-in as stopped working, now, for this reason. The values stay until replaced or removed."""
@@ -81,11 +92,15 @@ class Keep:
         os.replace(written, self._path(whose))
 
 
+def _lists_in(entry: dict[str, Any]) -> dict[str, Any]:
+    return {'entries': entry['entries']} if 'entries' in entry else {}
+
+
 def keep() -> Keep:
     """The service's sign-ins, as its settings say where and with which key. Stops the start without them."""
     key, folder = os.environ.get(SECRET_KEY), os.environ.get(DATA)
     if not key or not folder:
-        raise ValueError(f'this service keeps sign-ins, so it needs {SECRET_KEY} and {DATA}')
+        raise ValueError(f'this service keeps sign-ins or lists, so it needs {SECRET_KEY} and {DATA}')
     try:
         return Keep(folder, key)
     except ValueError:

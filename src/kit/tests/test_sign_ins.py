@@ -145,6 +145,7 @@ VAULT_OFF = {
             },
         ],
     },
+    'lists': [],
 }
 
 
@@ -169,6 +170,7 @@ async def test_the_app_lists_every_connection_with_its_state_what_it_reads_and_w
         'reads': [{'tool': 'media_search', 'summary': 'I look up which films and series are here or on their way'}],
         'writes': [{'tool': 'media_request', 'summary': 'I ask for a film or series to be added for the family'}],
         'signIn': {'kind': 'none'},
+        'lists': [],
     }
     assert connections['admin']['state'] == 'on'
     assert {name: shown['icon'] for name, shown in connections.items()} == {
@@ -916,16 +918,16 @@ def test_a_service_with_a_form_sign_in_keeps_them_where_its_settings_say(
     ('settings', 'message'),
     [
         pytest.param(
-            {}, 'this service keeps sign-ins, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA', id='none'
+            {}, 'this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA', id='none'
         ),
         pytest.param(
             {'MARCEL_KIT_DATA': '/data'},
-            'this service keeps sign-ins, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
+            'this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
             id='no key',
         ),
         pytest.param(
             {'MARCEL_KIT_SECRET_KEY': KEY.decode()},
-            'this service keeps sign-ins, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
+            'this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
             id='no data folder',
         ),
         pytest.param(
