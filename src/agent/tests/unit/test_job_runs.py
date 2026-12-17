@@ -9,7 +9,7 @@ import functools
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
@@ -366,8 +366,18 @@ class HeldJobs:
         self.portal.call(self.may_end.set)
 
 
-def test_a_job_is_moved_on_before_it_runs_so_a_restart_meanwhile_does_not_run_it_twice(marcel: AppDriver) -> None:
-    held = HeldJobs(marcel)
+@pytest.fixture
+def held(marcel: AppDriver) -> Iterator[HeldJobs]:
+    """Jobs held until the test lets them end, and let end on the way out as well: a test that fails while
+    one is held would otherwise wait out the whole turn limit while the server stops (TEST-1)."""
+    jobs = HeldJobs(marcel)
+    yield jobs
+    jobs.let_them_end()
+
+
+def test_a_job_is_moved_on_before_it_runs_so_a_restart_meanwhile_does_not_run_it_twice(
+    marcel: AppDriver, held: HeldJobs
+) -> None:
     held.let_them_end()
     marcel.jobs.add('ann', BINS, NOW, 'once')
 
@@ -377,8 +387,9 @@ def test_a_job_is_moved_on_before_it_runs_so_a_restart_meanwhile_does_not_run_it
     assert held.during == [[]]
 
 
-def test_a_job_cancelled_while_an_earlier_one_runs_does_not_run_and_the_next_one_does(marcel: AppDriver) -> None:
-    held = HeldJobs(marcel)
+def test_a_job_cancelled_while_an_earlier_one_runs_does_not_run_and_the_next_one_does(
+    marcel: AppDriver, held: HeldJobs
+) -> None:
     marcel.jobs.add('ann', BINS, NOW, 'once')
     later = marcel.jobs.add('ann', 'Water the plants.', NOW, 'once')
     marcel.jobs.add('ann', 'Feed the cat.', NOW, 'once')
@@ -397,8 +408,8 @@ def test_a_job_cancelled_while_an_earlier_one_runs_does_not_run_and_the_next_one
 
 def test_one_members_slow_job_does_not_hold_up_anothers_and_each_answer_reaches_its_own_member(
     marcel: AppDriver,
+    held: HeldJobs,
 ) -> None:
-    held = HeldJobs(marcel)
     marcel.jobs.add('ann', BINS, NOW, 'once')
     marcel.jobs.add('ben', 'Remind Ben of football.', NOW, 'once')
 
@@ -418,8 +429,8 @@ def test_one_members_slow_job_does_not_hold_up_anothers_and_each_answer_reaches_
 
 def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during_the_job(
     marcel: AppDriver,
+    held: HeldJobs,
 ) -> None:
-    held = HeldJobs(marcel)
     marcel.jobs.add('ann', BINS, NOW, 'once')
 
     with marcel.agent.override(model=FunctionModel(stream_function=held.reply)):
@@ -439,8 +450,7 @@ def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during
     assert roles.count('activity') == 1
 
 
-def test_a_note_waits_while_something_else_writes_to_the_conversation(marcel: AppDriver) -> None:
-    held = HeldJobs(marcel)
+def test_a_note_waits_while_something_else_writes_to_the_conversation(marcel: AppDriver, held: HeldJobs) -> None:
     marcel.jobs.add('ann', BINS, NOW, 'once')
     turns = marcel.server.state.turns
 

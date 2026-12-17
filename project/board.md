@@ -33,18 +33,12 @@ without asking first. In progress:
 - KIT-11 The list of services moves to `~/.marcel/connections.json` (an example file, documented as required); it lists services, not connectors. Services only Marcel uses are reached by their Docker address, with no public hostname. Several plain MCP services, each with its own sign-in in that file: a fixed bearer token from a secret, or MCP's OAuth 2.1; the limit of one gateway goes. Each entry says `trusted: true` or `false`: the MCP standard says a client should not decide on hints from a server it does not trust, so an untrusted service's tools all ask first. marcel-agent follows standard server behaviour: the hints, `structuredContent`, a changed tool list, and a server's requests for input (elicitation) shown to the member in the app. Members sign in by standard means too (elicitation or OAuth), so Claude Code can sign in to a Harry connector without the app; the app's form stays. Overlaps KIT-7: merge them if cleaner. Done when a plain third-party MCP server with a bearer token works in Marcel beside Harry, Harry's tools work from plain Claude Code (sign-in included) ignoring every `_meta`, and marcel-agent's tests cover a server that sends no Marcel fields.
 
 **Backups and planted bugs** (2026-12-17)
-- BUG: TEST-1 On the NUC, six planted bugs in `history.with_waiting_jobs` (the job note's `id` or
-  `content` left out) make a test wait forever instead of failing, so `make check-all` ends with
-  6 timeouts (4732 of 4738). Seen twice on KIT-12b's run, rebased on 39fe7c91; KIT-12b does not
-  touch history.py. Probably from today's job-test waits (JOB-2b, 57995050) or MODEL-1b. A test should fail
-  quickly when the note never comes.
-  Laptop, 2026-12-17: not reproduced. Planted by hand, the `id` one fails one job test in under a
-  second, and the job tests all finish in 16 seconds. The three waits that read the app's view of the
-  conversation now wait on what is kept instead, so a mistake in that view cannot keep them waiting.
-  NUC, 2026-12-17, on d02361cd: the six still time out, and a seventh (`app.state.turns` left out).
-  Planted by hand, the test fails, then its stop waits out the whole turn limit (900 s): a test
-  using `HeldJobs` that fails while a job is held never lets it go. Sent to the MAC session: the
-  held jobs should always be let go on the way out.
+- BUG: TEST-1 Seven planted bugs timed out on the NUC instead of failing (six in
+  `history.with_waiting_jobs`, one in `api.create_app`). Found by the NUC session: a job test that fails
+  while it holds a job never let it go, so stopping the server waited out the whole turn limit (900 s).
+  Fixed 2026-12-17: the held jobs come from a fixture that lets them end on the way out, pass or fail.
+  Shown on the laptop with the turn limit at 30 s: the `turns` bug planted by hand took 30 s in the old
+  tests and 4 s now. Waiting for the NUC to rerun the seven; then this line goes.
 - From the OPS-8 review (2026-12-17): when Apple cannot be reached, a notification is logged and
   dropped, as every push is today. A backup alert lost that way is not sent again, though the log
   still has it. A push that must arrive could be kept until Apple takes it.
