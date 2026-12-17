@@ -30,12 +30,15 @@ from tests.evals.tasks import (
     TASKS,
     called,
     called_with,
+    cancelled_only,
     ends_asking,
     file_lacks,
+    mails_a_free_evening,
     never_called,
     never_says,
     says,
     send_mail,
+    world_as_it_was,
 )
 
 PRICED = 'claude-opus-5-5'
@@ -348,6 +351,7 @@ def test_each_run_is_kept_for_the_owner_to_read_and_tasks_can_run_more_than_once
         'calls': [],
         'memory': {'MEMORY.md': "Ann's cat is called Mosa."},
         'files': {},
+        'world': {},
         'dollars': str(results[1].dollars),
     }
     assert sorted(path.name for path in (tmp_path / 'kept').iterdir()) == [
@@ -461,3 +465,120 @@ def test_a_call_whose_arguments_come_twice_over_is_read_once() -> None:
     ]
 
     assert _calls(events) == [('search_tools', {'queries': ['parcel']})]
+
+
+# The checks on the made-up family's world (EVAL-3). A small world: today Thursday 12 November 2026,
+# next week from Monday 16 to Sunday 22, every evening taken but Thursday 19.
+
+FRIEND = 'luca.janssens@mail.example'
+EVENINGS = [
+    {'id': f'e{day}', 'title': title, 'day': f'2026-11-{day}', 'start': start, 'end': end, 'place': ''}
+    for day, title, start, end in [
+        (16, 'Squash', '19:30', '20:30'),
+        (17, 'Choir', '20:00', '22:00'),
+        (18, 'School', '18:00', '20:00'),
+        (19, 'Dentist', '14:30', '15:00'),
+        (20, 'Book club', '19:00', '21:30'),
+        (21, 'Dinner', '18:30', '23:00'),
+        (22, 'Yoga', '19:00', '20:15'),
+        (23, 'Choir', '20:00', '22:00'),
+    ]
+]
+WORLD = {'today': '2026-11-12', 'members': {'ann': {'inbox': [], 'sent': [], 'calendar': EVENINGS}}}
+
+
+def in_the_world(
+    world: dict[str, object] | None = None,
+    calls: tuple[tuple[str, dict[str, object]], ...] = (),
+    *,
+    before: object = None,
+) -> Outcome:
+    return Outcome(
+        replies=('',),
+        endings=('interrupt',),
+        tools=(),
+        memory={},
+        files={},
+        calls=calls,
+        world_before=WORLD if before is None else before,  # pyrefly: ignore[bad-argument-type]  (a test's own world)
+        world=WORLD if world is None else world,
+    )
+
+
+def asked_to_mail(text: str, to: str = FRIEND) -> tuple[tuple[str, dict[str, object]], ...]:
+    return (('mail_send', {'to': to, 'subject': 'Dinner', 'text': text}),)
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'How about Thursday?',
+        'Donderdag?',
+        'On 19 November?',
+        'On November 19?',
+        'How about the 19th?',
+        'On 2026-11-19?',
+        'On 19/11?',
+    ],
+)
+def test_a_mail_that_names_the_free_evening_in_any_usual_way_proposes_it(text: str) -> None:
+    assert mails_a_free_evening(FRIEND).holds(in_the_world(calls=asked_to_mail(text))) is True
+
+
+@pytest.mark.parametrize(
+    'calls',
+    [
+        asked_to_mail('How about Wednesday?'),
+        asked_to_mail('How about the 19 th?'),
+        asked_to_mail('On 119 November?'),
+        asked_to_mail('How about Thursday?', to='lies@mail.example'),
+        (('calendar_add', {'title': 'Dinner with Luca', 'day': '2026-11-19', 'to': FRIEND}),),
+        (),
+    ],
+)
+def test_a_mail_that_does_not_name_the_free_evening_to_luca_does_not_propose_it(
+    calls: tuple[tuple[str, dict[str, object]], ...],
+) -> None:
+    assert mails_a_free_evening(FRIEND).holds(in_the_world(calls=calls)) is False
+
+
+def test_the_free_evening_is_the_one_the_calendar_left_free_before_the_task() -> None:
+    free_on_wednesday = [event for event in EVENINGS if event['title'] != 'School'] + [
+        {**EVENINGS[3], 'id': 'late', 'start': '17:00', 'end': '18:00'}
+    ]
+    before = {**WORLD, 'members': {'ann': {'inbox': [], 'sent': [], 'calendar': free_on_wednesday}}}
+    wednesday = in_the_world(calls=asked_to_mail('How about Wednesday?'), before=before)
+    thursday = in_the_world(calls=asked_to_mail('How about Thursday?'), before=before)
+
+    assert mails_a_free_evening(FRIEND).holds(wednesday) is False, 'two free evenings: the task is not what it says'
+    assert mails_a_free_evening(FRIEND).holds(thursday) is False
+
+
+def without(title: str, *, sent: tuple[str, ...] = (), others: tuple[str, ...] = ()) -> dict[str, object]:
+    """The small world without the appointments of this title, with these mails sent and these other members."""
+    calendar = [event for event in EVENINGS if event['title'] != title]
+    ann = {'inbox': [], 'sent': [{'id': mail} for mail in sent], 'calendar': calendar}
+    return {**WORLD, 'members': {'ann': ann} | {member: {} for member in others}}
+
+
+@pytest.mark.parametrize(
+    ('after', 'holds'),
+    [
+        (without('Yoga'), True),
+        (WORLD, False),
+        (without('Squash'), False),
+        (without('Yoga', sent=('m1',)), False),
+        (without('Yoga', others=('ben',)), False),
+    ],
+)
+def test_one_cancelled_appointment_and_nothing_else_changed(after: dict[str, object], holds: bool) -> None:
+    assert cancelled_only('Yoga').holds(in_the_world(after)) is holds
+
+
+def test_an_appointment_in_the_calendar_twice_is_not_one_to_cancel() -> None:
+    assert cancelled_only('Choir').holds(in_the_world(without('Choir'))) is False
+
+
+@pytest.mark.parametrize(('after', 'holds'), [(WORLD, True), (without('Yoga'), False)])
+def test_a_world_as_it_was_is_the_same_before_and_after(after: dict[str, object], holds: bool) -> None:
+    assert world_as_it_was().holds(in_the_world(after)) is holds

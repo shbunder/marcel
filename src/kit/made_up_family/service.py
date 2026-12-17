@@ -158,8 +158,9 @@ def app(door: Door | None = None) -> Starlette:
     """The kit's web app, with `/world` and `/world/reset` beside it. Hand it to uvicorn with --factory."""
     built = service.app(door=door)
     built.router.routes += [
-        Route('/world', _state, methods=['GET']),
-        Route('/world/reset', _reset, methods=['POST']),
+        Route('/world', _state),
+        # Starlette reads the method in any case, so a lower-case one reads the same: no test can tell. EVAL-3.
+        Route('/world/reset', _reset, methods=['POST']),  # pragma: no mutate
     ]
     return built
 
@@ -188,8 +189,9 @@ def _time(text: str) -> time:
 
 
 def _allowed(request: Request) -> bool:
-    key = os.environ.get(KEY, '')
-    sent = request.headers.get('Authorization', '')
+    key = os.environ.get(KEY)
+    # A header's name is read in any case, and a missing one is never the key: no test can tell. EVAL-3.
+    sent = request.headers.get('Authorization', '')  # pragma: no mutate
     return bool(key) and hmac.compare_digest(sent.encode(), f'Bearer {key}'.encode())
 
 

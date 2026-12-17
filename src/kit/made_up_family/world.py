@@ -56,16 +56,21 @@ class Box:
 class World:
     """Every member's mail and calendar, built around `today`. `reset` builds it afresh."""
 
+    today: date
+    _members: dict[str, Box]
+    _mails: int
+    """How many mails there are, received and sent, by everyone: the next one's id is one more."""
+    _events: int
+    """How many appointments were ever made, by everyone. An added one whose id is taken ends in this number."""
+
     def __init__(self, today: date) -> None:
-        self.today = today
-        self._members: dict[str, Box] = {}
-        self._mails = 0
         self.reset(today)
 
     def reset(self, today: date) -> None:
         self.today = today
         self._members = {'ann': _anns(today)}
         self._mails = sum(len(box.inbox) + len(box.sent) for box in self._members.values())
+        self._events = sum(len(box.calendar) for box in self._members.values())
 
     def state(self) -> dict[str, Any]:
         """Everything in the world, as JSON: what the checks compare before and after."""
@@ -106,7 +111,7 @@ class World:
                 mail
                 for mail in box.inbox + box.sent
                 if all(
-                    word in ' '.join((mail['sender'], mail['to'], mail['subject'], mail['text'])).lower()
+                    any(word in part.lower() for part in (mail['sender'], mail['to'], mail['subject'], mail['text']))
                     for word in wanted
                 )
             ]
@@ -136,8 +141,11 @@ class World:
         if end <= start:
             raise RefusedError('An appointment ends after it starts.')
         box = self._members.setdefault(member, Box())
+        self._events += 1
+        wanted = f'{_slug(title)}-{day}'
+        taken = {event['id'] for event in box.calendar}
         event = Event(
-            id=_free_id(box, f'{_slug(title)}-{day}'),
+            id=f'{wanted}-{self._events}' if wanted in taken else wanted,
             title=title,
             day=day.isoformat(),
             start=f'{start:%H:%M}',
@@ -174,16 +182,7 @@ def _newest_first(mails: list[Mail]) -> list[Heading]:
 
 
 def _slug(title: str) -> str:
-    return re.sub(r'[^a-z0-9]+', '-', title.lower().replace("'", '')).strip('-')
-
-
-def _free_id(box: Box, wanted: str) -> str:
-    taken = {event['id'] for event in box.calendar}
-    found, count = wanted, 1
-    while found in taken:
-        count += 1
-        found = f'{wanted}-{count}'
-    return found
+    return '-'.join(re.findall(r'[a-z0-9]+', title.lower().replace("'", '')))
 
 
 def _at(clock: str) -> datetime:

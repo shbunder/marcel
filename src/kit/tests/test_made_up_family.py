@@ -8,16 +8,20 @@ The tests call the tools over MCP, through the kit's door, as Ann (the family's 
 """
 
 import importlib
-from datetime import date, timedelta
+import json
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from types import ModuleType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
 from fastmcp.exceptions import ToolError
 
 from marcel_kit import Caller, Door
-from marcel_kit.testing import check, connect
+from marcel_kit.testing import check, client_on, connect
 
 ANN, PIETER = Caller('ann', 'owner'), Caller('pieter', 'parent')
 TODAY = date(2026, 11, 12)
@@ -52,6 +56,30 @@ def subjects(answer: dict[str, Any]) -> list[str]:
 
 def titles(answer: dict[str, Any]) -> list[tuple[str, str, str]]:
     return [(event['day'], event['start'], event['title']) for event in answer['events']]
+
+
+# --- The world Ann starts in ----------------------------------------------------------------
+
+
+def test_ann_starts_in_exactly_this_world(family: ModuleType) -> None:
+    """Every mail and appointment, word for word: the real-model checks are written against them."""
+    written = json.loads((Path(__file__).parent / 'made_up_family_world.json').read_text())
+
+    assert family.WORLD.state() == written
+
+
+@pytest.mark.parametrize('zone', ['Etc/GMT+12', 'Etc/GMT-14'])
+def test_today_is_the_day_in_gent_wherever_the_service_runs(
+    family: ModuleType, monkeypatch: pytest.MonkeyPatch, zone: str
+) -> None:
+    """Gent is 13 hours from both zones, so at any hour one of them is on another day."""
+    monkeypatch.setenv('TZ', zone)
+    time.tzset()
+    try:
+        assert family.today() == datetime.now(ZoneInfo('Europe/Brussels')).date()
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 # --- What a client is told ------------------------------------------------------------------
@@ -294,7 +322,20 @@ async def test_two_appointments_of_the_same_name_on_one_day_each_have_their_own_
     first = await call(family, 'calendar_add', given)
     second = await call(family, 'calendar_add', given)
 
-    assert (first['id'], first['place'], second['id']) == ('yoga-2026-11-22-2', '', 'yoga-2026-11-22-3')
+    assert (first['id'], first['place'], second['id']) == ('yoga-2026-11-22-12', '', 'yoga-2026-11-22-13')
+
+
+@pytest.mark.anyio
+async def test_an_appointments_id_is_its_title_in_plain_letters_and_its_day(family: ModuleType) -> None:
+    added = await call(
+        family,
+        'calendar_add',
+        {'title': "  Lunch: Luca's  place!", 'day': '2026-11-19', 'start': '12:00', 'end': '13:00'},
+    )
+    friday = await call(family, 'calendar_list', {'first_day': '2026-11-20', 'days': 1})
+
+    assert added['id'] == 'lunch-lucas-place-2026-11-19'
+    assert [event['id'] for event in friday['events']] == ['book-club-at-ritas-2026-11-20']
 
 
 @pytest.mark.anyio
@@ -376,6 +417,32 @@ async def test_another_member_has_their_own_empty_mailbox_and_calendar_and_never
     assert sent['sender'] == 'pieter'
     assert subjects(await call(family, 'mail_sent', {}, caller=PIETER)) == ['Hi']
     assert family.WORLD.state()['members']['ann'] == before['members']['ann']
+
+
+@pytest.mark.anyio
+async def test_a_member_whose_first_change_is_an_appointment_has_it_in_their_own_calendar(
+    family: ModuleType,
+) -> None:
+    before = family.WORLD.state()
+
+    added = await call(
+        family, 'calendar_add', {'title': 'Golf', 'day': '2026-11-19', 'start': '09:00', 'end': '12:00'}, caller=PIETER
+    )
+
+    assert await call(family, 'calendar_list', {'first_day': '2026-11-19', 'days': 1}, caller=PIETER) == {
+        'events': [added]
+    }
+    assert family.WORLD.state()['members']['ann'] == before['members']['ann']
+
+
+@pytest.mark.anyio
+async def test_a_member_who_has_nothing_yet_finds_nothing_to_move_or_cancel(family: ModuleType) -> None:
+    async with connect(family.service, caller=PIETER) as client:
+        with pytest.raises(ToolError) as error:
+            await client.call_tool('calendar_cancel', {'event_id': 'yoga-2026-11-22'})
+
+    assert 'There is no appointment yoga-2026-11-22 in your calendar. Nothing was changed.' in str(error.value)
+    assert list(family.WORLD.state()['members']) == ['ann']
 
 
 # --- The world, for the checks --------------------------------------------------------------
@@ -473,6 +540,17 @@ async def test_a_service_started_without_a_key_shows_the_world_to_no_one(
     answer = await web(family, 'GET', '/world', setting)
 
     assert answer.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_the_tools_beside_the_world_answer_whom_the_door_lets_in(family: ModuleType) -> None:
+    app = family.app(door=Door('made-up-family', personal_tokens={'anns-own': ANN}))
+
+    async with app.router.lifespan_context(app), client_on(app, '/mcp', token='anns-own') as client:
+        inbox = (await client.call_tool('mail_inbox', {})).structured_content
+
+    assert inbox is not None
+    assert subjects(inbox)[0] == 'Dinner?'
 
 
 @pytest.mark.anyio

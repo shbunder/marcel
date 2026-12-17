@@ -129,9 +129,10 @@ def show_marcels_log() -> None:
         marcels.addHandler(handler)
 
 
-def build_backend() -> Backend:
-    """The backend as the server starts it, with the connections at the configured address."""
-    settings = Settings()
+def build_backend(settings: Settings | None = None) -> Backend:
+    """The backend as the server starts it, with the connections at the configured address.
+    `settings`: left out, read from the environment, as the server does."""
+    settings = settings or Settings()
     listed = settings.connection_services()
     # Signs with the key assemble() makes at the start, in the same folder.
     notes = Notes.in_folder(settings.data_dir)
