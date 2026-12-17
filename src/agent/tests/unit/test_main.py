@@ -26,6 +26,7 @@ from pydantic_ai_harness.memory import SqliteMemoryStore
 
 from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
+from marcel_agent.conversations import MODELS_COPY
 from marcel_agent.family import FamilyFile, hash_token
 from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
@@ -67,6 +68,21 @@ def _stored_messages(data_dir: Path) -> int:
     store = SqliteConversationStore(database=data_dir / 'members' / 'ann' / 'conversation.sqlite')
     conversation = asyncio.run(store.load('ann', scope='ann'))
     return 0 if conversation is None else len(conversation.messages)
+
+
+@pytest.mark.parametrize(('model', 'copy_kept'), [('openai:gpt-5', True), ('anthropic:claude-opus-4-8', False)])
+def test_a_copy_for_the_model_is_kept_only_where_marcel_writes_its_own_summaries(
+    data_dir: Path, model: str, copy_kept: bool
+) -> None:
+    backend = assemble(Settings(model=model, fallback_model='none', data_dir=data_dir), toolsets=[])
+    with backend.agent.override(model=TestModel()):
+        response = TestClient(backend.app).post('/agent', json=turn_body('Hello'), headers=ANN)
+    assert response.status_code == 200
+
+    store = SqliteConversationStore(database=data_dir / 'members' / 'ann' / 'conversation.sqlite')
+    copy = asyncio.run(store.read_record(f'ann{MODELS_COPY}'))
+
+    assert (copy is not None) == copy_kept
 
 
 def test_a_turn_runs_end_to_end_with_everything_kept_in_the_data_folder(data_dir: Path) -> None:

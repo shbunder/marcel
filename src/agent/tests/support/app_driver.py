@@ -21,9 +21,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic_ai import ApprovalRequired, RunContext
-from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
@@ -37,6 +38,7 @@ from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.notes import Notes
 from marcel_agent.push import Push, PushAddress, PushAddresses
+from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
 
 FAMILY = (
@@ -71,19 +73,14 @@ class ScriptedModel:
             self._held.set()
             self._held = None
 
+    def answer(self, messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """A short answer in one piece, as a request that is not streamed gets, such as a summary. Without
+        the last message: a summary that repeated what it summarises would be longer than it."""
+        heard = self._heard(messages, info)
+        return ModelResponse(parts=[TextPart(f'Heard {len(heard)}.')])
+
     async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
-        self.sent.append((info.instructions, list(messages)))
-        self.offered.append({tool.name for tool in info.function_tools})
-        heard = [
-            part.content
-            for message in messages
-            if isinstance(message, ModelRequest)
-            for part in message.parts
-            # Only what the member typed. Marcel's own memory excerpt also arrives as user text, marked <system>.
-            if type(part) is UserPromptPart
-            and isinstance(part.content, str)
-            and not part.content.startswith('<system>')
-        ]
+        heard = self._heard(messages, info)
         held, self._holds_next_reply = self._holds_next_reply, None
         breaks, self._breaks_next_reply = self._breaks_next_reply, False
         yield f'Heard {len(heard)}. '
@@ -96,6 +93,21 @@ class ScriptedModel:
                 self.stopped_mid_reply = True
                 raise
         yield f'Last: {heard[-1]}'
+
+    def _heard(self, messages: list[ModelMessage], info: AgentInfo) -> list[str]:
+        """What the member typed, in order. Keeps what the request handed the model."""
+        self.sent.append((info.instructions, list(messages)))
+        self.offered.append({tool.name for tool in info.function_tools})
+        return [
+            part.content
+            for message in messages
+            if isinstance(message, ModelRequest)
+            for part in message.parts
+            # Only what the member typed. Marcel's own memory excerpt also arrives as user text, marked <system>.
+            if type(part) is UserPromptPart
+            and isinstance(part.content, str)
+            and not part.content.startswith('<system>')
+        ]
 
 
 MAIN_MODEL = 'scripted-main'
@@ -338,11 +350,13 @@ def start_marcel(
     kit: Callable[[Notes], KitService] | None = None,
     kits: Sequence[Callable[[Notes], KitService]] = (),
     run_jobs_every: float | None = None,
+    window: int | None = None,
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
     given the notes marcel-agent signs with. Left out, the family has none. `kits`: several, in order.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
-    itself with `run_due_jobs`."""
+    itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
+    known; left out, none is known."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -365,7 +379,7 @@ def start_marcel(
     # The members' folders: their jobs, and each one's own conversation (DATA-2).
     members = Path(tempfile.mkdtemp())
     jobs = Jobs(members, settings.timezone, now=clock)
-    conversations = MemberConversations(members)
+    conversations = MemberConversations(members, two_copies=writes_its_own(settings.model))
     agent = build_agent(
         settings,
         memory_store=InMemoryMemoryStore(),
@@ -375,10 +389,11 @@ def start_marcel(
     model = ScriptedModel()
     # The agent's own model, not an override: an override would also replace the model a side
     # chat is given, and a test could not tell which one answered.
-    agent.model = FunctionModel(stream_function=model.reply, model_name=MAIN_MODEL)
+    profile: ModelProfile | None = None if window is None else {'context_window': window}
+    agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL, profile=profile)
     family = FamilyFile(family_file(FAMILY), clock=clock)
     notes = Notes.in_folder(Path(tempfile.mkdtemp()))
-    side_chat_model = FunctionModel(stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    side_chat_model = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
     apple = StandInApple()
     app = create_app(
         answering=Answering(

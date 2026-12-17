@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, RunContext, ToolReturn
@@ -30,6 +31,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import JobRefusedError, Jobs, job_line
+from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
@@ -389,6 +391,14 @@ class Kept:
     spending: BatchSpendStore | None = None
 
 
+def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
+    """Claude's conversations are summarised by Anthropic until the real-model checks (MODEL-1e); every
+    other provider's by Marcel itself (MODEL-1b)."""
+    if not writes_its_own(settings.model):
+        return [AnthropicCompaction(token_threshold=settings.compaction_token_threshold)]
+    return own_summaries(window_of(settings.model))
+
+
 def build_agent(
     settings: Settings,
     *,
@@ -410,7 +420,7 @@ def build_agent(
             ],
             store=kept.spending or InMemorySpendStore(),
         ),
-        AnthropicCompaction(token_threshold=settings.compaction_token_threshold),
+        *_summaries(settings),
         # The member's name and tone for their assistant, right after the fixed text.
         AnnounceAssistant(),
         # The fixed text above cannot say what day it is. This adds the day and the hour beside

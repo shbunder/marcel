@@ -215,14 +215,15 @@ class JobRuns:
     async def _add(self, member_id: str, done: list[tuple[str, str]]) -> bool:
         # Stored under the member's id and scope only, so the scope here cannot change what is
         # read. Kept as a second lock. JOB-1.
-        main = await self.conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
+        store = self.conversations.for_the_model(member_id)
+        main = await store.load(member_id, scope=member_id)  # pragma: no mutate
         if main is not None and main.deferred_tool_requests is not None:
             return False
         main = main or Conversation(conversation_id=member_id)
         for instruction, text in done:
             note = JobNotePart(content=text, source=ModelSource('job'), instruction=instruction)
             main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
-        await self.conversations.of(member_id).save(main, scope=member_id)
+        await store.save(main, scope=member_id)
         return True
 
 

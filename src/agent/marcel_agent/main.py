@@ -26,6 +26,7 @@ from marcel_agent.jobs import Jobs
 from marcel_agent.notes import Notes
 from marcel_agent.push import ApplePush, Push, PushAddresses
 from marcel_agent.spending import SqliteSpendStore
+from marcel_agent.summaries import writes_its_own
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +190,7 @@ def assemble(
     # Before anything reads a conversation: from the database all members shared into each one's own (DATA-2).
     split_shared_conversations(data)
     jobs = Jobs(data / MEMBERS, settings.timezone)
-    conversations = MemberConversations(data / MEMBERS)
+    conversations = MemberConversations(data / MEMBERS, two_copies=writes_its_own(settings.model))
     agent = build_agent(
         settings,
         memory_store=memory_store(data / MEMBERS),

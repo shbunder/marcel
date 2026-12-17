@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from typing import TypedDict
 
-from ag_ui.core import ActivityMessage
+from ag_ui.core import ActivityMessage, Message
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
@@ -26,7 +26,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
     """Stored messages as AG-UI messages, plus the time each was said, by message id.
 
     The model library decides what a client may see: what the member typed, Marcel's replies
-    and its tool steps. Marcel's instructions and the notes it keeps are left out. A note sent from
+    and its tool steps. Marcel's instructions, the notes it keeps and its summaries are left out. A note sent from
     a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`.
     """
     messages: list[dict[str, object]] = []
@@ -38,7 +38,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
         elif (job := job_note_in(entry.message)) is not None:
             shown = [_the_job(f'{entry.id}.0', job)]
         else:
-            shown = [*AGUIAdapter.dump_messages([entry.message]), *_job_lines(entry.message)]
+            shown = [*_without_summaries(AGUIAdapter.dump_messages([entry.message])), *_job_lines(entry.message)]
         for position, message in enumerate(shown):
             # What the member typed keeps the id their app gave it. For everything else the
             # library makes up a new id on every load, so it gets one from where it is stored.
@@ -64,6 +64,19 @@ def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome]) -> SoFar:
         if told.text is not None
     ]
     return {**so_far, 'messages': [*so_far['messages'], *shown]}
+
+
+def _without_summaries(messages: Sequence[Message]) -> list[Message]:
+    """A summary of older messages is Marcel's own notes for the model (MODEL-1b), not something said."""
+    return [
+        message
+        for message in messages
+        if not (isinstance(message, ActivityMessage) and message.activity_type == _SUMMARY_ACTIVITY)
+    ]
+
+
+# How the model library hands a client a summary of older messages, Anthropic's or Marcel's own.
+_SUMMARY_ACTIVITY = 'pydantic_ai_compaction'
 
 
 def _job_lines(message: ModelMessage) -> list[ActivityMessage]:

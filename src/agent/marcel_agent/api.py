@@ -287,7 +287,7 @@ def _conversation(
             deps=_deps(member),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
-            conversation_store=conversations.of(member.id),
+            conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
             conversation_id=member.id,
             # The library's default cap counts requests over the whole conversation, which would
@@ -477,7 +477,7 @@ def _side_chat_turns(
             agent=answering.agent,
             deps=_deps(member),
             model=answering.side_chat_model,
-            conversation_store=conversations.of(member.id),
+            conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
             conversation_id=side_chat_id,
             usage_limits=UsageLimits(request_limit=None),

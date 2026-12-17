@@ -11,9 +11,21 @@ split_shared_conversations moves each member's part into their own database, onc
 
 import logging
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
+from pydantic_ai import AgentRunResult, Conversation
+from pydantic_ai.conversation_store import (
+    ConversationConflict,
+    ConversationDetails,
+    ConversationEntry,
+    ConversationRecord,
+    ConversationStore,
+)
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
@@ -30,11 +42,16 @@ SPLIT = 'conversations.sqlite.split'
 """Its name once split. Kept, so nothing is lost; removed by the owner once checked (DATA-5)."""
 
 
+MODELS_COPY = '/for-the-model'
+"""Added to a conversation's id and scope for the copy the model continues from, so it is listed nowhere."""
+
+
 class MemberConversations:
     """Each member's own conversation store. The member is named by the server, never by the app or the model."""
 
-    def __init__(self, members_dir: Path) -> None:
+    def __init__(self, members_dir: Path, *, two_copies: bool = False) -> None:
         self.members_dir = members_dir
+        self._two_copies = two_copies
         self._stores: dict[str, SqliteConversationStore] = {}
 
     def of(self, member_id: str) -> SqliteConversationStore:
@@ -46,9 +63,160 @@ class MemberConversations:
             store = self._stores[member_id] = SqliteConversationStore(database=folder / CONVERSATION)
         return store
 
+    def for_the_model(self, member_id: str) -> ConversationStore:
+        """The member's store for what continues a conversation of theirs: a turn, a job's outcome, a side
+        chat's note, a side chat's turn. With Marcel's own summaries it keeps two copies (MODEL-1b); without,
+        it is `of`. What only reads, such as the app's history, the search and the export, uses `of`."""
+        store = self.of(member_id)
+        return TwoCopies(store) if self._two_copies else store
+
     def members(self) -> list[str]:
         """The members who have a conversation kept."""
         return sorted(database.parent.name for database in self.members_dir.glob(f'*/{CONVERSATION}'))
+
+
+class TwoCopies(ConversationStore):
+    """MODEL-1b: a member's whole conversation, and beside it the copy the model continues from.
+
+    The model library writes Marcel's own summary into the conversation after the messages it kept,
+    and a stored conversation read back is sent whole again: only before a provider's own summary
+    are older messages left out. So the whole conversation is kept as before, for the app, the
+    search and the export, and beside it the messages the run itself went on with
+    (`AgentRunResult.all_messages()`: the summary, the messages it kept, then what came after). A
+    turn is handed that copy. The store keeps each message once, whichever copy holds it.
+
+    Everything but `load` and `save` is the member's own store.
+    """
+
+    def __init__(self, store: ConversationStore) -> None:
+        self._store = store
+
+    async def load(
+        self, conversation_id: str, *, limit: int | None = None, scope: str | None = None
+    ) -> Conversation | None:
+        """The whole conversation, its messages those of the model's copy, caught up with what was added
+        past it. The whole conversation's when there is no copy, or a copy not of this conversation."""
+        whole = await super().load(conversation_id, limit=limit, scope=scope)
+        if whole is None or limit is not None:
+            # A window is of the whole conversation, as the member's own store gives it.
+            return whole
+        copy = await super().load(conversation_id + MODELS_COPY, scope=_copy_scope(scope))
+        caught_up = None if copy is None else _caught_up(copy.messages, whole.messages)
+        if caught_up is None:
+            return whole
+        return replace(whole, messages=caught_up, new_message_index=len(caught_up))
+
+    async def save(
+        self, conversation: Conversation | AgentRunResult[Any], *, scope: str | None = None
+    ) -> list[ConversationEntry]:
+        """What was added after the model's copy, added to the whole conversation; then the copy replaced."""
+        if isinstance(conversation, AgentRunResult):
+            went_on_with, conversation = conversation.all_messages(), conversation.conversation
+        else:
+            went_on_with = conversation.messages
+        # The saves below check the scope as well, so this one cannot change what is kept. Kept as a
+        # second lock. MODEL-1b.
+        whole = await super().load(conversation.conversation_id, scope=scope)  # pragma: no mutate
+        if whole is None:
+            # Nothing kept yet: all of it is new.
+            entries = await super().save(conversation, scope=scope)
+        else:
+            # `whole` was loaded in this scope, so the save's own check of it cannot fail. MODEL-1b.
+            entries = await self._add_to(whole, conversation, scope)  # pragma: no mutate
+        await self._replace_the_copy(conversation.conversation_id, went_on_with, scope)
+        return entries
+
+    async def _add_to(
+        self, whole: Conversation, conversation: Conversation, scope: str | None
+    ) -> list[ConversationEntry]:
+        """The messages after where `conversation` was loaded, added to the end of the whole conversation."""
+        start = conversation.new_message_index
+        if start is None:
+            # A turn sent again, which the app never does: where it starts is not known in the whole
+            # conversation, and guessing could cut messages from it.
+            raise ConversationConflict(conversation.conversation_id, message=_SENT_AGAIN)
+        added = replace(
+            conversation,
+            messages=[*whole.messages, *conversation.messages[start:]],
+            # Without it the store compares every stored message instead, and adds the same ones. MODEL-1b.
+            new_message_index=len(whole.messages),  # pragma: no mutate
+        )
+        # `whole` was loaded in this scope, so the save's own check of it cannot fail. MODEL-1b.
+        entries = await super().save(added, scope=scope)  # pragma: no mutate
+        # As the library's own save leaves it: saved up to here, so saving it again adds only what follows.
+        conversation.revision = added.revision
+        conversation.new_message_index = len(conversation.messages)
+        return entries
+
+    async def _replace_the_copy(self, conversation_id: str, messages: list[ModelMessage], scope: str | None) -> None:
+        copy_id = conversation_id + MODELS_COPY
+        try:
+            # The save below refuses a copy kept in another scope either way. Kept as a second lock. MODEL-1b.
+            copy = await super().load(copy_id, scope=_copy_scope(scope))  # pragma: no mutate
+            replaced = Conversation(
+                conversation_id=copy_id, messages=list(messages), revision=None if copy is None else copy.revision
+            )
+            await super().save(replaced, scope=_copy_scope(scope))
+        except ConversationConflict:
+            # The whole conversation is saved. The next turn finds the copy behind it and catches up.
+            logger.warning('The copy of conversation %s for the model was not replaced', conversation_id)
+
+    async def delete(self, conversation_id: str, *, scope: str | None = None) -> None:
+        """The conversation, and its copy for the model if it has one, by the member's own store."""
+        await self._store.delete(conversation_id, scope=scope)
+        if await self.read_record(conversation_id + MODELS_COPY) is not None:
+            await self._store.delete(conversation_id + MODELS_COPY, scope=_copy_scope(scope))
+
+    async def read_record(self, conversation_id: str) -> ConversationRecord | None:
+        return await self._store.read_record(conversation_id)
+
+    async def read_records(self, *, scope: str | None = None, limit: int | None = None) -> Sequence[ConversationRecord]:
+        return await self._store.read_records(scope=scope, limit=limit)
+
+    async def write_record(
+        self,
+        record: ConversationRecord,
+        *,
+        new_entries: Sequence[ConversationEntry] = (),
+        expected_revision: str | None,
+    ) -> None:
+        await self._store.write_record(record, new_entries=new_entries, expected_revision=expected_revision)
+
+    async def write_details(
+        self,
+        conversation_id: str,
+        details: ConversationDetails,
+        *,
+        expected_revision: str,
+        expected: ConversationDetails | None = None,
+    ) -> ConversationRecord:
+        return await self._store.write_details(
+            conversation_id, details, expected_revision=expected_revision, expected=expected
+        )
+
+    async def delete_record(self, conversation_id: str, *, expected_revision: str) -> None:
+        await self._store.delete_record(conversation_id, expected_revision=expected_revision)
+
+    async def read_entry(self, entry_id: str) -> ConversationEntry:
+        return await self._store.read_entry(entry_id)
+
+    async def read_history(self, head_id: str | None, *, limit: int | None = None) -> list[ConversationEntry]:
+        return await self._store.read_history(head_id, limit=limit)
+
+
+_SENT_AGAIN = 'A message the conversation already holds was sent again. Send it as a new message.'
+
+
+def _caught_up(copy: list[ModelMessage], whole: list[ModelMessage]) -> list[ModelMessage] | None:
+    """The copy, and after it what the whole conversation holds past the copy's last message, as when
+    saving the copy failed after a turn. None when the whole conversation does not hold that message."""
+    if not copy or copy[-1] not in whole:
+        return None
+    return [*copy, *whole[whole.index(copy[-1]) + 1 :]]
+
+
+def _copy_scope(scope: str | None) -> str | None:
+    return None if scope is None else scope + MODELS_COPY
 
 
 class SplitError(Exception):

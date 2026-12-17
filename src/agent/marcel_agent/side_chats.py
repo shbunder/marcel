@@ -187,7 +187,7 @@ class SideChats:
     async def delete(self, member_id: str, side_chat_id: str) -> None:
         # Only ever called for a side chat just found under this member's scope, so the scope here
         # cannot change what is written. Kept as a second lock. SIDE-1.
-        await self._conversations.of(member_id).delete(side_chat_id, scope=member_id)  # pragma: no mutate
+        await self._conversations.for_the_model(member_id).delete(side_chat_id, scope=member_id)  # pragma: no mutate
 
     async def send_to_the_conversation(
         self, member_id: str, record: ConversationRecord, text: str
@@ -200,7 +200,8 @@ class SideChats:
         """
         # The member's main conversation is stored under their id and their scope only, so the
         # scope here cannot change what is read. Kept as a second lock. SIDE-1.
-        main = await self._conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
+        store = self._conversations.for_the_model(member_id)
+        main = await store.load(member_id, scope=member_id)  # pragma: no mutate
         main = main or Conversation(conversation_id=member_id)
         if main.deferred_tool_requests is not None:
             raise WaitingForAnAnswerError
@@ -208,5 +209,5 @@ class SideChats:
             content=text, source=UserSource(), side_chat_id=record.conversation_id, title=record.title
         )
         main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
-        [entry] = await self._conversations.of(member_id).save(main, scope=member_id)
+        [entry] = await store.save(main, scope=member_id)
         return entry
