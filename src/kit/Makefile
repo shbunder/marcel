@@ -4,6 +4,8 @@
 # (../agent/factory) with the kit's libraries: one copy of each, the same bar for both.
 
 FACTORY := ../agent/factory
+# Four at a time: several sessions share one computer, and a check of one must leave room for the others.
+TESTS_AT_ONCE ?= 4
 
 .PHONY: install fmt lint types test crap arch check mutation check-all run-example
 
@@ -23,7 +25,7 @@ types:
 
 test:  ## All tests, with branch coverage (floor: 95%, set in pyproject.toml)
 	@mkdir -p .quality
-	uv run pytest --cov --cov-report=term --cov-report=json:.quality/coverage.json
+	uv run pytest -n $(TESTS_AT_ONCE) --cov --cov-report=term --cov-report=json:.quality/coverage.json
 
 crap: test  ## No function may be both complicated and poorly tested
 	uv run python $(FACTORY)/crap.py .quality/coverage.json --max 10

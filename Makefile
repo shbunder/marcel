@@ -6,7 +6,7 @@
 AGENT := src/agent
 KIT := src/kit
 
-.PHONY: help install fmt check check-agent check-kit check-all mutation run hooks
+.PHONY: help install fmt check check-agent check-kit check-all land mutation run hooks
 
 help:
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | sort
@@ -34,6 +34,9 @@ check-kit:  ## The connection kit: lint, types, tests with coverage, CRAP score,
 check-all:  ## Every gate
 	$(MAKE) -C $(KIT) check-all
 	$(MAKE) -C $(AGENT) check-all
+
+land:  ## Put finished branches on main after every check: make land BRANCHES="story/a story/b"
+	cd $(AGENT) && uv run python -m factory.land $(BRANCHES)
 
 run:  ## Start marcel-agent on this machine
 	$(MAKE) -C $(AGENT) run

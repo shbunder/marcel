@@ -1,6 +1,11 @@
 # marcel-agent, the AI service. Run from here, or from the repo root, which passes these on.
 # The limits (coverage floor, CRAP limit, complexity) are the bar. Lowering one needs the owner's say-so.
 
+# Two copies of the code can each run their own: `make run PORT=7421`.
+PORT ?= 7420
+# Four at a time: several sessions share one computer, and a check of one must leave room for the others.
+TESTS_AT_ONCE ?= 4
+
 .PHONY: install fmt lint types test crap arch check other-provider mutation check-all run
 
 install:  ## Install the pinned libraries
@@ -19,7 +24,7 @@ types:
 
 test:  ## All tests, with branch coverage (floor: 95%, set in pyproject.toml)
 	@mkdir -p .quality
-	uv run pytest --cov --cov-report=term --cov-report=json:.quality/coverage.json
+	uv run pytest -n $(TESTS_AT_ONCE) --cov --cov-report=term --cov-report=json:.quality/coverage.json
 
 crap: test  ## No function may be both complicated and poorly tested
 	uv run python -m factory.crap .quality/coverage.json --max 10
@@ -42,10 +47,10 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 	uv run python -m factory.mutation_gate mutants/mutmut-cicd-stats.json
 
 other-provider:  ## The tests again, as a family on another provider. Free: still the scripted stand-in model.
-	MARCEL_MODEL=openai:gpt-5 uv run pytest
+	MARCEL_MODEL=openai:gpt-5 uv run pytest -n $(TESTS_AT_ONCE)
 
 check-all: check other-provider mutation  ## Everything. Run before calling a story done.
 	@echo "check-all: every gate passed"
 
 run:  ## Start marcel-agent on this machine (needs ANTHROPIC_API_KEY and a data folder with family.json)
-	uv run uvicorn marcel_agent.main:build --factory --host 127.0.0.1 --port 7420
+	uv run uvicorn marcel_agent.main:build --factory --host 127.0.0.1 --port $(PORT)

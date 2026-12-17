@@ -27,6 +27,7 @@ dev = [
     "mutmut>=3.10",
     "radon>=6.0",
     "import-linter>=2.15",
+    "pytest-xdist>=3.9.0",
 ]
 
 [tool.pytest.ini_options]

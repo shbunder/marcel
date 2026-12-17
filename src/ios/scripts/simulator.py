@@ -1,17 +1,19 @@
 """Print the UDID of the simulator Marcel is built, run and tested on, creating it first if it does not exist.
 
 It is an iPhone called "Marcel Dev" on the newest iOS runtime the SDK can target. A simulator of its own, so
-building and testing here never touches another project's simulator.
+building and testing here never touches another project's simulator. Set MARCEL_SIMULATOR to use one with another
+name, so that two sessions can use the app at the same time.
 
 Usage: python3 simulator.py <sdk version, e.g. 27.2>
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
 
-NAME = "Marcel Dev"
+NAME = os.environ.get("MARCEL_SIMULATOR") or "Marcel Dev"
 PREFERRED = "iPhone 17"
 
 
