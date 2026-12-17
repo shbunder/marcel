@@ -3,15 +3,19 @@
 from decimal import Decimal
 
 import pytest
+from pydantic_ai.messages import ModelResponse
+from pydantic_ai.usage import RequestUsage
 
 from marcel_agent.costs import Answer, answers_in, day_reports, main, report
 
 
-def _usage(at: str, model: str, member: str, counts: tuple[int, int, int, int]) -> str:
-    """One usage line, as `docker compose logs --timestamps --no-log-prefix marcel-agent` prints it."""
+def _usage(at: str, model: str, member: str, counts: tuple[int, int, int, int], provider: str = '') -> str:
+    """One usage line, as `docker compose logs --timestamps --no-log-prefix marcel-agent` prints it.
+    Lines logged before MODEL-1 name no provider."""
     sent, write, read, output = counts
+    named = f' provider={provider}' if provider else ''
     return (
-        f'{at} INFO marcel_agent.agent: model answered: model={model} finish=stop member={member} '
+        f'{at} INFO marcel_agent.agent: model answered: model={model}{named} finish=stop member={member} '
         f'input={sent} cache_write={write} cache_read={read} output={output}'
     )
 
@@ -37,6 +41,7 @@ def test_only_the_usage_lines_are_read_with_their_time_and_counts() -> None:
         at='2026-12-14T19:02:11',
         member='ann',
         model='claude-opus-5-5',
+        provider='anthropic',
         new=0,
         cache_write=20000,
         cache_read=0,
@@ -65,6 +70,58 @@ def test_a_day_of_one_member_adds_up_tokens_dollars_cold_starts_and_pauses() -> 
     assert ben.dollars == Decimal('0.0050') + Decimal('0.0250')
     assert ann_next_day.day == '2026-12-15'
     assert ann_next_day.cold == 0, 'a prompt this small is not worth caching, so not cold'
+
+
+def test_a_reply_from_another_provider_is_priced_from_the_price_list() -> None:
+    # MODEL-1: GPT-5 at OpenAI: $1.25 per million new, $10 per million written as answer.
+    line = _usage('2026-12-14T19:02:11Z', 'gpt-5', 'ann', (1_000_000, 0, 0, 1_000_000), provider='openai')
+
+    [answer] = answers_in([line])
+    [day] = day_reports([answer])
+
+    assert answer.provider == 'openai'
+    assert day.dollars == Decimal('11.25')
+
+
+def test_a_line_logged_before_the_provider_was_named_is_a_claude_reply() -> None:
+    [answer] = answers_in(LOG.splitlines()[:1])
+
+    assert answer.provider == 'anthropic'
+
+
+def test_a_reply_whose_model_named_no_provider_is_priced_by_the_model_alone() -> None:
+    # As the daily limits price it. The library's stand-in model names none.
+    line = _usage('2026-12-14T19:02:11Z', 'gpt-5', 'ann', (1_000_000, 0, 0, 0), provider='None')
+
+    [answer] = answers_in([line])
+    [day] = day_reports([answer])
+
+    assert answer.provider is None
+    assert day.dollars == Decimal('1.25')
+
+
+def test_a_provider_name_with_a_hyphen_is_read_whole() -> None:
+    line = _usage('2026-12-14T19:02:11Z', 'gemini-2.5-pro', 'ann', (100, 0, 0, 10), provider='google-cloud')
+
+    assert answers_in([line])[0].provider == 'google-cloud'
+
+
+def test_the_report_prices_a_reply_as_the_daily_limits_do() -> None:
+    usage = RequestUsage(input_tokens=30_000, cache_write_tokens=8_000, cache_read_tokens=20_000, output_tokens=700)
+    response = ModelResponse(parts=[], model_name='claude-opus-5-5', provider_name='anthropic', usage=usage)
+    line = _usage('2026-12-14T19:02:11Z', 'claude-opus-5-5', 'ann', (30_000, 8_000, 20_000, 700), provider='anthropic')
+
+    [answer] = answers_in([line])
+
+    assert answer.dollars == response.cost().total_price
+
+
+def test_a_known_model_under_a_provider_that_does_not_sell_it_is_not_priced() -> None:
+    line = _usage('2026-12-14T19:02:11Z', 'claude-opus-5-5', 'ann', (100, 0, 0, 10), provider='openai')
+
+    [day] = day_reports(answers_in([line]))
+
+    assert day.dollars is None
 
 
 def test_a_model_without_a_known_price_is_counted_but_not_priced() -> None:

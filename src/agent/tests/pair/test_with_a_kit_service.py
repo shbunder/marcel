@@ -235,7 +235,7 @@ def _marcel(address: str, service: str, key: Path, data: Path, monkeypatch: pyte
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data))
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', address)
     monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', service)
-    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
     SEEN.clear()
     SHOWN.clear()
     backend = build_backend()

@@ -1,7 +1,7 @@
 """Puts the pieces together. Start with: uvicorn marcel_agent.main:build --factory"""
 
 import logging
-import os
+import re
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx2
 from fastapi import FastAPI
 from pydantic_ai.messages import ModelResponse
-from pydantic_ai.models import parse_model_id
+from pydantic_ai.models import infer_model, parse_model_id
 from pydantic_ai.toolsets import AbstractToolset
 
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
@@ -47,26 +47,50 @@ def build() -> FastAPI:
 
 
 def refuse_to_start_without_a_key(settings: Settings) -> None:
-    """Stops at the start, in one sentence, when Claude is to answer and its key is missing: otherwise
-    every message would fail later. The model library reads the key itself (SETTINGS-1)."""
-    models = (settings.model, settings.fallback_model, settings.side_chat_model)
-    if any(model.startswith('anthropic:') for model in models) and not os.environ.get('ANTHROPIC_API_KEY'):
-        raise RuntimeError(
-            'ANTHROPIC_API_KEY is empty. On the home server put it in .env.local beside docker-compose.yml; '
-            'elsewhere export it in your shell. Then start Marcel again.'
+    """Stops at the start, in one sentence, when a model Marcel is set to use cannot be made: most often
+    its provider's key is missing, and otherwise every message would fail later. The model library reads
+    the key itself (SETTINGS-1) and knows which one each provider needs (MODEL-1)."""
+    for setting, model in _models(settings):
+        try:
+            infer_model(model)
+        # A provider's own library may refuse in its own words and type: OpenAI's refuses an empty key.
+        except Exception as error:
+            raise RuntimeError(_why_not(setting, model, str(error))) from None
+
+
+def _why_not(setting: str, model: str, error: str) -> str:
+    key = _KEY_NAMED.search(error)
+    if key is not None:
+        return (
+            f'{key[1]} is empty, and {setting} ({model!r}) needs it. On the home server put it in .env.local '
+            'beside docker-compose.yml; elsewhere export it in your shell. Then start Marcel again.'
         )
+    return f'{setting} is {model!r}, which the model library cannot use: {error}. Fix that, then start Marcel again.'
+
+
+# The libraries name the missing setting between backticks: "Set the `OPENAI_API_KEY` environment variable".
+_KEY_NAMED = re.compile(r'`([A-Z][A-Z0-9_]*)`')
+
+
+def _models(settings: Settings) -> list[tuple[str, str]]:
+    """The models Marcel is set to use, by the setting that names them. `test` is the library's stand-in."""
+    return [
+        (setting, model)
+        for setting, model in (
+            ('MARCEL_MODEL', settings.model),
+            ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
+            ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
+        )
+        if model not in ('', 'test')
+    ]
 
 
 def refuse_to_start_with_an_unpriced_model(settings: Settings) -> None:
     """Stops at the start, in one sentence, when a model Marcel is set to use has no price in the model
     library's price list: the daily limits would count its replies as free (BE-16). The library's
     stand-in, `test`, costs nothing."""
-    for setting, model in (
-        ('MARCEL_MODEL', settings.model),
-        ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
-        ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
-    ):
-        if model not in ('', 'test') and not _priced(model):
+    for setting, model in _models(settings):
+        if not _priced(model):
             raise RuntimeError(
                 f'{setting} is {model!r}, a model the price list does not know, so the daily limits would '
                 'count it as free. Choose a model it knows, or update marcel-agent. Then start Marcel again.'

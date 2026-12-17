@@ -78,7 +78,7 @@ def _marcel(gateway: str, kit: str, key: Path, data: Path, monkeypatch: pytest.M
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data))
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', gateway)
     monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': kit, 'service': SERVICE}]))
-    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
     SHOWN.clear()
     backend = build_backend()
     stand_in = FunctionModel(stream_function=_answers, profile=ModelProfile(supported_native_tools=frozenset()))

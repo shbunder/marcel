@@ -36,8 +36,11 @@ export MARCEL_PUBLIC_URL=https://marcel.example.org
 ```
 
 After a change, run `docker compose up -d marcel-agent`: the running container only sees new
-values after that. marcel-agent does not start without `ANTHROPIC_API_KEY`, and says so in one
-line of its log.
+values after that. marcel-agent does not start without the key of its model's provider
+(`ANTHROPIC_API_KEY` for Claude, `OPENAI_API_KEY` for OpenAI, and so on), and says so in one
+line of its log. To use another provider, set `MARCEL_MODEL` to one of its models, put its key in
+`.env.local`, and set `MARCEL_FALLBACK_MODEL` to `none` or to a model of that provider; see
+[Settings](getting-started.md#settings).
 
 **Installed before the settings moved to these two files?** Your own settings are in `.env`,
 which is now part of the repository, so `git pull` stops with "untracked working tree files
@@ -142,7 +145,7 @@ What is in it:
 
 | File | What |
 |---|---|
-| `family.json` | Members, roles, daily limits, each member's assistant name and tone. Written by the add-member command and by pairing |
+| `family.json` | Members, roles, daily limits, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (`PATCH /assistant`; the app has no screen for it yet) |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite.split` | Every member's conversation and side chats as they were kept before 2026-12-15, in one database for all members, `conversations.sqlite`. At the first start after the update each member's part is moved into their own database (below), checked to be whole, and this file is renamed, so the move is done once. Not used after that, and not in the nightly backup. Delete it once the members' conversations are there in the app |
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
@@ -155,8 +158,7 @@ What is in it:
 
 marcel-agent will not start without `family.json`; adding the first member creates it. It also
 will not start on a `family.json` it cannot read, and its log says what is wrong and where, for
-example `family.json, member 2 ('ben'): 'name' is missing`. The file is written by the
-add-member command and by pairing; change a member with the command rather than by hand.
+example `family.json, member 2 ('ben'): 'name' is missing`. Marcel writes the file itself; change a member with the command rather than by hand.
 
 ### Moving from the Docker volume
 

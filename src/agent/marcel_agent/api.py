@@ -40,6 +40,16 @@ class _PairingRequest(BaseModel):
 class _AssistantShown(TypedDict):
     name: str
     tone: str
+    # The app's code for the avatar; None until the member has picked one.
+    avatar: str | None
+
+
+class _AssistantChange(BaseModel):
+    """What the member changes about their assistant. What is left out stays as it was."""
+
+    name: str | None = None
+    tone: str | None = None
+    avatar: str | None = None
 
 
 class _ConversationSoFar(history.SoFar):
@@ -48,7 +58,8 @@ class _ConversationSoFar(history.SoFar):
 
 
 def _assistant(member: Member) -> _AssistantShown:
-    return {'name': member.assistant.name, 'tone': member.assistant.tone}
+    assistant = member.assistant
+    return {'name': assistant.name, 'tone': assistant.tone, 'avatar': assistant.avatar}
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,7 @@ def create_app(
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
+    app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, or run due jobs.
     app.state.turns = main_turns
     app.state.jobs = runs
@@ -198,6 +210,23 @@ def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
             'member': {'id': member.id, 'name': member.name, 'role': member.role},
             'assistant': _assistant(member),
         }
+
+    return door
+
+
+def _own_assistant(family: FamilyFile) -> APIRouter:
+    """What the member makes their own: their assistant's name, tone and avatar."""
+    door = APIRouter()
+
+    @door.patch('/assistant')
+    async def change_assistant(change: _AssistantChange, credentials: _Credentials) -> _AssistantShown:
+        """Change the member's own assistant. Answers with it as it is now."""
+        member = _member_for(family, credentials)
+        try:
+            changed = family.change_assistant(member.id, name=change.name, tone=change.tone, avatar=change.avatar)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        return _assistant(changed)
 
     return door
 
@@ -326,7 +355,7 @@ def _conversation(
         entries = await conversations.of(member.id).load_entries(member.id, scope=member.id, limit=limit)
         so_far = history.for_the_app(entries or [], running=turns.running(member.id))
         so_far = history.with_waiting_jobs(so_far, _waiting(answering.jobs, member))
-        # Read again on every load, so the app shows a new name as soon as the owner has changed it.
+        # Read again on every load, so the app shows a change made by the owner or on another phone.
         return {**so_far, 'assistant': _assistant(member)}
 
     return door

@@ -90,7 +90,7 @@ def marcel(gateway: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gen
     (tmp_path / 'family.json').write_text(json.dumps(family))
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', gateway)
-    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
     backend = build_backend()
     # A model that cannot search for tools by itself, so it uses the search marcel-agent offers.
     stand_in = FunctionModel(

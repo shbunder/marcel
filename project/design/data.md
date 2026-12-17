@@ -62,7 +62,7 @@ one member's data and nothing else.
 
 | What | Where today | Form | Verdict |
 |---|---|---|---|
-| The family: members, roles, limits, assistant names and tones | `family.json` | JSON | **Keep.** Household, managed by parents. But it also holds each member's gateway token as plain text: move those to the secrets (DATA-3) |
+| The family: members, roles, limits, assistant names, tones and avatars | `family.json` | JSON | **Keep.** Household, managed by parents. But it also holds each member's gateway token as plain text: move those to the secrets (DATA-3) |
 | Each member's conversation and side chats | `members/<id>/conversation.sqlite`, since DATA-2 (before: `conversations.sqlite`, one database for all members) | The model library's SQLite store | **Changed (DATA-2): one database per member, in their folder.** See below |
 | Memory notes | `members/<id>/memory/*.md` | Markdown | **Keep.** Add the note conventions below (MEM-3) |
 | Jobs | `members/<id>/jobs.json` | JSON | **Keep.** The job tools check every job before it is kept (at most 20, a valid time and repeat), a boundary worth a narrow tool |

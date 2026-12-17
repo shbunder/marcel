@@ -26,6 +26,9 @@ Role = Literal['owner', 'parent', 'member']
 Tone = Literal['plain', 'warm', 'playful']
 
 _LONGEST_ASSISTANT_NAME = 30
+# The app's code for an avatar: the animal, its temperament and its colours. Which animals there are
+# is the app's to know, so a new one needs no new server.
+_AVATAR = re.compile(r'[a-z]{1,20}-[0-9a-z]{4}-[0-9a-z]{4}')
 # Control characters, and the two Unicode characters that end a line or a paragraph.
 _NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
 
@@ -70,20 +73,32 @@ def _tone(value: str) -> Tone:
 
 @dataclass(frozen=True)
 class Assistant:
-    """A member's own assistant: what they call it and how it speaks to them (ADR-018).
+    """A member's own assistant: what they call it, how it speaks to them (ADR-018) and how it looks.
 
     The name goes into what the assistant is told on every turn, so it is checked here, wherever it
     comes from: trimmed, 1 to 30 characters, on one line, without `<` or `>`, so it cannot pass for a
-    tag of the system's (NAME-3c).
+    tag of the system's (NAME-3c). The avatar is for the app alone: the assistant is never told it.
     """
 
     name: str = 'Marcel'
     tone: Tone = 'plain'
+    # None until the member has picked one.
+    avatar: str | None = None
 
     def __post_init__(self) -> None:
         # Frozen, so the trimmed name is put in place the way the dataclass itself does it.
         object.__setattr__(self, 'name', _assistant_name(self.name))
         _tone(self.tone)
+        if self.avatar is not None and not _AVATAR.fullmatch(self.avatar):
+            raise ValueError('an avatar is a code like giraffe-00k8-0jeq')
+
+    def changed(self, *, name: str | None = None, tone: str | None = None, avatar: str | None = None) -> 'Assistant':
+        """This assistant with what is given changed. What is not given stays as it was."""
+        return Assistant(
+            self.name if name is None else name,
+            self.tone if tone is None else _tone(tone),
+            self.avatar if avatar is None else avatar,
+        )
 
 
 @dataclass(frozen=True)
@@ -241,11 +256,19 @@ class FamilyFile:
                 member,
                 role=role or member.role,
                 daily_budget_usd=None if no_daily_limit else _given_or(daily_budget_usd, member.daily_budget_usd),
-                assistant=Assistant(
-                    member.assistant.name if assistant_name is None else assistant_name, tone or member.assistant.tone
-                ),
+                assistant=member.assistant.changed(name=assistant_name, tone=tone),
             )
             _keep_an_owner(member, changed, members)
+            self._write(tuple(changed if other is member else other for other in members))
+        return changed
+
+    def change_assistant(
+        self, member_id: str, *, name: str | None = None, tone: str | None = None, avatar: str | None = None
+    ) -> Member:
+        """What a member changes themselves, in the app: their assistant and nothing else (AVATAR-2)."""
+        with self._changing() as members:
+            member = _named(members, member_id)
+            changed = replace(member, assistant=member.assistant.changed(name=name, tone=tone, avatar=avatar))
             self._write(tuple(changed if other is member else other for other in members))
         return changed
 
@@ -317,7 +340,8 @@ def _id_from(name: str) -> str:
 
 def _assistant_from(record: dict[str, str]) -> Assistant:
     default = Assistant()
-    return Assistant(record.get('name', default.name), _tone(record.get('tone', default.tone)))
+    name, tone = record.get('name', default.name), _tone(record.get('tone', default.tone))
+    return Assistant(name, tone, record.get('avatar'))
 
 
 def _member_in(file: str, place: int, record: object) -> Member:
@@ -373,7 +397,11 @@ def _record_from_member(member: Member) -> dict[str, Any]:
         'pairing': None
         if waiting is None
         else {'code_sha256': waiting.code_sha256, 'expires': waiting.expires.isoformat()},
-        'assistant': {'name': member.assistant.name, 'tone': member.assistant.tone},
+        'assistant': {
+            'name': member.assistant.name,
+            'tone': member.assistant.tone,
+            'avatar': member.assistant.avatar,
+        },
     }
 
 

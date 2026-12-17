@@ -198,7 +198,7 @@ def _marcel(
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', first.address)
     monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', FIRST)
     monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': second.address, 'service': SECOND}]))
-    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
     SHOWN.clear()
     backend = build_backend()
     stand_in = FunctionModel(stream_function=_answers, profile=ModelProfile(supported_native_tools=frozenset()))

@@ -308,7 +308,7 @@ def test_a_member_waiting_for_their_phone_is_kept_on_file_like_this(tmp_path: Pa
             'connections_token': 'cas-gateway',
             'daily_budget_usd': None,
             'pairing': {'code_sha256': hash_token(code), 'expires': '2026-12-14T12:00:00+00:00'},
-            'assistant': {'name': 'Marcel', 'tone': 'plain'},
+            'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
         }
     ]
 
@@ -473,6 +473,15 @@ def test_pairing_waits_for_a_change_that_is_under_way(tmp_path: Path) -> None:
 
     assert _while_someone_else_is_changing_the_file(tmp_path, pairing)
     assert family.pair(code) is None, 'the phone had paired'
+
+
+def test_a_member_changing_their_assistant_waits_for_a_change_that_is_under_way(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x')
+    changing = threading.Thread(target=lambda: family.change_assistant('ann', avatar='frog-00k8-0jeq'))
+
+    assert _while_someone_else_is_changing_the_file(tmp_path, changing)
+    assert [member.assistant.avatar for member in family.members()] == ['frog-00k8-0jeq']
 
 
 # ---- a lost phone, and leaving the family ----------------------------------------------------
@@ -764,10 +773,75 @@ def test_the_assistants_name_and_tone_are_kept_on_file_and_read_back(tmp_path: P
 
     [record] = json.loads(path.read_text())
 
-    assert record['assistant'] == {'name': 'Juno', 'tone': 'playful'}
+    assert record['assistant'] == {'name': 'Juno', 'tone': 'playful', 'avatar': None}
     assert FamilyFile(path).members()[0].assistant.tone == 'playful'
 
 
 def test_an_assistant_with_an_unknown_tone_cannot_be_made() -> None:
     with pytest.raises(ValueError, match="unknown tone 'grumpy': use plain, warm or playful"):
         Assistant('Juno', 'grumpy')  # type: ignore[arg-type]  # what the type checker would refuse, checked at run time too
+
+
+def test_an_avatar_is_nobodys_until_it_is_chosen_and_is_kept_on_file(tmp_path: Path) -> None:
+    path = tmp_path / 'family.json'
+    family = FamilyFile(path)
+    family.add(name='Ann', connections_token='x')
+    family.add(name='Ben', connections_token='y', assistant=Assistant('Juno', 'warm'))
+    assert [member.assistant.avatar for member in family.members()] == [None, None]
+
+    changed = family.change_assistant('ben', avatar='frog-00k8-0jeq')
+
+    assert changed.assistant == Assistant('Juno', 'warm', 'frog-00k8-0jeq'), 'the name and tone stay as they were'
+    assert FamilyFile(path).members() == (family.members()[0], changed)
+    assert family.members()[0].assistant.avatar is None, 'another member was changed too'
+
+
+def test_a_chosen_avatar_stays_when_something_else_changes_and_can_be_chosen_again(tmp_path: Path) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x', assistant=Assistant(avatar='frog-00k8-0jeq'))
+
+    assert family.change('ann', assistant_name='Juno', tone='warm').assistant.avatar == 'frog-00k8-0jeq'
+    assert family.change_assistant('ann', avatar='duck-zzzz-0000').assistant == Assistant(
+        'Juno', 'warm', 'duck-zzzz-0000'
+    )
+
+
+def test_a_family_file_from_before_avatars_still_loads() -> None:
+    [member] = _load([{**_record(), 'assistant': {'name': 'Juno', 'tone': 'warm'}}])
+
+    assert member.assistant == Assistant('Juno', 'warm', None)
+
+
+# Which animals there are is the app's to know: a new one needs no new server.
+@pytest.mark.parametrize('avatar', ['giraffe-00k8-0jeq', 'unicorn-zzzz-9999', 'x' * 20 + '-0000-0000'])
+def test_an_avatar_is_a_short_code(avatar: str) -> None:
+    assert Assistant(avatar=avatar).avatar == avatar
+
+
+@pytest.mark.parametrize(
+    'avatar',
+    [
+        '',
+        'giraffe',
+        'giraffe-00k8',
+        'giraffe-00k8-0jeq-1',
+        'giraffe-00k-0jeq',
+        'giraffe-00k88-0jeq',
+        'giraffe-00k8-0jeqq',
+        'Giraffe-00k8-0jeq',
+        'giraffe-00K8-0jeq',
+        'giraffe-00k8-0je<',
+        'giraffe-00k8-0jeq\n',
+        ' giraffe-00k8-0jeq',
+        'x' * 21 + '-0000-0000',
+        '-0000-0000',
+    ],
+)
+def test_anything_else_is_refused_as_an_avatar_and_changes_nothing(tmp_path: Path, avatar: str) -> None:
+    family = FamilyFile(tmp_path / 'family.json')
+    family.add(name='Ann', connections_token='x', assistant=Assistant(avatar='frog-00k8-0jeq'))
+
+    with pytest.raises(ValueError, match=r'^an avatar is a code like giraffe-00k8-0jeq$'):
+        family.change_assistant('ann', avatar=avatar)
+
+    assert family.members()[0].assistant.avatar == 'frog-00k8-0jeq'

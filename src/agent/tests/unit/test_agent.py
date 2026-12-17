@@ -139,7 +139,7 @@ def test_the_fallback_model_is_the_configured_one_and_can_be_switched_off() -> N
     with_fallback = build_agent(
         Settings(fallback_model='anthropic:claude-opus-5'), memory_store=InMemoryMemoryStore(), toolsets=[]
     )
-    without = build_agent(Settings(fallback_model=''), memory_store=InMemoryMemoryStore(), toolsets=[])
+    without = build_agent(Settings(fallback_model='none'), memory_store=InMemoryMemoryStore(), toolsets=[])
 
     assert _capability(with_fallback, ModelFallback).models == ['anthropic:claude-opus-5']
     assert _capability_names(without).count('ModelFallback') == 0
@@ -333,6 +333,7 @@ async def test_each_model_answer_is_logged_with_its_tokens_by_how_they_are_bille
             parts=[TextPart('A secret answer')],
             finish_reason='stop',
             usage=RequestUsage(input_tokens=1200, cache_write_tokens=200, cache_read_tokens=900, output_tokens=40),
+            provider_name='openai',
         )
 
     agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
@@ -341,7 +342,8 @@ async def test_each_model_answer_is_logged_with_its_tokens_by_how_they_are_bille
 
     assert [record.getMessage() for record in caplog.records if record.name == 'marcel_agent.agent'] == [
         # The stand-in model names itself after the function it runs.
-        'model answered: model=function:reply: finish=stop member=ann '
+        # MODEL-1: and the provider that answered, so the cost report prices it from the right list.
+        'model answered: model=function:reply: provider=openai finish=stop member=ann '
         'input=1200 cache_write=200 cache_read=900 output=40'
     ]
 

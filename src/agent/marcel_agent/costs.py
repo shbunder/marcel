@@ -18,20 +18,17 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import groupby, pairwise
 
+from genai_prices import Usage, calc_price
+
 _LINE = re.compile(
-    r'^(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* .*model answered: model=(?P<model>\S+) finish=\S+ '
+    r'^(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* .*model answered: model=(?P<model>\S+)'
+    r'(?: provider=(?P<provider>\S+))? finish=\S+ '
     r'member=(?P<member>\S+) input=(?P<input>\d+) cache_write=(?P<write>\d+) cache_read=(?P<read>\d+) '
     r'output=(?P<output>\d+)'
 )
 
-_MILLION = Decimal(1_000_000)
-
-# Dollars per million tokens: new, written to the 5-minute cache, read from the cache, written as answer.
-_PRICES: dict[str, tuple[Decimal, Decimal, Decimal, Decimal]] = {
-    'claude-opus-5-5': (Decimal(4), Decimal(5), Decimal('0.20'), Decimal(20)),
-    'claude-opus-4-8': (Decimal(5), Decimal('6.25'), Decimal('0.50'), Decimal(25)),
-    'claude-sonnet-5-5': (Decimal(2), Decimal('2.50'), Decimal('0.10'), Decimal(10)),
-}
+# Lines logged before MODEL-1 name no provider: Claude was the only one.
+_BEFORE_PROVIDERS = 'anthropic'
 
 # Below this a prompt is not cached at all, so reading nothing from the cache is not a cold cache.
 _SMALLEST_CACHED = 512
@@ -45,6 +42,8 @@ class Answer:
     at: str
     member: str
     model: str
+    # None when the model named no provider: the price list then finds the model by its name alone.
+    provider: str | None
     new: int
     cache_write: int
     cache_read: int
@@ -64,11 +63,19 @@ class Answer:
 
     @property
     def dollars(self) -> Decimal | None:
-        price = _PRICES.get(self.model.removeprefix('anthropic:'))
-        if price is None:
+        """From the model library's price list, which the daily limits use too (MODEL-1). The limits
+        also know the provider's address; a model reached through another provider's address (OpenAI's
+        protocol at OpenRouter, say) may be priced differently here."""
+        usage = Usage(
+            input_tokens=self.sent,
+            cache_write_tokens=self.cache_write,
+            cache_read_tokens=self.cache_read,
+            output_tokens=self.output,
+        )
+        try:
+            return calc_price(usage, self.model, provider_id=self.provider).total_price
+        except LookupError:
             return None
-        new, write, read, output = price
-        return (self.new * new + self.cache_write * write + self.cache_read * read + self.output * output) / _MILLION
 
 
 def answers_in(lines: Iterable[str]) -> list[Answer]:
@@ -84,6 +91,7 @@ def answers_in(lines: Iterable[str]) -> list[Answer]:
                 at=found['at'],
                 member=found['member'],
                 model=found['model'],
+                provider=_provider(found['provider']),
                 # The input count includes what was read from and written to the cache.
                 new=int(found['input']) - write - read,
                 cache_write=write,
@@ -92,6 +100,12 @@ def answers_in(lines: Iterable[str]) -> list[Answer]:
             )
         )
     return answers
+
+
+def _provider(logged: str | None) -> str | None:
+    if logged is None:
+        return _BEFORE_PROVIDERS
+    return None if logged == 'None' else logged
 
 
 @dataclass(frozen=True)

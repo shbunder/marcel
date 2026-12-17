@@ -57,6 +57,28 @@ def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds
         Settings()
 
 
+def test_the_fallback_model_follows_the_main_models_provider_unless_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    # MODEL-1: a family on another provider needs no Anthropic key for the fallback either.
+    assert Settings().fallback_model == 'anthropic:claude-opus-4-8'
+    assert Settings(model='anthropic:claude-sonnet-5-5').fallback_model == 'anthropic:claude-opus-4-8'
+    assert Settings(model='openai:gpt-5').fallback_model == ''
+    assert Settings(model='test').fallback_model == ''
+    # Docker passes a setting that was left out as an empty value: the default for the provider.
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    assert Settings().fallback_model == 'anthropic:claude-opus-4-8'
+    assert Settings(model='google:gemini-2.5-pro').fallback_model == ''
+
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
+    assert Settings().fallback_model == ''
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'openai:gpt-5-mini')
+    assert Settings().fallback_model == 'openai:gpt-5-mini'
+
+
+def test_the_fallback_follows_the_main_model_not_the_side_chat_model() -> None:
+    assert Settings(model='openai:gpt-5', side_chat_model='anthropic:claude-haiku-5-5').fallback_model == ''
+    assert Settings(side_chat_model='openai:gpt-5-mini').fallback_model == 'anthropic:claude-opus-4-8'
+
+
 def test_side_chats_use_the_main_model_unless_told_otherwise(monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings().side_chat_model == 'anthropic:claude-opus-5-5'
     assert Settings(model='anthropic:claude-sonnet-5-5').side_chat_model == 'anthropic:claude-sonnet-5-5'
@@ -266,6 +288,7 @@ def test_marcel_agent_starts_from_the_committed_values_alone(monkeypatch: pytest
 
     assert settings.timezone == 'Europe/Brussels'
     assert settings.side_chat_model == settings.model == 'anthropic:claude-opus-5-5'
+    assert settings.fallback_model == 'anthropic:claude-opus-4-8'
     assert settings.max_seconds_per_turn == 900
     assert settings.connection_services() == (ConnectionService('http://host.docker.internal:7430/mcp', ''),)
     # The image puts the data and the backups in its own folders; the committed file leaves them there.

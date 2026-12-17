@@ -6,7 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     # The harness pins the exact pydantic-ai version it ships with. Upgrade both together, on purpose.
     "pydantic-ai-harness[anthropic]==0.81.0",
-    "pydantic-ai-slim[anthropic,mcp,ag-ui]==2.81.0",
+    "pydantic-ai-slim[ag-ui,anthropic,bedrock,cohere,google,groq,mcp,mistral,openai,xai]==2.81.0",
     # Approval prompts over AG-UI need 0.1.19 or newer; the ag-ui extra alone allows older.
     "ag-ui-protocol>=0.1.19",
     "fastapi>=0.115",

@@ -287,8 +287,9 @@ class LogUsage(AbstractCapability[MemberDeps]):
     ) -> ModelResponse:
         usage = response.usage
         _log.info(
-            'model answered: model=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d',
+            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d',
             response.model_name,
+            response.provider_name,
             response.finish_reason,
             ctx.deps.member_id,
             usage.input_tokens,

@@ -59,7 +59,7 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    The answer holds the app token. It is shown this once; the backend keeps only its hash.
    The link works once, and for 24 hours. It also says who the phone belongs to and what they
    call their assistant:
-   `{"token": "...", "member": {"id": "ann", "name": "Ann", "role": "owner"}, "assistant": {"name": "Marcel", "tone": "plain"}}`.
+   `{"token": "...", "member": {"id": "ann", "name": "Ann", "role": "owner"}, "assistant": {"name": "Marcel", "tone": "plain", "avatar": null}}`.
 
 4. Send a message, as the app would.
 
@@ -101,12 +101,25 @@ If `make check` passes, your setup works. Nothing in the checks calls a real mod
    ```
 
    - The answer is `{"messages": [...], "times": {...}, "running": false, "assistant": {...}}`.
-     `assistant` is the member's own assistant as it is now, `{"name": "Marcel", "tone": "plain"}`
-     until someone renames it; the app shows that name. `messages` are AG-UI
+     `assistant` is the member's own assistant as it is now,
+     `{"name": "Marcel", "tone": "plain", "avatar": null}` until someone changes it; the app shows
+     that name. `messages` are AG-UI
      messages, oldest first: what the member typed, Marcel's replies, and its tool steps. `times`
      gives the time each was said, by message id. `running` says whether Marcel is still
      answering; if so, follow the reply with `GET /agent`. A reply still being written is not
      in `messages` yet.
+   - A paired phone can change its own member's assistant, name, tone or avatar, with
+     `PATCH /assistant`. The app has no screen for it yet.
+
+     ```sh
+     curl -s -X PATCH http://127.0.0.1:7420/assistant \
+       -H "Authorization: Bearer <the app token>" -H "Content-Type: application/json" \
+       -d '{"name":"Juno","tone":"warm","avatar":"giraffe-00k8-0jeq"}'
+     ```
+
+     Leave out what stays as it was. The answer is the assistant as it is now; a value that is
+     not allowed gives 422 with the reason, and changes nothing. The avatar is the app's own
+     short code for the picture it draws.
    - `limit` is how many stored messages, newest last: 1 to 200, 50 if left out. Going further
      back is not built.
    - What the member typed keeps the id the app sent. Every other message keeps the same id
@@ -124,9 +137,9 @@ machine, export the ones you need in your shell.
 
 | Variable | Meaning |
 |---|---|
-| `ANTHROPIC_API_KEY` | Your key for the Claude API |
-| `MARCEL_MODEL` | The model [`anthropic:claude-opus-5-5`] |
-| `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down; empty turns it off [`anthropic:claude-opus-4-8`] |
+| `ANTHROPIC_API_KEY` | Your key for the Claude API. Another provider has its own: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `CO_API_KEY` (Cohere), `XAI_API_KEY`, and so on; Amazon Bedrock takes the usual AWS credentials and `AWS_DEFAULT_REGION`. Only the key of a provider in use is needed |
+| `MARCEL_MODEL` | The model, as provider and model name: `anthropic:claude-opus-5-5`, `openai:gpt-5`, `google:gemini-2.5-pro`, `mistral:mistral-large-latest` [`anthropic:claude-opus-5-5`] |
+| `MARCEL_FALLBACK_MODEL` | Used when the main model refuses or is down. Empty: `anthropic:claude-opus-4-8` when the main model is a Claude model, none for any other provider. `none` turns it off. The repository's `.env` sets `anthropic:claude-opus-4-8`: on another provider, set this to `none` or to a model of that provider |
 | `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`]. On the home server the image sets it to `/data`, which is `~/.marcel` on the server (`MARCEL_DATA_FOLDER`; see [The data folder](running-on-a-home-server.md#the-data-folder)) |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
 | `MARCEL_TIMEZONE` | Where the family lives, as a time zone name such as `Europe/Brussels`. Marcel is told the day and the hour in this zone, and can look up the minute with its `current_time` tool [`UTC`] |
@@ -139,8 +152,10 @@ machine, export the ones you need in your shell.
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
 
-Every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL` must be in the
-model library's price list. If one is not, Marcel refuses to start and names the setting: the
+Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`
+at the start. When the provider's key is missing, it refuses to start and names the key, for
+example `OPENAI_API_KEY is empty, and MARCEL_MODEL ('openai:gpt-5') needs it`. Every such model must
+also be in the model library's price list. If one is not, Marcel refuses to start and names the setting: the
 daily dollar limits would count that model's replies as free. A newer marcel-agent brings a newer list.
 
 ## A service built with the kit

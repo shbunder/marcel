@@ -113,7 +113,9 @@ def test_every_task_in_the_set_runs_against_a_stand_in(tmp_path: Path) -> None:
 
 def test_the_report_says_what_passed_what_failed_what_was_stopped_and_what_it_cost() -> None:
     empty = Outcome(replies=(), endings=(), tools=(), memory={}, files={})
-    answer = Answer(at='', member='ann', model=PRICED, new=100, cache_write=2000, cache_read=10_000, output=50)
+    answer = Answer(
+        at='', member='ann', model=PRICED, provider='anthropic', new=100, cache_write=2000, cache_read=10_000, output=50
+    )
     results = [
         Result(task='recalls-the-cat', failed=(), outcome=empty, answers=(answer,), dollars=Decimal('0.0123')),
         Result(task='forgets', failed=('the cat is gone', 'it says so'), outcome=empty, answers=(), dollars=None),
@@ -204,6 +206,28 @@ def test_a_task_name_that_matches_no_task_is_refused(capsys: pytest.CaptureFixtu
 
     assert stopped.value.code == 2
     assert 'no task named no-such-task' in capsys.readouterr().err
+
+
+def test_a_run_on_a_model_without_a_price_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv('MARCEL_MODEL', 'anthropic:claude-nova-9')
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['--spend', '1'])
+
+    assert stopped.value.code == 2
+    assert 'anthropic:claude-nova-9 has no price' in capsys.readouterr().err
+
+
+def test_a_run_prices_the_model_at_its_own_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Priced as OpenAI's, so it goes on to the start check, which wants OpenAI's key.
+    monkeypatch.setenv('MARCEL_MODEL', 'openai:gpt-5')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
+    monkeypatch.delenv('OPENAI_API_KEY', raising=False)
+
+    with pytest.raises(RuntimeError, match=r'^OPENAI_API_KEY is empty'):
+        main(['--spend', '1'])
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,7 @@ services:
       - "127.0.0.1:7420:7420"
     # Every setting, from .env (in git, the defaults) and then .env.local (not in git, this server's
     # own values and secrets), which wins. A server without .env.local still starts, but Marcel
-    # refuses to without an Anthropic key.
+    # refuses to without the key of its model's provider.
     env_file:
       - path: .env
       - path: .env.local

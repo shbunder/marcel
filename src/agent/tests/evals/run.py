@@ -28,7 +28,7 @@ from typing import Any, Literal
 from fastapi.testclient import TestClient
 from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelMessage, ModelResponse
-from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse, infer_model
+from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse, infer_model, parse_model_id
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.toolsets import FunctionToolset
@@ -170,7 +170,7 @@ def run_task(task: Task, folder: Path, *, spending: Spending | None = None, mode
         _write(member / _MEMORY / name, text)
     for path, text in task.files.items():
         _write(member / path, text)
-    settings = Settings(data_dir=data, fallback_model='')
+    settings = Settings(data_dir=data, fallback_model='none')
     toolsets = [FunctionToolset(list(task.asks_first), requires_approval=True)] if task.asks_first else []
     backend = assemble(settings, toolsets=toolsets)
     client = TestClient(backend.app)
@@ -264,7 +264,9 @@ def main(argv: Sequence[str]) -> int:
         parser.error(f'no task named {", ".join(unknown)}')
     tasks = [task for task in TASKS if not arguments.only or task.name in arguments.only]
     settings = Settings()
-    if Answer(at='', member='', model=settings.model, new=0, cache_write=0, cache_read=0, output=0).dollars is None:
+    provider, name = parse_model_id(settings.model)
+    nothing = Answer(at='', member='', model=name, provider=provider, new=0, cache_write=0, cache_read=0, output=0)
+    if nothing.dollars is None:
         parser.error(f'{settings.model} has no price, so a run could not keep to --spend')
     refuse_to_start_without_a_key(settings)
     keep = Path('.quality') / 'evals' / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')

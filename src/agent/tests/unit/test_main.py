@@ -55,7 +55,7 @@ def data_dir(tmp_path: Path) -> Path:
 
 def _say(data_dir: Path, text: str) -> str:
     """Start a fresh backend on the data folder, as after a restart, and run one turn."""
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
     # A stand-in model that stores one memory note and then answers.
     with backend.agent.override(model=TestModel(call_tools=['write_memory'])):
         response = TestClient(backend.app).post('/agent', json=turn_body(text), headers=ANN)
@@ -94,7 +94,7 @@ def test_the_assembled_agent_uses_the_tools_it_is_handed(data_dir: Path) -> None
         calls.append('ping')
         return 'pong'
 
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[tools])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[tools])
     with backend.agent.override(model=TestModel(call_tools=['ping'])):
         TestClient(backend.app).post('/agent', json=turn_body('Ping'), headers=ANN)
 
@@ -141,24 +141,26 @@ def test_the_assembled_backend_lets_marcel_search_the_stored_conversation(data_d
             return
         yield {0: DeltaToolCall(name='search_conversation_history', json_args=json.dumps({'query': 'Lola'}))}
 
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
     with backend.agent.override(model=FunctionModel(stream_function=search_then_say)):
         response = TestClient(backend.app).post('/agent', json=turn_body('Which restaurant?'), headers=ANN)
 
     assert 'The restaurant was Chez Lola' in reply_text(response.text)
 
 
-def test_what_a_member_spent_today_still_counts_after_a_restart(data_dir: Path) -> None:
+# MODEL-1: a model of another provider counts against the limit the same way.
+@pytest.mark.parametrize('model', [PRICED, 'gpt-5', 'gemini-2.5-pro'])
+def test_what_a_member_spent_today_still_counts_after_a_restart(data_dir: Path, model: str) -> None:
     """BE-4: a restart must not give a member a fresh daily limit."""
-    # One short reply of a priced model costs about $0.0002, so one reply passes this limit.
-    FamilyFile(data_dir / 'family.json').change('ann', daily_budget_usd=Decimal('0.0001'))
+    # One short reply of each of these models costs $0.00004 or more, so one reply passes this limit.
+    FamilyFile(data_dir / 'family.json').change('ann', daily_budget_usd=Decimal('0.00001'))
 
     async def priced(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
         yield 'Done.'
 
     def turn(text: str) -> str:
-        backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
-        with backend.agent.override(model=FunctionModel(stream_function=priced, model_name=PRICED)):
+        backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
+        with backend.agent.override(model=FunctionModel(stream_function=priced, model_name=model)):
             return TestClient(backend.app).post('/agent', json=turn_body(text), headers=ANN).text
 
     assert reply_text(turn('Before the restart')) == 'Done.'
@@ -180,21 +182,15 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
 
 
 @pytest.mark.parametrize('key', [None, ''])
-@pytest.mark.parametrize(
-    ('model', 'fallback', 'side_chats'),
-    [
-        ('anthropic:claude-opus-5-5', 'anthropic:claude-opus-4-8', ''),
-        ('test', 'anthropic:claude-opus-4-8', ''),
-        ('test', '', 'anthropic:claude-sonnet-5-5'),
-    ],
-)
+@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
 def test_starting_without_an_anthropic_key_fails_with_one_sentence(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, model: str, fallback: str, side_chats: str
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, setting: str
 ) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
-    monkeypatch.setenv('MARCEL_MODEL', model)
-    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', fallback)
-    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', side_chats)
+    monkeypatch.setenv('MARCEL_MODEL', 'test')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'test')
+    monkeypatch.setenv(setting, 'anthropic:claude-sonnet-5-5')
     if key is None:
         monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
     else:
@@ -204,8 +200,72 @@ def test_starting_without_an_anthropic_key_fails_with_one_sentence(
         build()
 
     assert str(stopped.value) == (
-        'ANTHROPIC_API_KEY is empty. On the home server put it in .env.local beside docker-compose.yml; '
-        'elsewhere export it in your shell. Then start Marcel again.'
+        f"ANTHROPIC_API_KEY is empty, and {setting} ('anthropic:claude-sonnet-5-5') needs it. On the home "
+        'server put it in .env.local beside docker-compose.yml; elsewhere export it in your shell. '
+        'Then start Marcel again.'
+    )
+
+
+@pytest.mark.parametrize('empty', [False, True])
+@pytest.mark.parametrize(
+    ('model', 'key'),
+    [
+        ('openai:gpt-5', 'OPENAI_API_KEY'),
+        ('google:gemini-2.5-pro', 'GOOGLE_API_KEY'),
+        ('mistral:mistral-large-latest', 'MISTRAL_API_KEY'),
+    ],
+)
+def test_a_family_on_another_provider_is_told_that_providers_key_is_missing(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, model: str, key: str, empty: bool
+) -> None:
+    # MODEL-1: the family chooses the provider (ADR-020); the start check knows every one the library knows.
+    # A key left empty, as a blank line in .env.local leaves it, is as missing as one left out.
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_MODEL', model)
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', '')
+    for other_way_in in ('GEMINI_API_KEY', 'OPENAI_BASE_URL'):
+        monkeypatch.delenv(other_way_in, raising=False)
+    if empty:
+        monkeypatch.setenv(key, '')
+    else:
+        monkeypatch.delenv(key, raising=False)
+
+    with pytest.raises(RuntimeError) as stopped:
+        build()
+
+    assert str(stopped.value) == (
+        f'{key} is empty, and MARCEL_MODEL ({model!r}) needs it. On the home server put it in '
+        '.env.local beside docker-compose.yml; elsewhere export it in your shell. Then start Marcel again.'
+    )
+
+
+def test_a_family_on_openai_starts_with_no_anthropic_key_and_gets_no_claude_fallback(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_MODEL', 'openai:gpt-5')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', '')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', '')
+    monkeypatch.setenv('OPENAI_API_KEY', 'a-key')
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+
+    assert TestClient(build()).get('/health').json() == {'status': 'ok'}
+
+
+def test_a_model_the_model_library_cannot_use_stops_the_start_with_one_sentence(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'a-key')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'nonsense:a-model')
+
+    with pytest.raises(RuntimeError) as stopped:
+        build()
+
+    assert str(stopped.value) == (
+        "MARCEL_SIDE_CHAT_MODEL is 'nonsense:a-model', which the model library cannot use: "
+        'Unknown model: nonsense:a-model. Fix that, then start Marcel again.'
     )
 
 
@@ -246,6 +306,7 @@ def test_a_known_model_under_a_provider_that_does_not_sell_it_has_no_price(
 ) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'a-key')
+    monkeypatch.setenv('OPENAI_API_KEY', 'a-key')
     monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'openai:claude-sonnet-5-5')
 
     with pytest.raises(RuntimeError) as stopped:
@@ -329,7 +390,7 @@ def test_the_assembled_backend_ends_a_turn_that_takes_longer_than_the_setting_al
         await asyncio.Event().wait()
         yield 'never said'
 
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir, max_seconds_per_turn=0.2), toolsets=[])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir, max_seconds_per_turn=0.2), toolsets=[])
     # `impatient`, so that a backend which does not end the turn fails this test instead of hanging it.
     with backend.agent.override(model=FunctionModel(stream_function=never_answers)):
         response = TestClient(impatient(backend.app)).post('/agent', json=turn_body('Hello'), headers=ANN)
@@ -347,7 +408,7 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     # library's stand-in "test", which calls every tool it is given: the side chat's reply holds
     # tool calls, which only the stand-in makes. A real model fails before any tool, as the main
     # one does here.
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir, side_chat_model='test'), toolsets=[])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir, side_chat_model='test'), toolsets=[])
     client = TestClient(backend.app)
     side = client.post('/side-chats', headers=ANN).json()['id']
 
@@ -478,7 +539,7 @@ def test_the_app_is_named_to_apple_by_its_bundle_id() -> None:
 
 def test_a_phones_push_address_is_kept_in_the_data_folder_even_before_the_key_is_there(data_dir: Path) -> None:
     """The owner may add Apple's key later; the phones have given their addresses by then."""
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
     response = TestClient(backend.app).put('/push', json={'address': 'ab' * 32, 'sandbox': True}, headers=ANN)
 
@@ -501,7 +562,7 @@ def _old_notes(data_dir: Path, notes: dict[str, str]) -> None:
 def test_notes_in_the_old_database_become_files_in_the_members_folder(data_dir: Path) -> None:
     _old_notes(data_dir, {'ann/main/MEMORY.md': 'Zoë likes tea.', 'ann/main/people/ben.md': 'Ben is her brother.'})
 
-    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
     memory = data_dir / 'members' / 'ann' / 'memory'
     assert (memory / 'MEMORY.md').read_bytes() == 'Zoë likes tea.'.encode()
@@ -518,10 +579,10 @@ def test_notes_in_the_old_database_become_files_in_the_members_folder(data_dir: 
 
 def test_a_note_forgotten_after_the_copy_stays_forgotten_after_a_restart(data_dir: Path) -> None:
     _old_notes(data_dir, {'ann/main/MEMORY.md': 'Ann likes tea.', 'ann/main/drinks.md': 'Tea, black.'})
-    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
     (data_dir / 'members' / 'ann' / 'memory' / 'drinks.md').unlink()
 
-    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
     assert [path.name for path in (data_dir / 'members' / 'ann' / 'memory').iterdir()] == ['MEMORY.md']
 
@@ -532,7 +593,7 @@ def test_the_copy_leaves_a_note_already_in_the_folder_alone(data_dir: Path) -> N
     note.write_text('Ann likes coffee now.')
     _old_notes(data_dir, {'ann/main/MEMORY.md': 'Ann likes tea.', 'ann/main/zoo.md': 'Ann loves the zoo.'})
 
-    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
     assert note.read_text() == 'Ann likes coffee now.'
     assert (note.parent / 'zoo.md').read_text() == 'Ann loves the zoo.'
@@ -547,7 +608,7 @@ def test_files_a_crash_left_half_made_in_memory_are_removed_at_start(data_dir: P
     for path in (*left, mine):
         path.write_text('Half written.')
 
-    assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
     assert [path.exists() for path in left] == [False, False]
     assert mine.read_text() == 'Half written.', "the member's own files are not memory's"
@@ -557,7 +618,7 @@ def test_the_memory_marcel_reads_is_the_file_in_the_members_folder(data_dir: Pat
     note = data_dir / 'members' / 'ann' / 'memory' / 'MEMORY.md'
     note.parent.mkdir(parents=True)
     note.write_text("Ann's cat is called Mosa.")
-    backend = assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
     seen: list[str] = []
 
     async def answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
@@ -591,7 +652,7 @@ def test_only_a_members_own_notes_are_copied(data_dir: Path, caplog: pytest.LogC
             )
 
     with caplog.at_level(logging.WARNING, logger='marcel_agent.main'):
-        assemble(Settings(fallback_model='', data_dir=data_dir), toolsets=[])
+        assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
     copied = [path for path in data_dir.rglob('*') if path.is_file() and path.parent.name in ('memory', 'members')]
     assert copied == [data_dir / 'members' / 'ann' / 'memory' / 'MEMORY.md']
@@ -604,7 +665,7 @@ def test_only_a_members_own_notes_are_copied(data_dir: Path, caplog: pytest.LogC
 
 def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(data_dir: Path) -> None:
     # Fourteen hours ahead of UTC: a job kept or run in the wrong time zone is not due.
-    settings = Settings(fallback_model='', data_dir=data_dir, timezone='Pacific/Kiritimati')
+    settings = Settings(fallback_model='none', data_dir=data_dir, timezone='Pacific/Kiritimati')
     backend = assemble(settings, toolsets=[])
     now = datetime.now(ZoneInfo(settings.timezone))
     if now.second >= 55:  # So the minute asked for has not passed by the time the job is kept.

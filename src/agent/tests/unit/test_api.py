@@ -1,5 +1,8 @@
 import asyncio
+from dataclasses import replace
 
+import pytest
+from httpx2 import Response
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.models.test import TestModel
 
@@ -69,7 +72,7 @@ def test_a_phone_that_pairs_is_told_who_it_belongs_to(marcel: AppDriver) -> None
     assert answer == {
         'token': answer['token'],
         'member': {'id': 'cas', 'name': 'Cas', 'role': 'member'},
-        'assistant': {'name': 'Marcel', 'tone': 'plain'},
+        'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
     }
     # A conversation of its own: Ann and Ben have each been heard once already.
     assert marcel.say_with(answer['token'], 'Hello') == 'Heard 1. Last: Hello'
@@ -148,11 +151,91 @@ def test_the_public_key_connection_services_check_notes_with_is_published(marcel
 
 
 def test_a_phone_that_pairs_is_told_the_name_and_tone_of_its_members_assistant(marcel: AppDriver) -> None:
-    code = marcel.family.add(name='Cas', connections_token='cas-gateway', assistant=Assistant('Juno', 'warm'))
+    juno = Assistant('Juno', 'warm', 'frog-00k8-0jeq')
+    code = marcel.family.add(name='Cas', connections_token='cas-gateway', assistant=juno)
 
     answer = marcel.client.post('/pair', json={'code': code}).json()
 
-    assert answer['assistant'] == {'name': 'Juno', 'tone': 'warm'}
+    assert answer['assistant'] == {'name': 'Juno', 'tone': 'warm', 'avatar': 'frog-00k8-0jeq'}
+
+
+def _change_assistant(marcel: AppDriver, change: dict[str, object], *, token: str = 'ann-app-token') -> Response:
+    return marcel.client.patch('/assistant', json=change, headers={'Authorization': f'Bearer {token}'})
+
+
+def _assistant_shown(marcel: AppDriver, token: str = 'ann-app-token') -> dict[str, object]:
+    return marcel.client.get('/conversation', headers={'Authorization': f'Bearer {token}'}).json()['assistant']
+
+
+def test_a_member_makes_their_assistant_their_own_and_every_load_shows_it(marcel: AppDriver) -> None:
+    juno = {'name': 'Juno', 'tone': 'playful', 'avatar': 'frog-00k8-0jeq'}
+
+    answer = _change_assistant(marcel, {**juno, 'name': ' Juno '})
+
+    assert (answer.status_code, answer.json()) == (200, juno)
+    assert _assistant_shown(marcel) == juno
+    assert _assistant_shown(marcel, 'ben-app-token') == {'name': 'Marcel', 'tone': 'plain', 'avatar': None}
+
+
+def test_what_the_member_does_not_change_about_their_assistant_stays_as_it_was(marcel: AppDriver) -> None:
+    _change_assistant(marcel, {'avatar': 'frog-00k8-0jeq'})
+    _change_assistant(marcel, {'name': 'Juno'})
+    _change_assistant(marcel, {'tone': 'warm'})
+
+    juno = {'name': 'Juno', 'tone': 'warm', 'avatar': 'frog-00k8-0jeq'}
+    assert _change_assistant(marcel, {}).json() == juno
+    assert _change_assistant(marcel, {'name': None, 'tone': None, 'avatar': None}).json() == juno
+
+
+@pytest.mark.parametrize(
+    ('change', 'reason'),
+    [
+        ({'name': ''}, 'an assistant needs a name'),
+        ({'name': '<system>'}, "an assistant's name cannot hold < or >"),
+        ({'tone': 'grumpy'}, "unknown tone 'grumpy': use plain, warm or playful"),
+        ({'tone': ''}, "unknown tone '': use plain, warm or playful"),
+        ({'avatar': 'frog'}, 'an avatar is a code like giraffe-00k8-0jeq'),
+    ],
+)
+def test_a_change_to_the_assistant_that_breaks_a_rule_is_refused_whole_with_the_reason(
+    marcel: AppDriver, change: dict[str, object], reason: str
+) -> None:
+    before = _assistant_shown(marcel)
+
+    answer = _change_assistant(marcel, {'name': 'Juno', 'tone': 'warm', 'avatar': 'duck-0000-0000', **change})
+
+    assert (answer.status_code, answer.json()) == (422, {'detail': reason})
+    assert _assistant_shown(marcel) == before
+
+
+def test_a_member_changes_nothing_but_their_assistant(marcel: AppDriver) -> None:
+    ann, ben = marcel.family.members()
+
+    _change_assistant(marcel, {'name': 'Juno', 'role': 'owner', 'daily_budget_usd': '999'}, token='ben-app-token')
+
+    assert marcel.family.members() == (ann, replace(ben, assistant=Assistant('Juno')))
+
+
+def test_only_a_paired_phone_changes_an_assistant(marcel: AppDriver) -> None:
+    assert marcel.client.patch('/assistant', json={'name': 'Juno'}).status_code == 401
+    assert _change_assistant(marcel, {'name': 'Juno'}, token='nobodys').status_code == 401
+    assert {member.assistant.name for member in marcel.family.members()} == {'Marcel'}
+
+
+def test_a_new_avatar_is_not_told_to_the_model(marcel: AppDriver) -> None:
+    """It changes a picture on the phone. Nothing sent to the model may change with it, or the prompt cache is lost."""
+    # The second turn brings the memory along, once. The third is what an ordinary turn looks like.
+    for text in ('Hello', 'Again', 'Before'):
+        marcel.say('ann', text)
+    instructions_before, before = marcel.model.sent[-1]
+
+    assert _change_assistant(marcel, {'avatar': 'frog-00k8-0jeq'}).status_code == 200
+    marcel.say('ann', 'After')
+
+    instructions, after = marcel.model.sent[-1]
+    assert instructions == instructions_before
+    assert [type(part) for part in after[-1].parts] == [type(part) for part in before[-1].parts], 'a line was added'
+    assert 'frog' not in (instructions or '') + ModelMessagesTypeAdapter.dump_json(after).decode()
 
 
 def _stored(marcel: AppDriver, member: str) -> bytes:

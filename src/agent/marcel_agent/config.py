@@ -23,6 +23,10 @@ class ConnectionService:
     service: str
 
 
+FALLBACKS = {'anthropic': 'anthropic:claude-opus-4-8'}
+"""The fallback a family gets when it sets none, by the main model's provider. A provider not here gets none."""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix='MARCEL_', extra='ignore')
 
@@ -30,8 +34,9 @@ class Settings(BaseSettings):
     # The model side chats are answered by (ADR-017), for example a lighter one. Empty: the same
     # model as the main conversation.
     side_chat_model: str = ''
-    # Used when the main model refuses or is unavailable. Empty string turns the fallback off.
-    fallback_model: str = 'anthropic:claude-opus-4-8'
+    # Used when the main model refuses or is unavailable. Empty: the default for the main model's
+    # provider (FALLBACKS), so a family on another provider needs no Anthropic key. `none` turns it off.
+    fallback_model: str = ''
     # Where the family lives, as a time zone name such as Europe/Brussels. Marcel is told the
     # day and the hour in this zone.
     timezone: str = 'UTC'
@@ -72,6 +77,14 @@ class Settings(BaseSettings):
     def _side_chats_use_the_main_model_unless_told(self) -> Self:
         if not self.side_chat_model:
             self.side_chat_model = self.model
+        return self
+
+    @model_validator(mode='after')
+    def _the_fallback_follows_the_main_models_provider_unless_told(self) -> Self:
+        if self.fallback_model == 'none':
+            self.fallback_model = ''
+        elif not self.fallback_model:
+            self.fallback_model = FALLBACKS.get(self.model.partition(':')[0], '')
         return self
 
     def connection_services(self) -> tuple[ConnectionService, ...]:

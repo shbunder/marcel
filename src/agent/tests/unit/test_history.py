@@ -43,7 +43,7 @@ def test_before_the_first_message_there_is_nothing_to_show(marcel: AppDriver) ->
         'messages': [],
         'times': {},
         'running': False,
-        'assistant': {'name': 'Marcel', 'tone': 'plain'},
+        'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
     }
 
 
@@ -198,9 +198,10 @@ def test_the_app_is_given_the_current_name_and_tone_of_the_members_assistant(mar
     marcel.say('ann', 'Renamed')
 
     after = marcel.client.get('/conversation', headers=ANN).json()
-    assert before['assistant'] == {'name': 'Marcel', 'tone': 'plain'}
-    assert after['assistant'] == {'name': 'Juno', 'tone': 'warm'}
-    assert marcel.client.get('/conversation', headers=BEN).json()['assistant'] == {'name': 'Marcel', 'tone': 'plain'}
+    until_changed = {'name': 'Marcel', 'tone': 'plain', 'avatar': None}
+    assert before['assistant'] == until_changed
+    assert after['assistant'] == {'name': 'Juno', 'tone': 'warm', 'avatar': None}
+    assert marcel.client.get('/conversation', headers=BEN).json()['assistant'] == until_changed
 
 
 def test_the_line_that_announces_a_rename_is_not_shown_to_the_member(marcel: AppDriver) -> None:
