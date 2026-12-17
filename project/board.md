@@ -38,6 +38,10 @@ without asking first. In progress:
   6 timeouts (4732 of 4738). Seen twice on KIT-12b's run, rebased on 39fe7c91; KIT-12b does not
   touch history.py. Probably from today's job-test waits (JOB-2b, 57995050) or MODEL-1b. A test should fail
   quickly when the note never comes.
+  Laptop, 2026-12-17: not reproduced. Planted by hand, the `id` one fails one job test in under a
+  second, and the job tests all finish in 16 seconds. The three waits that read the app's view of the
+  conversation now wait on what is kept instead, so a mistake in that view cannot keep them waiting.
+  Next: the NUC reruns the six; if they still time out, a stack dump of the stuck test names the cause.
 - For the owner to decide: a failed nightly backup reaches the owner (a push from marcel-agent,
   say). Today nobody is told: the old hub that watched `~/marcel/state/*.result` is stopped, and
   `marcel-agent-backup.service` and Harry's `harry-backup.service` only fail in systemd.

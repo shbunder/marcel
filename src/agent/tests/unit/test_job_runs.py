@@ -266,8 +266,10 @@ def test_the_server_runs_due_jobs_on_its_own() -> None:
         deadline = time.monotonic() + 3
         # A job is moved on before it runs, so its note is what shows it ran.
         # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
-        while (not (notes := job_notes(marcel)) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
+        # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
+        while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
+        notes = job_notes(marcel)
 
     assert marcel.jobs.of('ann') == []
     assert len(notes) == 1
@@ -329,8 +331,10 @@ def test_the_server_carries_on_after_a_round_of_jobs_fails(
             time.sleep(0.01)
         monkeypatch.setattr(marcel.jobs, 'members', members)
         # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
-        while (not (notes := job_notes(marcel)) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
+        # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
+        while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
+        notes = job_notes(marcel)
 
     assert caplog.records[0].getMessage() == 'Running the due jobs failed; trying again later'
     assert len(notes) == 1
@@ -496,7 +500,8 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
             time.sleep(0.01)
         monkeypatch.undo()
         # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
-        while (not job_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
+        # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
+        while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
         notes = job_notes(marcel)
 
