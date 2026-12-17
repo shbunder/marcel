@@ -242,7 +242,11 @@ async def test_a_conversation_is_summarised_once_it_passes_65_percent_of_its_mod
 
 
 def test_claudes_conversations_are_still_summarised_by_anthropic() -> None:
-    claude = build_agent(Settings(fallback_model='none'), memory_store=InMemoryMemoryStore(), toolsets=[])
+    claude = build_agent(
+        Settings(model='anthropic:claude-opus-5-5', fallback_model='none'),
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[],
+    )
     other = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
 
     summarising = {'AnthropicCompaction', 'TieredCompaction', 'CompactionThreshold'}

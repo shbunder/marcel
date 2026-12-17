@@ -122,7 +122,11 @@ def test_the_daily_budget_is_counted_per_member_and_the_turn_budget_per_turn() -
 
 
 def test_old_history_is_summarised_at_the_configured_size() -> None:
-    agent = build_agent(Settings(compaction_token_threshold=77_000), memory_store=InMemoryMemoryStore(), toolsets=[])
+    agent = build_agent(
+        Settings(model='anthropic:claude-opus-5-5', compaction_token_threshold=77_000),
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[],
+    )
 
     assert _capability(agent, AnthropicCompaction).token_threshold == 77_000
 

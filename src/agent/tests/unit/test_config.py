@@ -7,6 +7,12 @@ import pytest
 from marcel_agent.config import ConnectionService, Settings
 
 
+@pytest.fixture(autouse=True)
+def _the_default_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about Marcel's defaults: not the model a test run or the shell names."""
+    monkeypatch.delenv('MARCEL_MODEL', raising=False)
+
+
 def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     settings = Settings()
 

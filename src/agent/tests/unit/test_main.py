@@ -39,6 +39,12 @@ PRICED = 'claude-sonnet-4-5'
 """A model the price list knows, so a stand-in's reply costs money against a daily limit."""
 
 
+@pytest.fixture(autouse=True)
+def _the_default_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about Marcel's defaults: not the model a test run or the shell names."""
+    monkeypatch.delenv('MARCEL_MODEL', raising=False)
+
+
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
     family = [
