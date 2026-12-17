@@ -482,6 +482,19 @@ def test_the_backend_uses_the_service_in_the_old_settings_and_every_listed_one_i
     assert f'The connection service at {GATEWAY} is not answering' in instructions
 
 
+def test_the_backend_can_be_built_from_settings_given_instead_of_the_environment(
+    data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As the real-model checks build each task's Marcel (EVAL-3), each with its own folder and service."""
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path / 'not-this-one'))
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', GATEWAY)
+
+    backend = build_backend(Settings(data_dir=data_dir, connections_url=FIRST_KIT, connections_service='made-up'))
+
+    assert [(service.url, service.service) for service in backend.services] == [(FIRST_KIT, 'made-up')]
+    assert not (tmp_path / 'not-this-one').exists()
+
+
 def test_a_list_of_services_marcel_cannot_use_stops_the_start_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

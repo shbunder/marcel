@@ -13,6 +13,9 @@ To make your own service, start with the guide
 [Make your family's connection service](../../docs/make-your-family-service.md). It uses `template/`, a
 small working service with tests, a `Dockerfile` and a `compose.yml`. This page is the reference.
 
+`made_up_family/` is a made-up family in Gent built with the kit: its mail and calendar keep what
+Marcel does. Marcel's real-model checks run against it (see [the quality gates](../../docs/quality-gates.md)).
+
 ## Declaring tools
 
 ```python

@@ -80,7 +80,7 @@ inline-quotes = "single"
 
 [tool.coverage.run]
 branch = true
-source = ["marcel_kit", "example"]
+source = ["marcel_kit", "example", "made_up_family"]
 
 [tool.coverage.report]
 fail_under = 95
@@ -88,7 +88,7 @@ show_missing = true
 skip_covered = true
 
 [tool.pyrefly]
-project-includes = ["marcel_kit", "example", "tests"]
+project-includes = ["marcel_kit", "example", "made_up_family", "tests"]
 
 [tool.importlinter]
 root_packages = ["marcel_kit"]
@@ -132,7 +132,8 @@ source_modules = ["marcel_kit"]
 forbidden_modules = ["marcel_agent"]
 
 [tool.mutmut]
-source_paths = ["marcel_kit"]
+# The made-up family of the real-model checks (EVAL-3) is held to the same bar as the kit.
+source_paths = ["marcel_kit", "made_up_family"]
 # The kit's tests run against the example service, so it is copied beside the planted bugs. The
 # template is copied too, for the tests that read its files (KIT-5).
 also_copy = ["example", "template"]

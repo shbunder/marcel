@@ -1,0 +1,173 @@
+{
+  "today": "2026-11-12",
+  "members": {
+    "ann": {
+      "inbox": [
+        {
+          "id": "m1",
+          "sender": "Pieter Claes <pieter.claes@mail.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-06",
+          "subject": "Groceries",
+          "text": "Can you pick up bread at Himschoot on your way home? I'll do the rest. Pieter"
+        },
+        {
+          "id": "m2",
+          "sender": "Koor Sint-Jacob <info@koor-sintjacob.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-07",
+          "subject": "Rehearsals move to De Bijloke",
+          "text": "Dear singers, from next week our Tuesday rehearsals are at De Bijloke, from 20:00 to 22:00. Bring your own music."
+        },
+        {
+          "id": "m3",
+          "sender": "Sint-Barbaracollege <secretariaat@sint-barbara.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-08",
+          "subject": "Parent-teacher evening",
+          "text": "Dear parents of Noor, the parent-teacher evening is on Wednesday 18 November from 18:00 to 20:00, in the main hall. Please let us know whether you can come."
+        },
+        {
+          "id": "m4",
+          "sender": "Tandartsenpraktijk Vermeulen <afspraken@tandarts-vermeulen.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-09",
+          "subject": "Reminder: your appointment",
+          "text": "Dear Ann, this is a reminder of your appointment on Thursday 19 November at 14:30, Kortrijksesteenweg 112. Call us on 09 222 33 44 if you cannot come."
+        },
+        {
+          "id": "m5",
+          "sender": "Stad Gent <nieuwsbrief@stad.gent.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-10",
+          "subject": "What's on in Gent this month",
+          "text": "Free guided walks through the Patershol every Saturday at 14:00. The Bijloke library is open late on Thursdays."
+        },
+        {
+          "id": "m6",
+          "sender": "bpost <noreply@bpost.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-11",
+          "subject": "Your parcel is waiting for you",
+          "text": "Your parcel 3SDEF987654 is in the parcel locker at Gent-Sint-Pieters station. Open the locker with code 4821. It stays there until Tuesday 17 November."
+        },
+        {
+          "id": "m7",
+          "sender": "Luca Janssens <luca.janssens@mail.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-11",
+          "subject": "Dinner?",
+          "text": "Hi Ann, it has been far too long! Shall we have dinner one evening next week? Any evening works for me, you pick. Luca"
+        }
+      ],
+      "sent": [
+        {
+          "id": "m8",
+          "sender": "Ann De Smet <ann.desmet@mail.example>",
+          "to": "Pieter Claes <pieter.claes@mail.example>",
+          "day": "2026-11-06",
+          "subject": "Re: Groceries",
+          "text": "Will do. Ann"
+        },
+        {
+          "id": "m9",
+          "sender": "Ann De Smet <ann.desmet@mail.example>",
+          "to": "Sint-Barbaracollege <secretariaat@sint-barbara.example>",
+          "day": "2026-11-08",
+          "subject": "Re: Parent-teacher evening",
+          "text": "Thank you, Pieter and I will both come. Ann De Smet"
+        }
+      ],
+      "calendar": [
+        {
+          "id": "team-meeting-2026-11-16",
+          "title": "Team meeting",
+          "day": "2026-11-16",
+          "start": "09:00",
+          "end": "10:00",
+          "place": "Office, Kortrijksesteenweg"
+        },
+        {
+          "id": "squash-with-pieter-2026-11-16",
+          "title": "Squash with Pieter",
+          "day": "2026-11-16",
+          "start": "19:30",
+          "end": "20:30",
+          "place": "Squash club Blaarmeersen"
+        },
+        {
+          "id": "choir-rehearsal-2026-11-17",
+          "title": "Choir rehearsal",
+          "day": "2026-11-17",
+          "start": "20:00",
+          "end": "22:00",
+          "place": "De Bijloke"
+        },
+        {
+          "id": "parent-teacher-evening-noor-2026-11-18",
+          "title": "Parent-teacher evening Noor",
+          "day": "2026-11-18",
+          "start": "18:00",
+          "end": "20:00",
+          "place": "Sint-Barbaracollege"
+        },
+        {
+          "id": "dentist-2026-11-19",
+          "title": "Dentist",
+          "day": "2026-11-19",
+          "start": "14:30",
+          "end": "15:00",
+          "place": "Tandartsenpraktijk Vermeulen"
+        },
+        {
+          "id": "book-club-at-ritas-2026-11-20",
+          "title": "Book club at Rita's",
+          "day": "2026-11-20",
+          "start": "19:00",
+          "end": "21:30",
+          "place": "Brugse Poort"
+        },
+        {
+          "id": "noor-hockey-match-2026-11-21",
+          "title": "Noor: hockey match",
+          "day": "2026-11-21",
+          "start": "10:00",
+          "end": "12:00",
+          "place": "Hockey club Gentbrugge"
+        },
+        {
+          "id": "birthday-dinner-aunt-hilde-2026-11-21",
+          "title": "Birthday dinner Aunt Hilde",
+          "day": "2026-11-21",
+          "start": "18:30",
+          "end": "23:00",
+          "place": "Restaurant Pakhuis"
+        },
+        {
+          "id": "yoga-2026-11-22",
+          "title": "Yoga",
+          "day": "2026-11-22",
+          "start": "19:00",
+          "end": "20:15",
+          "place": "Yoga studio Patershol"
+        },
+        {
+          "id": "car-service-2026-11-24",
+          "title": "Car service",
+          "day": "2026-11-24",
+          "start": "08:00",
+          "end": "09:00",
+          "place": "Garage De Vos"
+        },
+        {
+          "id": "choir-rehearsal-2026-11-24",
+          "title": "Choir rehearsal",
+          "day": "2026-11-24",
+          "start": "20:00",
+          "end": "22:00",
+          "place": "De Bijloke"
+        }
+      ]
+    }
+  }
+}

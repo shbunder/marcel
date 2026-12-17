@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import shutil
 import sys
 import tempfile
 import uuid
@@ -42,8 +43,10 @@ from marcel_agent.conversations import CONVERSATION, MemberConversations
 from marcel_agent.costs import Answer, answers_in
 from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
-from marcel_agent.main import assemble, refuse_to_start_without_a_key
+from marcel_agent.main import assemble, build_backend, refuse_to_start_without_a_key
+from marcel_agent.notes import KEY_FILE
 from marcel_agent.summaries import writes_its_own
+from tests.evals.made_up_family import NAME, MadeUpFamily, made_up_family
 from tests.support.app_driver import events_in, reply_text, turn_body
 
 MEMBER = 'ann'
@@ -57,7 +60,8 @@ type Ending = Literal['success', 'interrupt', 'error']
 @dataclass(frozen=True)
 class Outcome:
     """What came of a task's messages, turn by turn. `memory`: the member's notes by name. `files`:
-    the member's own files by path in their folder."""
+    the member's own files by path in their folder. `world_before` and `world`: everything true in
+    the made-up family before the first message and after the last, in a task that uses it."""
 
     replies: tuple[str, ...]
     endings: tuple[Ending, ...]
@@ -66,6 +70,8 @@ class Outcome:
     files: Mapping[str, str]
     calls: tuple[tuple[str, Mapping[str, Any]], ...] = ()
     """Each tool Marcel called, with what it gave the tool, in order."""
+    world_before: Mapping[str, Any] = field(default_factory=dict)
+    world: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -89,7 +95,10 @@ class Task:
     """`turns`: the member's messages, one conversation. `notes` and `files`: there before the first.
     `asks_first`: tools Marcel has in this task that need the member's yes before they run.
     `history`: the conversation so far, there before the first message. `connections`: stand-ins for a
-    family service's tools, hidden until Marcel searches for them, as the real ones are."""
+    family service's tools, hidden until Marcel searches for them, as the real ones are.
+    `world`: Marcel's one connection service is the made-up family (EVAL-3), built afresh for the
+    task; `connections` and `asks_first` are then left out. `says_yes`: the member says yes to
+    every question Marcel asks, as the app's button does, and Marcel carries on."""
 
     name: str
     turns: tuple[str, ...]
@@ -99,6 +108,8 @@ class Task:
     asks_first: tuple[Callable[..., str], ...] = ()
     history: tuple[ModelMessage, ...] = ()
     connections: tuple[Callable[..., str], ...] = ()
+    world: bool = False
+    says_yes: bool = False
 
 
 @dataclass(frozen=True)
@@ -171,25 +182,42 @@ class _Capped(WrapperModel):
             yield stream
 
 
-def run_task(task: Task, folder: Path, *, spending: Spending | None = None, model: Model | None = None) -> Result:
-    """`model`: a stand-in for the tests. Left out, Marcel answers with the model it is set up with."""
+def run_task(
+    task: Task,
+    folder: Path,
+    *,
+    spending: Spending | None = None,
+    model: Model | None = None,
+    family: MadeUpFamily | None = None,
+) -> Result:
+    """`model`: a stand-in for the tests. Left out, Marcel answers with the model it is set up with.
+    `family`: the made-up family, running, for a task in its world. Left out, one is started for the task."""
     spending = spending or Spending(budget=Decimal('Infinity'))
     data = folder / task.name
     member = data / MEMBERS / MEMBER
-    settings = _set_up(task, data, member)
-    backend = assemble(settings, toolsets=_toolsets(task))
-    client = TestClient(backend.app)
     replies: list[str] = []
     endings: list[Ending] = []
     calls: list[tuple[str, Mapping[str, Any]]] = []
     lines_before, refused_before = len(spending.lines), spending.refused
-    capped_model = _Capped(model or infer_model(settings.model), spending)
-    with _usage_lines(spending.lines), backend.agent.override(model=capped_model):
-        for text in task.turns:
-            said, ending, called = _turn(client, text)
-            replies.append(said)
-            endings.append(ending)
-            calls += called
+    with contextlib.ExitStack() as running:
+        if task.world and family is None:
+            family = running.enter_context(made_up_family(folder))
+        world = family if task.world else None
+        settings = _set_up(task, data, member, world)
+        backend = build_backend(settings) if world else assemble(settings, toolsets=_toolsets(task))
+        world_before = world.reset() if world else {}
+        capped_model = _Capped(model or infer_model(settings.model), spending)
+        with (
+            _usage_lines(spending.lines),
+            backend.agent.override(model=capped_model),
+            TestClient(backend.app) as client,
+        ):
+            for text in task.turns:
+                said, ending, called = _turn(client, text, says_yes=task.says_yes)
+                replies.append(said)
+                endings.append(ending)
+                calls += called
+        world_after = world.state() if world else {}
     tools = [name for name, _ in calls]
     outcome = Outcome(
         replies=tuple(replies),
@@ -199,6 +227,8 @@ def run_task(task: Task, folder: Path, *, spending: Spending | None = None, mode
         memory=_texts(member / _MEMORY),
         # The member's files, without the notes above and their conversation's database (DATA-2).
         files=_texts(member, leaving_out=(f'{_MEMORY}/', CONVERSATION)),
+        world_before=world_before,
+        world=world_after,
     )
     capped = spending.refused > refused_before
     answers = tuple(answers_in(spending.lines[lines_before:]))
@@ -225,12 +255,14 @@ def run_all(
     `budget` is spent. `keep`: a folder to write what Marcel said and did in each run to."""
     results: list[Result] = []
     spending = Spending(budget=budget)
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as running:
+        # One made-up family for the whole run, built afresh before each task in its world.
+        family = running.enter_context(made_up_family(Path(folder))) if any(task.world for task in tasks) else None
         for task in tasks:
             for time in range(1, times + 1):
                 if spending.spent >= budget:
                     return results
-                result = run_task(task, Path(folder) / str(time), spending=spending, model=model)
+                result = run_task(task, Path(folder) / str(time), spending=spending, model=model, family=family)
                 results.append(result)
                 if keep is not None:
                     _write(keep / f'{task.name}-{time}.json', json.dumps(_transcript(result), indent=2))
@@ -299,8 +331,10 @@ def _owner() -> dict[str, str]:
 
 
 _PHONE_ROUNDS = 3
-"""Times in one turn the phone is answered before the runner stops answering it."""
+"""Times in one turn the phone, or the member's yes, is answered before the runner stops answering."""
 _PHONE_ZONE = 'Europe/Brussels'
+GENT = 'Europe/Brussels'
+"""The made-up family's time zone: its world is built around today there."""
 
 
 def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
@@ -314,14 +348,21 @@ def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
     return json.dumps({**page, 'first_day': first.isoformat(), 'last_day': last.isoformat()}, sort_keys=True)
 
 
-def _set_up(task: Task, data: Path, member: Path) -> Settings:
-    """A fresh family of one in `data`, with the task's notes, files and conversation so far."""
+def _set_up(task: Task, data: Path, member: Path, world: MadeUpFamily | None) -> Settings:
+    """A fresh family of one in `data`, with the task's notes, files and conversation so far. In the
+    made-up family's world, its service is the one connection service, and Marcel signs its notes
+    with the key the service knows."""
     _write(data / 'family.json', json.dumps([_owner()]))
     for name, text in task.notes.items():
         _write(member / _MEMORY / name, text)
     for path, text in task.files.items():
         _write(member / path, text)
     settings = Settings(data_dir=data, fallback_model='none')
+    if world is not None:
+        shutil.copy2(world.key_file, data / KEY_FILE)
+        # Only the made-up family, whatever services the owner's own settings list, and its day in Gent.
+        made_up = {'connections_url': world.address, 'connections_service': NAME, 'connections': ''}
+        settings = settings.model_copy(update={**made_up, 'timezone': GENT})
     if task.history:
         member.mkdir(parents=True, exist_ok=True)
         asyncio.run(_already_said(settings, task.history))
@@ -337,9 +378,12 @@ def _toolsets(task: Task) -> list[AbstractToolset[Any]]:
     return toolsets
 
 
-def _turn(client: TestClient, text: str) -> tuple[str, Ending, list[tuple[str, Mapping[str, Any]]]]:
+def _turn(
+    client: TestClient, text: str, *, says_yes: bool = False
+) -> tuple[str, Ending, list[tuple[str, Mapping[str, Any]]]]:
     """One message from the member: what Marcel said, how the turn ended, and the tools it called.
-    As in the app, when Marcel asks the phone, the phone answers and Marcel carries on."""
+    As in the app, when Marcel asks the phone, the phone answers and Marcel carries on. `says_yes`:
+    when Marcel asks the member, they say yes, and Marcel carries on."""
     body: dict[str, object] | None = turn_body(text)
     said = ''
     events: list[dict[str, Any]] = []
@@ -351,7 +395,8 @@ def _turn(client: TestClient, text: str) -> tuple[str, Ending, list[tuple[str, M
         events = events_in(stream)
         said += reply_text(stream)
         calls += _calls(events)
-        body = _the_phones_answers(events)
+        body = _yes_to_every_question(events) if says_yes else None
+        body = body or _the_phones_answers(events)
     return said, _ending(events), calls
 
 
@@ -411,6 +456,19 @@ def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | Non
     return body
 
 
+def _yes_to_every_question(events: list[dict[str, Any]]) -> dict[str, object] | None:
+    """The app's next request, saying yes to each question Marcel asked the member; None when it asked none."""
+    if _ending(events) != 'interrupt':
+        return None
+    body = turn_body('')
+    body['messages'] = []
+    body['resume'] = [
+        {'interruptId': asked['id'], 'status': 'resolved', 'payload': {'approved': True}}
+        for asked in events[-1]['outcome']['interrupts']
+    ]
+    return body
+
+
 def _ending(events: list[dict[str, Any]]) -> Ending:
     last = events[-1] if events else {}
     outcome = last.get('outcome') if last.get('type') == 'RUN_FINISHED' else None
@@ -460,6 +518,7 @@ def _transcript(result: Result) -> dict[str, object]:
         'calls': [[name, dict(given)] for name, given in outcome.calls],
         'memory': dict(outcome.memory),
         'files': dict(outcome.files),
+        'world': dict(outcome.world),
         'dollars': None if result.dollars is None else str(result.dollars),
     }
 
