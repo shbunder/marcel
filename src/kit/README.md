@@ -351,8 +351,7 @@ server's log (logger `marcel_kit`, level error) holds the file's full path.
 
 Plain web requests with JSON, outside MCP. marcel-agent relays them from the app with its signed
 note for the member, and a member's own Claude can use their personal token. The member is always taken
-from the note or token. Without a valid one, the response is 401. marcel-agent relays the listing,
-sign-in and switch-off today; the three list requests not yet (story KIT-12b).
+from the note or token. Without a valid one, the response is 401.
 
 | Request | Body | Answer |
 |---|---|---|

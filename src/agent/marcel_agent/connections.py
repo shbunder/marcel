@@ -576,6 +576,7 @@ _PASSED_ON = frozenset({200, 400, 403, 404, 422})
 
 
 NO_SUCH_CONNECTION = 'There is no connection with that name.'
+NO_SUCH_ENTRY = 'There is no list or entry with that name.'
 
 
 class ConnectionScreens:
@@ -613,7 +614,10 @@ class ConnectionScreens:
         return Relayed(200, json.dumps(answer).encode())
 
     async def changed(self, connection: str, action: str, *, member: str, role: str, body: bytes) -> 'Relayed':
-        """Sign in to or switch off `connection` (an id the kit could give) for the member."""
+        """Sign in to, switch off or change a list of `connection` (an id the kit could give) for the member.
+
+        `action` is the rest of the path: `sign-in`, `switch-off`, or `lists/<list>/entries[/<entry>/...]`.
+        """
         path = f'/connections/{connection}/{action}'
         if len(self._services) == 1:
             return await self._services[0].screens(path, member=member, role=role, body=body)
@@ -664,6 +668,15 @@ def a_connection_id(wanted: str) -> bool:
     """Whether the kit could have given a connection this id. Nothing else is sent on, so no path
     trick reaches the service."""
     return _GROUP_ID.fullmatch(wanted) is not None
+
+
+_ENTRY_ID = re.compile(r'[a-z0-9]{1,64}')
+"""Wide enough for every entry id the kit gives (a short hex), and nothing that could change the path."""
+
+
+def a_list_and_entry(listed: str, entry: str | None = None) -> bool:
+    """Whether the kit could have given a list this id (the same rule as a connection's), and an entry this one."""
+    return a_connection_id(listed) and (entry is None or _ENTRY_ID.fullmatch(entry) is not None)
 
 
 class _Loads(AbstractCapability[MemberDeps]):

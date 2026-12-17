@@ -61,13 +61,15 @@ one conversation per member. It knows no connection.
 #### The app's connection screens
 
 The app builds every connection screen from what the family's connection service says
-(experience.md). marcel-agent passes the three requests on; it decides nothing about them.
+(experience.md). marcel-agent passes the requests on; it decides nothing about them.
 
 | The app asks marcel-agent | marcel-agent asks the service | What the app gets |
 |---|---|---|
 | `GET /connections` | `GET <origin>/connections` | the service's answer |
 | `POST /connections/<id>/sign-in`, body `{"values": {...}}` | `POST <origin>/connections/<id>/sign-in`, same body | the service's answer |
 | `POST /connections/<id>/switch-off`, body `{"forget": true}` | `POST <origin>/connections/<id>/switch-off`, same body | the service's answer |
+| `POST /connections/<id>/lists/<list>/entries`, body `{"name": ..., "value": ...}` | the same path at `<origin>`, same body | the service's answer |
+| `POST /connections/<id>/lists/<list>/entries/<entry>/rename`, body `{"name": ...}`, or `.../remove` | the same path at `<origin>`, same body | the service's answer |
 
 - **Who is asking.** The member's app token, checked like `/conversation`: without a valid one,
   401 and nothing is sent. The service gets a new signed note for that member and their role,
@@ -82,15 +84,17 @@ The app builds every connection screen from what the family's connection service
   - A service that does not answer, or answers with something that is not a list, is left out
     and named in `"notAnswering": ["<service>"]`; the others are still listed (200). If none
     answers: 503 as below.
-  - A sign-in or switch-off first asks every service's list for the member, then goes to the
+  - A sign-in, switch-off or list change first asks every service's list for the member, then goes to the
     service that lists that id. None lists it: 404 `{"error": ...}`. None lists it but one did
     not answer: 503, as the connection may be that one's.
 - **Passed on unchanged.** Bodies and answers, byte for byte, with the status, when the status is
   one the kit promises: 200, 400, 403, 404, 422.
 - **Refused before sending.** An `<id>` the kit could never give a connection (lowercase letters,
-  digits and `_`, starting with a letter, at most 32 characters): 404 `{"error": ...}`.
+  digits and `_`, starting with a letter, at most 32 characters): 404 `{"error": ...}`. The same
+  for a `<list>` by the same rule, or an `<entry>` that is not 1 to 64 lowercase letters and
+  digits: 404 `{"error": "There is no list or entry with that name."}`.
 - **No kit service set up** (no service with a name, in `MARCEL_CONNECTIONS_SERVICE` or `MARCEL_CONNECTIONS`): the list is
-  `{"connections": []}`; sign in and switch off answer 404 `{"error": ...}`.
+  `{"connections": []}`; every change answers 404 `{"error": ...}`.
 - **The service does not answer** within 20 seconds, or cannot be reached: 503
   `{"error": "The connection service is not answering right now. ..."}`. Any other status from
   the service, its own 401 included: 503 with a sentence saying the answer could not be used. Both

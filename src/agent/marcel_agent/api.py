@@ -17,7 +17,15 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 
 from marcel_agent import history
 from marcel_agent.agent import MarcelAgent, MemberDeps
-from marcel_agent.connections import NO_SUCH_CONNECTION, ConnectionScreens, KitService, Relayed, a_connection_id
+from marcel_agent.connections import (
+    NO_SUCH_CONNECTION,
+    NO_SUCH_ENTRY,
+    ConnectionScreens,
+    KitService,
+    Relayed,
+    a_connection_id,
+    a_list_and_entry,
+)
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
@@ -138,40 +146,79 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     return member
 
 
+@dataclass(frozen=True)
+class _Relay:
+    """Sends the app's connection screens on to the family's connection services, for the member asking."""
+
+    family: FamilyFile
+    screens: ConnectionScreens | None
+
+    async def listed(self, credentials: _Credentials) -> Response:
+        member = _member_for(self.family, credentials)
+        if self.screens is None:
+            return JSONResponse({'connections': []})
+        return _sent(await self.screens.listed(member=member.id, role=member.role))
+
+    async def change(
+        self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
+    ) -> Response:
+        """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
+        member = _member_for(self.family, credentials)
+        if self.screens is None:
+            return JSONResponse({'error': _NO_SERVICE}, status_code=404)
+        if not a_connection_id(connection):
+            return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
+        if not names_fit:
+            return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
+        body = await request.body()
+        return _sent(await self.screens.changed(connection, action, member=member.id, role=member.role, body=body))
+
+
+def _sent(relayed: Relayed) -> Response:
+    return Response(relayed.content, status_code=relayed.status, media_type='application/json')
+
+
 def _connection_screens(family: FamilyFile, screens: ConnectionScreens | None) -> APIRouter:
     """The app's connection screens, relayed to the family's connection services for the member.
 
     Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
     """
     door = APIRouter()
-
-    def sent(relayed: Relayed) -> Response:
-        return Response(relayed.content, status_code=relayed.status, media_type='application/json')
-
-    async def change(connection: str, action: str, request: Request, credentials: _Credentials) -> Response:
-        member = _member_for(family, credentials)
-        if screens is None:
-            return JSONResponse({'error': _NO_SERVICE}, status_code=404)
-        if not a_connection_id(connection):
-            return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
-        body = await request.body()
-        return sent(await screens.changed(connection, action, member=member.id, role=member.role, body=body))
+    relay = _Relay(family, screens)
 
     @door.get('/connections')
     async def connections(credentials: _Credentials) -> Response:
         """The member's connections, with the state of each, as the services list them."""
-        member = _member_for(family, credentials)
-        if screens is None:
-            return JSONResponse({'connections': []})
-        return sent(await screens.listed(member=member.id, role=member.role))
+        return await relay.listed(credentials)
 
     @door.post('/connections/{connection}/sign-in')
     async def sign_in(connection: str, request: Request, credentials: _Credentials) -> Response:
-        return await change(connection, 'sign-in', request, credentials)
+        return await relay.change(connection, 'sign-in', request, credentials)
 
     @door.post('/connections/{connection}/switch-off')
     async def switch_off(connection: str, request: Request, credentials: _Credentials) -> Response:
-        return await change(connection, 'switch-off', request, credentials)
+        return await relay.change(connection, 'switch-off', request, credentials)
+
+    # A connection's lists (KIT-12): the member's own entries, such as calendar links.
+
+    @door.post('/connections/{connection}/lists/{listed}/entries')
+    async def add_entry(connection: str, listed: str, request: Request, credentials: _Credentials) -> Response:
+        action, fits = f'lists/{listed}/entries', a_list_and_entry(listed)
+        return await relay.change(connection, action, request, credentials, names_fit=fits)
+
+    @door.post('/connections/{connection}/lists/{listed}/entries/{entry}/rename')
+    async def rename_entry(
+        connection: str, listed: str, entry: str, request: Request, credentials: _Credentials
+    ) -> Response:
+        action, fits = f'lists/{listed}/entries/{entry}/rename', a_list_and_entry(listed, entry)
+        return await relay.change(connection, action, request, credentials, names_fit=fits)
+
+    @door.post('/connections/{connection}/lists/{listed}/entries/{entry}/remove')
+    async def remove_entry(
+        connection: str, listed: str, entry: str, request: Request, credentials: _Credentials
+    ) -> Response:
+        action, fits = f'lists/{listed}/entries/{entry}/remove', a_list_and_entry(listed, entry)
+        return await relay.change(connection, action, request, credentials, names_fit=fits)
 
     return door
 

@@ -705,6 +705,67 @@ def test_a_sign_in_through_the_app_never_reaches_the_model(
             assert all(trace not in shown.instructions for shown in SHOWN)
 
 
+SPARE_KEY = 'key-ben-office-7731'
+
+
+def _keys(answer: httpx2.Response) -> list[dict[str, Any]]:
+    """The entries of the vault's spare keys, as an answer about the vault shows them."""
+    assert answer.status_code == 200, answer.text
+    [keys] = answer.json()['connection']['lists']
+    return keys['entries']
+
+
+def test_a_member_adds_renames_and_removes_a_spare_key_through_marcel_and_no_answer_holds_it(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        added = _screen(marcel, 'ben', '/connections/vault/lists/keys/entries', {'name': 'Office', 'value': SPARE_KEY})
+        [entry] = _keys(added)
+        entries = f'/connections/vault/lists/keys/entries/{entry["id"]}'
+        renamed = _screen(marcel, 'ben', f'{entries}/rename', {'name': 'Work'})
+        not_anns = _screen(marcel, 'ann', f'{entries}/remove', {})
+        removed = _screen(marcel, 'ben', f'{entries}/remove', {})
+
+        assert (entry['name'], entry['value']) == ('Office', None)
+        assert [(kept['name'], kept['value']) for kept in _keys(renamed)] == [('Work', None)]
+        # Ben's keys are his own: for Ann, his entry does not exist.
+        assert (not_anns.status_code, not_anns.json()) == (404, {'error': f'Spare keys has no entry {entry["id"]!r}'})
+        assert _keys(removed) == []
+        for answer in (added, renamed, not_anns, removed):
+            assert SPARE_KEY not in answer.text
+
+
+def test_a_spare_key_the_vault_does_not_know_is_refused_with_its_reason(marcel: Marcel) -> None:
+    refused = _screen(marcel, 'ann', '/connections/vault/lists/keys/entries', {'name': 'Old', 'value': 'not-a-key'})
+
+    assert (refused.status_code, refused.json()) == (422, {'refused': 'the vault does not know that key'})
+    assert 'not-a-key' not in refused.text
+    [vault] = [
+        shown for shown in _screen(marcel, 'ann', '/connections').json()['connections'] if shown['id'] == 'vault'
+    ]
+    assert vault['lists'][0]['entries'] == []
+
+
+def test_a_spare_key_never_reaches_the_model(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        added = _screen(marcel, 'ben', '/connections/vault/lists/keys/entries', {'name': 'Office', 'value': SPARE_KEY})
+        assert added.status_code == 200, added.text
+
+        assert _screen(marcel, 'ben', '/connections/vault/sign-in', {'values': VAULT_LOGIN}).status_code == 200
+
+        reply = _ask(marcel, 'ben', 'What is in my vault?')
+
+        # The vault's own tools were loaded and called: the key would show there if anywhere.
+        assert reply_text(reply).startswith('The service says: {"username": "ben-at-the-vault"')
+        assert any('vault_list' in shown.names for shown in SHOWN)
+        seen = ModelMessagesTypeAdapter.dump_json(SEEN).decode()
+        for trace in (SPARE_KEY, 'Office', '/lists/', 'Spare keys'):
+            assert trace not in seen
+            assert all(trace not in shown.instructions for shown in SHOWN)
+
+
 def test_the_services_not_connected_sentence_reaches_the_model_whole(marcel: Marcel) -> None:
     reply = _ask(marcel, 'ben', 'What is in my vault?')
 

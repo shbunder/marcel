@@ -35,6 +35,11 @@ CANNOT_USE = (
 )
 NO_SERVICE = 'This family has no connection service set up, so there is nothing to sign in to or switch off.'
 NO_SUCH = 'There is no connection with that name.'
+NO_SUCH_ENTRY = 'There is no list or entry with that name.'
+ENTRY = '1f0c9a2b7d3e'
+LIST_CHANGES = ['lists/keys/entries', f'lists/keys/entries/{ENTRY}/rename', f'lists/keys/entries/{ENTRY}/remove']
+"""A connection's lists (KIT-12): add an entry, rename one, remove one."""
+CHANGES = ['sign-in', 'switch-off', *LIST_CHANGES]
 
 
 class StandIn:
@@ -92,7 +97,7 @@ def test_the_list_is_asked_of_the_service_at_its_own_origin_and_passed_on_unchan
     assert (request.method, str(request.url)) == ('GET', 'http://127.0.0.1:9/connections')
 
 
-@pytest.mark.parametrize('action', ['sign-in', 'switch-off'])
+@pytest.mark.parametrize('action', CHANGES)
 def test_a_change_is_sent_to_the_services_same_path_with_the_body_unchanged(
     marcel_with_a_kit: AppDriver, kit: StandIn, action: str
 ) -> None:
@@ -109,7 +114,7 @@ def test_a_change_is_sent_to_the_services_same_path_with_the_body_unchanged(
 
 
 @pytest.mark.parametrize('status', [200, 400, 403, 404, 422])
-@pytest.mark.parametrize('path', ['/connections/vault/sign-in', '/connections/vault/switch-off'])
+@pytest.mark.parametrize('path', [f'/connections/vault/{action}' for action in CHANGES])
 def test_the_services_answers_to_a_change_pass_through_with_their_status(
     marcel_with_a_kit: AppDriver, kit: StandIn, status: int, path: str
 ) -> None:
@@ -121,11 +126,14 @@ def test_the_services_answers_to_a_change_pass_through_with_their_status(
     assert (response.status_code, response.content) == (status, kit.content)
 
 
+@pytest.mark.parametrize(
+    ('method', 'path'), [('GET', '/connections'), *(('POST', f'/connections/vault/{action}') for action in CHANGES)]
+)
 @pytest.mark.parametrize(('member', 'headers', 'role'), [('ann', ANN, 'owner'), ('ben', BEN, 'member')])
-def test_each_request_carries_a_fresh_note_for_the_member_and_never_their_app_token(
-    marcel_with_a_kit: AppDriver, kit: StandIn, member: str, headers: dict[str, str], role: str
+def test_each_request_carries_a_fresh_note_for_the_member_and_never_their_app_token(  # noqa: PLR0913 -- fixtures and parameters
+    marcel_with_a_kit: AppDriver, kit: StandIn, member: str, headers: dict[str, str], role: str, method: str, path: str
 ) -> None:
-    marcel_with_a_kit.client.get('/connections', headers=headers)
+    marcel_with_a_kit.client.request(method, path, json={}, headers=headers)
 
     claims = kit.note(marcel_with_a_kit.notes)
     assert {key: claims[key] for key in ('sub', 'role', 'aud', 'iss')} == {
@@ -173,7 +181,7 @@ def test_the_services_origin_is_the_scheme_host_and_port_of_its_mcp_address(
 
 @pytest.mark.parametrize(
     ('method', 'path'),
-    [('GET', '/connections'), ('POST', '/connections/vault/sign-in'), ('POST', '/connections/vault/switch-off')],
+    [('GET', '/connections'), *(('POST', f'/connections/vault/{action}') for action in CHANGES)],
 )
 @pytest.mark.parametrize('headers', [{}, {'Authorization': 'Bearer nobody'}, {'Authorization': 'ann-app-token'}])
 def test_a_caller_without_a_members_app_token_is_refused_and_nothing_is_sent(
@@ -189,7 +197,7 @@ def test_a_caller_without_a_members_app_token_is_refused_and_nothing_is_sent(
     'connection',
     ['Vault', '1vault', '_vault', 'va.ult', 'vault-2', 'v' * 33, 'vault%00', 'vault%20', '%2E%2E', 'é'],
 )
-@pytest.mark.parametrize('action', ['sign-in', 'switch-off'])
+@pytest.mark.parametrize('action', CHANGES)
 def test_a_name_the_kit_would_never_give_a_connection_is_not_sent_on(
     marcel_with_a_kit: AppDriver, kit: StandIn, connection: str, action: str
 ) -> None:
@@ -217,6 +225,54 @@ def test_every_name_the_kit_allows_is_sent_on(marcel_with_a_kit: AppDriver, kit:
     assert [request.url.path for request in kit.requests] == [f'/connections/{connection}/sign-in']
 
 
+BAD_LISTS = ['Keys', '1keys', 'ke.ys', 'ke-ys', 'k' * 33, 'keys%20', '%2E%2E', 'é']
+BAD_ENTRIES = ['A1', 'a_1', 'a-1', 'a.1', 'a' * 65, 'a%00', '%2E%2E', '%2E', 'é']
+
+
+@pytest.mark.parametrize(
+    'path',
+    [
+        *(f'lists/{list_id}/entries' for list_id in BAD_LISTS),
+        *(f'lists/keys/entries/{entry}/{action}' for action in ['rename', 'remove'] for entry in BAD_ENTRIES),
+    ],
+)
+def test_a_list_or_entry_name_the_kit_would_never_give_is_not_sent_on(
+    marcel_with_a_kit: AppDriver, kit: StandIn, path: str
+) -> None:
+    response = marcel_with_a_kit.client.post(f'/connections/vault/{path}', json={}, headers=ANN)
+
+    assert (response.status_code, response.json()) == (404, {'error': NO_SUCH_ENTRY})
+    assert kit.requests == []
+
+
+@pytest.mark.parametrize(
+    'path',
+    [
+        'lists/k/entries',
+        f'lists/{"k" * 32}/entries',
+        'lists/spare_keys_2/entries',
+        'lists/keys/entries/0/rename',
+        f'lists/keys/entries/{"z9" * 32}/remove',
+    ],
+)
+def test_every_list_and_entry_name_the_kit_could_give_is_sent_on(
+    marcel_with_a_kit: AppDriver, kit: StandIn, path: str
+) -> None:
+    response = marcel_with_a_kit.client.post(f'/connections/vault/{path}', json={}, headers=ANN)
+
+    assert response.status_code == 200
+    assert [request.url.path for request in kit.requests] == [f'/connections/vault/{path}']
+
+
+def test_a_list_request_without_a_member_is_refused_before_its_names_are_read(
+    marcel_with_a_kit: AppDriver, kit: StandIn
+) -> None:
+    response = marcel_with_a_kit.client.post('/connections/vault/lists/Keys/entries', json={})
+
+    assert response.status_code == 401
+    assert kit.requests == []
+
+
 # Without a service, or with one that does not answer.
 
 
@@ -226,7 +282,7 @@ def test_without_a_connection_service_the_list_is_empty(marcel: AppDriver) -> No
     assert (response.status_code, response.json()) == (200, {'connections': []})
 
 
-@pytest.mark.parametrize('action', ['sign-in', 'switch-off'])
+@pytest.mark.parametrize('action', CHANGES)
 def test_without_a_connection_service_there_is_nothing_to_change(marcel: AppDriver, action: str) -> None:
     response = marcel.client.post(f'/connections/vault/{action}', json={'forget': True}, headers=BEN)
 
@@ -426,7 +482,7 @@ def test_when_no_service_answers_the_app_is_told_plainly(
     assert (response.status_code, response.json()) == (503, {'error': NOT_ANSWERING})
 
 
-@pytest.mark.parametrize('action', ['sign-in', 'switch-off'])
+@pytest.mark.parametrize('action', CHANGES)
 def test_a_change_goes_to_the_service_that_lists_the_connection(
     marcel_with_two: AppDriver, kit: StandIn, harry: StandIn, action: str
 ) -> None:

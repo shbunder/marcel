@@ -324,6 +324,5 @@ Older versions of the command wrote the tokens themselves into the line. Those l
 - Ready-made connections such as weather, calendars and mail (story KIT-6). For now you write each
   connection yourself.
 - Asking a parent to approve a child's connection.
-- Changing a connection's lists from the Marcel app. The service takes the requests, but
-  marcel-agent does not pass them on yet (story KIT-12b) and the app has no screen for them
-  (story KIT-12c).
+- Changing a connection's lists from the Marcel app. The service takes the requests and
+  marcel-agent passes them on, but the app has no screen for them yet (story KIT-12c).

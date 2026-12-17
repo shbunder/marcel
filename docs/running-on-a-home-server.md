@@ -327,7 +327,7 @@ Point marcel-agent at it with two settings in `.env.local`:
 | `MARCEL_CONNECTIONS_URL` | The service's MCP address, for example `http://family-kit:7430/mcp` |
 | `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)` |
 
-The app's connection screens go through marcel-agent, which forwards three requests to the service
+The app's connection screens go through marcel-agent, which forwards these requests to the service
 with a signed note that names the member:
 
 | The app asks | What it does |
@@ -335,13 +335,16 @@ with a signed note that names the member:
 | `GET /connections` | Lists the member's connections, with the state of each |
 | `POST /connections/<id>/sign-in` | Signs the member in, with the values they typed |
 | `POST /connections/<id>/switch-off` | Switches the connection off for them, and can forget what they gave |
+| `POST /connections/<id>/lists/<list>/entries` | Adds an entry to one of the member's lists, such as a calendar link |
+| `POST /connections/<id>/lists/<list>/entries/<entry>/rename` | Renames one of the member's entries |
+| `POST /connections/<id>/lists/<list>/entries/<entry>/remove` | Removes one of the member's entries |
 
 - marcel-agent sends them to the same host and port as the service's MCP address, at
   `/connections`. The service must serve both from there; the kit does.
 - The app gets the service's responses unchanged. If the service does not respond within 20 seconds,
   the app gets status 503 with a one-sentence explanation.
 - With several kit services (next section), the app gets one list of all their connections,
-  and a sign-in or switch-off goes to the service the connection belongs to.
+  and every other request goes to the service the connection belongs to.
 - Without a kit service, the app shows no connections.
 - These requests do not go through the AI.
 

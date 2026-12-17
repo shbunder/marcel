@@ -1,9 +1,10 @@
 """A tiny family service, built with the kit.
 
 Two connectors for the family, each with a tool that reads and a tool that writes, one connector for the
-owner alone, and a vault each member signs in to with a form. Nothing here reaches outside: the
-films are a fixed list, the notes live in memory, and the vault is a pretend outside service that
-accepts one test password. It is what the kit's own tests run against, and the seed of the
+owner alone, and a vault each member signs in to with a form, with a list of spare keys each
+member keeps. Nothing here reaches outside: the films are a fixed list, the notes live in memory,
+and the vault is a pretend outside service that accepts one test password and knows a key by how
+it starts. It is what the kit's own tests run against, and the seed of the
 template a family starts from.
 
 Run it with:  uv run uvicorn --factory example.service:service.app
@@ -13,7 +14,7 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel
 
-from marcel_kit import Caller, Connector, Field, Form, SignIn, SignInRefused, serve
+from marcel_kit import Caller, Connector, Entries, Entry, Field, Form, SignIn, SignInRefused, serve
 
 ACCEPTED = {'password': 'open-sesame'}
 """The one password the pretend vault accepts, for any username. A test may change it."""
@@ -34,6 +35,12 @@ def open_vault(sign_in: SignIn) -> list[str]:
 def vault_check(sign_in: SignIn) -> None:
     """Tried once before a member's sign-in is kept: the vault says whether it accepts it."""
     open_vault(sign_in)
+
+
+def key_check(entry: Entry) -> None:
+    """Tried on each new spare key before it is kept: the pretend vault knows a key by how it starts."""
+    if not entry.value.startswith('key-'):
+        raise SignInRefused('the vault does not know that key')
 
 
 def vault_switched_off(caller: Caller, forget: bool) -> None:
@@ -63,6 +70,17 @@ vault = Connector(
         check=vault_check,
         switched_off=vault_switched_off,
     ),
+    lists=[
+        Entries(
+            'keys',
+            'Spare keys',
+            'Keys to other vaults you can open',
+            value='Key',
+            value_help='The key the other vault gave you',
+            secret=True,
+            check=key_check,
+        )
+    ],
 )
 
 

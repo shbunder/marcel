@@ -145,7 +145,21 @@ VAULT_OFF = {
             },
         ],
     },
-    'lists': [],
+    'lists': [
+        {
+            'id': 'keys',
+            'label': 'Spare keys',
+            'help': 'Keys to other vaults you can open',
+            'value': {
+                'label': 'Key',
+                'help': 'The key the other vault gave you',
+                'example': None,
+                'link': None,
+                'secret': True,
+            },
+            'entries': [],
+        }
+    ],
 }
 
 

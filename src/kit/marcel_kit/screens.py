@@ -1,8 +1,7 @@
 """What the app's connection screens ask the service, over plain web requests outside MCP.
 
 The AI cannot reach these: they are not MCP tools. marcel-agent relays them from the app, with its
-signed note for the member (a member's own Claude may use their personal token); it does not relay
-the list requests yet (KIT-12b). The note, never
+signed note for the member (a member's own Claude may use their personal token). The note, never
 the request, decides whose connections these are. Every answer is JSON:
 
     GET  /connections                     -> 200 {"connections": [<connection>, ...]}
