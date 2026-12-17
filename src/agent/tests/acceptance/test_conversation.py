@@ -103,3 +103,24 @@ def test_the_backend_reports_that_it_is_up(marcel: AppDriver) -> None:
 
     assert response.status_code == 200
     assert response.json() == {'status': 'ok'}
+
+
+def test_a_member_makes_their_assistant_their_own_and_nobody_elses_changes(marcel: AppDriver) -> None:
+    ann = {'Authorization': 'Bearer ann-app-token'}
+    ben = {'Authorization': 'Bearer ben-app-token'}
+    juno = {'name': 'Juno', 'tone': 'playful', 'avatar': 'frog-00k8-0jeq'}
+
+    assert marcel.client.patch('/assistant', json=juno, headers=ann).status_code == 200
+    # Changing one thing later leaves the rest as it was.
+    assert marcel.client.patch('/assistant', json={'avatar': 'duck-00k8-0jeq'}, headers=ann).status_code == 200
+
+    assert marcel.client.get('/conversation', headers=ann).json()['assistant'] == {**juno, 'avatar': 'duck-00k8-0jeq'}
+    theirs = marcel.client.get('/conversation', headers=ben).json()['assistant']
+    assert theirs == {'name': 'Marcel', 'tone': 'plain', 'avatar': None}
+
+
+def test_someone_without_a_valid_token_cannot_change_an_assistant(marcel: AppDriver) -> None:
+    nobody = {'Authorization': 'Bearer not-a-family-token'}
+
+    assert marcel.client.patch('/assistant', json={'name': 'Juno'}).status_code == 401
+    assert marcel.client.patch('/assistant', json={'name': 'Juno'}, headers=nobody).status_code == 401
