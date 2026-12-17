@@ -4,8 +4,9 @@ Date: 2026-12-17 · Status: decided by the owner, on wireframes. Not built. Repl
 [ADR-015](ADR-015-the-look-of-the-app.md): "there is no tab bar" and "the avatar opens a sheet with the places".
 
 ## Decision
-- **A bar under the chat holds what is active:** the main conversation, the side chats, and what Marcel made
-  (documents, charts, pictures). Not settings.
+- **A bar under the chat holds what is active:** the main conversation, the side chats, and Marcel's work: what
+  it is doing now, its browser included, and what it made (documents, charts, pictures). Not settings. (The
+  browser's place added by the owner the same day: under the bar, not behind the avatar.)
 - **The avatar opens "Your Marcel":** its name, look and tone, then Skills, Jobs, Soul, Memory and Connections.
   This is where a member sets Marcel up and sees what it does on its own.
 - **Marcel is calmer.** It works in the background only on what a member asked for, and every such piece of work

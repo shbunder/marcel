@@ -133,11 +133,25 @@ judge them large and small, because whether three good options come out in one g
 magnifier, a place for a hat), and give the format a version number; (c) then the nine as recipes, then the
 conversation part. The livelier ideas do not need recipes and can come first for the nine.
 
-**The trial (UI session, 2026-12-17): it works.** A throwaway renderer in the style of AvatarKit checked each
-recipe by the rules (nothing cut off standing or hopping, eye on one surface, at least 10 pixels of the second
-colour, one piece). Ten animals: red panda, corgi, cat, owl, penguin, fox, dinosaur, unicorn, robot, sloth. All
-pass every rule. All are recognisable large and at 24 points, after one try (robot), two (red panda, penguin,
-fox, unicorn) or three (corgi, cat, owl, dinosaur, sloth). The model looked at its own picture each round.
+**The trial (UI session, 2026-12-17): the model draws recognisable animals.** A throwaway renderer in the style
+of AvatarKit checked four rules: nothing cut off standing or hopping, the resting eye on one surface, at least 10
+pixels of the second colour, one piece. Ten animals: red panda, corgi, cat, owl, penguin, fox, dinosaur, unicorn,
+robot, sloth. All pass those four. All are recognisable large and at 24 points, after one try (robot), two (red
+panda, penguin, fox, unicorn) or three (corgi, cat, owl, dinosaur, sloth). The model looked at its own picture
+each round.
+- **Not checked, which the app's own rule tests do (the Avatars session's review):** ears, tail and wings moving,
+  and breathing; the eyes and face in every mood and when glancing sideways (the app compares the pixels an eye
+  really covers, which is the rule to use); floating marks and the laptop staying clear of the animal; dark text
+  on the second colour. That last one fails for eight of ten: the app asks for a contrast of at least 6.75; only
+  the penguin (7.35) and robot (7.22) pass; the owl is lowest at 3.14. ADR-022 allows light text on the button
+  too, but the rule and its test would need rewriting for that.
+- **Colours:** the ten use a free main colour plus fixed white, yellow, grey, red and dark brown (white alone is
+  about 100 letters of the fox). Much of why they are recognisable is natural colour. The nine use only two
+  opposite colours with their shades, pink inside the ears and a dark brown. ADR-022 allows other colours only
+  when a member asks explicitly, so "can you become a fox?" with no colour named is not covered. Natural colours
+  by default, or two opposite colours, is the owner's call; if it is the second, the trial has to be redone in
+  that palette.
+- **Moving parts:** the sloth has none, so it would only breathe, hop and blink. A recipe needs at least one.
 - Weak: animals known mainly from the side (the dinosaur reads as "a dinosaur", not a T-rex); white animals
   (the light shade disappears on the light background); limbs held across the body (the sloth's body is messy).
 - Sameness: every animal sits in the same front pose, and the second colour is nearly always a neckerchief.
@@ -165,6 +179,9 @@ model. That agent was removed from ChatGPT in August 2026.
 - It runs at home: the password goes from the member's phone into the browser on the family's home server. The
   sign-in is kept there, per member, so next time Marcel is not stuck; each site can be forgotten.
 - Sending, buying or deleting on a website still asks first. A web page is untrusted text, like a mail.
+- Where it shows (owner, 2026-12-17, after Muse's profile page, which puts the browser among the tabs behind the
+  avatar): not behind the avatar. It belongs under the bar, in "Marcel's work": what Marcel is doing now, with a
+  row "Marcel's browser" that opens the job it is on and the websites it is signed in to.
 
 **How it would work (the main session, 2026-12-17):**
 - It is a connection: a browser connector in the family's connection service, never in marcel-agent. The kit

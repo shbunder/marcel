@@ -7,7 +7,8 @@ in [`../research/notes/assistant_ux_sota.md`](../research/notes/assistant_ux_sot
 ## The idea in five lines
 
 - Opening the app opens **the conversation**. There is no chat list. A bar under the chat holds what is
-  active: the conversation, the side chats, what Marcel made (decided, ADR-022; not built).
+  active: the conversation, the side chats, and Marcel's work: what it is doing now (its browser
+  too) and what it made (decided, ADR-022; not built).
 - Marcel's work shows as **one quiet line** you can open, not as a flood of steps.
 - Anything that needs you arrives as **a card** in the conversation and waits in one "Needs you" list.
 - Setting Marcel up lives behind **the avatar**: its name, look and tone, then Skills, Jobs, Soul, Memory and
@@ -84,7 +85,7 @@ message)**.
 
 Decided on 2026-12-17 (ADR-022, replacing ADR-015's sheet; not built): the avatar opens a page,
 "Your Marcel", for setting it up: the name, look and tone, then Skills, Jobs, Soul, Memory and
-Connections. What is active (the conversation, the side chats, what Marcel made) is in a bar under
+Connections. What is active (the conversation, the side chats, Marcel's work and its browser) is in a bar under
 the chat. Today the app still has the sheet: the avatar and the assistant's name, then Connections,
 This phone and Disconnect. The places below are what the page and the bar will hold.
 
