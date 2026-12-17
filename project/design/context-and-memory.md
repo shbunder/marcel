@@ -10,7 +10,9 @@ the last messages in view after compacting; research the whole of memory, contex
 - The prompt cache (Claude keeps what it has already read, so re-reading it is cheap) lives
   5 minutes.
 - Compaction (Claude summarises the older part of the conversation) happens only when a message
-  would send more than 150,000 tokens.
+  would send more than 150,000 tokens. That holds for Claude only. On any other provider Marcel
+  writes its own summary once a message would send more than 65% of the model's window
+  (MODEL-1b, ADR-021, which decides where this goes next).
 - Memory: Marcel's own notes per member, with tools to read, write, delete and search them.
 
 So a conversation grows to about 150,000 tokens and stays there. Every pause longer than
