@@ -32,6 +32,19 @@ without asking first. In progress:
 **Any MCP service in Marcel, and a kit service in any MCP client** (owner, 2026-12-16, via the Harry session; for the owner to confirm before it moves up)
 - KIT-11 The list of services moves to `~/.marcel/connections.json` (an example file, documented as required); it lists services, not connectors. Services only Marcel uses are reached by their Docker address, with no public hostname. Several plain MCP services, each with its own sign-in in that file: a fixed bearer token from a secret, or MCP's OAuth 2.1; the limit of one gateway goes. Each entry says `trusted: true` or `false`: the MCP standard says a client should not decide on hints from a server it does not trust, so an untrusted service's tools all ask first. marcel-agent follows standard server behaviour: the hints, `structuredContent`, a changed tool list, and a server's requests for input (elicitation) shown to the member in the app. Members sign in by standard means too (elicitation or OAuth), so Claude Code can sign in to a Harry connector without the app; the app's form stays. Overlaps KIT-7: merge them if cleaner. Done when a plain third-party MCP server with a bearer token works in Marcel beside Harry, Harry's tools work from plain Claude Code (sign-in included) ignoring every `_meta`, and marcel-agent's tests cover a server that sends no Marcel fields.
 
+**Backups and planted bugs** (2026-12-17)
+- BUG: TEST-1 On the NUC, six planted bugs in `history.with_waiting_jobs` (the job note's `id` or
+  `content` left out) make a test wait forever instead of failing, so `make check-all` ends with
+  6 timeouts (4732 of 4738). Seen twice on KIT-12b's run, rebased on 39fe7c91; KIT-12b does not
+  touch history.py. Probably from today's job-test waits (JOB-2b, 57995050) or MODEL-1b. A test should fail
+  quickly when the note never comes.
+- For the owner to decide: a failed nightly backup reaches the owner (a push from marcel-agent,
+  say). Today nobody is told: the old hub that watched `~/marcel/state/*.result` is stopped, and
+  `marcel-agent-backup.service` and Harry's `harry-backup.service` only fail in systemd.
+- KIT-13 (from the Harry session) A backup of a kit service's data folder and its key, which first checks that the key
+  opens every kept sign-in, offered by the kit to every family service. Harry has its own in
+  `deploy/` for now; marcel-agent's container cannot see a kit service's data.
+
 **Found in the KIT-12 review** (2026-12-17)
 - BUG: KIT-12e A plain (not async) check runs on the service's event loop: a form's check (since
   KIT-4) and a list's check (KIT-12). A plain check that fetches a link holds up every other
