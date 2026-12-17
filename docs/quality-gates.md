@@ -15,7 +15,7 @@ not read every line. Work therefore only counts as done when a set of automatic 
 | **Layering rules** (import-linter) | Modules import only what they are allowed to | No rule broken | `make check` |
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all` |
 
-This table is for marcel-agent. `make check-agent` runs the first five gates in about 20 seconds.
+This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute.
 `make check-all` adds mutation testing, which takes about three more minutes.
 
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
@@ -28,10 +28,19 @@ named in the shell, so they pass both ways.
 
 The connection kit in `src/kit` has the same six gates with the same limits, and four layering rules
 of its own. It reuses marcel-agent's CRAP and mutation scripts from `src/agent/factory`.
-`make check-kit` runs the first five gates in a few seconds, and `make -C src/kit check-all` adds
+`make check-kit` runs the first five gates in under a minute, and `make -C src/kit check-all` adds
 mutation testing.
 
 `make check` runs the first five gates for both marcel-agent and the kit.
+
+### Landing finished work
+
+Each story is built in its own copy of the code, on its own branch. `make land BRANCHES="story/a story/b"`
+merges finished branches onto the newest main in a folder kept for this, `.claude/worktrees/landing`, and
+checks them once, together. What the branches change decides what runs: `check-all` of marcel-agent, of the
+kit, or both, the app's checks, or nothing when only words changed. If it passes, exactly what was checked
+goes to main. If it fails, each branch is checked again alone: the good ones land, the bad one is named. The
+script is `src/agent/factory/land.py`.
 
 ### Why mutation testing as well as coverage
 
@@ -119,7 +128,7 @@ automatically:
 | Before any file edit | `protect-files.sh` | Blocks edits to the hooks, the Claude Code settings, CI and the git hooks. Blocks any edit under `refs/`. Since 2026-12-17 the acceptance tests, `pyproject.toml` and the Makefiles are open to edit; the rules still forbid lowering a gate or loosening an acceptance test. |
 | Before any shell command | `guard-bash.sh` | Blocks staging everything at once, committing past the gate, and force pushes. |
 | After any file edit | `format-and-lint.sh` | Formats the file and sends lint problems straight back. |
-| When Claude wants to finish | `definition-of-done.sh` | Runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
+| When Claude wants to finish | `definition-of-done.sh` | In the copy of the code this session works in, runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
 
 Also in `.claude/`:
 
@@ -127,8 +136,8 @@ Also in `.claude/`:
   works on matching files.
 - `agents/reviewer.md` and `agents/test-critic.md`: two reviewers that can read but not edit.
   They check a finished story without having seen how it was made.
-- `skills/`: `/story` to start a story test-first, `/finish-story` to close one properly,
-  `/adr` to record a decision.
+- `skills/`: `/story` to build a story test-first, `/finish-story` to hand it over, `/coordinate` to run
+  the builders, the landing and the testers, `/adr` to record a decision.
 
 ### Lifting the lock, as the owner
 
@@ -142,7 +151,7 @@ rm .claude/guard-unlocked        # put it back
 ### What the hooks cannot do
 
 A shell command can still write to a protected file, and hooks can be switched off. CI covers both
-cases: `.github/workflows/check.yml` runs the same commands on every push and flags changes to
+cases: `.github/workflows/check.yml` runs the same commands on every push that changes tested code, and every night, and flags changes to
 protected files. Protect the main branch on GitHub so that nothing can be merged until CI passes.
 
 ## Not covered yet

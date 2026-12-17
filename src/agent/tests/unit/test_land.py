@@ -291,19 +291,20 @@ def test_a_git_failure_says_what_git_said(tmp_path: Path) -> None:
 def test_the_checks_install_then_run_and_stop_at_the_first_failure(
     tmp_path: Path, agent: str, passes: bool, ran: str
 ) -> None:
-    (tmp_path / 'src/agent').mkdir(parents=True)
-    (tmp_path / 'src/kit').mkdir()
-    (tmp_path / 'src/agent/Makefile').write_text(
+    tree = tmp_path / 'landing'
+    (tree / 'src/agent').mkdir(parents=True)
+    (tree / 'src/kit').mkdir()
+    (tree / 'src/agent/Makefile').write_text(
         f'install:\n\ttouch ../kit/agent-ready\ncheck-all:\n\ttest -f ../kit/kit-ready\n'
         f'\ttest -z "$$GIT_DIR"\n\ttest -d "$$PYTEST_DEBUG_TEMPROOT"\n\tprintf a >> ../../ran\n\t{agent}\n'
     )
-    (tmp_path / 'src/kit/Makefile').write_text(
+    (tree / 'src/kit/Makefile').write_text(
         'install:\n\ttouch kit-ready\ncheck-all:\n\ttest -f agent-ready\n\tprintf b >> ../../ran\n'
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv('GIT_DIR', 'somewhere')
-        assert run_checks(tmp_path, (AGENT, KIT)) is passes
-    assert (tmp_path / 'ran').read_text() == ran
+        assert run_checks(tree, (AGENT, KIT)) is passes
+    assert (tree / 'ran').read_text() == ran
 
 
 def test_the_command_lands_the_branches_it_is_given(

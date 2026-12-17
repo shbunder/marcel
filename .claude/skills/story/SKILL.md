@@ -1,20 +1,23 @@
 ---
 name: story
-description: Start work on one story from the board, test first. Use when the owner says to start, pick up or build a story.
+description: Build one story from the board in your own copy of the code, test first. Use when the owner or the coordinator says to start, pick up or build a story.
 ---
-# Start a story
+# Build a story
 
-1. Read `project/board.md`. If a story is already "In progress", continue that one. Otherwise
-   take the story the owner named, or the top one under "Next". Never take one from "Later".
-2. Read what the story points to in `project/design/` and `project/decisions/`.
-3. Say back, in three or four plain lines: what will be true when the story is done, and how
-   that will be shown. If you cannot say how it will be shown, ask before going on.
-4. Move the story to "In progress" on the board.
-5. If the story changes what a member can see or do, the owner's acceptance tests in
-   `src/agent/tests/acceptance/` should describe it. Those are protected: propose the new
-   test in your reply and wait for the owner to add it or lift the lock.
-6. Write the first failing unit test. Run it. Show that it fails for the right reason.
-7. Write the least code that makes it pass. Tidy. Repeat from 6 until the story holds.
-8. Finish with `/finish-story`.
+1. Take the story you were given, or the top one under "Next". Check that no other story in building
+   changes the same files. If one does, take another.
+2. Work in your own copy, never in the main folder:
+   `git worktree add .claude/worktrees/<story> -b story/<story> origin/main`, go there, then
+   `make install`. Building app screens: set `MARCEL_SIMULATOR` to a name of your own if another
+   session uses the simulator.
+3. Read the story, and what it points to in `project/design/` and `project/decisions/`.
+4. Say in three or four plain lines what will be true when it is done, and how that will be shown.
+   If you cannot say how, report it blocked with your question and stop.
+5. If it changes what a member can see or do, add the acceptance test in
+   `src/agent/tests/acceptance/` that describes it, and name it when you hand over. Never loosen one.
+6. Write the first failing test. Run it. See it fail for the right reason. Write the least code that
+   makes it pass. Tidy. Repeat until the story holds.
+7. Hand over with `/finish-story`.
 
-Anything you notice that is outside the story goes under "Later" on the board, not into the code.
+Commit on your branch often. Anything you notice outside the story is a finding for the coordinator,
+not a change in your code.

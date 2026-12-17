@@ -185,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('branches', nargs='+')
     branches = parser.parse_args(argv).branches
     # Not mutated: without a folder, git runs in this same one.
-    here = Path.cwd()
+    here = Path.cwd()  # pragma: no mutate
     report = land_branches(here, branches, run_checks)  # pragma: no mutate
     for line in report.lines():
         print(line)  # noqa: T201
