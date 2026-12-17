@@ -89,14 +89,21 @@ and keeps their own ones. How it could work:
 - **A recipe, not a picture.** The nine animals in `src/ios/AvatarKit` are already made of pieces: rows of
   letters for pixels in a 32 by 32 box, the face's places, and which pieces are ears, tail or wings. A new
   avatar is the same thing written as data. So it moves with the same brain: breathing, blinks, moods, gestures.
-- **A skill for Marcel.** Marcel writes three recipes in its sandbox, runs the app's own rules on them (nothing
-  cut off in any pose, the shared eye, the second colour showing, readable at 24 points), draws each one large
-  and looks at the pictures, and redraws what fails. The three options appear in the conversation; "number 2
-  with a yellow bow" makes a new version.
+- **A tool of Marcel's own, first.** marcel-agent has no sandbox and no skills yet (WS-2 and TOOLS-1 are under
+  Later). So the first version is a tool on the home server, `draw_avatar(recipe)`: it checks the recipe by the
+  app's own rules (data only, known pieces, a size limit, nothing cut off in any pose, the shared eye, the
+  second colour showing), draws a few frames into one picture in plain Python, and gives that picture back to
+  Marcel, which looks at it and redraws what fails. The three options appear in the conversation; "number 2
+  with a yellow bow" makes a new version. Once a sandbox exists, this can become a real skill. (The main
+  session's reading of the code, 2026-12-17.)
+- **Two drawers, one result.** The app draws in Swift, the home server in Python. The nine recipes and their
+  expected pictures per beat are kept as shared test files; both sides must draw them pixel for pixel the same.
 - **Kept at home.** The chosen recipe is saved with the member's assistant on the home server, beside the short
   code AVATAR-2 already keeps. The home server refuses a recipe that is too large or uses an unknown piece.
 - **Your avatars.** A list of the member's own ones and the nine, to switch, change by asking, or delete.
-- **What it needs in the app:** the nine animals become recipes too, so the app reads one form.
+- **What it needs in the app:** the nine animals become recipes too, so the app reads one form. The animal
+  description in `src/ios/AvatarKit` is already shaped like data (pieces, the face's places, the kind of mouth,
+  what it wears), so this is a realistic step. It comes first: asking for an avatar depends on it.
 
 ## A much livelier avatar
 
