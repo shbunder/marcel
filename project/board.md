@@ -41,7 +41,7 @@ without asking first. In progress:
 - For the owner to decide: a failed nightly backup reaches the owner (a push from marcel-agent,
   say). Today nobody is told: the old hub that watched `~/marcel/state/*.result` is stopped, and
   `marcel-agent-backup.service` and Harry's `harry-backup.service` only fail in systemd.
-- KIT-13 (from the Harry session) A backup of a kit service's data folder and its key, which first checks that the key
+- KIT-14 (from the Harry session) A backup of a kit service's data folder and its key, which first checks that the key
   opens every kept sign-in, offered by the kit to every family service. Harry has its own in
   `deploy/` for now; marcel-agent's container cannot see a kit service's data.
 
