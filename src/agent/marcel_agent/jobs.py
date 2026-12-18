@@ -226,7 +226,9 @@ class Jobs:
                 # Its first time after now, in one step: however long the server was down.
                 step = _STEP[kept.repeat]
                 moved.append(replace(kept, at=kept.at + ((now - kept.at) // step + 1) * step))
-        run = f'run-{uuid.uuid4().hex[:6]}'
+        # Whole, not cut short like a job's id: a note is known by it for as long as the conversation is kept,
+        # and one taken for an earlier run's would be lost (MAR-39).
+        run = f'run-{uuid.uuid4().hex}'
         self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, None)])
         return run
 

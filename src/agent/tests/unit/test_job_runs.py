@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import anyio.to_thread
@@ -788,3 +789,111 @@ def test_a_job_still_running_is_not_shown_as_a_note(marcel: AppDriver) -> None:
     marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
 
     assert job_notes(marcel) == []
+
+
+# MAR-39: the server stops, or a file cannot be written, between keeping a note and taking it off the job list.
+
+
+@pytest.fixture
+def one_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Every Marcel of the test has the same members' folders: starting a second one is a restart."""
+    monkeypatch.setattr('tests.support.app_driver.members_folder', lambda: tmp_path)
+
+
+def stop_before_the_note_is_off_the_job_list(marcel: AppDriver, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One round of jobs that ends there, as when the server stops: nothing after it happens."""
+
+    def stopped(member_id: str, runs: list[str]) -> None:
+        raise OSError('stopped before the job list was written')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.jobs, 'forget', stopped)
+        with pytest.raises(OSError, match='stopped before the job list was written'):
+            marcel.run_due_jobs()
+
+
+@BOTH_STORES
+def test_a_note_that_could_not_be_taken_off_the_job_list_is_kept_once(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with start_marcel(settings) as marcel:
+        run = marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
+        assert run is not None
+        marcel.jobs.finish('ann', run, 'Bins tonight.')
+        stop_before_the_note_is_off_the_job_list(marcel, monkeypatch)
+        in_both_places = (stored_notes(marcel), [told.id for told in marcel.jobs.outcomes('ann')])
+
+        marcel.run_due_jobs()
+
+        assert in_both_places == (['Bins tonight.'], [run])
+        assert stored_notes(marcel) == ['Bins tonight.']
+        assert marcel.jobs.outcomes('ann') == []
+        assert job_notes(marcel) == [{'instruction': BINS, 'text': 'Bins tonight.'}]
+        # The model is sent it once too: on another provider it has a copy of its own.
+        marcel.say('ann', 'Thanks')
+        _, sent = marcel.model.sent[-1]
+        assert str(sent).count('</job_note>') == 1
+
+
+@BOTH_STORES
+def test_after_a_stop_before_the_job_list_was_written_the_next_start_adds_only_what_is_not_kept_yet(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, one_folder: None
+) -> None:
+    with start_marcel(settings) as marcel:
+        # The same words each day, so only its run tells one day's note from the next.
+        marcel.jobs.add('ann', BINS, NOW, 'daily')
+        with marcel.agent.override(model=FunctionModel(stream_function=bins_tonight)):
+            stop_before_the_note_is_off_the_job_list(marcel, monkeypatch)
+        kept_before = (stored_notes(marcel), len(marcel.jobs.outcomes('ann')))
+
+    with start_marcel(settings) as marcel:
+        marcel.clock.passes(days=1)
+        with marcel.agent.override(model=FunctionModel(stream_function=bins_tonight)):
+            marcel.run_due_jobs()
+
+        assert kept_before == (['Bins tonight.'], 1)
+        # Yesterday's is not added again, and today's is not taken for it.
+        assert stored_notes(marcel) == ['Bins tonight.', 'Bins tonight.']
+        assert len(job_notes(marcel)) == 2
+        assert marcel.jobs.outcomes('ann') == []
+
+
+async def bins_tonight(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    yield 'Bins tonight.'
+
+
+# Another provider's save writes twice: the whole conversation, then the model's copy. A stop can come before either.
+@pytest.mark.parametrize(
+    ('settings', 'writes_done'), [(CLAUDE, 0), (GPT_5, 0), (GPT_5, 1)], ids=['claude', 'gpt-5', 'gpt-5-copy']
+)
+def test_after_a_stop_while_the_note_was_being_kept_the_next_start_has_it_once(
+    settings: Settings, writes_done: int, monkeypatch: pytest.MonkeyPatch, one_folder: None
+) -> None:
+    with start_marcel(settings) as marcel:
+        marcel.say('ann', 'Hello')
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        write = marcel.conversations.of('ann').write_record
+        written: list[str] = []
+
+        async def stops(record: Any, **kwargs: Any) -> None:
+            if len(written) == writes_done:
+                raise OSError('stopped while the note was being kept')
+            await write(record, **kwargs)
+            written.append(record.conversation_id)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(marcel.conversations.of('ann'), 'write_record', stops)
+            with pytest.raises(OSError, match='stopped while the note was being kept'):
+                marcel.run_due_jobs()
+        assert len(marcel.jobs.outcomes('ann')) == 1
+
+    with start_marcel(settings) as marcel:
+        marcel.run_due_jobs()
+
+        assert [note['instruction'] for note in job_notes(marcel)] == [BINS]
+        assert len(stored_notes(marcel)) == 1
+        assert marcel.jobs.outcomes('ann') == []
+        # The model is sent it too, once.
+        marcel.say('ann', 'Thanks')
+        _, sent = marcel.model.sent[-1]
+        assert str(sent).count('</job_note>') == 1

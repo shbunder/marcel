@@ -382,6 +382,12 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
     }
 
 
+def members_folder() -> Path:
+    """Where a Marcel keeps its members' folders: a new place each. A test of a restart replaces this, so the
+    second Marcel finds what the first one left."""
+    return Path(tempfile.mkdtemp())
+
+
 @contextmanager
 def start_marcel(
     settings: Settings | None = None,
@@ -417,7 +423,7 @@ def start_marcel(
 
     clock = Clock()
     # The members' folders: their jobs, and each one's own conversation (DATA-2).
-    members = Path(tempfile.mkdtemp())
+    members = members_folder()
     jobs = Jobs(members, settings.timezone, now=clock)
     conversations = MemberConversations(members, two_copies=writes_its_own(settings.model))
     agent = build_agent(
