@@ -165,13 +165,19 @@ def test_a_message_the_backend_cannot_read_neither_blocks_the_member_nor_hides_t
 def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> None:
     """Without a limit, a model or a tool that never answers would keep the member from ever
     sending another message: a second message is refused while a turn is still running."""
-    # A whole second, not a sliver: on a busy machine Marcel's first words must still get out
-    # before the limit, or this test would fail for a reason that has nothing to do with the code.
-    with start_marcel(Settings(max_seconds_per_turn=1)) as marcel:
+    # No turn here takes ten minutes by itself, however busy the machine: the test says when they are over, and
+    # only once Marcel's first words are out. Less than the standard limit, so a turn that kept to that one fails.
+    ten_minutes = 600
+    with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
+        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
+        marcel.patience.seconds = 60
         marcel.say('ann', 'Hello')
-        marcel.model.hold()
+        first_words = marcel.say_and_lose_the_connection('ann', 'This one never finishes', marcel_finishes=False)
+        assert first_words == 'Heard 2. '
+        assert not marcel.model.stopped_mid_reply
 
-        stuck = marcel.post_turn('This one never finishes', token='ann-app-token')
+        marcel.let_the_server_wait(ten_minutes)
+        stuck = marcel.get_turn(token='ann-app-token')
 
         assert reply_text(stuck.text) == 'Heard 2. '
         # The app is told plainly. Without this the reply would end as if it had finished.
