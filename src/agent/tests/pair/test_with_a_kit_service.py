@@ -51,7 +51,7 @@ from marcel_agent.family import Assistant, hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE, Notes
 from tests.support.app_driver import events_in, reply_text, turn_body
-from tests.support.held_port import address_of, hold_a_port
+from tests.support.held_port import address_of, hold_a_port, refusing
 
 # Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
 KIT = next(folder / 'src' / 'kit' for folder in Path(__file__).parents if (folder / 'src' / 'kit').is_dir())
@@ -85,9 +85,9 @@ CATALOGUE = 'The following capabilities are deferred and can be loaded using the
 
 @pytest.fixture
 def nobody() -> Generator[str]:
-    """An address for MCP where nothing answers, and where no other program can start to."""
-    with hold_a_port() as held:
-        yield f'{address_of(held)}/mcp'
+    """An address for MCP where every caller is refused, and where no other program can start to."""
+    with refusing() as address:
+        yield f'{address}/mcp'
 
 
 @pytest.fixture(scope='module')

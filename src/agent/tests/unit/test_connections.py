@@ -1,7 +1,9 @@
 import asyncio
+import inspect
 import threading
 import time
 from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -40,7 +42,7 @@ from marcel_agent.connections import (
 )
 from marcel_agent.family import Assistant, Role
 from marcel_agent.notes import Notes
-from tests.support.held_port import address_of, hold_a_port
+from tests.support.held_port import address_of, hold_a_port, never_accepting, silent
 
 
 def _ctx(token: str = 'ann-gateway', member: str = 'ann', role: Role = 'owner') -> RunContext[MemberDeps]:
@@ -728,17 +730,77 @@ def test_a_gateway_that_is_down_leaves_marcel_answering_with_the_other_services_
     assert all(record.exc_info is not None for record in unreached)
 
 
+@pytest.mark.parametrize('wrapped', [False, True], ids=['wrapped once', 'wrapped twice, as a time-out is'])
 def test_a_gateway_that_fails_for_another_reason_than_not_being_reached_still_ends_the_turn(
-    monkeypatch: pytest.MonkeyPatch,
+    wrapped: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fails(self: MCPToolset[MemberDeps]) -> None:
         # As the library would report a session it opened but could not use: not a network failure.
-        raise RuntimeError('the session could not be used') from ValueError('a bad answer')
+        reason: Exception = ValueError('a bad answer')
+        if wrapped:
+            inner = RuntimeError('closed unexpectedly')
+            inner.__cause__ = reason
+            reason = inner
+        raise RuntimeError('the session could not be used') from reason
 
     monkeypatch.setattr(MCPToolset, '__aenter__', fails)
 
     with pytest.raises(RuntimeError, match='the session could not be used'):
         _turns([], [connections_toolset(NOBODY)], [])
+
+
+# A service that hangs: it takes the connection and never answers, or never even takes it (MAR-58).
+# It is handed a short time to answer in. Without it the library waits five seconds or more.
+
+HANGS = pytest.mark.parametrize('hanging', [silent, never_accepting])
+
+
+def _soon[T](step: Callable[[], T]) -> T:
+    """What `step` gives, if it takes less than the library's own five seconds. A busy computer can slow
+    one try, so it gets three; a service not given the short time is too slow every time. Run beside the
+    test, so a step that would wait for minutes is left behind instead of waited for."""
+    for _ in range(3):
+        given: list[T] = []
+        running = threading.Thread(target=lambda given=given: given.append(step()), daemon=True)
+        running.start()
+        running.join(timeout=4)
+        if given:
+            return given[0]
+        assert running.is_alive(), 'the step failed; its error is in the output'
+    pytest.fail('the short time to answer in was not used')
+
+
+def test_a_service_is_given_five_seconds_to_answer_unless_told_otherwise() -> None:
+    for made in (connections_toolset, KitService):
+        assert inspect.signature(made).parameters['answers_within'].default == 5.0
+
+
+@HANGS
+def test_a_gateway_that_hangs_is_given_up_on_and_the_model_is_told(
+    hanging: Callable[[], AbstractContextManager[str]], caplog: pytest.LogCaptureFixture
+) -> None:
+    with hanging() as address:
+        seen = _soon(lambda: _turns([], [connections_toolset(address, answers_within=0.2)], []))
+
+    assert gateway_not_answering(address) in seen.shown[0][0]
+    logged = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+    assert {record.getMessage() for record in logged} == {f'The gateway at {address} could not be reached'}
+
+
+@HANGS
+def test_a_kit_service_that_hangs_is_given_up_on_at_the_start_at_a_load_and_at_a_call(
+    hanging: Callable[[], AbstractContextManager[str]], tmp_path: Path
+) -> None:
+    with hanging() as address:
+        kit = KitService(address, service='fam', notes=Notes(tmp_path / 'key.pem'), answers_within=0.2)
+        assert _soon(lambda: asyncio.run(kit.refresh())) is False
+
+        kit.copy = Copy.of(_described(_entry('media')), [_kit_tool('media_search', 'media', starts_loaded=True)])
+        said = _soon(lambda: asyncio.run(kit.loaded('fam/media', _ctx(member='ben', role='member'))))
+        seen = _soon(lambda: _turns([kit.capability()], [], [('media_search', {})]))
+
+    assert said == _not_answering('fam')
+    assert seen.answers == [_not_answering('fam')]
 
 
 class StandInGateway:

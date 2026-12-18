@@ -53,6 +53,9 @@ KIT = 'marcel/kit'
 MANY_GROUPS = 15
 """Above this many groups for one member, the AI is shown only their names, and a tool to search them."""
 
+ANSWERS_WITHIN = 5.0
+"""Seconds a connection service is given to open a session. One that takes longer counts as not answering."""
+
 _log = logging.getLogger(__name__)
 
 _ADULTS: frozenset[Role] = frozenset({'owner', 'parent', 'member'})
@@ -179,7 +182,9 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
 
 
-def connections_toolset(url: str, *, kits: Sequence['KitService'] = ()) -> AbstractToolset[MemberDeps]:
+def connections_toolset(
+    url: str, *, kits: Sequence['KitService'] = (), answers_within: float = ANSWERS_WITHIN
+) -> AbstractToolset[MemberDeps]:
     """Tools from a gateway, opened per turn with the member's own connections token.
 
     Tools are found by search instead of being listed up front, so the list sent to the model
@@ -188,7 +193,14 @@ def connections_toolset(url: str, *, kits: Sequence['KitService'] = ()) -> Abstr
     `kits`: the kit services used beside it. A tool named like one of theirs is theirs: the
     gateway's is not offered.
     """
-    connected = _Gateway(url, kits=kits, id='connections', auth=members_token, tool_error_behavior='failed')
+    connected = _Gateway(
+        url,
+        kits=kits,
+        id='connections',
+        auth=members_token,
+        tool_error_behavior='failed',
+        init_timeout=answers_within,
+    )
     return connected.defer_loading()
 
 
@@ -209,9 +221,8 @@ class _Gateway(_ConnectionService):
         try:
             return await super().__aenter__()
         except RuntimeError as error:
-            # The library reports a service it cannot reach as a RuntimeError, caused by the HTTP
-            # error. Anything else, such as a token the gateway refuses, still ends the turn.
-            if not isinstance(error.__cause__, httpx2.TransportError):
+            # Anything else, such as a token the gateway refuses, still ends the turn.
+            if not _not_reached(error):
                 raise
             _log.warning('The gateway at %s could not be reached', self._url, exc_info=error)
             self._down = True
@@ -238,6 +249,17 @@ class _Gateway(_ConnectionService):
         for name in tools.keys() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
         return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
+
+
+def _not_reached(error: BaseException) -> bool:
+    """Whether the library gave up on a service because it refused (a transport error) or took too long
+    (a time-out). The library wraps these in a RuntimeError, a time-out in two."""
+    cause = error.__cause__
+    while cause is not None:
+        if isinstance(cause, httpx2.TransportError | TimeoutError):
+            return True
+        cause = cause.__cause__
+    return False
 
 
 def gateway_not_answering(url: str) -> str:
@@ -410,12 +432,14 @@ class KitService:
         notes: Notes,
         transport: httpx2.AsyncBaseTransport | None = None,
         earlier: Sequence['KitService'] = (),
+        answers_within: float = ANSWERS_WITHIN,
     ) -> None:
         """`transport`: how the connection screens' requests travel. Left out, over the network."""
         self.url = url.rstrip('/')
         self.service = service
         self._notes = notes
         self._transport = transport
+        self._answers_within = answers_within
         # The kit services listed before this one. A tool named like one of theirs is theirs.
         self._earlier = tuple(earlier)
         self._told: set[str] = set()
@@ -432,8 +456,7 @@ class KitService:
         """Read the service's groups and tools at its address for all groups. False if it did not answer;
         the last copy is kept then. Read as the owner, who may have every group; the copy is filtered
         per member."""
-        # A service that does not answer within the library's five seconds counts as down.
-        reader = MCPToolset(self.url, auth=self._note(ISSUER, 'owner'))
+        reader = MCPToolset(self.url, auth=self._note(ISSUER, 'owner'), init_timeout=self._answers_within)
         try:
             async with reader:
                 # The library types this as possibly missing; it is set once the session is open,
@@ -501,6 +524,7 @@ class KitService:
             auth=note,
             tools=[tool for tool in tools if _starts_loaded(tool) is starting],
             tool_error_behavior='failed',
+            init_timeout=self._answers_within,
         )
 
     async def loaded(self, capability: object, ctx: RunContext[MemberDeps]) -> str | None:
@@ -514,7 +538,9 @@ class KitService:
         if group is None:
             return None
         address = f'{self.url}/{group}'
-        checker = MCPToolset(address, auth=self._note(ctx.deps.member_id, ctx.deps.role))
+        checker = MCPToolset(
+            address, auth=self._note(ctx.deps.member_id, ctx.deps.role), init_timeout=self._answers_within
+        )
         try:
             async with checker:
                 listed = await checker.list_tools()
