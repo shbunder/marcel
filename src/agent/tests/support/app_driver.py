@@ -145,6 +145,13 @@ class Clock:
 
 
 @dataclass
+class Patience:
+    """How long a request may stay unanswered before it fails, see `impatient`. A test can change it."""
+
+    seconds: float = 5
+
+
+@dataclass
 class AppDriver:
     client: TestClient
     agent: MarcelAgent
@@ -162,6 +169,7 @@ class AppDriver:
     server: FastAPI
     # The members' jobs (JOB-1), on the test's clock.
     jobs: Jobs
+    patience: Patience
 
     @property
     def pushed(self) -> list[tuple[PushAddress, str, str]]:
@@ -290,6 +298,13 @@ class AppDriver:
         assert portal is not None
         portal.call(self.model.release)
 
+    def let_the_server_wait(self, seconds: float) -> None:
+        """Let the server's own waits (time limits, pauses) be this much further on, at once. How long the test
+        itself has taken then decides nothing. `clock` is something else: the date and time Marcel goes by."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(_move_the_loops_clock, seconds)
+
     def wait_for_the_reply(self, member: str) -> None:
         """Wait, as a phone in a pocket does, until Marcel's latest reply has ended, without asking for it."""
         portal = self.client.portal
@@ -335,6 +350,13 @@ class AppDriver:
         """Press "Send this to the conversation" under an answer in a side chat."""
         headers = {'Authorization': f'Bearer {member}-app-token'}
         return self.client.post(f'/side-chats/{side_chat}/to-conversation', json={'text': text}, headers=headers)
+
+
+def _move_the_loops_clock(seconds: float) -> None:
+    """Every timer of an event loop goes by the loop's `time`, so moving that on makes them due."""
+    loop = asyncio.get_running_loop()
+    so_far = loop.time
+    loop.time = lambda: so_far() + seconds
 
 
 async def _within_five_seconds(wait: Callable[[], Awaitable[None]]) -> None:
@@ -431,7 +453,8 @@ def start_marcel(
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
     # turn that outlives its request is still there for the next request. It also starts and
     # stops the app the way the server does.
-    with TestClient(impatient(app)) as client:
+    patience = Patience()
+    with TestClient(impatient(app, patience)) as client:
         yield AppDriver(
             client=client,
             agent=agent,
@@ -444,6 +467,7 @@ def start_marcel(
             apple=apple,
             server=app,
             jobs=jobs,
+            patience=patience,
         )
 
 
@@ -467,23 +491,25 @@ type _App = Callable[
 ]
 
 
-def impatient(app: FastAPI) -> _App:
-    """The app, except that a request still unanswered after five seconds fails.
+def impatient(app: FastAPI, patience: Patience | None = None) -> _App:
+    """The app, except that a request still unanswered when its patience is over (five seconds) fails.
 
     A mistake in the code that keeps a turn going shows up as a reply that never ends. Without
     this, such a mistake would hang the test run instead of failing a test.
     """
 
-    async def within_five_seconds(
+    patience = patience or Patience()
+
+    async def within_patience(
         scope: _Message, receive: Callable[[], Awaitable[_Message]], send: Callable[[_Message], Awaitable[None]]
     ) -> None:
         if scope['type'] != 'http':
             await app(scope, receive, send)
             return
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(patience.seconds):
             await app(scope, receive, send)
 
-    return within_five_seconds
+    return within_patience
 
 
 def events_in(event_stream: str) -> list[dict[str, Any]]:
