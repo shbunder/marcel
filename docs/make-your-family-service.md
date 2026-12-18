@@ -214,6 +214,44 @@ def calendars_events(day: str, sign_in: SignIn) -> Events:
 - A `secret` value is kept encrypted and never sent back to the app.
 - The kit's README lists every rule and the requests the app sends.
 
+### Work in the background
+
+Some work should not wait for a question: fetching the news every half hour, or a member's bank
+transactions once a night. Give the connector a task with `every`. The kit runs it while the
+service is up. It never shows in Marcel's job list, and the AI does not see it.
+
+```python
+from marcel_kit import Caller, Folder
+
+
+@bank.every('daily 03:00')  # or '30m', '2h'
+def bank_fetch(bank: Bank, folder: Folder) -> None:
+    """Ask the bank only for what is newer than what is kept."""
+    kept = folder.read('transactions.json') or []
+    folder.write('transactions.json', kept + bank.newer_than(kept))  # your own code
+
+
+@bank.tool(read_only=True, summary='I look at your transactions')
+def bank_transactions(folder: Folder) -> Transactions:
+    """The member's transactions, as kept."""
+    return {'transactions': folder.read('transactions.json') or []}
+```
+
+- `'daily 03:00'` is 03:00 in the family's time zone: set `MARCEL_KIT_TIMEZONE` (for example
+  `Europe/Brussels`) in `settings.env`. Left out, it is UTC.
+- On a connector members sign in to (or with lists), the task runs once for each member who
+  connected, with their own client, sign-in and `Folder`. On other connectors it runs once for the
+  family.
+- A `Folder` is where the connector keeps what it fetched: the member's own, or the family's. A
+  tool that takes a `Folder` gets the same one, so it reads what the task kept. Switching the
+  connection off removes the member's folder.
+- A task runs when the service starts, then on its clock. A run missed while the service was down
+  runs once at the start. A run still going when the next is due is skipped.
+- `/health` shows each task's last run, last success and last error. The error leaves out every
+  value the member gave, but `/health` answers anyone: never put another secret in an error.
+- In tests, tasks run only on a clock you give: `running(service, keep=keep, clock=StandInClock(...))`
+  from `marcel_kit.testing`. `await clock.advance(timedelta(hours=1))` moves it on.
+
 ## 5. Run the tests
 
 ```sh
@@ -275,7 +313,8 @@ service checks the signature with the public key from step 3. The note expires a
 marcel-agent's key is ever replaced, copy the new public key to your service.
 
 The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted with the
-family's key. Back up the volume and the key.
+family's key. What the connectors' tasks fetch is kept there too, not encrypted. Back up the volume
+and the key.
 
 ## 7. Add it to Claude Code with a personal token
 
@@ -324,5 +363,6 @@ Older versions of the command wrote the tokens themselves into the line. Those l
 - Ready-made connections such as weather, calendars and mail (story KIT-6). For now you write each
   connection yourself.
 - Asking a parent to approve a child's connection.
+- Being told when a background task keeps failing (story KIT-13b). For now, look at `/health`.
 - Changing a connection's lists from the Marcel app. The service takes the requests and
   marcel-agent passes them on, but the app has no screen for them yet (story KIT-12c).

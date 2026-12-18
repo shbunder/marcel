@@ -28,6 +28,7 @@ from typing import Any, Literal, Protocol
 
 import anyio
 import anyio.lowlevel
+import anyio.to_thread
 import httpx2
 import mcp.types as mt
 from cryptography.fernet import Fernet
@@ -111,14 +112,24 @@ class StandInClock:
 
 
 async def _settled() -> None:
-    """Every task has run as far as it can. A few turns first: anyio's own wait pauses a tenth of a second
-    each time it finds a task still going, and most tasks go no further than a few turns."""
-    for _ in range(_TURNS):
-        await anyio.lowlevel.checkpoint()
-    await anyio.wait_all_tasks_blocked()
+    """Every task has run as far as it can, and no worker thread is still going.
+
+    A few turns first: anyio's own wait pauses a tenth of a second each time it finds a task still
+    going, and most tasks go no further than a few turns. A plain task, client or tool runs in a
+    worker thread, which its task only waits on: while one holds a place in anyio's threads, wait.
+    """
+    while True:
+        for _ in range(_TURNS):
+            await anyio.lowlevel.checkpoint()
+        await anyio.wait_all_tasks_blocked()
+        if anyio.to_thread.current_default_thread_limiter().borrowed_tokens == 0:
+            return
+        # Real time, for real work in a thread: the clock itself does not move.
+        await anyio.sleep(_THREAD_WAIT)
 
 
 _TURNS = 20
+_THREAD_WAIT = 0.001
 
 
 @contextlib.asynccontextmanager

@@ -14,11 +14,11 @@ import sys
 import tomllib
 from pathlib import Path
 
-from marcel_kit import caller, kept
+from marcel_kit import caller, clock, kept
 
 KIT = Path(__file__).resolve().parents[1]
 TEMPLATE = KIT / 'template'
-SETTINGS = {caller.AGENT_KEYS, caller.PERSONAL_TOKENS, kept.SECRET_KEY, kept.DATA}
+SETTINGS = {caller.AGENT_KEYS, caller.PERSONAL_TOKENS, kept.SECRET_KEY, kept.DATA, clock.TIME_ZONE}
 SECRETS = {caller.PERSONAL_TOKENS, kept.SECRET_KEY}
 MARCEL = 'https://github.com/shbunder/marcel'
 
@@ -78,6 +78,8 @@ def test_settings_env_names_every_setting_the_kit_reads_with_a_safe_default() ->
 
     assert set(settings) == SETTINGS
     assert settings[kept.DATA] == '/data'
+    # Empty is UTC: the family sets its own time zone.
+    assert settings[clock.TIME_ZONE] == ''
     # Empty is no one: no token is let in, and without the key the service refuses to start.
     assert {settings[name] for name in SECRETS} == {''}
     # The door refuses to start on an empty key set, so it stays commented out until it is given.

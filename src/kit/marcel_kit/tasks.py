@@ -235,9 +235,15 @@ class Background:
                 for (connector, task, member), row in self.rows.items()
             ]
         ).encode()
-        if written != self.written:
+        if written == self.written:
+            return
+        try:
             write_whole(self.keep.data / 'tasks.json', written)
-            self.written = written
+        except OSError:
+            # The tasks go on: what /health shows is in memory. Only a restart would forget it.
+            _log.exception('could not write down how the tasks went, in %s', self.keep.data)
+            return
+        self.written = written
 
     def _moment(self, written: str | None) -> datetime | None:
         return None if written is None else datetime.fromisoformat(written).astimezone(self.clock.zone)

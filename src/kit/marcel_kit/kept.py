@@ -133,9 +133,13 @@ def write_whole(path: Path, content: bytes) -> None:
     # Made in the same folder so the move is one step on one disk. Made anywhere else on the same
     # disk, the move works the same, so no test can tell where it was made. KIT-4.
     handle, written = tempfile.mkstemp(dir=path.parent)  # pragma: no mutate
-    with os.fdopen(handle, 'wb') as file:
-        file.write(content)
-    os.replace(written, path)
+    try:
+        with os.fdopen(handle, 'wb') as file:
+            file.write(content)
+        os.replace(written, path)
+    except OSError:
+        os.unlink(written)
+        raise
 
 
 def _file_name(whose: str | None) -> str:

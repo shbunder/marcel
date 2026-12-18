@@ -246,8 +246,10 @@ async def test_a_member_task_runs_for_each_connected_member_and_keeps_their_data
     assert await call(keep, BEN, 'bank_transactions') == {'transactions': [1]}
 
 
-async def test_a_member_task_is_handed_the_members_own_client_and_caller(keep: Keep, clock: StandInClock) -> None:
-    handed: list[tuple[str, str, str]] = []
+async def test_a_member_task_is_handed_the_members_own_client_caller_and_sign_in(
+    keep: Keep, clock: StandInClock
+) -> None:
+    handed: list[tuple[str, str, str, threading.Thread]] = []
     bank_seen = Connector(
         'seen', 'What a task is handed', for_='everyone', sign_in=bank.sign_in, client=Bank.from_sign_in
     )
@@ -255,32 +257,21 @@ async def test_a_member_task_is_handed_the_members_own_client_and_caller(keep: K
     @bank_seen.every('1h')
     def seen_who(bank: Bank, caller: Caller, sign_in: SignIn) -> None:
         """A plain task: it runs in a worker thread."""
-        handed.append((bank.username, f'{caller.member}/{caller.role}', sign_in['password']))
-        finished.set()
+        handed.append(
+            (bank.username, f'{caller.member}/{caller.role}', sign_in['password'], threading.current_thread())
+        )
 
-    finished = threading.Event()
     service = serve_('example-family', bank_seen, kit=1)
     async with running(service, caller=BEN, keep=keep) as web:
         await web.post('/connections/seen/sign-in', json={'values': {'username': 'b', 'password': 'pw-ben'}})
 
     async with up(keep, clock, service) as web:
-        await anyio.to_thread.run_sync(finished.wait)
-        await settled(clock, lambda: row(health_now, 'seen_who', 'ben')['lastSuccess'] is not None, web)
+        shown = row(await health(web), 'seen_who', 'ben')
 
-    assert handed == [('b', 'ben/member', 'pw-ben')]
-
-
-health_now: list[dict[str, Any]] = []
-
-
-async def settled(clock: StandInClock, done: Callable[[], bool], web: httpx2.AsyncClient) -> None:
-    """Wait for a run in a worker thread to be written down: the thread's end reaches the service soon after."""
-    for _ in range(1000):
-        await clock.advance()
-        health_now[:] = await health(web)
-        if done():
-            return
-    raise AssertionError('the run was never written down')
+    [(username, caller, password, thread)] = handed
+    assert (username, caller, password) == ('b', 'ben/member', 'pw-ben')
+    assert thread is not threading.main_thread()
+    assert shown['lastSuccess'] == at(START)
 
 
 async def test_a_member_task_runs_once_a_day_at_its_hour_on_the_familys_clock(keep: Keep, clock: StandInClock) -> None:
@@ -532,6 +523,20 @@ async def test_a_changed_key_stops_the_member_tasks_and_says_so_on_the_server_al
     assert hashlib.sha256(b'ann').hexdigest() in caplog.text
 
 
+async def test_a_service_that_cannot_write_down_its_tasks_keeps_running_them(
+    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    async with up(keep, clock) as web:
+        (keep.data / 'tasks.json').unlink()
+        (keep.data / 'tasks.json').mkdir()  # a folder where the file should be: every write fails
+        await clock.advance(timedelta(minutes=30))
+        shown = row(await health(web), 'news_refresh')
+
+    assert (runs_of('news_refresh'), shown['lastSuccess']) == (2, at(START + timedelta(minutes=30)))
+    assert 'could not write down how the tasks went' in caplog.text
+    assert sorted(path.name for path in keep.data.iterdir()) == ['connectors', 'tasks.json']
+
+
 # The data folder.
 
 
@@ -659,13 +664,16 @@ def test_the_familys_clock_is_in_the_familys_time_zone(monkeypatch: pytest.Monke
     assert family_clock().now().tzinfo == ZoneInfo('Europe/Brussels')
 
 
-def test_the_familys_clock_is_utc_when_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('zone', [None, ''])
+def test_the_familys_clock_is_utc_when_not_set(monkeypatch: pytest.MonkeyPatch, zone: str | None) -> None:
     monkeypatch.delenv(TIME_ZONE, raising=False)
+    if zone is not None:
+        monkeypatch.setenv(TIME_ZONE, zone)
 
-    assert family_clock().now().utcoffset() == timedelta(0)
+    assert family_clock().zone == ZoneInfo('UTC')
 
 
-@pytest.mark.parametrize('zone', ['Mars/Olympus', '', '../etc'])
+@pytest.mark.parametrize('zone', ['Mars/Olympus', ' ', '../etc'])
 def test_a_time_zone_the_kit_does_not_know_stops_the_start(monkeypatch: pytest.MonkeyPatch, zone: str) -> None:
     monkeypatch.setenv(TIME_ZONE, zone)
 

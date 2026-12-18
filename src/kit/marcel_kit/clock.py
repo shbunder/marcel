@@ -52,8 +52,11 @@ class FamilyClock:
 
 
 def family_clock() -> FamilyClock:
-    """The real clock, in the time zone the service's settings name. Stops the start with one it does not know."""
-    name = os.environ.get(TIME_ZONE, 'UTC')
+    """The real clock, in the time zone the service's settings name (empty: UTC).
+
+    A name it does not know stops the start.
+    """
+    name = os.environ.get(TIME_ZONE) or 'UTC'
     try:
         return FamilyClock(ZoneInfo(name))
     except (ValueError, KeyError):
