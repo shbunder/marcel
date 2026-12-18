@@ -6,7 +6,8 @@
 AGENT := src/agent
 KIT := src/kit
 
-.PHONY: help install fmt check check-agent check-kit check-all land mutation run hooks
+.PHONY: help install fmt check check-agent check-kit check-all land mutation run hooks \
+	test-marcel-start test-marcel-update test-marcel-stop
 
 help:
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | sort
@@ -37,6 +38,15 @@ check-all:  ## Every gate
 
 land:  ## Put finished branches on main after every check: make land BRANCHES="story/a story/b"
 	cd $(AGENT) && uv run python -m factory.land $(BRANCHES)
+
+test-marcel-start:  ## Start the test Marcel beside the live one (port 7421, the made-up family)
+	cd $(AGENT) && uv run python -m factory.marcel_test start
+
+test-marcel-update:  ## Build the code of this folder and start the test Marcel with it
+	cd $(AGENT) && uv run python -m factory.marcel_test update
+
+test-marcel-stop:  ## Stop the test Marcel; its folders stay
+	cd $(AGENT) && uv run python -m factory.marcel_test stop
 
 run:  ## Start marcel-agent on this machine
 	$(MAKE) -C $(AGENT) run

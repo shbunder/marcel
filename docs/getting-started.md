@@ -223,7 +223,8 @@ src/agent/
     main.py          puts the pieces together
     backup.py        copies the data folder, signing key and members' files included, into a dated folder; run nightly
     config.py        settings
-  factory/         tools that guard quality (CRAP score, mutation gate); not part of the product
+  factory/         tools that guard quality (CRAP score, mutation gate), land branches and run the test Marcel;
+                   not part of the product
   tests/
     acceptance/      what Marcel must do, seen from the phone. Owned by the project owner.
     pair/            marcel-agent beside a small stand-in gateway (`gateway.py`), and beside the kit's example service, each started as its own program

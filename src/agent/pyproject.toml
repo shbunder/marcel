@@ -28,6 +28,8 @@ dev = [
     "radon>=6.0",
     "import-linter>=2.15",
     "pytest-xdist>=3.9.0",
+    "pyyaml>=6.0.4",
+    "types-pyyaml>=6.0.12.20261217",
 ]
 
 [tool.pytest.ini_options]
