@@ -118,6 +118,9 @@ SIDE_CHAT_MODEL = 'scripted-side-chat'
 ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
 
+SEEN_WITHIN = 0.5
+"""A reply the test does not say was shown is announced after this many seconds, not the server's ten."""
+
 
 class StandInApple:
     """Apple's push service: keeps what it was asked to show, and answers that addresses it was told of are gone."""
@@ -204,10 +207,11 @@ class AppDriver:
         return self.client.post('/pair', json={'code': code})
 
     def ask_marcel_to_send_a_mail(self, member: str) -> str:
-        """Have Marcel want to send a mail, which it may not do unasked. Returns what the app is
-        handed to answer with: the id of the question."""
+        """Have Marcel want to send a mail, which it may not do unasked. Says the question was shown, as the
+        app does. Returns what the app is handed to answer with: the id of the question."""
         with self.agent.override(model=TestModel(call_tools=['send_mail'])):
             response = self.post_turn('Mail the plumber', token=f'{member}-app-token')
+        self.saw(member, response.text)
         outcome = events_in(response.text)[-1]['outcome']
         assert outcome['type'] == 'interrupt', outcome
         [question] = outcome['interrupts']
@@ -225,7 +229,8 @@ class AppDriver:
         return question
 
     def answer(self, member: str, question: str, *, approve: bool, tool: str = 'send_mail') -> dict[str, Any]:
-        """Send the member's yes or no to a question, as the app does. Returns the last event of the reply."""
+        """Send the member's yes or no to a question and say the reply was shown, as the app does. Returns the
+        last event of the reply."""
         body = turn_body('')
         body['messages'] = []
         body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': approve}}]
@@ -233,6 +238,7 @@ class AppDriver:
         with self.agent.override(model=TestModel(call_tools=[tool])):
             response = self.client.post('/agent', json=body, headers=headers)
         assert response.status_code == 200, response.text
+        self.saw(member, response.text)
         return events_in(response.text)[-1]
 
     def say_with(self, app_token: str, text: str) -> str:
@@ -415,8 +421,7 @@ def start_marcel(
             side_chat_model=side_chat_model,
             jobs=jobs,
             run_jobs_every=run_jobs_every,
-            # A reply the test does not say was shown is announced after this long, not the server's ten seconds.
-            seen_within=0.5,
+            seen_within=SEEN_WITHIN,
             # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,

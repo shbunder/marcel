@@ -555,21 +555,27 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
 # JOB-2: jobs that do not stop or vanish quietly.
 
 
-def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(marcel: AppDriver) -> None:
-    phone(marcel)
-    question = marcel.ask_marcel_to_send_a_mail('ann')
-    marcel.jobs.add('ann', BINS, NOW, 'once')
+def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The app shows each reply. A minute to say so: no computer is too slow for that, and a reply not said
+    # to be shown fails `wait_for_the_reply`, which waits five seconds.
+    monkeypatch.setattr('tests.support.app_driver.SEEN_WITHIN', 60)
+    with start_marcel() as marcel:
+        phone(marcel)
+        question = marcel.ask_marcel_to_send_a_mail('ann')
+        marcel.wait_for_the_reply('ann')
+        marcel.jobs.add('ann', BINS, NOW, 'once')
 
-    marcel.run_due_jobs()
-    meanwhile = (stored_notes(marcel), [body for _, _, body in marcel.pushed], marcel.jobs.of('ann'))
-    marcel.answer('ann', question, approve=False)
-    marcel.run_due_jobs()
+        marcel.run_due_jobs()
+        meanwhile = (stored_notes(marcel), [body for _, _, body in marcel.pushed], marcel.jobs.of('ann'))
+        marcel.answer('ann', question, approve=False)
+        marcel.wait_for_the_reply('ann')
+        marcel.run_due_jobs()
 
-    # The job ran and the phone was told; only the note waited for the answer.
-    assert meanwhile == ([], [JOB_DONE], [])
-    assert [message['role'] for message in so_far(marcel)][-1] == 'activity'
-    assert [note['instruction'] for note in job_notes(marcel)] == [BINS]
-    assert [body for _, _, body in marcel.pushed] == [JOB_DONE]
+        # The job ran and the phone was told; only the note waited for the answer.
+        assert meanwhile == ([], [JOB_DONE], [])
+        assert [message['role'] for message in so_far(marcel)][-1] == 'activity'
+        assert [note['instruction'] for note in job_notes(marcel)] == [BINS]
+        assert [body for _, _, body in marcel.pushed] == [JOB_DONE]
 
 
 def test_a_job_cut_off_by_a_restart_is_noted_as_not_done(marcel: AppDriver) -> None:
