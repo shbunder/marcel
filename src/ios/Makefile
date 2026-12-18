@@ -104,7 +104,7 @@ test-scripts:
 	@echo "== scripts"
 	@cd scripts && python3 -m unittest --quiet test_hands test_journeys
 
-# The eleven fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
+# The twelve fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
 # ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See
 # docs/testing-the-app.md.
 journeys:

@@ -1,10 +1,10 @@
-"""The eleven fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The twelve fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all eleven
+    python3 src/ios/scripts/journeys.py                  all twelve
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -416,7 +416,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The eleven journeys --------------------------------------------------------------------------------------------
+# --- The twelve journeys --------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -629,6 +629,40 @@ def closed_while_sending(t: Tester) -> None:
     t.see("Heard 3. Last: Thanks")
 
 
+TRIES_AGAIN = 25.0
+"""Seconds in which an open app has surely loaded the conversation after the home server came back: it tries at least
+every 15 seconds."""
+
+
+REFUSED = 2.0
+"""Seconds after which a message has surely met the closed relay."""
+
+
+def opened_out_of_reach(t: Tester) -> None:
+    t.paired()
+    t.send("Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.out_of_reach()
+    t.restart()
+    t.see("Marcel, out of reach")
+    t.back_in_reach()
+    t.see("You said: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.not_see("out of reach")
+    t.out_of_reach()
+    t.restart()
+    t.see("Marcel, out of reach")
+    t.send("Are you back")
+    t.phone.sleep(REFUSED)
+    t.back_in_reach()
+    t.see("That didn't work.", timeout=OUT_OF_REACH)
+    t.see("Heard 1. Last: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.tap("Try again")
+    t.see("Heard 2. Last: Are you back")
+    t.see("You said: Nora has swimming at five")
+    t.not_see("That didn't work")
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
@@ -692,6 +726,13 @@ JOURNEYS = [
         "app; close and open the app",
         'The message, "That didn\'t work…" and "Try again", then "Heard 1. …". The second message shows once, with '
         '"Heard 2. …" and without "That didn\'t work"', closed_while_sending,
+    ),
+    Journey(
+        "opened-out-of-reach", "The conversation comes back by itself with the home server", "Paired, in the conversation",
+        'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
+        'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
+        '"out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then '
+        '"Heard 2. Last: Are you back"', opened_out_of_reach,
     ),
 ]
 
@@ -783,7 +824,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all eleven when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all twelve when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

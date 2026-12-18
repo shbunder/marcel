@@ -601,10 +601,10 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
-class TheEleven(unittest.TestCase):
-    def test_are_eleven_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 11)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 11)
+class TheTwelve(unittest.TestCase):
+    def test_are_twelve_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 12)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 12)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

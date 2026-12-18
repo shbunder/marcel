@@ -972,6 +972,7 @@ final class ChatModelTests: XCTestCase {
 
         model.wentAway()
         await following.value
+        XCTAssertEqual(transport.conversationLoads, 1, "nothing in the background")
         await model.cameBack()
 
         XCTAssertEqual(model.messages.map(\.isArriving), [false])
@@ -1116,12 +1117,13 @@ final class ChatModelTests: XCTestCase {
         await until("the load is asked") { transport.conversationLoads == 1 }
         transport.whileLoading = nil
         let turn = await send("Hi")
+        let all = [ChatMessage(id: "msg-1", author: .member, text: "Hi"),
+                   ChatMessage(id: "01.0", author: .marcel, text: "Hello")]
+        // As on the backend, which has both before it says the turn is over.
+        transport.conversationIs(all)
         transport.say("Hello")
         transport.finish()
         await turn?.value
-        let all = [ChatMessage(id: "msg-1", author: .member, text: "Hi"),
-                   ChatMessage(id: "01.0", author: .marcel, text: "Hello")]
-        transport.conversationIs(all)
 
         arrives()
         await load.value
