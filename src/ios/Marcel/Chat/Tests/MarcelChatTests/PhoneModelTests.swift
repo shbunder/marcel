@@ -1,6 +1,7 @@
 import AvatarKit
 import Foundation
 import MarcelCore
+import SwiftUI
 import XCTest
 
 @testable import MarcelChat
@@ -84,6 +85,55 @@ final class PhoneModelTests: XCTestCase {
         XCTAssertEqual(restarted.avatar, phone.avatar)
         XCTAssertEqual(restarted.member?.chat.assistantName, "Juno")
         XCTAssertEqual(restarted.member?.connections.assistantName, "Juno")
+    }
+
+    // MARK: Back from the background (MAR-67)
+
+    /// The phases iOS really goes through, seen in the simulator: never straight from the background to the front.
+    private let homeAndBack: [ScenePhase] = [.inactive, .background, .inactive, .active]
+
+    private func pairedPhone() async throws -> PhoneModel {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        try await phone.pair(link)
+        await go(phone, [.inactive, .active])
+        return phone
+    }
+
+    private func go(_ phone: PhoneModel, _ phases: [ScenePhase]) async {
+        for phase in phases { await phone.scene(phase)?.value }
+    }
+
+    func testComingBackFromTheHomeScreenShowsWhatWasAddedMeanwhile() async throws {
+        let phone = try await pairedPhone()
+        let note = ChatMessage(id: "01.0", author: .marcel, text: "The bins go out tonight.")
+        transport.conversationIs([note])
+
+        await go(phone, homeAndBack)
+
+        XCTAssertEqual(phone.member?.chat.messages, [note])
+        XCTAssertEqual(transport.conversationLoads, 1, "loaded once, not once for every phase")
+    }
+
+    func testComingBackAgainLoadsAgain() async throws {
+        let phone = try await pairedPhone()
+        await go(phone, homeAndBack + homeAndBack)
+        XCTAssertEqual(transport.conversationLoads, 2)
+    }
+
+    func testStartingTheAppOrALookAtTheNotificationCentreLoadsNothing() async throws {
+        let phone = try await pairedPhone()
+        XCTAssertEqual(transport.conversationLoads, 0, "the screen loads it at the start, not this")
+
+        await go(phone, [.inactive, .active])
+        XCTAssertEqual(transport.conversationLoads, 0, "the notification centre, or Face ID asking")
+
+        await go(phone, homeAndBack + [.inactive, .active])
+        XCTAssertEqual(transport.conversationLoads, 1, "also after it was away once")
+    }
+
+    func testComingBackWithoutAPairedPhoneDoesNothing() async {
+        await go(phone(), homeAndBack)
+        XCTAssertEqual(transport.conversationLoads, 0)
     }
 
     /// Also while "Create your Marcel" shows: what the member then picks is compared with what the backend really has.

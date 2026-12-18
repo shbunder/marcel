@@ -81,4 +81,35 @@ final class FeedTests: XCTestCase {
         XCTAssertNil(line.whatHappened)
         XCTAssertFalse(line.offersTryAgain)
     }
+
+    // MARK: When to scroll to the newest message (MAR-67)
+
+    private let asked = ChatMessage(id: "phone-1", author: .member, text: "Hi", time: Date(timeIntervalSince1970: 1))
+
+    func testALoadThatOnlyGivesOtherIdsAndTimesIsNothingNew() {
+        let started = Date(timeIntervalSince1970: 2)
+        let streamed = [asked, ChatMessage(id: "phone-2", author: .marcel, text: "Hello", time: started,
+                                           work: Work(steps: ["weather"], started: started, finished: started))]
+        let loaded = [ChatMessage(id: "01.0", author: .member, text: "Hi"),
+                      ChatMessage(id: "02.0", author: .marcel, text: "Hello", work: Work(steps: ["weather"]))]
+        XCTAssertEqual(Feed.Newest(streamed), Feed.Newest(loaded))
+    }
+
+    func testEverythingTheMemberCanSeeGrowIsNew() {
+        let reply = ChatMessage(id: "r", author: .marcel, text: "Hello", isArriving: true)
+        var longer = reply, withATool = reply, withAJob = reply, over = reply
+        longer.text = "Hello there"
+        withATool.work = Work(steps: ["weather"])
+        withAJob.jobLines = ["Added"]
+        over.isArriving = false
+        for changed in [longer, withATool, withAJob, over] {
+            XCTAssertNotEqual(Feed.Newest([asked, reply]), Feed.Newest([asked, changed]))
+        }
+    }
+
+    func testTheSameNoteASecondTimeIsNew() {
+        let note = ChatMessage(id: "01.0", author: .marcel, text: "The bins go out tonight.")
+        let again = ChatMessage(id: "02.0", author: .marcel, text: note.text)
+        XCTAssertNotEqual(Feed.Newest([asked, note]), Feed.Newest([asked, note, again]))
+    }
 }

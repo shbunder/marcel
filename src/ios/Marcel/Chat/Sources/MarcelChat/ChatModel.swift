@@ -5,7 +5,7 @@ import Observation
 
 /// The one conversation, as the screen shows it.
 ///
-/// - The conversation comes from the backend (`reload`), on start and when the app comes back. What it loads
+/// - The conversation comes from the backend (`reload`), on start and when the app comes back (`cameBack`). What it loads
 ///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in.
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
 ///   is arriving you can type the next message, but not send it.
@@ -40,6 +40,8 @@ public final class ChatModel {
     @ObservationIgnored private var backendHasIt = false
     /// The app went away before the backend surely had the turn: let go as soon as it has.
     @ObservationIgnored private var leaving = false
+    /// The app is in the background, or has been since it was last in front.
+    @ObservationIgnored private var away = false
 
     /// The member's assistant (ADR-018), as last heard from the backend; Marcel until it says.
     public private(set) var assistant: Assistant
@@ -145,10 +147,25 @@ public final class ChatModel {
     /// The app went to the background. Stops listening to the reply, which closes the connection, so the backend
     /// knows nobody is watching: it finishes the turn on its own and announces it on the phone (PUSH-1). Without
     /// this the phone keeps the connection open for a while, and a short reply counts as seen. Nothing is lost:
-    /// `reload` on return shows the reply as the backend finished it.
+    /// `cameBack` shows the reply as the backend finished it.
     public func wentAway() {
+        away = true
         guard answering else { return }
         if backendHasIt { listening?.cancel() } else { leaving = true }
+    }
+
+    /// The app is in front again. After the background it shows what was added to the conversation meanwhile; when it
+    /// was only covered for a moment (the notification centre, Face ID asking), it loads nothing.
+    public func cameBack() async {
+        guard away else { return }
+        away = false
+        // Back before the backend had the turn: keep listening to it.
+        leaving = false
+        // A reply still listened to goes on first. One let go of may not be tidied up yet: iOS can stop the app in
+        // between.
+        if answering { await listening?.value }
+        guard !away else { return }
+        await reload()
     }
 
     private func run(_ text: String, asked: String) async {
@@ -282,17 +299,20 @@ public final class ChatModel {
             // A change saved while this load was on its way is newer than what the load says.
             if let assistant = loaded.assistant, timesHeard == heardBefore { take(assistant) }
             if status == .outOfReach { status = .here }
-            if loaded.running {
+            // Not in the background: a reply followed there counts as watched, and is not announced (PUSH-1).
+            if loaded.running, !away {
                 answering = true
                 status = .answering
-                let following = Task { await followTheRunningTurn() }
+                let following = Task {
+                    await followTheRunningTurn()
+                    answering = false
+                    current = nil
+                    status = .here
+                }
                 listening = following
                 // Following only reads a turn the backend already has.
                 backendHasIt = true
                 await following.value
-                answering = false
-                current = nil
-                status = .here
                 if !following.isCancelled { await reload() }
             }
         } catch TransportError.signedOut {

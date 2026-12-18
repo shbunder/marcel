@@ -1,6 +1,7 @@
 import AvatarKit
 import MarcelCore
 import Observation
+import SwiftUI
 
 /// Who this phone belongs to: nobody until it is paired, then one member until it is disconnected.
 @MainActor
@@ -45,6 +46,16 @@ public final class PhoneModel {
         pairing.forget()
         unsent.save([])
         member = nil
+    }
+
+    /// The app moved to the front, the background or in between. iOS passes through `.inactive` both ways, so a return
+    /// never comes straight from `.background`. The task it returns ends when the conversation is up to date.
+    @discardableResult
+    public func scene(_ phase: ScenePhase) -> Task<Void, Never>? {
+        guard let chat = member?.chat else { return nil }
+        // Closing the connection tells the backend nobody is watching, so it announces the reply (PUSH-1).
+        if phase == .background { chat.wentAway() }
+        return phase == .active ? Task { await chat.cameBack() } : nil
     }
 
     private func member(for backend: PairedBackend, creates: Bool) -> MemberModel {
