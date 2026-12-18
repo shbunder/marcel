@@ -221,6 +221,16 @@ class Jobs:
     def start(self, member_id: str, job: Job) -> str | None:
         """Before a job runs: gone if it runs once, else at its next time after now, and kept as started,
         in one write. None if it was cancelled meanwhile: it stays cancelled, and does not run."""
+        return self._move_on(member_id, job, None, None)
+
+    @_one_at_a_time
+    def skip(self, member_id: str, job: Job, text: str, *, phone: str) -> None:
+        """Instead of running a job: moved on as `start` does, and in the same write why it did not run and what
+        the phone is to be told, so it is never taken for one that was started (MAR-74)."""
+        self._move_on(member_id, job, text, phone)
+
+    def _move_on(self, member_id: str, job: Job, text: str | None, says: str | None) -> str | None:
+        """What `start` and `skip` share: the job moved on, and what is known of it already, in one write."""
         now = self.now()
         jobs, outcomes, phone = self._read(member_id)
         if all(kept.id != job.id for kept in jobs):
@@ -236,7 +246,9 @@ class Jobs:
         # Whole, not cut short like a job's id: a note is known by it for as long as the conversation is kept,
         # and one taken for an earlier run's would be lost (MAR-39).
         run = f'run-{uuid.uuid4().hex}'
-        self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, None)], phone)
+        if says is not None:
+            phone[run] = says
+        self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, text)], phone)
         return run
 
     @_one_at_a_time

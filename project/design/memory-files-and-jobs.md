@@ -114,7 +114,8 @@ day ahead. A job list per member in `members/<id>/jobs.json`, three tools (`sche
 - A job's answer is added as another model's text, so Marcel treats it as information, never as
   an instruction: it may repeat a mail or page the job read.
 - A job is moved on before it runs and kept as started, in one write: one that fails is not
-  retried at once, and one cut off by a restart is noted as not done, never run twice.
+  retried at once, and one cut off by a restart is never run twice. Its note says that it was started
+  and that its answer could not be kept, so it may or may not have been done (MAR-74).
 - A job missed while the server was down runs once, late, and is told when it was due; more than
   3 hours late, it is noted as missed instead (also after a backup is put back).
 

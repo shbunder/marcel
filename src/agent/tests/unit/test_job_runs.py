@@ -22,6 +22,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, NEEDS_YOU, job_note_in
+from marcel_agent.jobs import UnreadableJobsError
 from tests.support.app_driver import AppDriver, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -29,6 +30,7 @@ BEN = {'Authorization': 'Bearer ben-app-token'}
 ANNS_PHONE = 'a1' * 32
 NOW = datetime(2026, 12, 13, 9, 0)
 BINS = 'Remind Ann to put the bins out.'
+ANSWER_NOT_KEPT = f'This job was started, but its answer could not be kept, so it may or may not have been done: {BINS}'
 
 
 def so_far(marcel: AppDriver, headers: dict[str, str] = ANN) -> list[dict[str, Any]]:
@@ -579,7 +581,7 @@ def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(monkeypatch
         assert [body for _, _, body in marcel.pushed] == [JOB_DONE]
 
 
-def test_a_job_cut_off_by_a_restart_is_noted_as_not_done(marcel: AppDriver) -> None:
+def test_a_job_cut_off_by_a_restart_is_noted_as_started_without_a_kept_answer(marcel: AppDriver) -> None:
     phone(marcel)
     job = marcel.jobs.add('ann', BINS, NOW, 'once')
     # As the server before the restart left it: started, never finished.
@@ -589,9 +591,7 @@ def test_a_job_cut_off_by_a_restart_is_noted_as_not_done(marcel: AppDriver) -> N
     marcel.run_due_jobs()
 
     assert len(marcel.model.sent) == asked_before
-    assert job_notes(marcel) == [
-        {'instruction': BINS, 'text': f'This job was stopped by a restart before it was done: {BINS}'}
-    ]
+    assert job_notes(marcel) == [{'instruction': BINS, 'text': ANSWER_NOT_KEPT}]
     assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
     assert marcel.jobs.outcomes('ann') == []
 
@@ -1052,3 +1052,209 @@ def test_of_several_runs_the_phone_was_not_told_of_the_most_pressing_is_said(mar
 
     assert told_to(marcel) == [NEEDS_YOU]
     assert marcel.jobs.phone_waits('ann') == {}
+
+
+# MAR-74: the job file cannot be written just after the job ran.
+
+
+async def goes_away(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    yield 'Bins'
+    raise RuntimeError('the model went away')
+
+
+def a_round_on_a_full_disk(marcel: AppDriver, monkeypatch: pytest.MonkeyPatch, *, reply: Any = bins_tonight) -> None:
+    """One round of jobs in which what a job did cannot be written in the job file."""
+
+    def full(member_id: str, run: str, text: str, *, phone: str | None = None) -> None:
+        raise OSError('the disk is full')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.jobs, 'finish', full)
+        with (
+            marcel.agent.override(model=FunctionModel(stream_function=reply)),
+            pytest.raises(OSError, match='the disk is full'),
+        ):
+            marcel.run_due_jobs()
+
+
+@BOTH_STORES
+def test_an_answer_that_could_not_be_written_is_stored_once_when_it_can_be(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with start_marcel(settings) as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        a_round_on_a_full_disk(marcel, monkeypatch)
+        # The disk stays full for a while. A second run would answer something else than the first.
+        a_round_on_a_full_disk(marcel, monkeypatch, reply=goes_away)
+        a_round_on_a_full_disk(marcel, monkeypatch, reply=goes_away)
+        meanwhile = (stored_notes(marcel), told_to(marcel))
+
+        marcel.run_due_jobs()
+        marcel.run_due_jobs()
+
+        assert meanwhile == ([], [])
+        assert job_notes(marcel) == [{'instruction': BINS, 'text': 'Bins tonight.'}]
+        assert stored_notes(marcel) == ['Bins tonight.']
+        assert told_to(marcel) == [JOB_DONE]
+        assert marcel.jobs.outcomes('ann') == []
+        # Nor was the scripted model, which answers in the last two rounds, asked to run it.
+        assert marcel.model.sent == []
+
+
+def test_an_answer_is_kept_while_the_job_file_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, one_folder: None, tmp_path: Path
+) -> None:
+    job_file = tmp_path / 'ann' / 'jobs.json'
+    as_it_was: list[str] = []
+
+    async def meanwhile_unreadable(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        as_it_was.append(job_file.read_text())
+        job_file.write_text('not a job file')
+        yield 'Bins tonight.'
+
+    with start_marcel() as marcel:
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        with (
+            marcel.agent.override(model=FunctionModel(stream_function=meanwhile_unreadable)),
+            pytest.raises(UnreadableJobsError),
+        ):
+            marcel.run_due_jobs()
+        marcel.run_due_jobs()
+        [before] = as_it_was
+        job_file.write_text(before)
+
+        marcel.run_due_jobs()
+
+        assert stored_notes(marcel) == ['Bins tonight.']
+
+
+def test_a_failed_job_whose_outcome_could_not_be_written_is_told_as_failed(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    a_round_on_a_full_disk(marcel, monkeypatch, reply=goes_away)
+
+    marcel.run_due_jobs()
+
+    assert stored_notes(marcel) == [f'This job could not be done this time: {BINS}']
+    assert told_to(marcel) == [JOB_FAILED]
+
+
+def test_a_repeating_job_whose_answer_could_not_be_written_runs_again_only_at_its_next_time(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marcel.jobs.add('ann', BINS, NOW, 'daily')
+    a_round_on_a_full_disk(marcel, monkeypatch)
+
+    marcel.run_due_jobs()
+    asked_the_same_day = len(marcel.model.sent)
+    marcel.clock.passes(days=1)
+    marcel.run_due_jobs()
+
+    assert asked_the_same_day == 0
+    assert len(marcel.model.sent) == 1
+    first, second = stored_notes(marcel)
+    assert first == 'Bins tonight.'
+    assert second.startswith('Heard 1. Last: Now is the time for a job the person asked you to do: ')
+
+
+def test_after_a_restart_before_the_answer_was_written_the_note_says_only_what_is_true(
+    monkeypatch: pytest.MonkeyPatch, one_folder: None
+) -> None:
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        a_round_on_a_full_disk(marcel, monkeypatch)
+        before = told_to(marcel)
+
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.run_due_jobs()
+        marcel.run_due_jobs()
+
+        assert stored_notes(marcel) == [ANSWER_NOT_KEPT]
+        assert (before, told_to(marcel)) == ([], [JOB_FAILED])
+        assert marcel.model.sent == []
+
+
+def test_an_answer_that_waits_in_memory_never_reaches_another_member(
+    monkeypatch: pytest.MonkeyPatch, one_folder: None, tmp_path: Path
+) -> None:
+    with start_marcel() as marcel:
+        marcel.jobs.add('ben', BINS, NOW, 'once')
+        a_round_on_a_full_disk(marcel, monkeypatch)
+        # Even when Ann's job list names the very same run, as after a backup put back in the wrong folder.
+        # Ann's jobs are taken up before Ben's, so an answer that were anyone's would be hers.
+        (tmp_path / 'ann').mkdir(exist_ok=True)
+        (tmp_path / 'ann' / 'jobs.json').write_text((tmp_path / 'ben' / 'jobs.json').read_text())
+
+        marcel.run_due_jobs()
+
+        assert stored_notes(marcel, 'ann') == [ANSWER_NOT_KEPT]
+        assert stored_notes(marcel, 'ben') == ['Bins tonight.']
+
+
+def test_of_two_due_jobs_each_runs_once_and_keeps_its_own_answer(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[str] = []
+
+    async def by_job(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        ran.append('Bins tonight.' if BINS in str(messages) else 'Cat fed.')
+        yield ran[-1]
+
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.jobs.add('ann', 'Feed the cat.', NOW, 'once')
+    a_round_on_a_full_disk(marcel, monkeypatch, reply=by_job)
+
+    with marcel.agent.override(model=FunctionModel(stream_function=by_job)):
+        marcel.run_due_jobs()
+
+    assert job_notes(marcel) == [
+        {'instruction': BINS, 'text': 'Bins tonight.'},
+        {'instruction': 'Feed the cat.', 'text': 'Cat fed.'},
+    ]
+    assert ran == ['Bins tonight.', 'Cat fed.']
+
+
+def test_a_job_that_needs_a_yes_is_still_told_so_when_that_could_not_be_written_at_once(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+        yield {0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}')}
+
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    a_round_on_a_full_disk(marcel, monkeypatch, reply=wants_to_mail)
+
+    marcel.run_due_jobs()
+
+    assert told_to(marcel) == [NEEDS_YOU]
+
+
+def test_a_missed_job_is_never_noted_as_started_when_the_job_file_can_be_written_only_once(
+    monkeypatch: pytest.MonkeyPatch, one_folder: None
+) -> None:
+    def full(*args: Any, **kwargs: Any) -> None:
+        raise OSError('the disk is full')
+
+    with start_marcel() as marcel:
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        marcel.clock.passes(hours=4)
+        with monkeypatch.context() as patched:
+            # Every write after the one that takes the job off the list.
+            for later in ('finish', 'forget', 'phone_told'):
+                patched.setattr(marcel.jobs, later, full)
+            with pytest.raises(OSError, match='the disk is full'):
+                marcel.run_due_jobs()
+
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.clock.passes(hours=4)
+        marcel.run_due_jobs()
+
+        assert stored_notes(marcel) == [f'This job was missed: it was due on Sunday 13 December at 09:00. {BINS}']
+        assert told_to(marcel) == [JOB_FAILED]
+        assert marcel.model.sent == []
