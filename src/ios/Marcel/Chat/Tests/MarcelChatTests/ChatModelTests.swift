@@ -411,6 +411,7 @@ final class ChatModelTests: XCTestCase {
         await turn?.value
 
         XCTAssertTrue(transport.letGo, "the connection to the backend is closed")
+        XCTAssertEqual(model.messages.last?.isArriving, false)
         XCTAssertEqual(model.unsent, [], "the turn goes on at the backend: nothing is lost")
         XCTAssertEqual(model.status, .here)
         XCTAssertTrue(model.canRetry, "nothing runs on the phone any more")
@@ -590,6 +591,202 @@ final class ChatModelTests: XCTestCase {
 
         XCTAssertFalse(transport.letGo)
         XCTAssertEqual(texts(), ["Hi", "Hello"])
+    }
+
+    // MARK: Coming back (MAR-67)
+
+    func testComingBackLeavesAnUnsentMessageInTheField() async {
+        model.draft = "Buy mi"
+        model.wentAway()
+        transport.conversationIs([ChatMessage(id: "01.0", author: .marcel, text: "The bins go out tonight.")])
+
+        await model.cameBack()
+
+        XCTAssertEqual(texts(), ["The bins go out tonight."])
+        XCTAssertEqual(model.draft, "Buy mi")
+    }
+
+    func testComingBackBeforeTheReplyWasQuiteLetGoOfStillLoadsIt() async {
+        // iOS can stop the app between letting go of the reply and tidying up after it. Both then happen on return.
+        await send("Tell me a story")
+        transport.say("Once upon")
+        await until("the reply shows") { texts().count == 2 }
+        let done = [ChatMessage(id: "msg-1", author: .member, text: "Tell me a story"),
+                    ChatMessage(id: "01.0", author: .marcel, text: "Once upon a time.")]
+        transport.conversationIs(done)
+
+        model.wentAway()
+        await model.cameBack()
+
+        XCTAssertEqual(model.messages, done, "the reply once, as the backend finished it")
+        XCTAssertTrue(model.canRetry)
+    }
+
+    func testComingBackWhileTheReplyIsStillListenedToLetsItGoOnAndLoadsWhatCameAfterIt() async {
+        let turn = await send("Buy milk")
+        model.wentAway()
+        let back = Task { await model.cameBack() }
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(transport.conversationLoads, 0, "not over a reply that is arriving")
+        let done = [ChatMessage(id: "msg-1", author: .member, text: "Buy milk"),
+                    ChatMessage(id: "01.0", author: .marcel, text: "Added."),
+                    ChatMessage(id: "02.0", author: .marcel, text: "The bins go out tonight.")]
+        transport.conversationIs(done)
+
+        transport.start()
+        transport.say("Added.")
+        transport.finish()
+        await turn?.value
+        await back.value
+
+        XCTAssertFalse(transport.letGo)
+        XCTAssertEqual(model.messages, done)
+    }
+
+    func testAReplyFollowedOnReturnIsLetGoOfAndFoundAgainOnTheNextReturn() async {
+        let asked = ChatMessage(id: "msg-1", author: .member, text: "Count slowly")
+        let done = [asked, ChatMessage(id: "01.0", author: .marcel, text: "One, two.")]
+        transport.followingHangs = true
+        transport.conversationsAre([Conversation(messages: [asked], running: true),
+                                    Conversation(messages: done, running: false)])
+        model.wentAway()
+        let first = Task { await model.cameBack() }
+        await until("the running reply is followed") { transport.follows == 1 }
+
+        model.wentAway()
+        await model.cameBack()
+        await first.value
+
+        XCTAssertEqual(transport.conversationLoads, 2)
+        XCTAssertEqual(model.messages, done)
+        XCTAssertEqual(model.status, .here)
+        XCTAssertTrue(model.canRetry)
+    }
+
+    func testAFollowedReplyLetGoOfNoLongerShowsAsArrivingWhenTheNextLoadFails() async {
+        var half = Reply()
+        half.apply(.text(messageId: "m", delta: "One,"))
+        transport.latestTurnIs([.reply(half)])
+        transport.followingHangs = true
+        transport.conversationIs([], running: true)
+        let following = Task { await model.reload() }
+        await until("the half reply shows") { texts() == ["One,"] }
+        transport.conversationFails(TransportError.unreachable)
+
+        model.wentAway()
+        await following.value
+        await model.cameBack()
+
+        XCTAssertEqual(model.messages.map(\.isArriving), [false])
+        XCTAssertEqual(model.status, .outOfReach)
+    }
+
+    func testGoingAwayAgainWhileWaitingForTheReplyLoadsOnlyOnTheNextReturn() async {
+        let turn = await send("Buy milk")
+        model.wentAway()
+        let back = Task { await model.cameBack() }
+        try? await Task.sleep(for: .milliseconds(20))
+        model.wentAway()
+        transport.start()
+        await turn?.value
+        await back.value
+        XCTAssertEqual(transport.conversationLoads, 0, "not in the background")
+
+        await model.cameBack()
+        XCTAssertEqual(transport.conversationLoads, 1)
+    }
+
+    /// Holds the answer of the next load until the test lets it through.
+    private func slowLoad() -> () -> Void {
+        let (gate, hold) = AsyncStream<Void>.makeStream()
+        transport.whileLoading = { for await _ in gate {} }
+        return { hold.finish() }
+    }
+
+    func testAMessageSentWhileTheReturnLoadIsOnItsWayDoesNotHideWhatCameMeanwhile() async {
+        let note = ChatMessage(id: "01.0", author: .marcel, text: "The bins go out tonight.")
+        transport.conversationIs([note])
+        let arrives = slowLoad()
+        model.wentAway()
+        let back = Task { await model.cameBack() }
+        await until("the load is asked") { transport.conversationLoads == 1 }
+        let turn = await send("Buy milk")
+        transport.whileLoading = nil
+        arrives()
+        await back.value
+        let all = [note, ChatMessage(id: "msg-1", author: .member, text: "Buy milk"),
+                   ChatMessage(id: "02.0", author: .marcel, text: "Added.")]
+        transport.conversationIs(all)
+
+        transport.say("Added.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.messages, all)
+        XCTAssertEqual(transport.conversationLoads, 2)
+    }
+
+    func testANoteAnnouncedWhileMarcelAnswersShowsOnceTheReplyIsOver() async {
+        let turn = await send("Hi")
+        await model.reload()
+        let all = [ChatMessage(id: "msg-1", author: .member, text: "Hi"),
+                   ChatMessage(id: "01.0", author: .marcel, text: "Hello"),
+                   ChatMessage(id: "02.0", author: .marcel, text: "The bins go out tonight.")]
+        transport.conversationIs(all)
+
+        transport.say("Hello")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.messages, all)
+    }
+
+    func testALoadOvertakenByAWholeTurnDoesNotTakeTheTurnAway() async {
+        let arrives = slowLoad()
+        let load = Task { await model.reload() }
+        await until("the load is asked") { transport.conversationLoads == 1 }
+        transport.whileLoading = nil
+        let turn = await send("Hi")
+        transport.say("Hello")
+        transport.finish()
+        await turn?.value
+        let all = [ChatMessage(id: "msg-1", author: .member, text: "Hi"),
+                   ChatMessage(id: "01.0", author: .marcel, text: "Hello")]
+        transport.conversationIs(all)
+
+        arrives()
+        await load.value
+
+        XCTAssertEqual(model.messages, all)
+    }
+
+    func testAnOlderLoadThatAnswersLastDoesNotReplaceANewerOne() async {
+        let arrives = slowLoad()
+        let older = Task { await model.reload() }
+        await until("the load is asked") { transport.conversationLoads == 1 }
+        transport.whileLoading = nil
+        let note = ChatMessage(id: "01.0", author: .marcel, text: "The bins go out tonight.")
+        transport.conversationIs([note])
+        await model.reload()
+
+        arrives()
+        await older.value
+
+        XCTAssertEqual(model.messages, [note])
+    }
+
+    func testGoingAwayWhileTheConversationLoadsDoesNotFollowTheReplyInTheBackground() async {
+        // Followed in the background, the reply would count as watched and not be announced (PUSH-1).
+        let asked = [ChatMessage(id: "msg-1", author: .member, text: "Count slowly")]
+        transport.conversationsAre([Conversation(messages: asked, running: true),
+                                    Conversation(messages: asked, running: false)])
+        transport.whileLoading = { [model] in await model!.wentAway() }
+
+        await model.reload()
+
+        XCTAssertEqual(transport.follows, 0)
+        XCTAssertEqual(texts(), ["Count slowly"])
+        XCTAssertTrue(model.canRetry)
     }
 
     func testTryAgainIsOfferedOnlyBetweenReplies() async {

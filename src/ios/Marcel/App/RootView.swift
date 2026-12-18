@@ -36,13 +36,9 @@ struct RootView: View {
             .memberAvatar(phone.avatar)
             // Whichever screen shows and whichever request found out.
             .onChange(of: phone.signedOut) { _, out in if out { phone.forget() } }
-            .onChange(of: scenePhase) { before, now in
+            .onChange(of: scenePhase) { _, now in
                 if now == .active { notifications?.cleared() }
-                let chat = phone.member?.chat
-                // Closing the connection tells the backend nobody is watching, so it announces the reply (PUSH-1).
-                if now == .background { chat?.wentAway() }
-                guard now == .active, before == .background, let chat else { return }
-                Task { await chat.reload() }
+                phone.scene(now)
             }
     }
 

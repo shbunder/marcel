@@ -23,6 +23,27 @@ enum FeedItem: Identifiable, Equatable {
 }
 
 enum Feed {
+    /// What the newest messages say. Another id or time is nothing new: a load gives both to a reply that streamed in.
+    struct Newest: Equatable {
+        private struct Said: Equatable {
+            let author: ChatMessage.Author
+            let text: String
+            let isArriving: Bool
+            let steps: [String]
+            let jobLines: [String]
+        }
+
+        private let said: [Said]
+
+        /// More than the last one: a job can leave the same note time after time.
+        init(_ messages: [ChatMessage]) {
+            said = messages.suffix(20).map {
+                Said(author: $0.author, text: $0.text, isArriving: $0.isArriving, steps: $0.work?.steps ?? [],
+                     jobLines: $0.jobLines)
+            }
+        }
+    }
+
     /// The messages with a day line above the first message of each day. A message without a time gets none and
     /// does not start a day.
     static func items(_ messages: [ChatMessage], now: Date = .now, calendar: Calendar = .current) -> [FeedItem] {

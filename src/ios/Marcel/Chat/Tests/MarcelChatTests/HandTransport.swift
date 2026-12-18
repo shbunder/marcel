@@ -13,6 +13,7 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     private var history: [Result<Conversation, Error>] = [.success(Conversation(messages: [], running: false))]
     private var loads = 0
     private var followed: [TurnUpdate] = []
+    private var followings = 0
     private var stoppedListening = false
     private var turns = 0
     private var shown: [String] = []
@@ -21,6 +22,10 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     var sent: [String] { lock.withLock { texts } }
     /// How often the conversation was loaded.
     var conversationLoads: Int { lock.withLock { loads } }
+    /// How often a running reply was followed.
+    var follows: Int { lock.withLock { followings } }
+    /// While set, a followed reply goes on until nobody listens any more.
+    var followingHangs = false
     /// The app stopped listening to the reply before it was over: the backend sees its connection close.
     var letGo: Bool { lock.withLock { stoppedListening } }
     /// The turns the chat said it showed to their end, by run id: "r1" is the first message sent (PUSH-3).
@@ -78,10 +83,10 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     }
 
     func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
-        let updates = lock.withLock { followed }
+        let updates = lock.withLock { followings += 1; return followed }
         return AsyncThrowingStream { continuation in
             for update in updates { continuation.yield(update) }
-            continuation.finish()
+            if !followingHangs { continuation.finish() }
         }
     }
 

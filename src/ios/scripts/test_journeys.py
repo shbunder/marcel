@@ -55,6 +55,10 @@ class FakeBackend:
         self.gate = FakeGate()
         self.pairing_link = "http://127.0.0.1:50123/pair#code"
         self.stopped = False
+        self.notes = []
+
+    def add_note(self, words):
+        self.notes.append(words)
 
     def stop(self):
         self.stopped = True
@@ -166,6 +170,15 @@ class Seeing(Steps):
             else:
                 tester.out_of_sight("The very first note")
 
+    def test_in_sight_is_the_opposite(self):
+        for y, in_sight in ((100, False), (300, True), (900, False)):
+            _, tester = self.phone_and_tester(screen(text("The very first note", y=y)))
+            if in_sight:
+                tester.in_sight("The very first note")
+            else:
+                with self.assertRaises(journeys.Failed):
+                    tester.in_sight("The very first note")
+
     def test_scrolling_gives_up(self):
         _, tester = self.phone_and_tester(screen())
         with self.assertRaises(journeys.Failed):
@@ -193,6 +206,20 @@ class TheApp(Steps):
             phone.actions(),
             [["xcrun", "simctl", "launch", "--terminate-running-process", UDID, hands.BUNDLE_ID, "-MarcelNoLock"]],
         )
+
+    def test_going_home_waits_until_the_home_screen_is_there(self):
+        leaving = screen(button("Marcel", y=110))
+        phone, tester = self.phone_and_tester(leaving, screen(node("Group", "Dock")))
+        tester.go_home()
+        self.assertEqual(phone.actions(), [["axe", "button", "home", "--udid", UDID]])
+        looks = [command for command in phone.commands if command[:2] == ["axe", "describe-ui"]]
+        self.assertEqual(len(looks), 2)
+
+    def test_opens_from_the_home_screen_with_the_icon_in_sight(self):
+        elsewhere = node("Button", "Marcel", frame=(0, 0, 0, 0))
+        phone, tester = self.phone_and_tester(screen(elsewhere, button("Marcel", x=247, y=233)))
+        tester.tap_the_icon()
+        self.assertEqual(taps(phone), [["-x", "247", "-y", "233"]])
 
     def test_out_of_reach_closes_the_gate_and_back_opens_it(self):
         _, tester = self.phone_and_tester(WELCOME)

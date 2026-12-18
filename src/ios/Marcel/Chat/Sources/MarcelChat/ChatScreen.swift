@@ -108,8 +108,8 @@ public struct ChatScreen: View {
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             // A new message, or a reply that grew: keep the newest words in view. No animation: the words arriving
-            // are the motion.
-            .onChange(of: model.messages.last) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            // are the motion. A load that brings nothing new leaves the member where they were reading.
+            .onChange(of: Feed.Newest(model.messages)) { proxy.scrollTo(Self.end, anchor: .bottom) }
             .onChange(of: model.unsent.count) { proxy.scrollTo(Self.end, anchor: .bottom) }
         }
     }

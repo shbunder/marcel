@@ -179,6 +179,11 @@ class Backend:
             waited += 0.5
         raise Failed(f"The stand-in backend printed no pairing link. Its log: {self.log}")
 
+    def add_note(self, words: str) -> None:
+        """A job's note arrives in the conversation, without the app."""
+        run_or_fail(["uv", "run", "--directory", AGENT, "python", "-m", "tests.support.stand_in_backend",
+                     "--folder", self.folder, "--add-note", words])
+
     def stop(self) -> None:
         if getattr(self, "gate", None) is not None:
             self.gate.close()
@@ -229,6 +234,20 @@ class Tester:
     def restart(self) -> None:
         """The app closed and opened again."""
         self.phone.simctl("launch", "--terminate-running-process", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS)
+
+    def go_home(self) -> None:
+        """To the home screen. The app stays open in the background."""
+        self.phone.axe("button", "home")
+        self.see("Dock")
+
+    def tap_the_icon(self) -> None:
+        """Back to the app from the home screen. Icons on its other pages are listed too, all in the corner."""
+
+        def icon(elements: list[hands.Element]) -> Optional[hands.Element]:
+            named = (element for element in elements if element.kind == "Button" and element.label == "Marcel")
+            return next((element for element in named if element.y > 0), None)
+
+        self._tap(icon, "on the home screen, Marcel's icon,", 10.0)
 
     def start_backend(self) -> Backend:
         self.backend = self._new_backend()
@@ -346,6 +365,13 @@ class Tester:
         if found is not None and TOP < found.y < BOTTOM:
             raise Failed(f'"{words}" is in sight and should not be yet.\n{self.on_screen()}')
 
+    def in_sight(self, words: str) -> None:
+        """Fails unless the words are in sight: below the avatar at the top and above the bottom of the screen."""
+        elements, _ = self.phone.screen()
+        found = hands.says(elements, words)
+        if found is None or not TOP < found.y < BOTTOM:
+            raise Failed(f'"{words}" is not in sight and should be.\n{self.on_screen()}')
+
     def scroll_up_to(self, words: str, tries: int = 12) -> None:
         """Scrolls towards older messages until the words are in sight, below the avatar at the top."""
         for _ in range(tries):
@@ -457,6 +483,14 @@ def comes_back(t: Tester) -> None:
     t.see("Heard 1. Last: Remember this")
     t.send("And this")
     t.see("Heard 2. Last: And this")
+    t.tap("Message to Marcel")
+    t.type("Not sent yet")
+    t.go_home()
+    assert t.backend is not None
+    t.backend.add_note("The bins go out tonight.")
+    t.tap_the_icon()
+    t.see("The bins go out tonight.")
+    t.see("Not sent yet")
 
 
 def out_of_reach(t: Tester) -> None:
@@ -527,6 +561,8 @@ def disconnect(t: Tester) -> None:
 
 FIND_OLD = 10
 """Messages sent before looking for the first: more than one screen holds."""
+LOADED = 3.0
+"""Seconds in which the app has surely loaded the conversation again after coming back."""
 FIRST_NOTE = "The very first note"
 """The first of them, in words no later one contains."""
 
@@ -538,6 +574,12 @@ def find_old(t: Tester) -> None:
     for number in range(2, FIND_OLD + 1):
         t.send(f"Note number {number}")
         t.see(f"Heard {number}. Last: Note number {number}")
+    t.scroll_up_to(f"You said: {FIRST_NOTE}")
+    t.go_home()
+    t.tap_the_icon()
+    t.see("Message to Marcel")
+    t.phone.sleep(LOADED)
+    t.in_sight(f"You said: {FIRST_NOTE}")
     t.restart()
     t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
     t.out_of_sight(f"You said: {FIRST_NOTE}")
@@ -563,9 +605,11 @@ JOURNEYS = [
         '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
     ),
     Journey(
-        "comes-back", "The conversation is there after closing the app", "Paired, in the conversation",
-        'Say "Remember this", close and open the app, say "And this"',
-        'Both earlier lines, then "Heard 2. Last: And this"', comes_back,
+        "comes-back", "The conversation is there, and up to date, on coming back", "Paired, in the conversation",
+        'Say "Remember this", close and open the app, say "And this"; type "Not sent yet", go to the home screen, '
+        "a job's note arrives, tap the icon",
+        'Both earlier lines, then "Heard 2. Last: And this"; after the icon the note "The bins go out tonight.", and '
+        '"Not sent yet" still in the field', comes_back,
     ),
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
@@ -595,8 +639,9 @@ JOURNEYS = [
     ),
     Journey(
         "find-old", "Scrolling back to an old message", "Paired, in the conversation",
-        f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more, close and open the app, scroll up',
-        f'"{FIRST_NOTE}" is out of sight, then it and its answer come into sight', find_old,
+        f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more, scroll up, go to the home screen and back; close and open the app, '
+        "scroll up",
+        f'"{FIRST_NOTE}" is still in sight on coming back; after opening again it is out of sight, then it and its answer come into sight', find_old,
     ),
 ]
 
