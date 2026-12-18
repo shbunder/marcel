@@ -6,9 +6,11 @@ the kit's example service for the new one (in MARCEL_CONNECTIONS). Both offer a 
 notes_add. The model and the gateway are the stand-ins.
 """
 
+import functools
 import json
 import shutil
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +20,14 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, Use
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 
+from marcel_agent import main
 from marcel_agent.family import hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE
 from tests.pair.test_with_a_gateway import CONN_TOKEN, gateway
 from tests.pair.test_with_a_kit_service import CATALOGUE, kit_service, marcels_key, nobody
 from tests.support.app_driver import events_in, reply_text, turn_body
+from tests.support.held_port import never_accepting, silent
 
 __all__ = ['gateway', 'kit_service', 'marcels_key', 'nobody']  # Fixtures, used by name.
 
@@ -137,3 +141,47 @@ def test_a_gateway_that_is_down_leaves_the_kit_service_answering_and_the_model_i
             f'The connection service at {nobody} is not answering, so the tools it gives cannot be found or used '
             'right now. Tell the person if they ask for something it does.'
         ) in SHOWN[0][0]
+
+
+# A service that hangs instead of refusing (MAR-58). Only the hanging one is given a short time to
+# answer, so the test does not wait for real seconds and a busy computer does not fail the other.
+HANGS = pytest.mark.parametrize('hanging', [silent, never_accepting])
+
+
+@HANGS
+def test_a_gateway_that_hangs_leaves_the_kit_service_answering_and_the_model_is_told(
+    hanging: Callable[[], AbstractContextManager[str]],
+    kit_service: str,
+    marcels_key: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main, 'connections_toolset', functools.partial(main.connections_toolset, answers_within=0.2))
+    with hanging() as address:
+        for marcel in _marcel(f'{address}/mcp', kit_service, marcels_key, tmp_path, monkeypatch):
+            reply = _ask(marcel, 'Is Up here?')
+
+            assert reply_text(reply).startswith('Said: {"films": [{"title": "Up"')
+            assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+            assert (
+                f'The connection service at {address}/mcp is not answering, so the tools it gives cannot be found '
+                'or used right now. Tell the person if they ask for something it does.'
+            ) in SHOWN[0][0]
+
+
+@HANGS
+def test_a_kit_service_that_hangs_leaves_the_gateway_answering_and_the_model_is_told(
+    hanging: Callable[[], AbstractContextManager[str]],
+    gateway: str,
+    marcels_key: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main, 'KitService', functools.partial(main.KitService, answers_within=0.2))
+    with hanging() as address:
+        for marcel in _marcel(gateway, f'{address}/mcp', marcels_key, tmp_path, monkeypatch):
+            reply = _ask(marcel, 'Who am I?')
+
+            assert reply_text(reply) == 'Said: {"id": "owner", "name": "the owner"}'
+            assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+            assert f'- {SERVICE}: Not answering right now. Load it to try again.' in SHOWN[0][0].splitlines()

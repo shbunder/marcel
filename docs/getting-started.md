@@ -199,7 +199,8 @@ has that group's tools. Loading also checks the tools at the group's own address
 they have changed, marcel-agent reads them again and offers the new ones from the next message. Tool
 calls go to the group's own address as well.
 
-Marcel keeps answering when a service is down. If the service was already down when marcel-agent
+Marcel keeps answering when a service is down. A service that takes more than five seconds to open a
+session counts as down too, so a message can take that much longer while one hangs. If the service was already down when marcel-agent
 started, the AI sees the line "Not answering right now" for it, and marcel-agent tries again at every
 message. If the AI loads a group or calls a tool while the service is down, it is told that the service
 is not answering, that nothing was done, and to try again later.
