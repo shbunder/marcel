@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Any
 
+import anyio.to_thread
 import pytest
 from pydantic_ai.messages import ModelMessage, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -358,8 +359,7 @@ class HeldJobs:
         self.started.append(job)
         self.during.append(self.marcel.jobs.of('ann'))
         self.started_one.set()
-        if 'Ben' not in job:
-            await self.may_end.wait()
+        await self.may_end.wait()
         yield 'Done: ' + job.split(': ', 1)[1].split('\\n')[0]
 
     def let_them_end(self) -> None:
@@ -406,25 +406,48 @@ def test_a_job_cancelled_while_an_earlier_one_runs_does_not_run_and_the_next_one
     assert [note['instruction'] for note in job_notes(marcel)] == [BINS, 'Feed the cat.']
 
 
+async def nothing_else_moves() -> None:
+    """Returns once everything else in the server waits for the caller, however slow the machine is (TEST-1).
+
+    Counted in turns of the event loop, not in seconds. A busy machine makes each one longer, not more of them.
+    Only work in a worker thread (the conversation store's) takes a number of turns that depends on the
+    machine, so while there is any the count starts again.
+    """
+    threads = anyio.to_thread.current_default_thread_limiter()
+    quiet_turns = 0
+    while quiet_turns < 1000:
+        await asyncio.sleep(0)
+        quiet_turns = 0 if threads.borrowed_tokens else quiet_turns + 1
+
+
 def test_one_members_slow_job_does_not_hold_up_anothers_and_each_answer_reaches_its_own_member(
     marcel: AppDriver,
-    held: HeldJobs,
 ) -> None:
+    kept_during_anns_job: list[dict[str, list[str]]] = []
+
+    async def kept(member: str) -> list[str]:
+        conversation = await marcel.conversations.of(member).load(member, scope=member)
+        messages = [] if conversation is None else conversation.messages
+        return [note.content for message in messages if (note := job_note_in(message))]
+
+    async def anns_is_slow(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        if 'Remind Ben of football.' in str(messages):
+            yield 'Football tonight.'
+        else:
+            # As slow as can be: whatever does not wait for Ann's job is done before it ends.
+            await nothing_else_moves()
+            kept_during_anns_job.append({'ann': await kept('ann'), 'ben': await kept('ben')})
+            yield 'Bins tonight.'
+
     marcel.jobs.add('ann', BINS, NOW, 'once')
     marcel.jobs.add('ben', 'Remind Ben of football.', NOW, 'once')
 
-    with marcel.agent.override(model=FunctionModel(stream_function=held.reply)):
-        running = held.portal.start_task_soon(marcel.server.state.jobs.run_due)
-        deadline = time.monotonic() + 3
-        while not (bens := so_far(marcel, BEN)) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        anns_meanwhile = so_far(marcel)
-        held.let_them_end()
-        running.result(timeout=3)
+    with marcel.agent.override(model=FunctionModel(stream_function=anns_is_slow)):
+        marcel.run_due_jobs()
 
-    assert [message['content']['instruction'] for message in bens] == ['Remind Ben of football.']
-    assert anns_meanwhile == []
-    assert [note['instruction'] for note in job_notes(marcel)] == [BINS]
+    assert kept_during_anns_job == [{'ann': [], 'ben': ['Football tonight.']}]
+    assert stored_notes(marcel, 'ann') == ['Bins tonight.']
+    assert stored_notes(marcel, 'ben') == ['Football tonight.']
 
 
 def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during_the_job(
