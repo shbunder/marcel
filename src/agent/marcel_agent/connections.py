@@ -167,10 +167,25 @@ def _written(value: Any) -> str:
 class _ConnectionService(MCPToolset[MemberDeps]):
     """One connection service, as the member of this turn may use it."""
 
-    def __init__(self, url: str, *, lists_within: float, **settings: Any) -> None:
-        """`lists_within`: seconds it is given to list its tools. A tool call keeps the library's own limit."""
+    def __init__(self, url: str, *, who: str, lists_within: float, **settings: Any) -> None:
+        """`who`: what the AI and the log call it. `lists_within`: seconds it is given to list its tools. A tool
+        call keeps the library's own limit."""
         super().__init__(url, **settings)
+        self._who = who
         self.lists_within = lists_within
+
+    async def __aexit__(self, *args: Any) -> bool | None:
+        # A gateway that was never reached has nothing to close. One that hung later has.
+        if not self.is_running:
+            return None
+        try:
+            return await super().__aexit__(*args)
+        except Exception as error:
+            # A connection that broke earlier is reported again here. The turn has no more need of it.
+            if not _by_the_service(error):
+                raise
+            _log.warning('The session of the %s broke before it was closed', self._who, exc_info=error)
+            return None
 
     async def list_tools(self) -> list[mcp_types.Tool]:
         """The service's tools. Raises TimeoutError when they do not come in time."""
@@ -191,10 +206,35 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
+        """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
+        the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
         self._ask_first(tool_args, ctx, tool)
-        # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
-        # connection service offers yet, so no test can tell it from None. KIT-1b.
-        return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
+        if not self.client.is_connected():
+            raise ToolFailed(call_not_sent(self._who))
+        caller = self._caller()
+        caller.refused = False
+        try:
+            # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
+            # connection service offers yet, so no test can tell it from None. KIT-1b.
+            return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
+        except Exception as error:
+            if not _by_the_service(error):
+                raise
+            _log.warning('The call of %s went wrong at the %s', name, self._who, exc_info=error)
+            answered = _answered_with(error)
+            if answered is not None and answered.code == mcp_types.INVALID_PARAMS:
+                # The service says that the call itself was not right, so it did nothing. The library never gives this
+                # code by itself. Of any other error, such as a status 500, nobody can say whether the tool had worked.
+                raise
+            # Another call at the same moment can be the one that was refused, so this too is said not to be known.
+            reported = CALLER_REFUSED if caller.refused else _for_the_ai(answered)
+            raise ToolFailed(not_known_whether_done(self._who, reported)) from error
+
+    def _caller(self) -> '_Caller':
+        """Who is calling, as it goes with every request of this turn."""
+        auth = self.client.transport.auth
+        assert isinstance(auth, _Caller)
+        return auth
 
     def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
@@ -236,7 +276,7 @@ class _Gateway(_ConnectionService):
     that refuses the member's token still ends the turn, and so does a fault in our own code."""
 
     def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
-        super().__init__(url, **settings)
+        super().__init__(url, who=f'connection service at {url}', **settings)
         self._url = url
         self._kits = tuple(kits)
         # None would read as "up" just the same. KIT-8.
@@ -248,24 +288,11 @@ class _Gateway(_ConnectionService):
         try:
             return await super().__aenter__()
         except Exception as error:
-            if self._refused() or not _by_the_service(error):
+            if self._caller().refused or not _by_the_service(error):
                 raise
             _log.warning('The gateway at %s could not be reached', self._url, exc_info=error)
             self._down = True
             return self
-
-    async def __aexit__(self, *args: Any) -> bool | None:
-        # A gateway that was never reached has nothing to close. One that hung later has.
-        if not self.is_running:
-            return None
-        try:
-            return await super().__aexit__(*args)
-        except Exception as error:
-            # A connection that broke earlier is reported again here. The turn has no more need of it.
-            if not _by_the_service(error):
-                raise
-            _log.warning('The session of the gateway at %s broke before it was closed', self._url, exc_info=error)
-            return None
 
     async def get_instructions(self, ctx: RunContext[MemberDeps]) -> InstructionPart:
         """Under the gateway's own key, an empty block while it answers and one sentence while it
@@ -278,7 +305,7 @@ class _Gateway(_ConnectionService):
         try:
             return await super().list_tools()
         except Exception as error:
-            if self._refused() or not _by_the_service(error):
+            if self._caller().refused or not _by_the_service(error):
                 raise
             _log.warning(
                 'The gateway at %s opened a session but did not give its list of tools', self._url, exc_info=error
@@ -298,17 +325,18 @@ class _Gateway(_ConnectionService):
             _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
         return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
 
-    def _refused(self) -> bool:
-        """Whether the gateway refused the member's token. To the library that is an error like any other."""
-        auth = self.client.transport.auth
-        return isinstance(auth, MembersToken) and auth.refused
-
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
 """What the library raises for a service that goes wrong: its connection fails or breaks, it takes too long, it
 answers with an error, or with something that is not what was asked for."""
-_SAID_OF_THE_SERVICE = ('Unsupported protocol version from the server', 'Reached auto-pagination limit')
-"""Two more such faults, which the library raises as a plain RuntimeError: only its words tell them from others."""
+_SAID_OF_THE_SERVICE = (
+    'Unsupported protocol version from the server',
+    'Reached auto-pagination limit',
+    'has an output schema but did not return structured content',
+    'Invalid structured content returned by tool',
+)
+"""More such faults, which the library raises as a plain RuntimeError: only its words tell them from others. The last
+two are of a tool that answered, and so may have done its work, but not with what it promised."""
 
 
 def _by_the_service(error: BaseException | None) -> bool:
@@ -319,6 +347,39 @@ def _by_the_service(error: BaseException | None) -> bool:
             return True
         error = error.__cause__
     return False
+
+
+def _answered_with(error: BaseException | None) -> MCPError | None:
+    """The error the service answered a call with, or the library put in the place of its answer, if there is one."""
+    while error is not None and not isinstance(error, MCPError):
+        error = error.__cause__
+    return error
+
+
+def _for_the_ai(answered: MCPError | None) -> str | None:
+    """What was reported of a call that went wrong. What the library says of an answer it cannot read is left out:
+    it is for developers."""
+    return None if answered is None or answered.code == mcp_types.PARSE_ERROR else answered.message
+
+
+CALLER_REFUSED = 'the service refused the sign-in it was called with'
+
+
+def not_known_whether_done(who: str, reported: str | None) -> str:
+    """What the AI is told when a tool call went wrong after it may have reached the service."""
+    said = (
+        f'The {who} did not answer this call as it should, so it is not known whether what was asked was done. '
+        'Do not ask for it again on your own: tell the person, who can decide whether to try again.'
+    )
+    return said if reported is None else f'{said} What was reported: {reported}'
+
+
+def call_not_sent(who: str) -> str:
+    """What the AI is told of a call after one that broke the connection. The next message opens a new one."""
+    return (
+        f'The connection to the {who} broke earlier, so this call was not sent. '
+        'Tell the person, who can try again with their next message.'
+    )
 
 
 def gateway_not_answering(url: str) -> str:
@@ -359,21 +420,33 @@ def members_token(ctx: RunContext[MemberDeps]) -> str:
     return ctx.deps.connections_token
 
 
-class MembersToken(httpx2.Auth):
-    """Puts the member's own token on every request to a gateway, and remembers whether it was refused."""
+class _Caller(httpx2.Auth):
+    """Says with every request who is calling, and remembers whether the service refused them. To the library
+    that is an error like any other."""
 
-    def __init__(self, token: str) -> None:
-        self._token = token
-        self.refused = False
+    refused = False
+
+    def _bearer(self) -> str:
+        raise NotImplementedError
 
     def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
-        request.headers[_AUTHORIZATION] = f'Bearer {self._token}'
+        request.headers[_AUTHORIZATION] = f'Bearer {self._bearer()}'
         response = yield request
         if response.status_code in _TOKEN_REFUSED:
             self.refused = True
 
 
-class SignedNote(httpx2.Auth):
+class MembersToken(_Caller):
+    """Puts the member's own token on every request to a gateway."""
+
+    def __init__(self, token: str) -> None:
+        self._token = token
+
+    def _bearer(self) -> str:
+        return self._token
+
+
+class SignedNote(_Caller):
     """Puts a newly signed note on every request, as its bearer token. A note lasts a minute and a
     turn can last fifteen, so one note per turn would not do."""
 
@@ -389,9 +462,8 @@ class SignedNote(httpx2.Auth):
         self._sign = functools.partial(notes.signed, member=member, role=role, audience=audience)
         self._clock = clock
 
-    def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
-        request.headers[_AUTHORIZATION] = f'Bearer {self._sign(now=self._clock())}'
-        yield request
+    def _bearer(self) -> str:
+        return self._sign(now=self._clock())
 
 
 # A kit service, one group at a time.
@@ -449,7 +521,7 @@ class _Group(_ConnectionService):
     The service is opened at the first call."""
 
     def __init__(self, url: str, *, service: str, **settings: Any) -> None:
-        super().__init__(url, **settings)
+        super().__init__(url, who=f'{service} service', **settings)
         self._url = url
         self._service = service
 
@@ -466,12 +538,12 @@ class _Group(_ConnectionService):
             # The MCP library needs the list once per session, to check an answer, and would ask for it after
             # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
             await self.list_tools()
-            return await super().call_tool(name, tool_args, ctx, tool)
-        except (RuntimeError, httpx2.HTTPError, TimeoutError, MCPError) as error:
-            # The library reports a service it cannot reach as a RuntimeError, caused by the HTTP error. The last
-            # two come from the list alone: of a call, the library tells the AI itself.
+        except Exception as error:
+            if not _by_the_service(error):
+                raise
             _log.warning('%s could not be reached at %s', name, self._url, exc_info=error)
             raise ToolFailed(not_answering(self._service)) from error
+        return await super().call_tool(name, tool_args, ctx, tool)
 
 
 def not_answering(service: str) -> str:
@@ -535,7 +607,13 @@ class KitService:
 
     def _reader(self, address: str, note: 'SignedNote') -> _ConnectionService:
         """To read the service's tools with at this address, outside any turn's tools."""
-        return _ConnectionService(address, auth=note, init_timeout=self._answers_within, lists_within=self.lists_within)
+        return _ConnectionService(
+            address,
+            who=f'{self.service} service',
+            auth=note,
+            init_timeout=self._answers_within,
+            lists_within=self.lists_within,
+        )
 
     async def refresh(self) -> bool:
         """Read the service's groups and tools at its address for all groups. False if it did not answer;

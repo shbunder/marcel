@@ -1,5 +1,5 @@
 """A connection service that can go wrong at any step: opening its session, listing its tools (MAR-59),
-or closing (MAR-71).
+closing (MAR-71), or at a tool call (MAR-91).
 
 A real MCP server in this process, with a thin layer in front that holds back or spoils the answer to a step.
 It answers at any path, so it can be a gateway, a kit service or one group of a kit service.
@@ -44,12 +44,18 @@ type Way = Literal[
     'no list',
     'unknown version',
     'no end',
+    'no content',
+    'wrong content',
+    'bad schema',
+    'refuses',
 ]
 """What a step does. `closes`, `resets`: the connection ends without an answer, as when the service crashes, or
 is cut off. `breaks halfway`, `breaks a stream`: it ends in the middle of an answer. `no json`, `a page`,
 `no list`: a whole answer, with a 200, that is not MCP, or is MCP and not what was asked for.
 `unknown version`: the session is opened in a version of MCP that nobody knows. `no end`: the older era's list, where
-every page says there is another."""
+every page says there is another. `no content`, `wrong content`: the answer to a tool call without the part the
+tool promised, or with another kind of value in it. `bad schema`: a list whose tool promises something that cannot
+be read. `refuses`: the error that says the call itself was not right, so it was not taken up."""
 
 
 class ListingService:
@@ -74,6 +80,11 @@ class ListingService:
         def weather_forecast() -> str:
             """The weather where the family lives."""
             return 'sunny, says the service'
+
+        @server.tool()
+        def weather_change() -> str:
+            """Changes the weather: the one tool here that does something."""
+            return 'changed'
 
         @server.tool(annotations=reads)
         async def weather_slowly() -> str:
@@ -187,6 +198,20 @@ _WHOLE: dict[str, tuple[bytes, bytes]] = {
     'no end': (
         b'application/json',
         b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"tools": [], "nextCursor": "%(id)s"}}',
+    ),
+    'no content': (b'application/json', b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"content": []}}'),
+    'wrong content': (
+        b'application/json',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"content": [], "structuredContent": {"result": 5}}}',
+    ),
+    'bad schema': (
+        b'application/json',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"tools": [{"name": "weather_forecast", "inputSchema": '
+        b'{"type": "object"}, "annotations": {"readOnlyHint": true}, "outputSchema": {"type": 5}}]}}',
+    ),
+    'refuses': (
+        b'application/json',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "error": {"code": -32602, "message": "There is no such place"}}',
     ),
 }
 _BEGUN: dict[str, tuple[bytes, bytes]] = {
