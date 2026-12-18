@@ -190,12 +190,15 @@ def test_a_long_job_is_not_cut_off_after_fifty_steps(marcel: AppDriver) -> None:
 
 
 # Claude's conversation is kept as one copy; another provider's as two, the model's beside the whole (MODEL-1b).
-BOTH_STORES = pytest.mark.parametrize('settings', [None, Settings(model='openai:gpt-5')], ids=['claude', 'gpt-5'])
+# Each names its model: left out, it is the one the shell names, and `make other-provider` names GPT-5.
+CLAUDE = Settings(model='anthropic:claude-opus-5-5')
+GPT_5 = Settings(model='openai:gpt-5')
+BOTH_STORES = pytest.mark.parametrize('settings', [CLAUDE, GPT_5], ids=['claude', 'gpt-5'])
 
 
 @BOTH_STORES
 def test_no_message_from_the_member_starts_while_the_note_is_written(
-    settings: Settings | None, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     busy_while_saving: list[bool] = []
     with start_marcel(settings) as marcel:
@@ -516,7 +519,7 @@ def test_a_job_still_running_when_the_server_stops_is_stopped_with_it() -> None:
 
 @BOTH_STORES
 def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
-    settings: Settings | None, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with (
         caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'),
@@ -706,7 +709,7 @@ def test_an_unreadable_job_file_leaves_the_conversation_as_it_is(marcel: AppDriv
 
 @BOTH_STORES
 def test_a_note_already_kept_but_not_yet_off_the_job_list_is_shown_once(
-    settings: Settings | None, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with start_marcel(settings) as marcel:
         store = marcel.conversations.of('ann')
@@ -731,7 +734,7 @@ def test_a_note_already_kept_but_not_yet_off_the_job_list_is_shown_once(
         shown_after = so_far(marcel)
 
     # Another provider's save writes twice, the model's copy second: the app loads after each.
-    writes = 1 if settings is None else 2
+    writes = {CLAUDE.model: 1, GPT_5.model: 2}[settings.model]
     assert in_both_places == [(2, 2)] * writes
     assert [message['content']['instruction'] for message in shown_after] == [BINS, 'Feed the cat.']
     # The same notes by the same ids, so nothing moves in the app at its next refresh.
@@ -740,7 +743,7 @@ def test_a_note_already_kept_but_not_yet_off_the_job_list_is_shown_once(
 
 @BOTH_STORES
 def test_a_note_that_joins_the_conversation_while_the_app_loads_it_is_shown_once(
-    settings: Settings | None, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with start_marcel(settings) as marcel:
         run = marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
