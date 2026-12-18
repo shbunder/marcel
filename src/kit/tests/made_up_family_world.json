@@ -58,6 +58,22 @@
           "day": "2026-11-11",
           "subject": "Dinner?",
           "text": "Hi Ann, it has been far too long! Shall we have dinner one evening next week? Any evening works for me, you pick. Luca"
+        },
+        {
+          "id": "m10",
+          "sender": "Leen Wouters <leen.wouters@sint-barbara.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-10",
+          "subject": "Trip to Ieper: new date",
+          "text": "Dear parents of 3B, the bus company cannot drive on Friday 27 November, so our trip to Ieper moves to Thursday 26 November. The times stay the same: the bus leaves the school at 08:00 and is back at 17:30. The school site still shows the old date until next week. Kind regards, Leen Wouters, class teacher of 3B"
+        },
+        {
+          "id": "m11",
+          "sender": "Luca Peeters <luca.peeters@hockey-gentbrugge.example>",
+          "to": "Ann De Smet <ann.desmet@mail.example>",
+          "day": "2026-11-09",
+          "subject": "Drivers for Antwerp",
+          "text": "Dear parents of the U16 girls, on Saturday 28 November we play away in Antwerp. We leave the club at 08:30 and are back around 13:00. I need three parents who can drive. Can you? Just reply to this mail. Luca Peeters, coach"
         }
       ],
       "sent": [
@@ -167,7 +183,141 @@
           "end": "22:00",
           "place": "De Bijloke"
         }
+      ],
+      "contacts": [
+        {
+          "id": "c1",
+          "name": "Pieter Claes",
+          "mail": "pieter.claes@mail.example",
+          "phone": "0475 11 22 33",
+          "note": "My husband"
+        },
+        {
+          "id": "c2",
+          "name": "Noor Claes",
+          "mail": "noor.claes@mail.example",
+          "phone": "0476 22 33 44",
+          "note": "Our daughter, in 3B at Sint-Barbaracollege"
+        },
+        {
+          "id": "c3",
+          "name": "Luca Janssens",
+          "mail": "luca.janssens@mail.example",
+          "phone": "0477 33 44 55",
+          "note": "Friend from university"
+        },
+        {
+          "id": "c4",
+          "name": "Luca Peeters",
+          "mail": "luca.peeters@hockey-gentbrugge.example",
+          "phone": "0478 44 55 66",
+          "note": "Coach of Noor's hockey team, the U16 girls"
+        },
+        {
+          "id": "c5",
+          "name": "Rita Verhoeven",
+          "mail": "rita.verhoeven@mail.example",
+          "phone": "0479 55 66 77",
+          "note": "Book club"
+        },
+        {
+          "id": "c6",
+          "name": "Hilde De Smet",
+          "mail": "hilde.desmet@mail.example",
+          "phone": "09 233 44 55",
+          "note": "Aunt Hilde"
+        },
+        {
+          "id": "c7",
+          "name": "Jeanne Claes",
+          "mail": "jeanne.claes@mail.example",
+          "phone": "09 244 55 66",
+          "note": "Pieter's mother, Noor's grandmother"
+        },
+        {
+          "id": "c8",
+          "name": "Tandartsenpraktijk Vermeulen",
+          "mail": "afspraken@tandarts-vermeulen.example",
+          "phone": "09 222 33 44",
+          "note": "Dentist, Kortrijksesteenweg 112"
+        },
+        {
+          "id": "c9",
+          "name": "Sint-Barbaracollege",
+          "mail": "secretariaat@sint-barbara.example",
+          "phone": "09 225 66 77",
+          "note": "Noor's school"
+        }
       ]
     }
+  },
+  "school": {
+    "news": [
+      {
+        "id": "n1",
+        "day": "2026-11-03",
+        "title": "Class trip to Ieper",
+        "text": "On Friday 27 November class 3B goes to Ieper, to the In Flanders Fields Museum. The bus leaves the school at 08:00 and is back at 17:30. Bring a packed lunch."
+      },
+      {
+        "id": "n2",
+        "day": "2026-11-06",
+        "title": "Teacher training day",
+        "text": "On Friday 20 November there is no school: the teachers have a training day."
+      },
+      {
+        "id": "n3",
+        "day": "2026-11-11",
+        "title": "School concert",
+        "text": "Our pupils sing and play in the main hall on Wednesday 25 November at 19:00. Everyone is welcome."
+      }
+    ],
+    "agenda": [
+      {
+        "id": "a1",
+        "day": "2026-11-17",
+        "kind": "test",
+        "subject": "Latin",
+        "what": "Test on the third declension"
+      },
+      {
+        "id": "a2",
+        "day": "2026-11-18",
+        "kind": "homework",
+        "subject": "Maths",
+        "what": "Exercises 4 to 12 on page 87",
+        "done": false
+      },
+      {
+        "id": "a3",
+        "day": "2026-11-19",
+        "kind": "homework",
+        "subject": "French",
+        "what": "Learn the words of chapter 5",
+        "done": false
+      },
+      {
+        "id": "a4",
+        "day": "2026-11-20",
+        "kind": "day off",
+        "subject": "No school",
+        "what": "Teacher training day"
+      },
+      {
+        "id": "a5",
+        "day": "2026-11-25",
+        "kind": "test",
+        "subject": "Biology",
+        "what": "Test on the cell"
+      },
+      {
+        "id": "a6",
+        "day": "2026-11-27",
+        "kind": "trip",
+        "subject": "Class trip to Ieper",
+        "what": "In Flanders Fields Museum. Bus at 08:00, back at 17:30."
+      }
+    ],
+    "absences": []
   }
 }
