@@ -101,13 +101,17 @@ class StandInClock:
 
         Returns once everything that was due has run as far as it can.
         """
-        until = self._now + by
+        until, standing = self._now + by, 0
         while True:
             await _settled()
             due = [wake for wake, _ in self._sleeping if wake <= until]
             if not due:
                 break
-            self._now = max(self._now, min(due))
+            moved = max(self._now, min(due))
+            standing = 0 if moved > self._now else standing + 1
+            if standing > _MAX_STANDING:
+                raise AssertionError('something sleeps for no time over and over: the clock cannot move on')
+            self._now = moved
             for woken in [woken for woken in self._sleeping if woken[0] <= self._now]:
                 self._sleeping.remove(woken)
                 woken[1].set()
@@ -122,18 +126,26 @@ async def _settled() -> None:
     going, and most tasks go no further than a few turns. A plain task, client or tool runs in a
     worker thread, which its task only waits on: while one holds a place in anyio's threads, wait.
     """
+    deadline = anyio.current_time() + _THREAD_PATIENCE
     while True:
         for _ in range(_TURNS):
             await anyio.lowlevel.checkpoint()
         await anyio.wait_all_tasks_blocked()
         if anyio.to_thread.current_default_thread_limiter().borrowed_tokens == 0:
             return
+        if anyio.current_time() > deadline:
+            raise AssertionError(
+                f'a worker thread is still going after {_THREAD_PATIENCE} seconds: the clock cannot move on'
+            )
         # Real time, for real work in a thread: the clock itself does not move.
         await anyio.sleep(_THREAD_WAIT)
 
 
 _TURNS = 20
 _THREAD_WAIT = 0.001
+_THREAD_PATIENCE = 10
+_MAX_STANDING = 1000
+"""How often sleepers may be woken without the time moving on, before the stand-in clock calls it stuck."""
 
 
 @contextlib.asynccontextmanager

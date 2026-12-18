@@ -10,10 +10,13 @@ the data is theirs, and the connector's tools read it from there.
 Every test runs on a stand-in clock: time moves only when the test moves it.
 """
 
+import functools
 import hashlib
 import logging
+import os
 import threading
-from collections.abc import AsyncGenerator, Callable
+import time
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -136,6 +139,20 @@ def bank_transactions(folder: Folder) -> Transactions:
 
 
 SERVICE = serve_('example-family', news, bank, kit=1)
+
+
+@pytest.fixture(autouse=True)
+def server_far_from_the_family() -> Iterator[None]:
+    """The server's own clock in another time zone than the family's, so the kit cannot mix the two up unseen."""
+    before = os.environ.get('TZ')
+    os.environ['TZ'] = 'Pacific/Auckland'
+    time.tzset()
+    yield
+    if before is None:
+        del os.environ['TZ']
+    else:
+        os.environ['TZ'] = before
+    time.tzset()
 
 
 @pytest.fixture(autouse=True)
@@ -276,7 +293,8 @@ async def test_a_member_task_is_handed_the_members_own_client_caller_and_sign_in
 
     @bank_seen.every('1h')
     def seen_who(bank: Bank, caller: Caller, sign_in: SignIn) -> None:
-        """A plain task: it runs in a worker thread."""
+        """A plain task: it runs in a worker thread, and takes a moment, as real work does."""
+        time.sleep(0.02)
         handed.append(
             (bank.username, f'{caller.member}/{caller.role}', sign_in['password'], threading.current_thread())
         )
@@ -311,6 +329,24 @@ async def test_a_member_task_runs_once_a_day_at_its_hour_on_the_familys_clock(ke
     assert await call(keep, ANN, 'bank_transactions') == {'transactions': [1, 2, 3]}
 
 
+async def test_a_daily_task_started_before_its_hour_runs_again_at_that_hour_the_same_day(keep: Keep) -> None:
+    early = Connector('early', 'Fetched before breakfast', for_='everyone')
+
+    @early.every('daily 03:30')
+    async def early_fetch() -> None:
+        """Counts its runs."""
+        RUNS.append(('early_fetch', None))
+
+    clock = StandInClock(datetime(2026, 12, 19, 1, 0, tzinfo=ZONE))
+    async with up(keep, clock, serve_('example-family', early, kit=1)):
+        await clock.advance(timedelta(hours=2, minutes=29))
+        assert runs_of('early_fetch') == 1
+        await clock.advance(timedelta(minutes=1))
+        assert runs_of('early_fetch') == 2
+        await clock.advance(timedelta(minutes=1))
+        assert runs_of('early_fetch') == 2
+
+
 async def test_a_member_who_switches_off_loses_the_kept_data_and_the_task_stops(
     keep: Keep, clock: StandInClock
 ) -> None:
@@ -337,7 +373,7 @@ async def test_a_member_who_switched_off_is_no_longer_run_nor_shown(keep: Keep, 
 
 
 async def test_a_member_who_switches_off_while_a_run_is_going_gets_no_data_back(
-    keep: Keep, clock: StandInClock
+    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
 ) -> None:
     gate = anyio.Event()
     gated = Connector('gated', 'A bank that answers slowly', for_='everyone', sign_in=bank.sign_in)
@@ -352,13 +388,18 @@ async def test_a_member_who_switches_off_while_a_run_is_going_gets_no_data_back(
     async with running(service, caller=ANN, keep=keep) as web:
         await web.post('/connections/gated/sign-in', json={'values': {'username': 'a', 'password': 'pw'}})
 
-    async with up(keep, clock, service) as web:
-        async with running(service, caller=ANN, keep=keep) as app:
-            await app.post('/connections/gated/switch-off', json={})
-        gate.set()
-        await clock.advance()
+    with caplog.at_level(logging.WARNING, logger='marcel_kit'):
+        async with up(keep, clock, service):
+            await clock.advance(timedelta(hours=1))
+            async with running(service, caller=ANN, keep=keep) as app:
+                await app.post('/connections/gated/switch-off', json={})
+            gate.set()
+            await clock.advance()
 
     assert not (keep.data / 'connectors' / 'gated' / hashlib.sha256(b'ann').hexdigest()).exists()
+    assert 'gated_fetch for ann was still running at 2026-12-18T11:00:00+01:00, so that run was skipped' in (
+        caplog.messages
+    )
 
 
 async def test_a_member_who_is_now_a_child_no_longer_has_the_adults_task(keep: Keep, clock: StandInClock) -> None:
@@ -405,7 +446,7 @@ async def test_a_run_still_going_when_the_next_is_due_is_skipped_and_noted(
         await clock.advance(timedelta(minutes=1))
         assert runs_of('slow_crawl') == 2
 
-    assert 'slow_crawl was still running at 2026-12-18T10:30:00+01:00, so that run was skipped' in caplog.text
+    assert 'slow_crawl was still running at 2026-12-18T10:30:00+01:00, so that run was skipped' in caplog.messages
 
 
 async def test_a_plain_task_still_going_does_not_hold_up_stopping_the_service(keep: Keep, clock: StandInClock) -> None:
@@ -555,6 +596,7 @@ async def test_an_unexpected_error_shows_only_its_kind_as_its_message_may_hold_a
         shown = row(await health(web), 'bank_fetch', 'ann')
 
     assert shown['lastError'] == {'at': at(START), 'error': f'ConnectionError {IN_THE_LOG}'}
+    assert 'bank_fetch for ann failed' in caplog.messages
     assert 'https://bank.example/login?user=ann-at-bank&pass=hunter2 answered 500' in caplog.text
 
 
@@ -594,6 +636,8 @@ async def test_an_entry_of_a_list_is_never_in_an_error(keep: Keep, clock: StandI
     async with up(keep, clock, service) as web:
         assert row(await health(web), 'feeds_fetch', 'ben')['lastError'] == {'at': at(START), 'error': '••• said no'}
 
+    assert 'stopped' not in keep.entry('ben', 'feeds')  # there is no sign-in to stop
+
 
 async def test_health_counts_the_failed_runs_in_a_row_until_one_succeeds(keep: Keep, clock: StandInClock) -> None:
     OUTSIDE['news_down'] = True
@@ -617,12 +661,47 @@ async def test_health_counts_the_failed_runs_in_a_row_until_one_succeeds(keep: K
     )
 
 
-async def test_health_keeps_what_it_showed_across_a_restart(keep: Keep, clock: StandInClock) -> None:
-    async with up(keep, clock) as web:
+async def test_health_keeps_what_it_showed_across_a_restart(keep: Keep) -> None:
+    new_york = ZoneInfo('America/New_York')
+    start = datetime(2026, 12, 18, 4, 0, tzinfo=new_york)
+    gate = anyio.Event()
+    slow = Connector('slow', 'A task that takes long', for_='everyone')
+
+    @slow.every('30m')
+    async def slow_crawl() -> None:
+        """Waits for the test to let it finish."""
+        await gate.wait()
+
+    service = serve_('example-family', news, slow, kit=1)
+    OUTSIDE['news_down'] = True
+    clock = StandInClock(start)
+    async with up(keep, clock, service) as web:
+        await clock.advance(timedelta(minutes=30))
+        gate.set()
+        await clock.advance()
         before = await health(web)
 
-    async with up(keep, StandInClock(START + timedelta(minutes=5))) as web:
-        assert await health(web) == before
+    async with up(keep, StandInClock(start + timedelta(minutes=35)), service) as web:
+        after = await health(web)
+
+    assert after == before
+    assert [(shown['lastRun'], shown['lastError'], shown['failedInARow'], shown['lastSkipped']) for shown in after] == [
+        (
+            '2026-12-18T04:30:00-05:00',
+            {'at': '2026-12-18T04:30:00-05:00', 'error': f'ConnectionError {IN_THE_LOG}'},
+            2,
+            None,
+        ),
+        ('2026-12-18T04:00:00-05:00', None, 0, '2026-12-18T04:30:00-05:00'),
+    ]
+
+
+async def test_nothing_is_written_down_in_a_minute_when_nothing_ran(keep: Keep, clock: StandInClock) -> None:
+    async with up(keep, clock):
+        written = (keep.data / 'tasks.json').stat().st_ino
+        await clock.advance(timedelta(minutes=1))
+
+        assert (keep.data / 'tasks.json').stat().st_ino == written
 
 
 async def test_an_error_without_words_is_named_by_its_kind_too(keep: Keep, clock: StandInClock) -> None:
@@ -708,7 +787,7 @@ async def test_a_service_that_cannot_write_down_its_tasks_keeps_running_them(
         shown = row(await health(web), 'news_refresh')
 
     assert (runs_of('news_refresh'), shown['lastSuccess']) == (2, at(START + timedelta(minutes=30)))
-    assert 'could not write down how the tasks went' in caplog.text
+    assert f'could not write down how the tasks went, in {keep.data}' in caplog.messages
     assert sorted(path.name for path in keep.data.iterdir()) == ['connectors', 'tasks.json']
 
 
@@ -741,6 +820,17 @@ def test_a_folder_refuses_a_name_that_is_not_a_plain_file_name(tmp_path: Path, n
         folder.write(name, {})
     with pytest.raises(ValueError, match='a plain file name'):
         folder.read(name)
+
+
+async def test_the_service_writes_down_whom_it_met_once_and_on_a_tool_call_too(keep: Keep) -> None:
+    met = keep.data / 'sign-ins' / hashlib.sha256(b'ben').hexdigest()
+    await call(keep, BEN, 'news_headlines')
+    written = met.stat().st_ino
+    await looks(keep, BEN)
+
+    assert keep.met() == [BEN]
+    assert met.stat().st_ino == written
+    assert (keep.data / 'sign-ins').stat().st_mode & 0o777 == 0o700
 
 
 async def test_a_members_folder_is_theirs_alone_on_the_server(keep: Keep, clock: StandInClock) -> None:
@@ -800,12 +890,14 @@ def test_a_task_takes_only_what_the_kit_hands_it() -> None:
     )
 
 
-def test_a_family_task_has_no_caller_and_no_sign_in() -> None:
+@pytest.mark.parametrize('takes', [Caller, SignIn])
+def test_a_family_task_has_no_caller_and_no_sign_in(takes: type) -> None:
     connector = Connector('news', 'The news', for_='everyone')
 
-    def news_refresh(caller: Caller, sign_in: SignIn) -> None:
+    def news_refresh(handed: Any) -> None:
         """Fetch."""
 
+    news_refresh.__annotations__['handed'] = takes
     assert refusal(lambda: connector.every('1h')(news_refresh)) == (
         "news.news_refresh: connector 'news' has no sign-in and no list, so its task runs once for the family "
         'and is handed no Caller and no SignIn'
@@ -888,27 +980,78 @@ async def test_a_stand_in_clock_wakes_each_sleeper_at_its_time_and_no_sooner() -
         await clock.sleep(seconds)
         woke.append((name, clock.now()))
 
-    async with anyio.create_task_group() as group:
-        group.start_soon(sleeper, 'later', 90)
-        group.start_soon(sleeper, 'sooner', 60)
-        await clock.advance(timedelta(seconds=59))
-        assert (woke, clock.now()) == ([], START + timedelta(seconds=59))
-        await clock.advance(timedelta(seconds=40))
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as group:
+            group.start_soon(sleeper, 'later', 90)
+            group.start_soon(sleeper, 'sooner', 60)
+            await clock.advance(timedelta(seconds=59))
+            assert (woke, clock.now()) == ([], START + timedelta(seconds=59))
+            await clock.advance(timedelta(seconds=40))
 
     assert woke == [('sooner', START + timedelta(seconds=60)), ('later', START + timedelta(seconds=90))]
     assert clock.now() == START + timedelta(seconds=99)
 
 
 def test_a_stand_in_clock_starts_in_the_familys_time_zone() -> None:
-    with pytest.raises(ValueError, match="a stand-in clock starts at a time in the family's time zone"):
+    with pytest.raises(ValueError) as refused:
         StandInClock(datetime(2026, 12, 18, 10, 0))
 
+    assert str(refused.value) == (
+        "a stand-in clock starts at a time in the family's time zone, such as tzinfo=ZoneInfo(...)"
+    )
 
-def test_a_service_with_a_task_keeps_data_so_it_needs_its_data_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+
+async def test_a_stand_in_clock_says_so_when_something_sleeps_for_no_time_over_and_over() -> None:
+    clock = StandInClock(START)
+
+    async def spinning() -> None:
+        while True:
+            await clock.sleep(0)
+
+    with anyio.fail_after(10), pytest.raises(ExceptionGroup) as stuck:
+        async with anyio.create_task_group() as group:
+            group.start_soon(spinning)
+            await clock.advance(timedelta(minutes=1))
+
+    [error] = stuck.value.exceptions
+    assert str(error) == 'something sleeps for no time over and over: the clock cannot move on'
+
+
+async def test_a_stand_in_clock_says_so_when_a_worker_thread_never_finishes() -> None:
+    clock = StandInClock(START)
+    stuck = threading.Event()
+
+    try:
+        with anyio.fail_after(30), pytest.raises(ExceptionGroup) as waited:
+            async with anyio.create_task_group() as group:
+                group.start_soon(functools.partial(anyio.to_thread.run_sync, stuck.wait, abandon_on_cancel=True))
+                await clock.advance()
+    finally:
+        stuck.set()
+
+    [error] = waited.value.exceptions
+    assert str(error) == 'a worker thread is still going after 10 seconds: the clock cannot move on'
+
+
+@pytest.mark.parametrize('keeps', ['a task', 'a tool that takes a folder'])
+def test_a_service_that_keeps_data_needs_its_data_folder(monkeypatch: pytest.MonkeyPatch, keeps: str) -> None:
     monkeypatch.delenv('MARCEL_KIT_DATA', raising=False)
+    weather = Connector('weather', 'The weather', for_='everyone')
+    if keeps == 'a task':
+
+        @weather.every('1h')
+        def weather_fetch() -> None:
+            """Fetches."""
+
+    else:
+
+        @weather.tool(read_only=True, summary='I read the weather')
+        def weather_read(folder: Folder) -> Headlines:
+            """Reads."""
+            return {'fetched': 0}
 
     with pytest.raises(ValueError, match='MARCEL_KIT_DATA'):
-        serve_('example-family', news, kit=1).app()
+        serve_('example-family', weather, kit=1).app()
 
 
 def test_a_service_with_a_task_starts_on_the_familys_clock_from_its_settings(

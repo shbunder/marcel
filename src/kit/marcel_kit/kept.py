@@ -173,7 +173,8 @@ class Folder:
         The folder is not made again: one removed while a task was running (the member switched the
         connection off) stays removed, and the write fails.
         """
-        write_whole(self._file(name), json.dumps(value).encode(), make_folder=False)
+        # False and None both leave the folder unmade: no test can tell. KIT-13.
+        write_whole(self._file(name), json.dumps(value).encode(), make_folder=False)  # pragma: no mutate
 
     def _file(self, name: str) -> Path:
         if not _PLAIN_NAME.fullmatch(name):

@@ -48,6 +48,7 @@ TICK = 60
 HIDDEN = '•••'
 """What a value the member gave is replaced by in an error."""
 MAX_ERROR = 300
+TASKS_FILE = 'tasks.json'
 IN_THE_LOG = "(the details are in the service's log)"
 CONNECTED = ('on', 'stopped')
 """A member's row stays in /health while their connection is on, or stopped by the outside."""
@@ -123,8 +124,10 @@ class Background:
                 **row.shown(),
             }
             for connector, task in self.tasks
-            for (connector_id, name, member), row in sorted(self.rows.items(), key=lambda item: item[0][2] or '')
-            if (connector_id, name) == (connector.id, task.name)
+            # A task's rows are the family's one, or the members' (by id): never both, so they sort.
+            for (_, _, member), row in sorted(
+                item for item in self.rows.items() if item[0][:2] == (connector.id, task.name)
+            )
         ]
 
     def _members(self) -> list[Caller] | None:
@@ -171,13 +174,12 @@ class Background:
         row = self.rows.setdefault(key, Row())
         if row.handled is not None and _utc(task.every.next_after(row.handled, self.clock.zone)) > _utc(now):
             return
-        row.before = (row.handled, row.last_run)
-        row.handled = now
+        row.handled, handled_before = now, row.handled
         if key in self.running:
             row.last_skipped = now
             _log.warning('%s was still running at %s, so that run was skipped', _who(task, caller), now.isoformat())
             return
-        row.last_run = now
+        row.before, row.last_run = (handled_before, row.last_run), now
         self.running.add(key)
         group.start_soon(self._run, connector, task, caller, seen, key)
 
@@ -229,7 +231,7 @@ class Background:
 
     def _load(self) -> dict[tuple[str, str, str | None], Row]:
         """What happened before the service last stopped, for the tasks it still has."""
-        path = self.keep.data / 'tasks.json'
+        path = self.keep.data / TASKS_FILE
         declared = {(connector.id, task.name) for connector, task in self.tasks}
         written = json.loads(path.read_bytes()) if path.exists() else []
         return {
@@ -256,7 +258,7 @@ class Background:
         if written == self.written:
             return
         try:
-            write_whole(self.keep.data / 'tasks.json', written)
+            write_whole(self.keep.data / TASKS_FILE, written)
         except OSError:
             # The tasks go on: what /health shows is in memory. Only a restart would forget it.
             _log.exception('could not write down how the tasks went, in %s', self.keep.data)
@@ -290,7 +292,8 @@ def _words(said: str, sign_in: SignIn) -> str:
 
 def _utc(moment: datetime) -> datetime:
     """Compared in UTC: two times in the family's zone compare by the wall clock, which goes back once a year."""
-    return moment.astimezone(UTC)
+    # Any fixed offset compares by real time: UTC or the server's own (None) give the same answer. KIT-13.
+    return moment.astimezone(UTC)  # pragma: no mutate
 
 
 def _who(task: Task, caller: Caller | None) -> str:

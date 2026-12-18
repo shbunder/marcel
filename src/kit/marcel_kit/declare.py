@@ -174,9 +174,8 @@ class Connector:
                 + self._task_problems(name, function, hidden),
             )
             # Only tells the type checker what refusing a wrong `when` already made sure of. KIT-13.
-            self.tasks.append(
-                Task(function=function, every=typing.cast(Every, every), hidden=hidden)
-            )  # pragma: no mutate
+            parsed = typing.cast(Every, every)  # pragma: no mutate
+            self.tasks.append(Task(function=function, every=parsed, hidden=hidden))
             return function
 
         return declare

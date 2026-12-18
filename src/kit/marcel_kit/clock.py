@@ -84,8 +84,10 @@ class Every:
     def next_after(self, moment: datetime, zone: tzinfo) -> datetime:
         """When the task is next due after a run (or a skipped run) at `moment`."""
         if self.interval is not None:
-            # Counted in real time: on the wall clock, the night the clocks go back has an hour twice.
-            return (moment.astimezone(UTC) + self.interval).astimezone(zone)
+            # Counted in real time: on the wall clock, the night the clocks go back has an hour twice. Any
+            # fixed offset counts real time, and the kit compares times in UTC, so UTC or the server's own
+            # zone (None) give the same answer: no test can tell. KIT-13.
+            return moment.astimezone(UTC) + self.interval  # pragma: no mutate
         # Only tells the type checker what parse already made sure of: without an interval, a time of day. KIT-13.
         at = typing.cast(time, self.at)  # pragma: no mutate
         local = moment.astimezone(zone)
