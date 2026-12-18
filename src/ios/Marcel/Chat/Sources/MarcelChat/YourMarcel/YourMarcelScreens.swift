@@ -376,8 +376,10 @@ struct ToneChoice: View {
             ForEach(Tone.allCases) { one in
                 Button { tone = one } label: { card(one, isOn: one == tone) }
                     .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(one == tone ? [.isButton, .isSelected] : .isButton)
+                    // One button in words for VoiceOver. Without it, VoiceOver tools find the card's lines and its
+                    // tick ("Selected", on every card) inside the button.
+                    .accessibilityRepresentation { Button(one.spoken) { tone = one } }
+                    .accessibilityAddTraits(one == tone ? .isSelected : [])
             }
         }
     }

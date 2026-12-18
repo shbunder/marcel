@@ -25,6 +25,9 @@ public enum Tone: String, CaseIterable, Identifiable, Sendable {
         case .playful: "Rain from three. Your umbrella has been waiting for this."
         }
     }
+
+    /// What VoiceOver reads for the tone's card.
+    var spoken: String { "\(title). \(about) For example: \(example)" }
 }
 
 /// What a member makes their own: their assistant's avatar, name and tone (AVATAR-3). Behind "Create your Marcel" and
