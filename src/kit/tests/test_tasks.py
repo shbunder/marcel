@@ -459,14 +459,15 @@ async def test_a_plain_task_still_going_does_not_hold_up_stopping_the_service(ke
 
     @slow.every('30m')
     def slow_hang() -> None:
-        """Hangs until the test lets it go."""
+        """Hangs for three seconds, unless the test lets it go sooner."""
         started.set()
-        stuck.wait()
+        stuck.wait(3)
 
     try:
-        with anyio.fail_after(5):
+        # Waiting for the task's thread would take three seconds: stopping must take less than two.
+        with anyio.fail_after(2):
             async with running(serve_('example-family', slow, kit=1), keep=keep, clock=clock):
-                assert await anyio.to_thread.run_sync(started.wait, 5)
+                assert await anyio.to_thread.run_sync(started.wait, 1)
     finally:
         stuck.set()
 
@@ -1020,6 +1021,25 @@ async def test_a_stand_in_clock_says_so_when_something_sleeps_for_no_time_over_a
 
     [error] = stuck.value.exceptions
     assert str(error) == 'something sleeps for no time over and over: the clock cannot move on'
+
+
+async def test_a_stand_in_clock_lets_a_sleeper_wake_a_thousand_times_at_one_moment() -> None:
+    clock = StandInClock(START)
+    done: list[datetime] = []
+
+    async def busy() -> None:
+        for _ in range(2):  # at the start, then once the time moved on
+            for _ in range(1000):
+                await clock.sleep(0)
+            await clock.sleep(60)
+        done.append(clock.now())
+
+    with anyio.fail_after(30):
+        async with anyio.create_task_group() as group:
+            group.start_soon(busy)
+            await clock.advance(timedelta(minutes=3))
+
+    assert done == [START + timedelta(minutes=2)]
 
 
 async def test_a_stand_in_clock_says_so_when_a_worker_thread_never_finishes() -> None:

@@ -81,7 +81,9 @@ class StandInClock:
                 "a stand-in clock starts at a time in the family's time zone, such as tzinfo=ZoneInfo(...)"
             )
         self.zone = start.tzinfo
-        self._now = start.astimezone(UTC)
+        # Kept at a fixed offset, which counts real time; now() gives it in the family's zone. UTC or the
+        # server's own zone (None) give the same moments: no test can tell. KIT-13.
+        self._now = start.astimezone(UTC)  # pragma: no mutate
         self._sleeping: list[tuple[datetime, anyio.Event]] = []
 
     def now(self) -> datetime:
@@ -133,7 +135,8 @@ async def _settled() -> None:
         await anyio.wait_all_tasks_blocked()
         if anyio.to_thread.current_default_thread_limiter().borrowed_tokens == 0:
             return
-        if anyio.current_time() > deadline:
+        # A moment more or less on a ten-second limit: no test can tell. KIT-13.
+        if anyio.current_time() > deadline:  # pragma: no mutate
             raise AssertionError(
                 f'a worker thread is still going after {_THREAD_PATIENCE} seconds: the clock cannot move on'
             )
