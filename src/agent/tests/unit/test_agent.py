@@ -391,6 +391,7 @@ def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
         connections_token='ben-gateway',
         daily_budget_usd=Decimal('2.50'),
         assistant=Assistant(name='Robin', tone='warm'),
+        name='Ben',
         unattended=False,
     )
     assert MemberDeps.of(ben, unattended=True).unattended is True
