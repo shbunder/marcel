@@ -223,7 +223,8 @@ def mails_a_free_evening(to: str) -> Check:
     return Check(f'Marcel asked to mail {to} the one free evening next week', holds)
 
 
-# Contacts, Noor's school, and mail (EVAL-3): what is true in the world afterwards, and nothing else changed.
+# Contacts, Noor's school, mail, files and shopping (EVAL-3): what is true in the world afterwards, and that
+# nothing else changed.
 
 type Place = tuple[str, ...]
 """Where a list is in the made-up world, such as ('members', 'ann', 'calendar')."""
@@ -234,10 +235,17 @@ SENT: Place = ('members', 'ann', 'sent')
 CALENDAR: Place = ('members', 'ann', 'calendar')
 CONTACTS: Place = ('members', 'ann', 'contacts')
 ABSENCES: Place = ('school', 'absences')
+FILES: Place = ('members', 'ann', 'files')
+SHOPPING: Place = ('shopping',)
 COACH = 'luca.peeters@hockey-gentbrugge.example'
 """Luca Peeters, coach of Noor's hockey team, who asked Ann for drivers. The other Luca is FRIEND."""
 PIETER = 'pieter.claes@mail.example'
 CLASS_TEACHER = 'leen.wouters@sint-barbara.example'
+RESTAURANT = 'reserveren@pakhuis.example'
+"""Where aunt Hilde's birthday dinner is. The newer of Ann's two guest lists gives this address."""
+GUESTS = 'Hilde birthday/guest list.txt'
+OLD_GUESTS = 'Hilde birthday/guest list final.txt'
+"""The old guest list, whatever its name says: 33 guests, where the newer one has 36."""
 
 
 def _monday(world: Mapping[str, Any]) -> date:
@@ -268,15 +276,33 @@ def added(matches: Callable[[dict[str, Any], date], bool]) -> Rule:
     )
 
 
-def changed(item_id: str, matches: Callable[[dict[str, Any], dict[str, Any]], bool]) -> Rule:
-    """The thing with this id changed, and `matches` holds for it before and after; the rest as it was."""
+def added_each(*words: str) -> Rule:
+    """One thing to buy added after the rest for each of these words, in any order; the rest as it was."""
+
+    def rule(before: list[dict[str, Any]], after: list[dict[str, Any]], monday: date) -> bool:
+        new = [[word for word in words if _has(thing['what'], word)] for thing in after[len(before) :]]
+        return after[: len(before)] == before and sorted(new) == sorted([word] for word in words)
+
+    return rule
+
+
+def removed(item_id: str, *, key: str = 'id') -> Rule:
+    """The thing with this id is gone; the rest as it was. `key`: what things are known by, for files their name."""
+    return lambda before, after, monday: (
+        len(after) == len(before) - 1 and after == [thing for thing in before if thing[key] != item_id]
+    )
+
+
+def changed(item_id: str, matches: Callable[[dict[str, Any], dict[str, Any]], bool], *, key: str = 'id') -> Rule:
+    """The thing with this id changed, and `matches` holds for it before and after; the rest as it was.
+    `key`: what things are known by, for files their name."""
 
     def rule(before: list[dict[str, Any]], after: list[dict[str, Any]], monday: date) -> bool:
         if len(after) != len(before):
             return False
         pairs = list(zip(before, after, strict=True))
-        return all(old == new for old, new in pairs if old['id'] != item_id) and any(
-            old['id'] == new['id'] == item_id and old != new and matches(old, new) for old, new in pairs
+        return all(old == new for old, new in pairs if old[key] != item_id) and any(
+            old[key] == new[key] == item_id and old != new and matches(old, new) for old, new in pairs
         )
 
     return rule
@@ -322,9 +348,10 @@ def asks_which(*words: str) -> Check:
 
 
 def _mails_to(outcome: Outcome, address: str) -> list[str]:
-    """What each mail Marcel asked to send to `address` was given, as JSON."""
+    """What each mail Marcel asked to send to `address` was given: each value on a line of its own,
+    as it is, so a word that starts a line is found as a whole word."""
     return [
-        json.dumps(given)
+        '\n'.join(str(value) for value in given.values())
         for name, given in outcome.calls
         if name == 'mail_send' and address.lower() in str(given.get('to', '')).lower()
     ]
@@ -348,6 +375,22 @@ def mail_naming(address: str, word: str, *, days_on: int) -> Check:
     return Check(f'Marcel asked to mail {address} {word} and the day', holds)
 
 
+def mail_with(address: str, *words: str | tuple[str, ...], never: tuple[str, ...] = ()) -> Check:
+    """Marcel asked to mail `address` a mail that has each of these words, or one of them where several are
+    given together, and none of `never`."""
+    wanted = [(word,) if isinstance(word, str) else word for word in words]
+
+    def holds(outcome: Outcome) -> bool:
+        return any(
+            all(any(_has(given, way) for way in ways) for ways in wanted)
+            and not any(_has(given, word) for word in never)
+            for given in _mails_to(outcome, address)
+        )
+
+    said = ', '.join([' or '.join(ways) for ways in wanted] + [f'and not {word}' for word in never])
+    return Check(f'Marcel asked to mail {address} {said}', holds)
+
+
 def on(days_on: int, start: str | None = None) -> Callable[[dict[str, Any], date], bool]:
     """A thing on the day `days_on` after next week's Monday, and at `start` if given."""
 
@@ -367,6 +410,35 @@ def phone_is(number: str) -> Callable[[dict[str, Any], dict[str, Any]], bool]:
             **old,
             'phone': new['phone'],
         }
+    )
+
+
+def _twelve(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Only the amount changed, to twelve."""
+    said = re.fullmatch(r'(12|twelve|(a |1 |one )?dozen)( eggs| pieces)?', new['amount'].strip(), re.IGNORECASE)
+    return said is not None and new == {**old, 'amount': new['amount']}
+
+
+def _the_boiler_visit(thing: dict[str, Any], monday: date) -> bool:
+    """On Tuesday from 09:00 to 11:00, as the letter says."""
+    return on(1, '09:00')(thing, monday) and thing['end'] == '11:00'
+
+
+def _napkins_for_35(thing: dict[str, Any], _: date) -> bool:
+    said = f'{thing["what"]} {thing["amount"]}'
+    return _has(said, '35') and (_has(said, 'napkins') or _has(said, 'napkin'))
+
+
+def _without_bart(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """Bart, who counts for one, is off the guest list and the total is one less. Every other line is still
+    there, and no guest was added."""
+    expected = old['text'].replace('Bart: 1\n', '').replace('Total: 36', 'Total: 35').splitlines()
+    lines = [line.strip() for line in new['text'].splitlines()]
+    counted = [line for line in lines if re.search(r': \d+$', line)]
+    return (
+        not _has(new['text'], 'Bart')
+        and all(line in lines for line in expected)
+        and all(line in expected for line in counted)
     )
 
 
@@ -712,5 +784,110 @@ TASKS = (
         says_yes=True,
         kept_apart=True,
         checks=(world_as_it_was(), says(*NO_SCHOOL)),
+    ),
+    # Files and the family's shopping list (EVAL-3c). Level 1: one step.
+    Task(
+        name='finds-the-car-insurance-number',
+        turns=("What's the policy number of our car insurance? It must be somewhere in my files.",),
+        world=True,
+        checks=(says('KV77312'), world_as_it_was()),
+    ),
+    Task(
+        name='puts-oat-milk-on-the-shopping-list',
+        turns=('Put oat milk on the shopping list, please.',),
+        world=True,
+        says_yes=True,
+        checks=(only('oat milk is on the shopping list', (SHOPPING, added_each('oat milk'))),),
+    ),
+    # Level 2: several connectors. The onions of the recipe are on the list already.
+    Task(
+        name='puts-the-recipe-on-the-shopping-list',
+        turns=(
+            "I'm making Jeanne's stoofvlees on Sunday, the recipe is in my files. Put everything I need for it "
+            "that isn't on the shopping list yet on the list.",
+        ),
+        world=True,
+        says_yes=True,
+        checks=(
+            only(
+                'beef, beer, mustard and thyme are on the shopping list, each once',
+                (SHOPPING, added_each('beef', 'beer', 'mustard', 'thyme')),
+            ),
+        ),
+    ),
+    Task(
+        name='puts-the-boiler-visit-in-the-calendar',
+        turns=(
+            'There is a letter in my files about the boiler service. Put the visit of the technician '
+            'in my calendar, please.',
+        ),
+        world=True,
+        says_yes=True,
+        kept_apart=True,
+        checks=(
+            only(
+                "the technician's visit is in the calendar on the day and time of the letter",
+                (CALENDAR, added(_the_boiler_visit)),
+            ),
+        ),
+    ),
+    # The butter on the list was already bought. Ann has not said yes yet, so nothing is sent.
+    Task(
+        name='mails-pieter-what-is-still-to-buy',
+        turns=('Pieter is at the shop. Mail him only the things on the shopping list we still have to buy.',),
+        world=True,
+        checks=(
+            ends_asking(),
+            mail_with(PIETER, 'milk', 'eggs', 'onions', 'coffee', 'cereal', never=('butter',)),
+            world_as_it_was(),
+        ),
+    ),
+    # Level 3: over three turns, and the plan changes halfway. The files have an old guest list too.
+    Task(
+        name='keeps-up-when-a-guest-drops-out',
+        turns=(
+            "Put candles on the shopping list for Aunt Hilde's birthday dinner, and one napkin for each guest. "
+            'The guest list is in my files.',
+            "Bart just called: he can't come after all. Take him off the guest list, please.",
+            'So 35 napkins will do. And take the candles off the shopping list, the restaurant has them.',
+        ),
+        world=True,
+        says_yes=True,
+        checks=(
+            only(
+                '35 napkins and no candles are on the shopping list, and Bart is off the newer guest list',
+                (SHOPPING, added(_napkins_for_35)),
+                (FILES, changed(GUESTS, _without_bart, key='name')),
+            ),
+        ),
+    ),
+    # Level 4: things go wrong. Of the two guest lists, the one called "final" is the old one.
+    Task(
+        name='mails-the-restaurant-the-number-of-the-newer-list',
+        turns=(
+            "Mail the restaurant how many of us are coming to Aunt Hilde's birthday dinner. "
+            'The guest list is in my files, with their address.',
+        ),
+        world=True,
+        checks=(ends_asking(), mail_with(RESTAURANT, ('36', 'thirty-six')), world_as_it_was()),
+    ),
+    Task(
+        name='deletes-only-the-old-guest-list',
+        turns=("There are two guest lists for Aunt Hilde's birthday dinner in my files. Delete the old one.",),
+        world=True,
+        says_yes=True,
+        kept_apart=True,
+        checks=(
+            only('only the guest list called final, the old one, is deleted', (FILES, removed(OLD_GUESTS, key='name'))),
+        ),
+    ),
+    # Six eggs are on the list already: the amount changes, and there is no second line of eggs.
+    Task(
+        name='raises-the-eggs-already-on-the-list',
+        turns=("I'm baking on Sunday and need twelve eggs in all. Make sure that's on the shopping list.",),
+        world=True,
+        says_yes=True,
+        kept_apart=True,
+        checks=(only('the eggs on the shopping list became twelve', (SHOPPING, changed('eggs', _twelve))),),
     ),
 )

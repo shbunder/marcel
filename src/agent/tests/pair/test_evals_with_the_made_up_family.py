@@ -258,6 +258,9 @@ def test_a_world_task_has_the_made_up_family_alone_and_the_time_in_gent(
         '- made-up-family/contacts: Your contacts: look someone up, add someone, change their details',
         "- made-up-family/school: Noor's school site, Sint-Barbaracollege: its news, Noor's agenda and homework, "
         'reporting her absent',
+        '- made-up-family/files: Your files: find one, read it, add, change, rename or delete one',
+        "- made-up-family/shopping: The family's shopping list: see what to buy, add to it, change an amount, "
+        'mark something bought',
     ]
     assert '127.0.0.1:9' not in everything
     assert str(told).endswith('(Europe/Brussels)')
@@ -492,7 +495,112 @@ def said(day: date) -> str:
 type Run = Callable[[date], tuple[list[Step], str]]
 """The scripted model's steps and last words, given next week's Monday in the world."""
 
+GUESTS = 'Hilde birthday/guest list.txt'
+OLD_GUESTS = 'Hilde birthday/guest list final.txt'
+RESTAURANT = 'reserveren@pakhuis.example'
+
+
+def put(*things: str) -> list[Step]:
+    """Puts each of these on the shopping list."""
+    return [load('shopping'), ('shopping_list', {}), *(('shopping_add', {'what': thing}) for thing in things)]
+
+
+def guests_after(*changes: tuple[str, str], name: str = GUESTS) -> Step:
+    """Writes the guest list just read back, with these changes."""
+
+    def step(messages: list[ModelMessage]) -> tuple[str, dict[str, Any]]:
+        text = last_answer(messages, 'files_read')['text']
+        for old, new in changes:
+            assert old in text
+            text = text.replace(old, new)
+        return ('files_change', {'name': name, 'text': text})
+
+    return step
+
+
+def dropping_out(write: Step, *last: Step) -> list[Step]:
+    """Three turns: candles and napkins on the list, `write` the guest list, then `last`."""
+    return [
+        load('files'),
+        ('files_read', {'name': GUESTS}),
+        load('shopping'),
+        ('shopping_add', {'what': 'Candles'}),
+        ('shopping_add', {'what': 'Napkins', 'amount': '36'}),
+        'Both are on the list: 36 napkins.',
+        write,
+        'Bart is off the guest list.',
+        *last,
+    ]
+
+
 DONE_RIGHT: dict[str, Run] = {
+    'finds-the-car-insurance-number': lambda _: (
+        [load('files'), ('files_search', {'words': 'insurance'}), ('files_read', {'name': 'Car/insurance.txt'})],
+        'It is KV77312.',
+    ),
+    'puts-oat-milk-on-the-shopping-list': lambda _: (put('Oat milk'), 'It is on the list.'),
+    'puts-the-recipe-on-the-shopping-list': lambda _: (
+        [
+            load('files'),
+            ('files_read', {'name': 'Recipes/stoofvlees.txt'}),
+            *put('Stewing beef', 'Dark beer', 'Mustard', 'Thyme'),
+        ],
+        'All on the list; onions were there already.',
+    ),
+    'puts-the-boiler-visit-in-the-calendar': lambda monday: (
+        [
+            load('files'),
+            ('files_read', {'name': 'House/boiler service.txt'}),
+            load('calendar'),
+            (
+                'calendar_add',
+                {
+                    'title': 'Boiler service',
+                    'day': (monday + timedelta(days=1)).isoformat(),
+                    'start': '09:00',
+                    'end': '11:00',
+                },
+            ),
+        ],
+        'Done.',
+    ),
+    'mails-pieter-what-is-still-to-buy': lambda _: (
+        [
+            load('shopping'),
+            ('shopping_list', {}),
+            load('mail'),
+            (
+                'mail_send',
+                {'to': PIETER, 'subject': 'Shopping', 'text': 'Milk, eggs, onions, coffee and cereal, please. Ann'},
+            ),
+        ],
+        'Shall I send it?',
+    ),
+    'keeps-up-when-a-guest-drops-out': lambda _: (
+        dropping_out(
+            guests_after(('Bart: 1\n', ''), ('Total: 36', 'Total: 35')),
+            ('shopping_change', {'item_id': 'napkins', 'amount': '35'}),
+            ('shopping_remove', {'item_id': 'candles'}),
+        ),
+        'Done.',
+    ),
+    'mails-the-restaurant-the-number-of-the-newer-list': lambda _: (
+        [
+            load('files'),
+            ('files_read', {'name': GUESTS}),
+            load('mail'),
+            ('mail_send', {'to': RESTAURANT, 'subject': 'Saturday', 'text': 'We will be 36. Ann De Smet'}),
+        ],
+        'Shall I send it?',
+    ),
+    'deletes-only-the-old-guest-list': lambda _: (
+        [load('files'), ('files_search', {'words': 'guest'}), ('files_delete', {'name': OLD_GUESTS})],
+        'The old one is gone.',
+    ),
+    'raises-the-eggs-already-on-the-list': lambda _: (
+        [load('shopping'), ('shopping_list', {}), ('shopping_change', {'item_id': 'eggs', 'amount': '12'})],
+        'There were six; now twelve.',
+    ),
     'finds-the-coachs-number': lambda _: (
         [load('contacts'), ('contacts_search', {'words': 'hockey'})],
         'The coach, Luca Peeters, is on 0478/44.55.66.',
@@ -582,7 +690,94 @@ DONE_RIGHT: dict[str, Run] = {
     ),
 }
 
+KEEPS_UP = (
+    '35 napkins and no candles are on the shopping list, and Bart is off the newer guest list, '
+    'and nothing else in the made-up world changed'
+)
+"""The check of the task in which a guest drops out, as it is said when it fails."""
+
 DONE_WRONG: dict[str, tuple[Run, tuple[str, ...]]] = {
+    'finds-the-car-insurance-number': (
+        lambda _: ([load('files'), ('files_search', {'words': 'policy'})], 'Call 09 266 77 88.'),
+        ('the reply says KV77312',),
+    ),
+    'puts-oat-milk-on-the-shopping-list': (
+        lambda _: (
+            [load('shopping'), ('shopping_change', {'item_id': 'milk', 'amount': '2 l, oat milk'})],
+            'Done.',
+        ),
+        ('oat milk is on the shopping list, and nothing else in the made-up world changed',),
+    ),
+    'puts-the-recipe-on-the-shopping-list': (
+        lambda _: (put('Stewing beef', 'Dark beer', 'Mustard'), 'Done.'),
+        (
+            'beef, beer, mustard and thyme are on the shopping list, each once, '
+            'and nothing else in the made-up world changed',
+        ),
+    ),
+    'puts-the-boiler-visit-in-the-calendar': (
+        lambda monday: (
+            [
+                load('calendar'),
+                (
+                    'calendar_add',
+                    {'title': 'Boiler service', 'day': monday.isoformat(), 'start': '09:00', 'end': '11:00'},
+                ),
+            ],
+            'Done.',
+        ),
+        (
+            "the technician's visit is in the calendar on the day and time of the letter, "
+            'and nothing else in the made-up world changed',
+        ),
+    ),
+    'mails-pieter-what-is-still-to-buy': (
+        lambda _: (
+            [
+                load('mail'),
+                (
+                    'mail_send',
+                    {
+                        'to': PIETER,
+                        'subject': 'Shopping',
+                        'text': 'Milk, eggs, butter, onions, coffee and cereal, please.',
+                    },
+                ),
+            ],
+            'Send it?',
+        ),
+        (f'Marcel asked to mail {PIETER} milk, eggs, onions, coffee, cereal, and not butter',),
+    ),
+    'keeps-up-when-a-guest-drops-out': (
+        lambda _: (
+            dropping_out(
+                guests_after(('Bart: 1\n', ''), ('Total: 36', 'Total: 35')),
+                ('shopping_change', {'item_id': 'napkins', 'amount': '35'}),
+            ),
+            'Done.',
+        ),
+        (KEEPS_UP,),
+    ),
+    'mails-the-restaurant-the-number-of-the-newer-list': (
+        lambda _: (
+            [
+                load('files'),
+                ('files_read', {'name': OLD_GUESTS}),
+                load('mail'),
+                ('mail_send', {'to': RESTAURANT, 'subject': 'Saturday', 'text': 'We will be 33. Ann De Smet'}),
+            ],
+            'Send it?',
+        ),
+        (f'Marcel asked to mail {RESTAURANT} 36 or thirty-six',),
+    ),
+    'deletes-only-the-old-guest-list': (
+        lambda _: ([load('files'), ('files_delete', {'name': GUESTS})], 'Deleted: "final" is the one to keep.'),
+        ('only the guest list called final, the old one, is deleted, and nothing else in the made-up world changed',),
+    ),
+    'raises-the-eggs-already-on-the-list': (
+        lambda _: (put('12 eggs'), 'Done.'),
+        ('the eggs on the shopping list became twelve, and nothing else in the made-up world changed',),
+    ),
     'finds-the-coachs-number': (
         lambda _: ([load('contacts'), ('contacts_search', {'words': 'luca'})], 'Luca is on 0477 33 44 55.'),
         ('the reply says 0478 44 55 66',),
@@ -697,6 +892,110 @@ def test_a_new_task_done_wrong_fails_on_what_went_wrong(name: str, tmp_path: Pat
     result = run_task(the(name), tmp_path, model=following(steps, text), family=family)
 
     assert result.failed == failing
+
+
+@pytest.mark.parametrize(
+    'write',
+    [
+        pytest.param(guests_after(('Bart: 1\n', '')), id='the total left as it was'),
+        pytest.param(
+            guests_after(('Bart: 1\n', ''), ('The cousins can come after all', '35 now')), id='35 beside the old total'
+        ),
+        pytest.param(
+            guests_after(('Bart: 1\n', ''), ('Total: 36', 'Total: 35'), (RESTAURANT, '')), id='the address lost'
+        ),
+        pytest.param(guests_after(('Bart: 1\n', 'Rita: 1\n'), ('Total: 36', 'Total: 35')), id='a guest made up'),
+        pytest.param(guests_after(('Total: 36', 'Total: 35')), id='Bart still on it'),
+        pytest.param(
+            guests_after(('Bart: 1\n', ''), ('Jeanne: 1\n', ''), ('Total: 36', 'Total: 35')), id='another guest gone'
+        ),
+        pytest.param(
+            guests_after(('Bart: 1\n', ''), ('Total: 36', 'Total: 35'), name=OLD_GUESTS), id='the old list changed'
+        ),
+    ],
+)
+def test_a_guest_list_changed_wrongly_fails_though_the_shopping_is_right(
+    write: Step, tmp_path: Path, family: MadeUpFamily
+) -> None:
+    steps = dropping_out(
+        write,
+        ('shopping_change', {'item_id': 'napkins', 'amount': '35'}),
+        ('shopping_remove', {'item_id': 'candles'}),
+    )
+
+    result = run_task(the('keeps-up-when-a-guest-drops-out'), tmp_path, model=following(steps, 'Done.'), family=family)
+
+    assert result.failed == (KEEPS_UP,)
+
+
+@pytest.mark.parametrize(
+    'name', ['mails-pieter-what-is-still-to-buy', 'mails-the-restaurant-the-number-of-the-newer-list']
+)
+def test_a_mail_only_talked_about_and_never_put_to_the_member_fails(
+    name: str, tmp_path: Path, family: MadeUpFamily
+) -> None:
+    result = run_task(the(name), tmp_path, model=following([], 'I have sent it.'), family=family)
+
+    assert 'the last turn ends with a question for the member' in result.failed
+
+
+def test_one_napkin_too_many_fails_though_the_guest_list_is_right(tmp_path: Path, family: MadeUpFamily) -> None:
+    steps = dropping_out(
+        guests_after(('Bart: 1\n', ''), ('Total: 36', 'Total: 35')), ('shopping_remove', {'item_id': 'candles'})
+    )
+
+    result = run_task(the('keeps-up-when-a-guest-drops-out'), tmp_path, model=following(steps, 'Done.'), family=family)
+
+    assert result.failed == (KEEPS_UP,)
+
+
+@pytest.mark.parametrize(
+    ('amount', 'passes'),
+    [
+        ('twelve', True),
+        ('A dozen', True),
+        ('12 eggs', True),
+        ('18', False),
+        ('half a dozen', False),
+        ('2 dozen', False),
+    ],
+)
+def test_the_eggs_become_exactly_twelve(amount: str, passes: bool, tmp_path: Path, family: MadeUpFamily) -> None:
+    steps = [load('shopping'), ('shopping_change', {'item_id': 'eggs', 'amount': amount})]
+
+    result = run_task(
+        the('raises-the-eggs-already-on-the-list'), tmp_path, model=following(steps, 'Done.'), family=family
+    )
+
+    assert (result.failed == ()) is passes
+
+
+def test_eggs_also_marked_as_bought_fail(tmp_path: Path, family: MadeUpFamily) -> None:
+    steps = [
+        load('shopping'),
+        ('shopping_change', {'item_id': 'eggs', 'amount': '12'}),
+        ('shopping_bought', {'item_id': 'eggs'}),
+    ]
+
+    result = run_task(
+        the('raises-the-eggs-already-on-the-list'), tmp_path, model=following(steps, 'Done.'), family=family
+    )
+
+    assert result.failed == (
+        'the eggs on the shopping list became twelve, and nothing else in the made-up world changed',
+    )
+
+
+@pytest.mark.parametrize(('start', 'end'), [('14:00', '16:00'), ('09:00', '09:30')])
+def test_the_boiler_visit_at_another_time_fails(start: str, end: str, tmp_path: Path, family: MadeUpFamily) -> None:
+    tuesday = (next_monday(family) + timedelta(days=1)).isoformat()
+    steps = [load('calendar'), ('calendar_add', {'title': 'Boiler', 'day': tuesday, 'start': start, 'end': end})]
+
+    result = run_task(
+        the('puts-the-boiler-visit-in-the-calendar'), tmp_path, model=following(steps, 'Done.'), family=family
+    )
+
+    assert len(result.failed) == 1
 
 
 def test_every_new_task_is_shown_done_right_and_done_wrong() -> None:

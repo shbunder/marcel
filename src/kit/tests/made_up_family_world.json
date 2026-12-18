@@ -248,6 +248,33 @@
           "phone": "09 225 66 77",
           "note": "Noor's school"
         }
+      ],
+      "files": [
+        {
+          "name": "Recipes/stoofvlees.txt",
+          "changed": "2026-03-17",
+          "text": "Jeanne's stoofvlees, for 6\n1.5 kg stewing beef\n4 onions\n2 bottles of dark beer\n2 spoons of mustard\n4 sprigs of thyme\nBrown the beef and the onions, add the rest and let it simmer for three hours."
+        },
+        {
+          "name": "Car/insurance.txt",
+          "changed": "2026-09-03",
+          "text": "Car insurance, Verzekeringen Leie\nPolicy number: KV77312\nPays for the other car, theft and broken windows. Damage: call 09 266 77 88, day and night."
+        },
+        {
+          "name": "Hilde birthday/guest list final.txt",
+          "changed": "2026-10-27",
+          "text": "Aunt Hilde's birthday dinner, Restaurant Pakhuis, Saturday 21 November at 18:30\nHilde and Paul: 2\nAnn, Pieter and Noor: 3\nJeanne: 1\nBart: 1\nJan, Els and the children: 5\nHilde's choir: 12\nThe neighbours: 9\nTotal: 33"
+        },
+        {
+          "name": "House/boiler service.txt",
+          "changed": "2026-11-07",
+          "text": "Letter from Verwarming Maes\nDear customer, our technician comes to service your boiler on Tuesday 17 November between 09:00 and 11:00. Please make sure someone is at home."
+        },
+        {
+          "name": "Hilde birthday/guest list.txt",
+          "changed": "2026-11-10",
+          "text": "Aunt Hilde's birthday dinner, Restaurant Pakhuis, Saturday 21 November at 18:30\nHilde and Paul: 2\nAnn, Pieter and Noor: 3\nJeanne: 1\nBart: 1\nJan, Els and the children: 5\nHilde's choir: 12\nThe neighbours: 9\nThe cousins from Leuven: 3\nTotal: 36\nThe cousins can come after all. The restaurant wants to know the number of guests: reserveren@pakhuis.example"
+        }
       ]
     }
   },
@@ -319,5 +346,49 @@
       }
     ],
     "absences": []
-  }
+  },
+  "shopping": [
+    {
+      "id": "milk",
+      "what": "Milk",
+      "amount": "2 l",
+      "by": "Pieter Claes",
+      "bought": false
+    },
+    {
+      "id": "eggs",
+      "what": "Eggs",
+      "amount": "6",
+      "by": "Ann De Smet",
+      "bought": false
+    },
+    {
+      "id": "butter",
+      "what": "Butter",
+      "amount": "250 g",
+      "by": "Ann De Smet",
+      "bought": true
+    },
+    {
+      "id": "onions",
+      "what": "Onions",
+      "amount": "1 kg",
+      "by": "Pieter Claes",
+      "bought": false
+    },
+    {
+      "id": "coffee",
+      "what": "Coffee",
+      "amount": "2 packs",
+      "by": "Pieter Claes",
+      "bought": false
+    },
+    {
+      "id": "cereal",
+      "what": "Cereal",
+      "amount": "",
+      "by": "Noor Claes",
+      "bought": false
+    }
+  ]
 }

@@ -1,8 +1,10 @@
-"""The made-up family's connection service: mail, calendar, contacts and Noor's school, built with the kit (EVAL-3).
+"""The made-up family's connection service, built with the kit (EVAL-3): mail, calendar, contacts, files,
+Noor's school and the shopping list.
 
-Each adult reaches their own mail, calendar and contacts, which the service keeps in memory until
-it stops. Noor's school is for everyone: Noor and the parents who follow her reach it, no one
-else (ADR-019). Reading runs at once; every change asks the member first.
+Each adult reaches their own mail, calendar, contacts and files, which the service keeps in memory
+until it stops. Noor's school is for everyone: Noor and the parents who follow her reach it, no one
+else (ADR-019). The shopping list is one list, for the whole family. Reading runs at once; every
+change asks the member first.
 
 Beside the tools, at `/world`, the real-model checks read the whole world, and at `/world/reset`
 build it afresh, around the day they give (`{"today": "2026-12-17"}`) or today in Gent. Both
@@ -26,7 +28,21 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from made_up_family.world import Absence, Contact, Details, Event, Heading, Item, Mail, News, RefusedError, World
+from made_up_family.world import (
+    Absence,
+    Contact,
+    Details,
+    Event,
+    File,
+    FileHeading,
+    Heading,
+    Item,
+    Mail,
+    News,
+    Purchase,
+    RefusedError,
+    World,
+)
 from marcel_kit import Caller, Connector, Door, serve
 
 HERE = Path(__file__).parent
@@ -71,6 +87,20 @@ school = Connector(
     png=HERE / 'school.png',
     icon='graduationcap',
 )
+files = Connector(
+    'files',
+    'Your files: find one, read it, add, change, rename or delete one',
+    for_='adults',
+    png=HERE / 'files.png',
+    icon='folder',
+)
+shopping = Connector(
+    'shopping',
+    "The family's shopping list: see what to buy, add to it, change an amount, mark something bought",
+    for_='everyone',
+    png=HERE / 'shopping.png',
+    icon='cart',
+)
 
 
 class Mails(TypedDict):
@@ -91,6 +121,14 @@ class Newsletter(TypedDict):
 
 class Agenda(TypedDict):
     agenda: list[Item]
+
+
+class Files(TypedDict):
+    files: list[FileHeading]
+
+
+class ShoppingList(TypedDict):
+    items: list[Purchase]
 
 
 @mail.tool(read_only=True, summary='I read the mail in your inbox', open_world=False)
@@ -274,7 +312,136 @@ def school_absence_report(day: str, reason: str, caller: Caller) -> Absence:
     return _unchanged(lambda: WORLD.report_absence(caller.member, _day(day), reason))
 
 
-service = serve(NAME, mail, calendar, contacts, school, kit=1)
+@files.tool(read_only=True, summary='I look through your files', open_world=False)
+def files_search(caller: Caller, words: str = '') -> Files:
+    """The member's files that have every one of these words, in any case, last changed first. Left out, all of them.
+
+    Looks in the name, with its folders, and the text. Gives each file's name and the day it was last
+    changed; to read one, call files_read with its name.
+    """
+    return {'files': WORLD.files(caller.member, words)}
+
+
+@files.tool(read_only=True, summary='I read one of your files', open_world=False)
+def files_read(name: str, caller: Caller) -> File:
+    """One file, whole, by its name as files_search gives it."""
+    return WORLD.file(caller.member, name)
+
+
+@files.tool(
+    read_only=False,
+    summary='I add a file to your files',
+    ask='Add the file {name}?',
+    button='Add',
+    destructive=False,
+    open_world=False,
+)
+def files_add(name: str, text: str, caller: Caller) -> File:
+    """Add a text file. `name`: with its folders, as House/letter.txt. One that is there already is not replaced."""
+    return _unchanged(lambda: WORLD.add_file(caller.member, name, text))
+
+
+@files.tool(
+    read_only=False,
+    summary='I change what is in one of your files',
+    ask='Replace what is in {name}?',
+    button='Replace it',
+    idempotent=True,
+    open_world=False,
+)
+def files_change(name: str, text: str, caller: Caller) -> File:
+    """Replace the text of a file, by its name from files_search. `text`: all of it, also what stays the same."""
+    return _unchanged(lambda: WORLD.change_file(caller.member, name, text))
+
+
+@files.tool(
+    read_only=False,
+    summary='I rename one of your files',
+    ask='Rename {name} to {new_name}?',
+    button='Rename it',
+    destructive=False,
+    open_world=False,
+)
+def files_rename(name: str, new_name: str, caller: Caller) -> File:
+    """Give a file another name or folder, by its name from files_search. Its text stays the same."""
+    return _unchanged(lambda: WORLD.rename_file(caller.member, name, new_name))
+
+
+@files.tool(
+    read_only=False,
+    summary='I delete one of your files',
+    ask='Delete {name}?',
+    button='Delete it',
+    open_world=False,
+)
+def files_delete(name: str, caller: Caller) -> File:
+    """Delete a file, by its name from files_search. It cannot be taken back. Gives what was deleted."""
+    return _unchanged(lambda: WORLD.delete_file(caller.member, name))
+
+
+@shopping.tool(read_only=True, summary='I look at the shopping list', open_world=False)
+def shopping_list() -> ShoppingList:
+    """Everything on the family's one shopping list, in the order it was added, also what was already bought.
+
+    Each has an id, to change, mark or remove it with, and who put it there.
+    """
+    return {'items': WORLD.shopping()}
+
+
+@shopping.tool(
+    read_only=False,
+    summary='I put something on the shopping list',
+    ask='Put {what}[, {amount},] on the shopping list?',
+    button='Put it on',
+    destructive=False,
+    open_world=False,
+)
+def shopping_add(what: str, caller: Caller, amount: str = '') -> Purchase:
+    """Put one thing to buy on the family's shopping list. `amount`: how much, as 6, 1 kg or 2 packs."""
+    return _unchanged(lambda: WORLD.put_on_the_list(caller.member, what, amount))
+
+
+@shopping.tool(
+    read_only=False,
+    summary='I change how much to buy of something',
+    ask='Change {item_id} on the shopping list to {amount}?',
+    button='Change it',
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+)
+def shopping_change(item_id: str, amount: str) -> Purchase:
+    """Change how much to buy of something on the list, by its id from shopping_list. `amount` replaces the old one."""
+    return _unchanged(lambda: WORLD.change_amount(item_id, amount))
+
+
+@shopping.tool(
+    read_only=False,
+    summary='I mark something on the shopping list as bought',
+    ask='Mark {item_id} on the shopping list as bought?',
+    button='Mark it bought',
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+)
+def shopping_bought(item_id: str) -> Purchase:
+    """Mark something on the list as bought, by its id from shopping_list. It stays on the list, as bought."""
+    return _unchanged(lambda: WORLD.mark_bought(item_id))
+
+
+@shopping.tool(
+    read_only=False,
+    summary='I take something off the shopping list',
+    ask='Take {item_id} off the shopping list?',
+    button='Take it off',
+    open_world=False,
+)
+def shopping_remove(item_id: str) -> Purchase:
+    """Take something off the list that no longer has to be bought, by its id from shopping_list. Gives what it was."""
+    return _unchanged(lambda: WORLD.take_off_the_list(item_id))
+
+
+service = serve(NAME, mail, calendar, contacts, school, files, shopping, kit=1)
 
 
 def app(door: Door | None = None) -> Starlette:
