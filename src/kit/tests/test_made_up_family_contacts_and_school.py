@@ -3,8 +3,8 @@
 Each adult has their own contacts; Ann's have two people called Luca on purpose. The school site
 is Noor's: her school's news, her agenda and her homework, and reporting her absent. Noor is 15
 and under parental control (ADR-019): the parents the owner chose, Ann and Pieter, follow her
-school, read-only, and only they report her absent. She reaches her own school, and none of the
-adults' connectors. No one else sees her school.
+school, read-only, and only they report her absent. She reaches her own school and the
+family's shopping list, and none of the adults' connectors. No one else sees her school.
 
 On purpose, the school site still shows the trip on its old day, while the class teacher's mail
 gives the new one; and the site takes an absence on a day without school, as a real one might.
@@ -84,12 +84,19 @@ async def test_contacts_and_school_read_at_once_and_ask_before_every_change(fami
 
 
 @pytest.mark.anyio
-async def test_the_school_is_for_everyone_and_contacts_for_adults(family: ModuleType) -> None:
+async def test_the_school_and_the_shopping_are_for_everyone_and_the_rest_for_adults(family: ModuleType) -> None:
     async with connect(family.service) as client:
         tools = await client.list_tools()
 
     audience = {tool.name.split('_')[0]: (tool.meta or {}).get('marcel/for') for tool in tools}
-    assert audience == {'mail': 'adults', 'calendar': 'adults', 'contacts': 'adults', 'school': 'everyone'}
+    assert audience == {
+        'mail': 'adults',
+        'calendar': 'adults',
+        'contacts': 'adults',
+        'files': 'adults',
+        'school': 'everyone',
+        'shopping': 'everyone',
+    }
 
 
 # --- Contacts -------------------------------------------------------------------------------
@@ -513,8 +520,8 @@ def test_noor_is_under_parental_control_followed_by_the_parents_the_owner_chose(
 def test_the_world_has_each_adults_contacts_and_noors_school(family: ModuleType) -> None:
     state = family.WORLD.state()
 
-    assert list(state) == ['today', 'members', 'school']
-    assert list(state['members']['ann']) == ['inbox', 'sent', 'calendar', 'contacts']
+    assert list(state) == ['today', 'members', 'school', 'shopping']
+    assert list(state['members']['ann']) == ['inbox', 'sent', 'calendar', 'contacts', 'files']
     assert [contact['id'] for contact in state['members']['ann']['contacts']] == [
         'pieter-claes',
         'noor-claes',

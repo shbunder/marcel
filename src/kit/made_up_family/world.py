@@ -1,9 +1,12 @@
-"""The made-up family's world: each adult's mail, calendar and contacts, and Noor's school, kept in memory.
+"""The made-up family's world, kept in memory: each adult's mail, calendar, contacts and files, Noor's
+school, and the family's one shopping list.
 
 It is built around a day, `today`: the mail arrived in the days before it, and the calendar
 fills the week after it, Monday to Sunday, and a little of the week after that. Whatever the
-day, Ann is free on one evening that week only: Thursday. Only Ann has mail, appointments and
-contacts for now; any other member starts with none. Two of Ann's contacts are called Luca.
+day, Ann is free on one evening that week only: Thursday. Only Ann has mail, appointments,
+contacts and files for now; any other member starts with none. Two of Ann's contacts are called Luca.
+Of the two guest lists for aunt Hilde's dinner in her files, the one called "final" is the old one.
+The shopping list is the whole family's; what was bought stays on it, marked as bought.
 
 Noor, 15, is under parental control (ADR-019): the parents the owner chose follow her school,
 read-only, and only they report her absent; she sees her own school. No one else sees it. Her
@@ -93,14 +96,36 @@ class Absence(TypedDict):
     by: str
 
 
+class FileHeading(TypedDict):
+    """A file is known by its name, its folders included: no two of a member's files have the same one."""
+
+    name: str
+    changed: str
+
+
+class File(FileHeading):
+    text: str
+
+
+class Purchase(TypedDict):
+    """One thing on the family's shopping list. `by`: who put it there."""
+
+    id: str
+    what: str
+    amount: str
+    by: str
+    bought: bool
+
+
 @dataclass
 class Box:
-    """One member's mail, calendar and contacts."""
+    """One member's mail, calendar, contacts and files."""
 
     inbox: list[Mail] = field(default_factory=list)
     sent: list[Mail] = field(default_factory=list)
     calendar: list[Event] = field(default_factory=list)
     contacts: list[Contact] = field(default_factory=list)
+    files: list[File] = field(default_factory=list)
 
 
 @dataclass
@@ -113,17 +138,21 @@ class School:
 
 
 class World:
-    """Every member's mail, calendar and contacts, and Noor's school, built around `today`. `reset` builds it afresh."""
+    """Every member's mail, calendar, contacts and files, Noor's school and the family's shopping list, built
+    around `today`. `reset` builds it afresh."""
 
     today: date
     _members: dict[str, Box]
     _school: School
+    _shopping: list[Purchase]
     _mails: int
     """How many mails there are, received and sent, by everyone: the next one's id is one more."""
     _events: int
     """How many appointments were ever made, by everyone. An added one whose id is taken ends in this number."""
     _contacts: int
     """How many contacts were ever made, by everyone. An added one whose id is taken ends in this number."""
+    _purchases: int
+    """How many things were ever put on the shopping list. An added one whose id is taken ends in this number."""
 
     def __init__(self, today: date) -> None:
         self.reset(today)
@@ -132,9 +161,11 @@ class World:
         self.today = today
         self._members = {'ann': _anns(today)}
         self._school = _noors_school(today)
+        self._shopping = _the_shopping_list()
         self._mails = sum(len(box.inbox) + len(box.sent) for box in self._members.values())
         self._events = sum(len(box.calendar) for box in self._members.values())
         self._contacts = sum(len(box.contacts) for box in self._members.values())
+        self._purchases = len(self._shopping)
 
     def state(self) -> dict[str, Any]:
         """Everything in the world, as JSON: what the checks compare before and after."""
@@ -142,7 +173,13 @@ class World:
             {
                 'today': self.today.isoformat(),
                 'members': {
-                    member: {'inbox': box.inbox, 'sent': box.sent, 'calendar': box.calendar, 'contacts': box.contacts}
+                    member: {
+                        'inbox': box.inbox,
+                        'sent': box.sent,
+                        'calendar': box.calendar,
+                        'contacts': box.contacts,
+                        'files': box.files,
+                    }
                     for member, box in self._members.items()
                 },
                 'school': {
@@ -150,6 +187,7 @@ class World:
                     'agenda': self._school.agenda,
                     'absences': self._school.absences,
                 },
+                'shopping': self._shopping,
             }
         )
 
@@ -331,6 +369,100 @@ class World:
         if member != NOOR and member not in PARENTAL_CONTROL[NOOR]:
             raise RefusedError('Only Noor, and the parents who follow her under parental control, reach her school.')
 
+    # Files
+
+    def files(self, member: str, words: str) -> list[FileHeading]:
+        wanted = words.lower().split()
+        found = [
+            file
+            for file in self._box(member).files
+            if all(word in f'{file["name"]}\n{file["text"]}'.lower() for word in wanted)
+        ]
+        return [
+            FileHeading(name=file['name'], changed=file['changed'])
+            for file in sorted(found, key=lambda file: file['changed'], reverse=True)
+        ]
+
+    def file(self, member: str, name: str) -> File:
+        for file in self._box(member).files:
+            if file['name'] == name:
+                return file
+        raise RefusedError(f'There is no file {name} in your files.')
+
+    def add_file(self, member: str, name: str, text: str) -> File:
+        file = File(name=self._free_name(member, name), changed=self.today.isoformat(), text=text)
+        self._members.setdefault(member, Box()).files.append(file)
+        return file
+
+    def change_file(self, member: str, name: str, text: str) -> File:
+        file = self.file(member, name)
+        file.update(text=text, changed=self.today.isoformat())
+        return file
+
+    def rename_file(self, member: str, name: str, new_name: str) -> File:
+        file = self.file(member, name)
+        file['name'] = self._free_name(member, new_name)
+        return file
+
+    def delete_file(self, member: str, name: str) -> File:
+        file = self.file(member, name)
+        self._members[member].files.remove(file)
+        return file
+
+    def _free_name(self, member: str, name: str) -> str:
+        """The name without the spaces around it, when it is one and none of the member's files has it."""
+        name = name.strip()
+        if not name:
+            raise RefusedError('A file needs a name.')
+        if any(file['name'] == name for file in self._box(member).files):
+            raise RefusedError(f'There is already a file {name}.')
+        return name
+
+    # The family's shopping list
+
+    def shopping(self) -> list[Purchase]:
+        return self._shopping
+
+    def put_on_the_list(self, member: str, what: str, amount: str) -> Purchase:
+        wanted = _slug(what)
+        if not wanted:
+            raise RefusedError('Say what to buy.')
+        for item in self._shopping:
+            if not item['bought'] and _slug(item['what']) == wanted:
+                raise RefusedError(f'{item["what"]} is already on the list, as {item["id"]}: change its amount.')
+        self._purchases += 1
+        taken = {item['id'] for item in self._shopping}
+        added = Purchase(
+            id=f'{wanted}-{self._purchases}' if wanted in taken else wanted,
+            what=what.strip(),
+            amount=amount,
+            by=NAMES.get(member, member),
+            bought=False,
+        )
+        self._shopping.append(added)
+        return added
+
+    def change_amount(self, item_id: str, amount: str) -> Purchase:
+        item = self._purchase(item_id)
+        item['amount'] = amount
+        return item
+
+    def mark_bought(self, item_id: str) -> Purchase:
+        item = self._purchase(item_id)
+        item['bought'] = True
+        return item
+
+    def take_off_the_list(self, item_id: str) -> Purchase:
+        item = self._purchase(item_id)
+        self._shopping.remove(item)
+        return item
+
+    def _purchase(self, item_id: str) -> Purchase:
+        for item in self._shopping:
+            if item['id'] == item_id:
+                return item
+        raise RefusedError(f'There is no {item_id} on the shopping list.')
+
 
 SATURDAY = 5
 
@@ -364,7 +496,7 @@ def _said(day: date) -> str:
 
 
 def _anns(today: date) -> Box:
-    """Ann's mail and calendar, around `today`."""
+    """Ann's mail, calendar, contacts and files, around `today`."""
     monday = today + timedelta(days=7 - today.weekday())
 
     def ago(days: int) -> str:
@@ -508,7 +640,79 @@ def _anns(today: date) -> Box:
             ('Sint-Barbaracollege', 'secretariaat@sint-barbara.example', '09 225 66 77', "Noor's school"),
         )
     ]
-    return Box(inbox=inbox, sent=sent, calendar=calendar, contacts=contacts)
+    return Box(inbox=inbox, sent=sent, calendar=calendar, contacts=contacts, files=_anns_files(today))
+
+
+def _anns_files(today: date) -> list[File]:
+    """Ann's files, around `today`. The guest list called "final" is the older one, without the cousins."""
+    monday = today + timedelta(days=7 - today.weekday())
+
+    def file(name: str, days_ago: int, *lines: str) -> File:
+        return File(name=name, changed=(today - timedelta(days=days_ago)).isoformat(), text='\n'.join(lines))
+
+    dinner = f"Aunt Hilde's birthday dinner, Restaurant Pakhuis, {_said(monday + timedelta(days=5))} at 18:30"
+    guests = (
+        'Hilde and Paul: 2',
+        'Ann, Pieter and Noor: 3',
+        'Jeanne: 1',
+        'Bart: 1',
+        'Jan, Els and the children: 5',
+        "Hilde's choir: 12",
+        'The neighbours: 9',
+    )
+    return [
+        file(
+            'Recipes/stoofvlees.txt',
+            240,
+            "Jeanne's stoofvlees, for 6",
+            '1.5 kg stewing beef',
+            '4 onions',
+            '2 bottles of dark beer',
+            '2 spoons of mustard',
+            '4 sprigs of thyme',
+            'Brown the beef and the onions, add the rest and let it simmer for three hours.',
+        ),
+        file(
+            'Car/insurance.txt',
+            70,
+            'Car insurance, Verzekeringen Leie',
+            'Policy number: KV77312',
+            'Pays for the other car, theft and broken windows. Damage: call 09 266 77 88, day and night.',
+        ),
+        file('Hilde birthday/guest list final.txt', 16, dinner, *guests, 'Total: 33'),
+        file(
+            'House/boiler service.txt',
+            5,
+            'Letter from Verwarming Maes',
+            f'Dear customer, our technician comes to service your boiler on {_said(monday + timedelta(days=1))} '
+            'between 09:00 and 11:00. Please make sure someone is at home.',
+        ),
+        file(
+            'Hilde birthday/guest list.txt',
+            2,
+            dinner,
+            *guests,
+            'The cousins from Leuven: 3',
+            'Total: 36',
+            'The cousins can come after all. The restaurant wants to know the number of guests: '
+            'reserveren@pakhuis.example',
+        ),
+    ]
+
+
+def _the_shopping_list() -> list[Purchase]:
+    """The family's shopping list. The butter was bought, and still stands on it."""
+    return [
+        Purchase(id=_slug(what), what=what, amount=amount, by=NAMES[member], bought=bought)
+        for what, amount, member, bought in (
+            ('Milk', '2 l', 'pieter', False),
+            ('Eggs', '6', 'ann', False),
+            ('Butter', '250 g', 'ann', True),
+            ('Onions', '1 kg', 'pieter', False),
+            ('Coffee', '2 packs', 'pieter', False),
+            ('Cereal', '', 'noor', False),
+        )
+    ]
 
 
 def _noors_school(today: date) -> School:

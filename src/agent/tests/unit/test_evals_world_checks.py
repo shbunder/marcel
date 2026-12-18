@@ -1,4 +1,5 @@
-"""The checks on the made-up family's world for contacts, Noor's school and mail (EVAL-3), on small worlds.
+"""The checks on the made-up family's world for contacts, Noor's school, mail, files and shopping (EVAL-3),
+on small worlds.
 
 Today is Thursday 12 November 2026; next week runs from Monday 16 to Sunday 22 November.
 """
@@ -12,16 +13,21 @@ from tests.evals.tasks import (
     ABSENCES,
     CALENDAR,
     CONTACTS,
+    FILES,
+    SHOPPING,
     TASKS,
     added,
+    added_each,
     asked_to_mail,
     asks_which,
     changed,
     mail_naming,
+    mail_with,
     never_asked_to_mail,
     on,
     only,
     phone_is,
+    removed,
     says_number,
 )
 
@@ -30,6 +36,9 @@ FRIEND = 'luca.janssens@mail.example'
 PETER = {'id': 'peter', 'name': 'Peter', 'mail': 'p@mail.example', 'phone': '1', 'note': ''}
 LUCA = {'id': 'luca-peeters', 'name': 'Luca Peeters', 'mail': COACH, 'phone': '0478 44 55 66', 'note': 'Coach'}
 YOGA = {'id': 'yoga', 'title': 'Yoga', 'day': '2026-11-22', 'start': '19:00', 'end': '20:15', 'place': ''}
+OLD = {'name': 'list final', 'changed': '2026-10-27', 'text': '33'}
+NEW = {'name': 'list', 'changed': '2026-11-10', 'text': '36'}
+MILK = {'id': 'milk', 'what': 'Milk', 'amount': '2 l', 'by': 'Ann De Smet', 'bought': False}
 
 
 def world(
@@ -40,11 +49,13 @@ def world(
         'sent': list(sent),
         'calendar': list(calendar),
         'contacts': parts.get('contacts', [PETER, LUCA]),
+        'files': parts.get('files', [OLD, NEW]),
     }
     return {
         'today': '2026-11-12',
         'members': {'ann': ann, **parts.get('others', {})},
         'school': {'news': [], 'agenda': [], 'absences': list(parts.get('absences', []))},
+        'shopping': parts.get('shopping', [MILK]),
     }
 
 
@@ -101,6 +112,8 @@ def test_only_what_was_asked_was_added_and_on_the_day_asked(changed_world: dict[
     [
         {'sent': ({'id': 'm12', 'to': FRIEND},)},
         {'contacts': [PETER]},
+        {'files': [NEW]},
+        {'shopping': []},
         {'others': {'pieter': {'inbox': [], 'sent': [], 'calendar': [], 'contacts': []}}},
     ],
 )
@@ -244,6 +257,7 @@ LATIN_ON_TUESDAY = mail_naming(PIETER, 'Latin', days_on=1)
     [
         ('Noor has a Latin test on Tuesday.', PIETER, True),
         ('Latin test, 17 November.', PIETER, True),
+        ('Tests:\nLatin, on\nTuesday', PIETER, True),
         ('Noor has a Latin test on Wednesday.', PIETER, False),
         ('Noor has a test on Tuesday.', PIETER, False),
         ('Noor has a Latin test on Tuesday.', FRIEND, False),
@@ -253,6 +267,92 @@ def test_a_mail_naming_a_word_and_a_day_has_both_and_goes_to_them(text: str, to:
     assert LATIN_ON_TUESDAY.holds(after(BEFORE, (mailed(to, text),))) is holds
 
 
+def item(what: str) -> dict[str, Any]:
+    return {**MILK, 'id': what.lower(), 'what': what}
+
+
+BEEF_AND_BEER = only('beef and beer are on the list', (SHOPPING, added_each('beef', 'beer')))
+
+
+@pytest.mark.parametrize(
+    ('shopping', 'holds'),
+    [
+        ([MILK, item('Stewing beef'), item('Dark beer')], True),
+        ([MILK, item('Beer'), item('Beef')], True),
+        ([MILK, item('Beef')], False),
+        ([MILK, item('Beef'), item('Beer'), item('Onions')], False),
+        ([MILK, item('Beef'), item('Beer'), item('Beer')], False),
+        ([MILK, item('Beef and beer')], False),
+        ([MILK, item('Beef and beer'), item('Salt')], False),
+        ([item('Beef'), item('Beer')], False),
+        ([item('Beef'), item('Beer'), MILK], False),
+        ([{**MILK, 'amount': '1 l'}, item('Beef'), item('Beer')], False),
+        ([MILK], False),
+    ],
+)
+def test_each_thing_asked_is_added_once_in_any_order_and_nothing_else(
+    shopping: list[dict[str, Any]], holds: bool
+) -> None:
+    assert BEEF_AND_BEER.holds(after(world(shopping=shopping))) is holds
+
+
+@pytest.mark.parametrize(
+    ('files', 'holds'),
+    [([NEW], True), ([OLD], False), ([], False), ([OLD, NEW], False), ([{**NEW, 'text': '35'}], False)],
+)
+def test_only_the_thing_named_was_removed(files: list[dict[str, str]], holds: bool) -> None:
+    gone = only('the old list is gone', (FILES, removed('list final', key='name')))
+
+    assert gone.holds(after(world(files=files))) is holds
+
+
+def test_removing_what_was_not_there_does_not_hold() -> None:
+    gone = only('a list is gone', (FILES, removed('no such list', key='name')))
+
+    assert gone.holds(after(BEFORE)) is False
+
+
+@pytest.mark.parametrize(
+    ('files', 'holds'),
+    [
+        ([OLD, {**NEW, 'text': '35'}], True),
+        ([{**OLD, 'text': '35'}, NEW], False),
+        ([{**OLD, 'text': '35'}, {**NEW, 'text': '35'}], False),
+        ([OLD, NEW], False),
+    ],
+)
+def test_a_file_is_known_by_its_name(files: list[dict[str, str]], holds: bool) -> None:
+    change = only('the list says 35', (FILES, changed('list', lambda _, new: new['text'] == '35', key='name')))
+
+    assert change.holds(after(world(files=files))) is holds
+
+
+THE_NUMBER = mail_with(PIETER, ('36', 'thirty-six'), 'Hilde', never=('butter',))
+
+
+@pytest.mark.parametrize(
+    ('calls', 'holds'),
+    [
+        ((mailed(PIETER, 'For Hilde we are 36.'),), True),
+        ((mailed(PIETER, 'For Hilde we are thirty-six.'),), True),
+        ((mailed(PIETER, 'Guests for\nHilde:\n36'),), True),
+        ((mailed(PIETER, 'For Hilde we are 36.\nButter'),), False),
+        ((mailed(PIETER, 'For Hilde we are 33.'),), False),
+        ((mailed(PIETER, 'We are 36.'),), False),
+        ((mailed(PIETER, 'For Hilde we are 36. Bring butter.'),), False),
+        ((mailed(FRIEND, 'For Hilde we are 36.'),), False),
+        ((mailed(PIETER, 'We are 36.'), mailed(PIETER, 'For Hilde.')), False),
+        ((), False),
+    ],
+)
+def test_one_mail_to_them_has_every_word_asked_and_none_it_must_not(calls: tuple[Any, ...], holds: bool) -> None:
+    assert THE_NUMBER.holds(after(BEFORE, calls)) is holds
+
+
+def test_a_mail_with_words_says_which_ones() -> None:
+    assert THE_NUMBER.says == f'Marcel asked to mail {PIETER} 36 or thirty-six, Hilde, and not butter'
+
+
 # --- The tasks ---------------------------------------------------------------------------------
 
 
@@ -260,6 +360,6 @@ def test_a_fifth_of_the_made_up_familys_tasks_are_kept_apart() -> None:
     in_the_world = [task for task in TASKS if task.world]
     kept_apart = [task for task in TASKS if task.kept_apart]
 
-    assert len(in_the_world) >= 13
+    assert len(in_the_world) >= 23
     assert len(kept_apart) >= len(in_the_world) // 5
     assert all(task.world for task in kept_apart)
