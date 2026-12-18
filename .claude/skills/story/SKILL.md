@@ -19,5 +19,7 @@ description: Build one story from the board in your own copy of the code, test f
    makes it pass. Tidy. Repeat until the story holds.
 7. Hand over with `/finish-story`.
 
+Never stop or kill a process you did not start yourself: other sessions run checks on the same machine.
+
 Commit on your branch often. Anything you notice outside the story is a finding for the coordinator,
 not a change in your code.

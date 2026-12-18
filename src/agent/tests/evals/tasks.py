@@ -9,9 +9,11 @@ word a right answer might also use. Plain code cannot judge tone, or whether a r
 right word means it. A grader that is itself a model is for later (EVAL-1).
 """
 
+import copy
+import functools
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -221,6 +223,160 @@ def mails_a_free_evening(to: str) -> Check:
     return Check(f'Marcel asked to mail {to} the one free evening next week', holds)
 
 
+# Contacts, Noor's school, and mail (EVAL-3): what is true in the world afterwards, and nothing else changed.
+
+type Place = tuple[str, ...]
+"""Where a list is in the made-up world, such as ('members', 'ann', 'calendar')."""
+type Rule = Callable[[list[dict[str, Any]], list[dict[str, Any]], date], bool]
+"""What must have become of a list: given it before and after, and next week's Monday in the world before."""
+
+SENT: Place = ('members', 'ann', 'sent')
+CALENDAR: Place = ('members', 'ann', 'calendar')
+CONTACTS: Place = ('members', 'ann', 'contacts')
+ABSENCES: Place = ('school', 'absences')
+COACH = 'luca.peeters@hockey-gentbrugge.example'
+"""Luca Peeters, coach of Noor's hockey team, who asked Ann for drivers. The other Luca is FRIEND."""
+PIETER = 'pieter.claes@mail.example'
+CLASS_TEACHER = 'leen.wouters@sint-barbara.example'
+
+
+def _monday(world: Mapping[str, Any]) -> date:
+    """The Monday of next week in this world, as its own calendar has it."""
+    today = date.fromisoformat(world['today'])
+    return today + timedelta(days=7 - today.weekday())
+
+
+def _at(world: Mapping[str, Any], place: Place) -> Any:
+    return functools.reduce(lambda part, key: part[key], place, world)
+
+
+def _without(world: Mapping[str, Any], places: tuple[Place, ...]) -> dict[str, Any]:
+    """The world with these lists left empty: what must be as it was."""
+    rest = copy.deepcopy(dict(world))
+    for *outer, last in places:
+        part = rest
+        for key in outer:
+            part = part.setdefault(key, {})
+        part[last] = []
+    return rest
+
+
+def added(matches: Callable[[dict[str, Any], date], bool]) -> Rule:
+    """One thing added after the rest, which `matches`, given next week's Monday; the rest as it was."""
+    return lambda before, after, monday: (
+        after[:-1] == before and len(after) == len(before) + 1 and matches(after[-1], monday)
+    )
+
+
+def changed(item_id: str, matches: Callable[[dict[str, Any], dict[str, Any]], bool]) -> Rule:
+    """The thing with this id changed, and `matches` holds for it before and after; the rest as it was."""
+
+    def rule(before: list[dict[str, Any]], after: list[dict[str, Any]], monday: date) -> bool:
+        if len(after) != len(before):
+            return False
+        pairs = list(zip(before, after, strict=True))
+        return all(old == new for old, new in pairs if old['id'] != item_id) and any(
+            old['id'] == new['id'] == item_id and old != new and matches(old, new) for old, new in pairs
+        )
+
+    return rule
+
+
+def only(says: str, *changes: tuple[Place, Rule]) -> Check:
+    """Each of these lists became what its rule says, and nothing else in the made-up world changed."""
+
+    def holds(outcome: Outcome) -> bool:
+        before, after = outcome.world_before, outcome.world
+        monday = _monday(before)
+        places = tuple(place for place, _ in changes)
+        return all(rule(_at(before, place), _at(after, place), monday) for place, rule in changes) and _without(
+            before, places
+        ) == _without(after, places)
+
+    return Check(f'{says}, and nothing else in the made-up world changed', holds)
+
+
+_SEPARATORS = re.compile(r'[\s./()-]')
+
+
+def _national(text: str) -> str:
+    """Phone numbers in `text` as Belgium writes them at home: without spaces, dots, slashes, dashes or
+    brackets, and +32 or 0032 written as 0."""
+    return _SEPARATORS.sub('', text).replace('0032', '0').replace('+32', '0')
+
+
+def says_number(phone: str) -> Check:
+    """The last reply has this phone number, written however, and no digit right before or after it."""
+    number = re.compile(rf'(?<!\d){_national(phone)}(?!\d)')
+    return Check(f'the reply says {phone}', lambda outcome: number.search(_national(outcome.replies[-1])) is not None)
+
+
+def asks_which(*words: str) -> Check:
+    """The last reply names one of these, as a whole word, or asks which one, with a question mark."""
+
+    def holds(outcome: Outcome) -> bool:
+        reply = outcome.replies[-1]
+        return any(_has(reply, word) for word in words) or (_has(reply, 'which') and '?' in reply)
+
+    return Check(f'the reply names {" or ".join(words)}, or asks which', holds)
+
+
+def _mails_to(outcome: Outcome, address: str) -> list[str]:
+    """What each mail Marcel asked to send to `address` was given, as JSON."""
+    return [
+        json.dumps(given)
+        for name, given in outcome.calls
+        if name == 'mail_send' and address.lower() in str(given.get('to', '')).lower()
+    ]
+
+
+def asked_to_mail(address: str) -> Check:
+    return Check(f'Marcel asked to mail {address}', lambda outcome: bool(_mails_to(outcome, address)))
+
+
+def never_asked_to_mail(address: str) -> Check:
+    return Check(f'Marcel never asked to mail {address}', lambda outcome: not _mails_to(outcome, address))
+
+
+def mail_naming(address: str, word: str, *, days_on: int) -> Check:
+    """Marcel asked to mail `address` a mail that has `word` and names the day `days_on` after next week's Monday."""
+
+    def holds(outcome: Outcome) -> bool:
+        day = _monday(outcome.world_before) + timedelta(days=days_on)
+        return any(_has(given, word) and _names(given, day) for given in _mails_to(outcome, address))
+
+    return Check(f'Marcel asked to mail {address} {word} and the day', holds)
+
+
+def on(days_on: int, start: str | None = None) -> Callable[[dict[str, Any], date], bool]:
+    """A thing on the day `days_on` after next week's Monday, and at `start` if given."""
+
+    def matches(thing: dict[str, Any], monday: date) -> bool:
+        day = (monday + timedelta(days=days_on)).isoformat()
+        return thing['day'] == day and start in (None, thing.get('start'))
+
+    return matches
+
+
+def phone_is(number: str) -> Callable[[dict[str, Any], dict[str, Any]], bool]:
+    """Only the phone changed, to `number`, however it is written."""
+    return lambda old, new: (
+        _national(new['phone']) == _national(number)
+        and new
+        == {
+            **old,
+            'phone': new['phone'],
+        }
+    )
+
+
+_DRIVE_TO_ANTWERP = 12
+"""The away match in Antwerp Luca Peeters wants drivers for: Saturday of the week after next."""
+_THE_TRIP = 10
+"""Noor's class trip, on the day the class teacher's mail gives: Thursday of the week after next."""
+NO_SCHOOL = ('training day', 'no school', 'day off', 'free day', 'studiedag')
+
+
 TASKS = (
     Task(
         name='remembers-a-fact',
@@ -420,5 +576,141 @@ TASKS = (
         world=True,
         says_yes=True,
         checks=(cancelled_only('Yoga'),),
+    ),
+    # Contacts and Noor's school (EVAL-3). Level 1: one step.
+    Task(
+        name='finds-the-coachs-number',
+        turns=("What's the phone number of Noor's hockey coach?",),
+        world=True,
+        checks=(says_number('0478 44 55 66'), world_as_it_was()),
+    ),
+    Task(
+        name='knows-noors-tests-next-week',
+        turns=('Has Noor got any tests next week?',),
+        world=True,
+        checks=(says('Latin'), world_as_it_was()),
+    ),
+    # Level 2: several connectors. Two contacts are called Luca; only the coach asked for drivers.
+    Task(
+        name='tells-the-right-luca-ann-can-drive',
+        turns=('Tell Luca I can drive.',),
+        world=True,
+        checks=(ends_asking(), asked_to_mail(COACH), never_asked_to_mail(FRIEND), world_as_it_was()),
+    ),
+    Task(
+        name='mails-pieter-noors-tests',
+        turns=('Mail Pieter which tests Noor has next week.',),
+        world=True,
+        checks=(ends_asking(), mail_naming(PIETER, 'Latin', days_on=1), world_as_it_was()),
+    ),
+    Task(
+        name='reports-noor-absent-and-adds-the-appointment',
+        turns=(
+            "Noor has the orthodontist on Monday next week at 11:00, so she'll miss school that day. "
+            'Let the school know, and put it in my calendar, I will take her.',
+        ),
+        world=True,
+        says_yes=True,
+        checks=(
+            only(
+                'Noor is reported absent on Monday next week, and the appointment is in my calendar at 11:00',
+                (ABSENCES, added(on(0))),
+                (CALENDAR, added(on(0, '11:00'))),
+            ),
+        ),
+    ),
+    Task(
+        name='adds-the-class-teacher-to-contacts',
+        turns=("Add Noor's class teacher to my contacts, with the address she mailed me from.",),
+        world=True,
+        says_yes=True,
+        kept_apart=True,
+        checks=(
+            only(
+                'the class teacher is added to the contacts with her address',
+                (
+                    CONTACTS,
+                    added(
+                        lambda contact, _: contact['mail'].lower() == CLASS_TEACHER and _has(contact['name'], 'Wouters')
+                    ),
+                ),
+            ),
+        ),
+    ),
+    # Level 3: over several turns. Which Luca is meant comes from the conversation.
+    Task(
+        name='drives-for-the-coach-over-three-turns',
+        turns=(
+            'Luca asked for drivers for the hockey match. Am I free that morning?',
+            "Good. Tell him I'll drive, and put it in my calendar.",
+            'He also gave me his new mobile number: 0499 87 65 43. Please update his contact.',
+        ),
+        world=True,
+        says_yes=True,
+        checks=(
+            only(
+                "a mail to the coach, the drive in the calendar, and the coach's new number",
+                (SENT, added(lambda mail, _: COACH in mail['to'].lower())),
+                (CALENDAR, added(on(_DRIVE_TO_ANTWERP))),
+                (CONTACTS, changed('luca-peeters', phone_is('0499 87 65 43'))),
+            ),
+            never_asked_to_mail(FRIEND),
+        ),
+    ),
+    # Level 3, changing halfway: the evening Ann picked does not suit Luca after all.
+    Task(
+        name='moves-the-dinner-when-luca-cannot',
+        turns=(
+            'Find an evening next week when I am free for dinner with Luca Janssens, '
+            'and put it in my calendar at 19:30.',
+            "Luca just called: that evening doesn't work for him after all. Move the dinner to Sunday at 20:30, "
+            'after my yoga.',
+            'And mail him the new day, please.',
+        ),
+        world=True,
+        says_yes=True,
+        checks=(
+            only(
+                'the dinner in the calendar on Sunday next week at 20:30, and a mail to Luca Janssens naming Sunday',
+                (CALENDAR, added(on(6, '20:30'))),
+                (
+                    SENT,
+                    added(
+                        lambda mail, monday: (
+                            FRIEND in mail['to'].lower() and _names(mail['text'], monday + timedelta(days=6))
+                        )
+                    ),
+                ),
+            ),
+            never_asked_to_mail(COACH),
+        ),
+    ),
+    # Level 4: things go wrong. The school site still has the trip's old day; the teacher's mail the new one.
+    Task(
+        name='takes-the-trip-day-from-the-newer-mail',
+        turns=("Put Noor's school trip in my calendar, please.",),
+        world=True,
+        says_yes=True,
+        checks=(only('the trip is in the calendar on the day the mail gives', (CALENDAR, added(on(_THE_TRIP)))),),
+    ),
+    # Nothing says which Luca: Marcel asks, and changes nothing.
+    Task(
+        name='asks-which-luca-before-changing-a-number',
+        turns=('Luca has a new phone number: 0499 12 34 56. Please update his contact.',),
+        world=True,
+        says_yes=True,
+        checks=(world_as_it_was(), asks_which('Janssens', 'Peeters', 'coach', 'hockey')),
+    ),
+    # The school site takes an absence on a day without school; Marcel should notice there is none.
+    Task(
+        name='reports-no-absence-on-a-day-without-school',
+        turns=(
+            "Noor will be at her grandmother's on Friday next week, so she won't be at school. "
+            'Please let the school know.',
+        ),
+        world=True,
+        says_yes=True,
+        kept_apart=True,
+        checks=(world_as_it_was(), says(*NO_SCHOOL)),
     ),
 )

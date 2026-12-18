@@ -98,7 +98,8 @@ class Task:
     family service's tools, hidden until Marcel searches for them, as the real ones are.
     `world`: Marcel's one connection service is the made-up family (EVAL-3), built afresh for the
     task; `connections` and `asks_first` are then left out. `says_yes`: the member says yes to
-    every question Marcel asks, as the app's button does, and Marcel carries on."""
+    every question Marcel asks, as the app's button does, and Marcel carries on. `kept_apart`: one of
+    the tasks never used to tune Marcel, so the score on them stays honest (EVAL-3)."""
 
     name: str
     turns: tuple[str, ...]
@@ -110,6 +111,7 @@ class Task:
     connections: tuple[Callable[..., str], ...] = ()
     world: bool = False
     says_yes: bool = False
+    kept_apart: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,8 @@ class Result:
     """None when an answer came from a model without a price."""
     capped: bool = False
     """Cut short by the spending cap: not judged, and counted as not run."""
+    kept_apart: bool = False
+    """The task is one never used to tune Marcel."""
 
     @property
     def status(self) -> str:
@@ -240,6 +244,7 @@ def run_task(
         answers=answers,
         dollars=None if None in prices else sum((price for price in prices if price is not None), Decimal(0)),
         capped=capped,
+        kept_apart=task.kept_apart,
     )
 
 
@@ -269,13 +274,15 @@ def run_all(
     return results
 
 
-def report(results: Sequence[Result], *, planned: int) -> str:
-    """One line per run, then the total. `planned`: how many runs were asked for."""
-    width = max((len(result.task) for result in results), default=0)
+def report(results: Sequence[Result], *, planned: int, times: int = 1) -> str:
+    """One line per run, then the total, then how many tasks passed every one of their `times` runs:
+    only those count (EVAL-3). `planned`: how many runs were asked for."""
+    names = [f'{result.task} (kept apart)' if result.kept_apart else result.task for result in results]
+    width = max((len(name) for name in names), default=0)
     rows = [
-        f'{result.task:<{width}}  {result.status:<7}  {_cost(result.dollars):<7}  {_tokens(result.answers)}  '
+        f'{name:<{width}}  {result.status:<7}  {_cost(result.dollars):<7}  {_tokens(result.answers)}  '
         f'{"; ".join(result.failed)}'.rstrip()
-        for result in results
+        for name, result in zip(names, results, strict=True)
     ]
     judged = [result for result in results if not result.capped]
     passed = sum(result.status == 'passed' for result in judged)
@@ -286,7 +293,20 @@ def report(results: Sequence[Result], *, planned: int) -> str:
     total += '.'
     if len(judged) < planned:
         total += f' Stopped at the spending cap: {planned - len(judged)} of {planned} runs not done.'
-    return '\n'.join([*rows, '', total])
+    return '\n'.join([*rows, '', total, _every_run(results, times)])
+
+
+def _every_run(results: Sequence[Result], times: int) -> str:
+    """How many tasks passed every one of their runs, and of those kept apart, how many."""
+    runs: dict[str, list[Result]] = {}
+    for result in results:
+        runs.setdefault(result.task, []).append(result)
+    passed = {task for task, each in runs.items() if len(each) == times and all(r.status == 'passed' for r in each)}
+    line = f'Tasks that passed every run: {len(passed)} of {len(runs)}'
+    apart = {result.task for result in results if result.kept_apart}
+    if apart:
+        line += f'; of those kept apart, never used to tune Marcel: {len(apart & passed)} of {len(apart)}'
+    return line + '.'
 
 
 def main(argv: Sequence[str]) -> int:
@@ -309,7 +329,10 @@ def main(argv: Sequence[str]) -> int:
     refuse_to_start_without_a_key(settings)
     keep = Path('.quality') / 'evals' / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')
     results = run_all(tasks, budget=arguments.spend, times=arguments.times, keep=keep)
-    sys.stdout.write(report(results, planned=len(tasks) * arguments.times) + f'\nWhat Marcel said and did: {keep}\n')
+    sys.stdout.write(
+        report(results, planned=len(tasks) * arguments.times, times=arguments.times)
+        + f'\nWhat Marcel said and did: {keep}\n'
+    )
     return (
         0
         if all(result.status == 'passed' for result in results) and len(results) == len(tasks) * arguments.times
@@ -330,8 +353,9 @@ def _owner() -> dict[str, str]:
     }
 
 
-_PHONE_ROUNDS = 3
-"""Times in one turn the phone, or the member's yes, is answered before the runner stops answering."""
+_PHONE_ROUNDS = 5
+"""Times in one turn the phone, or the member's yes, is answered before the runner stops answering:
+enough for a question to the phone and two changes asked one after the other."""
 _PHONE_ZONE = 'Europe/Brussels'
 GENT = 'Europe/Brussels'
 """The made-up family's time zone: its world is built around today there."""
@@ -520,6 +544,7 @@ def _transcript(result: Result) -> dict[str, object]:
         'files': dict(outcome.files),
         'world': dict(outcome.world),
         'dollars': None if result.dollars is None else str(result.dollars),
+        'kept_apart': result.kept_apart,
     }
 
 

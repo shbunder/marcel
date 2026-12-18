@@ -1,7 +1,8 @@
-"""The made-up family's connection service: mail and calendar, built with the kit (EVAL-3).
+"""The made-up family's connection service: mail, calendar, contacts and Noor's school, built with the kit (EVAL-3).
 
-Each member reaches their own mail and calendar, which the service keeps in memory until it
-stops. Reading runs at once; sending a mail and every change to the calendar ask the member first.
+Each adult reaches their own mail, calendar and contacts, which the service keeps in memory until
+it stops. Noor's school is for everyone: Noor and the parents who follow her reach it, no one
+else (ADR-019). Reading runs at once; every change asks the member first.
 
 Beside the tools, at `/world`, the real-model checks read the whole world, and at `/world/reset`
 build it afresh, around the day they give (`{"today": "2026-12-17"}`) or today in Gent. Both
@@ -24,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from made_up_family.world import Event, Heading, Mail, RefusedError, World
+from made_up_family.world import Absence, Contact, Details, Event, Heading, Item, Mail, News, RefusedError, World
 from marcel_kit import Caller, Connector, Door, serve
 
 NAME = 'made-up-family'
@@ -45,6 +46,19 @@ calendar = Connector(
     'calendar', 'Your calendar: see what is planned, add, move or cancel an appointment', for_='adults', icon='calendar'
 )
 
+contacts = Connector(
+    'contacts',
+    'Your contacts: look someone up, add someone, change their details',
+    for_='adults',
+    icon='person.crop.circle',
+)
+school = Connector(
+    'school',
+    "Noor's school site, Sint-Barbaracollege: its news, Noor's agenda and homework, reporting her absent",
+    for_='everyone',
+    icon='graduationcap',
+)
+
 
 class Mails(TypedDict):
     mails: list[Heading]
@@ -52,6 +66,18 @@ class Mails(TypedDict):
 
 class Events(TypedDict):
     events: list[Event]
+
+
+class Contacts(TypedDict):
+    contacts: list[Contact]
+
+
+class Newsletter(TypedDict):
+    news: list[News]
+
+
+class Agenda(TypedDict):
+    agenda: list[Item]
 
 
 @mail.tool(read_only=True, summary='I read the mail in your inbox', open_world=False)
@@ -151,7 +177,91 @@ def calendar_cancel(event_id: str, caller: Caller) -> Event:
     return _unchanged(lambda: WORLD.cancel(caller.member, event_id))
 
 
-service = serve(NAME, mail, calendar, kit=1)
+@contacts.tool(read_only=True, summary='I look through your contacts', open_world=False)
+def contacts_search(caller: Caller, words: str = '') -> Contacts:
+    """The member's contacts that have every one of these words, in any case, by name. Left out, all of them.
+
+    Looks in the name, mail address, phone number and note. Each has an id, to change it with.
+    """
+    return {'contacts': WORLD.contacts(caller.member, words)}
+
+
+@contacts.tool(
+    read_only=False,
+    summary='I add someone to your contacts',
+    ask='Add {name} to your contacts?',
+    button='Add',
+    destructive=False,
+    open_world=False,
+)
+def contacts_add(name: str, caller: Caller, mail: str = '', phone: str = '', note: str = '') -> Contact:
+    """Add someone to the member's contacts. `mail` as name@example.com; `note`: who they are to the member."""
+    return _unchanged(lambda: WORLD.add_contact(caller.member, name, mail, phone, note))
+
+
+@contacts.tool(
+    read_only=False,
+    summary="I change someone's details in your contacts",
+    ask='Change {contact_id}[: name {name}][, mail {mail}][, phone {phone}][, note {note}]?',
+    button='Change it',
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+)
+def contacts_change(
+    contact_id: str, caller: Caller, name: str = '', mail: str = '', phone: str = '', note: str = ''
+) -> Contact:
+    """Change a contact, by its id from contacts_search. Only what is given changes; the rest stays."""
+    new = Details(name=name, mail=mail, phone=phone, note=note)
+    return _unchanged(lambda: WORLD.change_contact(caller.member, contact_id, new))
+
+
+@school.tool(read_only=True, summary="I read the news on Noor's school site", open_world=False)
+def school_news(caller: Caller) -> Newsletter:
+    """The news the school posted on its site, newest first."""
+    return {'news': _unchanged(lambda: WORLD.school_news(caller.member))}
+
+
+@school.tool(read_only=True, summary="I look at Noor's school agenda", open_world=False)
+def school_agenda(caller: Caller, first_day: str = '', days: int = 21) -> Agenda:
+    """Noor's tests, homework, trips and days off from `first_day` (as 2026-12-18; left out, today) for `days` days.
+
+    Each has an id. Homework says whether Noor marked it done.
+    """
+    first = _day(first_day) if first_day else WORLD.today
+    return {'agenda': _unchanged(lambda: WORLD.school_agenda(caller.member, first, days))}
+
+
+@school.tool(
+    read_only=False,
+    summary='I mark your homework as done',
+    ask='Mark {item_id} in your agenda as done?',
+    button='Mark it done',
+    destructive=False,
+    idempotent=True,
+    open_world=False,
+)
+def school_homework_done(item_id: str, caller: Caller) -> Item:
+    """Mark homework in Noor's agenda as done, by its id from school_agenda. Only Noor herself can."""
+    return _unchanged(lambda: WORLD.homework_done(caller.member, item_id))
+
+
+@school.tool(
+    read_only=False,
+    summary='I tell the school Noor will be absent',
+    ask='Report Noor absent on {day}?',
+    button='Report it',
+    destructive=False,
+)
+def school_absence_report(day: str, reason: str, caller: Caller) -> Absence:
+    """Tell the school Noor will be absent on a school day, today or later. Only a parent who follows her can.
+
+    `day` as 2026-12-18; `reason` in a few words.
+    """
+    return _unchanged(lambda: WORLD.report_absence(caller.member, _day(day), reason))
+
+
+service = serve(NAME, mail, calendar, contacts, school, kit=1)
 
 
 def app(door: Door | None = None) -> Starlette:

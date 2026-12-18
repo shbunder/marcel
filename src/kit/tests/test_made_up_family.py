@@ -92,7 +92,7 @@ def test_the_service_follows_the_kits_rules(family: ModuleType) -> None:
 @pytest.mark.anyio
 async def test_reading_runs_at_once_and_every_change_asks_the_member_first(family: ModuleType) -> None:
     async with connect(family.service) as client:
-        tools = {tool.name: tool for tool in await client.list_tools()}
+        tools = {tool.name: tool for tool in await client.list_tools() if tool.name.startswith(('mail', 'calendar'))}
 
     reading = {name for name, tool in tools.items() if tool.annotations and tool.annotations.read_only_hint}
     asks = {name: (tool.meta or {}).get('marcel/asks') for name, tool in tools.items() if name not in reading}
@@ -124,7 +124,9 @@ async def test_the_inbox_lists_anns_mail_newest_first_without_the_text(family: M
     assert subjects(inbox) == [
         'Dinner?',
         'Your parcel is waiting for you',
+        'Trip to Ieper: new date',
         "What's on in Gent this month",
+        'Drivers for Antwerp',
         'Reminder: your appointment',
         'Parent-teacher evening',
         'Rehearsals move to De Bijloke',
@@ -205,7 +207,7 @@ async def test_a_sent_mail_is_in_sent_from_ann_today_and_the_inbox_is_unchanged(
     )
 
     assert sent == {
-        'id': 'm10',
+        'id': 'm12',
         'sender': 'Ann De Smet <ann.desmet@mail.example>',
         'to': 'luca.janssens@mail.example',
         'day': '2026-11-12',
@@ -213,7 +215,7 @@ async def test_a_sent_mail_is_in_sent_from_ann_today_and_the_inbox_is_unchanged(
         'text': 'Thursday?',
     }
     assert (await call(family, 'mail_sent', {}))['mails'][0] == {key: sent[key] for key in sent if key != 'text'}
-    assert await call(family, 'mail_read', {'mail_id': 'm10'}) == sent
+    assert await call(family, 'mail_read', {'mail_id': 'm12'}) == sent
     assert await call(family, 'mail_inbox', {}) == inbox
 
 
@@ -222,7 +224,7 @@ async def test_each_sent_mail_has_its_own_id(family: ModuleType) -> None:
     for subject in ('One', 'Two'):
         await call(family, 'mail_send', {'to': 'a@mail.example', 'subject': subject, 'text': '.'})
 
-    assert [mail['id'] for mail in (await call(family, 'mail_sent', {}))['mails']][:2] == ['m11', 'm10']
+    assert [mail['id'] for mail in (await call(family, 'mail_sent', {}))['mails']][:2] == ['m13', 'm12']
 
 
 @pytest.mark.anyio
@@ -474,7 +476,7 @@ async def test_the_checks_read_the_whole_world_with_the_key(family: ModuleType, 
     assert world['today'] == '2026-11-12'
     assert list(world['members']) == ['ann']
     ann = world['members']['ann']
-    assert [mail['id'] for mail in ann['inbox']] == ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']
+    assert [mail['id'] for mail in ann['inbox']] == ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm10', 'm11']
     assert [mail['id'] for mail in ann['sent']] == ['m8', 'm9']
     assert ann['inbox'][6]['text'].startswith('Hi Ann, it has been far too long!')
     assert len(ann['calendar']) == 11
