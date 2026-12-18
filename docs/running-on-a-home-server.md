@@ -67,8 +67,11 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 ```
 
 - The command asks for that member's token for the connection service and hides what you type.
-- It then prints a pairing link for the member to scan or paste in the Marcel app. The link can be
-  used once and expires after 24 hours.
+- It then prints a pairing link, and under it the same link as a QR code. The member scans the code
+  with the Marcel app (Welcome, "Scan the code") or pastes the link. The link can be used once and
+  expires after 24 hours. Anyone who sees the code can use it, so treat a photo of it like the link.
+- The code is left out when the terminal is too narrow for it or cannot show it, and when the output
+  goes to a file or another program. The link is always printed.
 - The first member you add is the owner. Later members have the role `member` unless you pass
   `--role parent` or `--role owner`.
 - `--daily-budget` is what they may spend per day, in US dollars. Leave it out for no limit.
@@ -108,8 +111,8 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members r
 
 - `list` shows every member: id, name, role, daily limit, whether their phone is paired, and
   their assistant's name and tone.
-- `relink` disconnects that member's phone immediately and prints a new pairing link. Use it when a
-  phone is lost or replaced, or when a link expired before it was used.
+- `relink` disconnects that member's phone immediately and prints a new pairing link, also as a
+  QR code to scan. Use it when a phone is lost or replaced, or when a link expired before it was used.
 - `change` sets a member's role (`--role`), daily limit (`--daily-budget`), or takes the limit
   away (`--no-daily-limit`), and renames their assistant (`--assistant-name`) or changes its
   tone (`--tone`). Options you leave out keep their value. You cannot change the role of the only owner.
