@@ -8,8 +8,9 @@ function: pass a `Caller` like any other argument.
 A tool runs only when the calling member's connection to its connector is on: the connector is for them
 (connections.py decides, with or without a sign-in), and a connector with a sign-in has theirs. The
 tool is handed their sign-in, with the entries of the connector's lists, in a parameter typed
-`SignIn`, hidden from the AI in the same way. A connector with lists and no sign-in is on once
-one of the member's lists has an entry.
+`SignIn`, hidden from the AI in the same way, and its connector's data folder in a parameter typed
+`Folder`: the member's own on a connector a member connects, the family's otherwise. A connector
+with lists and no sign-in is on once one of the member's lists has an entry.
 When the connection is not on, the tool does not run: the answer is an error with a sentence the
 AI can pass on ("Admin is for the owner only.", "ben has not connected Vault yet"), and in its
 `_meta`, under `marcel/notConnected`, the connection, its state and, if it stopped, when and why.
@@ -34,7 +35,7 @@ from pydantic import TypeAdapter, ValidationError
 from pydantic_core import PydanticSerializationError, to_json
 
 from marcel_kit.caller import calling
-from marcel_kit.connections import KEY_CHANGED, Look, key_changed, look, sentence, stop
+from marcel_kit.connections import KEY_CHANGED, Look, folder, key_changed, look, meet, sentence, stop
 from marcel_kit.declare import Connector, Declared
 from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignInRefused
@@ -74,13 +75,16 @@ async def _hand(
     """
     caller = calling()
     try:
+        meet(caller, keep)
         seen = look(connector, caller, keep)
     except KeyChangedError as error:
         key_changed(error)
         return ToolResult(f'{connector.name} {KEY_CHANGED} Nothing was done.', is_error=True)
     if seen.state != 'on':
         return _not_connected(connector, seen, sentence(connector, caller, seen))
-    hidden = {tool.caller: caller, tool.sign_in: seen.sign_in}
+    hidden: dict[str | None, Any] = {tool.caller: caller, tool.sign_in: seen.sign_in}
+    if tool.folder is not None:
+        hidden[tool.folder] = folder(connector, caller, keep)
     if tool.client is not None:
         hidden[tool.client] = await connector.open(seen.sign_in)
     return {**kwargs, **{name: value for name, value in hidden.items() if name is not None}}
@@ -101,8 +105,8 @@ def _not_connected(connector: Connector, seen: Look, said: str) -> ToolResult:
 
 
 def _without_hidden(served: Callable[..., Any], tool: Declared) -> Callable[..., Any]:
-    """What the AI sees of the tool's arguments: all of them but the caller and the sign-in."""
-    hidden = {tool.caller, tool.sign_in, tool.client}
+    """What the AI sees of the tool's arguments: all of them but what the kit hands the tool."""
+    hidden = {tool.caller, tool.sign_in, tool.client, tool.folder}
     signature = inspect.signature(served)
     served.__signature__ = signature.replace(  # type: ignore[attr-defined]
         parameters=[parameter for name, parameter in signature.parameters.items() if name not in hidden]

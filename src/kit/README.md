@@ -7,7 +7,8 @@ clients ignore.
 
 With the kit you declare connectors and their tools and serve them over MCP. It checks the caller and
 every answer, stores each member's sign-ins, provides the web interface behind the app's connection
-screens, and supports personal tokens for Claude Code.
+screens, runs each connector's own background tasks on a clock, and supports personal tokens for
+Claude Code.
 
 To make your own service, start with the guide
 [Make your family's connection service](../../docs/make-your-family-service.md). It uses `template/`, a
@@ -86,7 +87,7 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 - `/mcp`: every tool, over MCP (streamable HTTP), for accepted callers only (see "Who is calling").
 - `/mcp/<connector>`: only that connector's tools. A Claude user adds just the connectors they want.
 - `/connections`: the app's connection screens (see "Sign-ins" below). Not MCP, so the AI cannot reach it.
-- `/health`: answers `{"status": "ok"}`.
+- `/health`: answers `{"status": "ok"}`, and with background tasks, how each one went (see "Background tasks").
 
 ```
 uv run uvicorn --factory example.service:service.app --host 127.0.0.1 --port 7430
@@ -340,7 +341,8 @@ readable only by the service's own user. The service does not keep sign-ins in m
 | `MARCEL_KIT_SECRET_KEY` | The family's key. Make one with `uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and keep a copy: without it the kept sign-ins cannot be read, and everyone signs in again. |
 | `MARCEL_KIT_DATA` | The service's data folder, for example a volume mounted at `/data` |
 
-A service with a form sign-in or a list does not start without both. A key that is not a Fernet key stops
+A service with a form sign-in, a list, a background task or a tool that takes a `Folder` does not
+start without both. A key that is not a Fernet key stops
 the start too.
 
 **When the key changed** and no longer opens a member's file, nothing is done and no answer names
@@ -423,6 +425,85 @@ Switching off removes the member's values and entries (the owner's removes the f
 too, which switches the connection off for everyone) and then calls `switched_off(caller, forget)`
 if the form has one. Signing in again replaces the values and clears a stop; the entries stay.
 
+## Background tasks
+
+A connector can have its own work that runs in the background, such as fetching the news every half
+hour or a member's bank transactions once a night. It is the connector's own: it never shows in
+Marcel's job list, and the AI never sees it.
+
+```python
+from marcel_kit import Connector, Folder, TaskFailed
+
+news = Connector('news', 'The headlines of the day', for_='everyone')
+
+
+@news.every('30m')
+def news_refresh(folder: Folder) -> None:
+    headlines = fetch_headlines()  # your own code
+    if headlines is None:
+        raise TaskFailed('the news site did not answer')  # these words show in /health
+    folder.write('headlines.json', headlines)
+
+
+@news.tool(read_only=True, summary='I read the headlines')
+def news_headlines(folder: Folder) -> Headlines:
+    """The headlines, as last fetched."""
+    return folder.read('headlines.json') or {'headlines': []}
+```
+
+**How often.** `'30m'` or `'2h'`: every so many minutes or hours. `'daily 03:00'`: once a day at
+that time on the family's clock. The family's clock is in the time zone the setting
+`MARCEL_KIT_TIMEZONE` names, such as `Europe/Brussels`; left out, UTC. A name the kit does not
+know stops the start.
+
+**For whom.** On a connector with a sign-in or lists, the task runs once for each member whose
+connection is on, among the members the service has met (a member is met on their first call to a
+tool or the connection screens). On any other connector it runs once for the family.
+
+**What it is handed.** A task takes only what the kit hands it, by type, as a tool does: its
+`Folder`, the connector's client, and for a member's task the `Caller` and their `SignIn`. A task
+for the family takes no `Caller` and no `SignIn`. A task's name starts with its connector's id, as
+a tool's does. A plain (not async) task runs in a worker thread.
+
+**Where it keeps things.** A `Folder` is the connector's data folder, in the service's data folder
+under `connectors/<connector>/`: the member's own on a connector with a sign-in or lists, the
+family's otherwise. Tasks and tools that take a `Folder` get the same one, so a tool reads what
+the task fetched. `folder.read(name)` and `folder.write(name, value)` keep one JSON value under a
+plain file name, written whole or not at all; `folder.path` is the folder itself, for anything
+else. Folders and files are readable by the service's own user alone, and are not encrypted.
+Switching a connection off removes the member's folder; a run still going then fails to write,
+so nothing comes back.
+
+**When it runs.** The kit looks once a minute. A task runs when the service starts (for a member,
+within a minute of connecting), then on its clock. One run at a time for each task and member: a
+run still going when the next is due is skipped, and that is noted in `/health` and in the
+server's log. A run missed while the service was down runs once at the start, however many were
+missed, and so does a run cut off because the service stopped. A plain task still going when the
+service stops is not waited for, but its thread is: Docker stops the program after 10 seconds.
+A member's task that raises `SignInRefused` stops the member's sign-in, as a tool does.
+
+**When it fails.** Raise `TaskFailed('the bank did not answer')` to say why in words: `/health`
+shows them. Any other error shows only its kind, `ConnectionError (the details are in the
+service's log)`, because its message may hold a secret (a library's error often names the whole
+link, a token included). The server's log has every error whole.
+
+**What `/health` shows.** A row per task, and for a member's task, per member whose connection is
+on or stopped:
+
+```json
+{"status": "ok", "tasks": [{"connector": "bank", "task": "bank_fetch", "every": "daily 03:00",
+  "member": "ann", "lastRun": "2026-12-19T03:00:00+01:00", "lastSuccess": "2026-12-18T03:00:00+01:00",
+  "lastError": {"at": "2026-12-19T03:00:00+01:00", "error": "the bank did not answer"},
+  "failedInARow": 1, "lastSkipped": null}]}
+```
+
+`member` is `null` for the family's task. The words of a `TaskFailed` or `SignInRefused` are one
+line of at most 300 characters, with every value the member gave in a sign-in or a list replaced
+by `•••`. `/health` answers anyone, so never put a secret the kit cannot know (such as a token the
+bank gave) in those words. What `/health` shows is kept in `tasks.json` in the data folder, so it
+is the same after a restart. A row stays while the member's connection is on, or stopped by the
+outside; it goes when they switch it off.
+
 ## What a client receives
 
 - Standard MCP: the tool's `title`; `readOnlyHint`, `destructiveHint`, `idempotentHint`,
@@ -455,6 +536,11 @@ client for tests of your own. Both call the service as its owner; `connect(..., 
 the calls go through the real door. `running(service, caller=...)` gives a web client for
 `/connections`, sending that caller's token. Sign-ins are kept in a fresh folder that is removed
 afterwards; pass the same `keep=Keep(folder, key)` to both to sign in and then call a tool.
+
+Background tasks run only on a clock the test gives, so a check never reaches the outside.
+`StandInClock(datetime(..., tzinfo=ZoneInfo('Europe/Brussels')))` starts at that time and moves
+only when the test calls `await clock.advance(timedelta(minutes=30))`, which runs everything due
+on the way. Pass it as `running(service, keep=keep, clock=clock)` or `connect(..., clock=clock)`.
 
 ## Working on the kit
 

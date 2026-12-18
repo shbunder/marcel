@@ -14,15 +14,21 @@ The helpers call the service through its door, as the family's owner unless told
 the service is given a personal token for that caller, and the client sends it. Sign-ins are
 kept in a fresh folder that is removed afterwards, unless a `Keep` is given, so a test can sign
 in on the connection screens and call a tool with the same sign-ins.
+
+The connectors' own tasks run only on a clock the test gives, such as a `StandInClock`, which
+moves only when the test moves it. Without one, no task runs: a check never reaches the outside.
 """
 
 import contextlib
 import tempfile
 from collections import Counter
 from collections.abc import AsyncGenerator, Generator
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import anyio
+import anyio.lowlevel
+import anyio.to_thread
 import httpx2
 import mcp.types as mt
 from cryptography.fernet import Fernet
@@ -31,8 +37,9 @@ from fastmcp.client.transports import StreamableHttpTransport
 from starlette.applications import Starlette
 
 from marcel_kit import rules
-from marcel_kit.app import DESCRIPTION
+from marcel_kit.app import DESCRIPTION, build_app
 from marcel_kit.caller import Caller, Door
+from marcel_kit.clock import Clock
 from marcel_kit.declare import Service
 from marcel_kit.kept import Keep
 
@@ -61,25 +68,117 @@ def check(service: Servable) -> None:
         raise ServiceCheckError("The service breaks the kit's rules:\n" + '\n'.join(f'- {p}' for p in problems))
 
 
+class StandInClock:
+    """A clock for tests: it starts at `start`, in the family's time zone, and moves only by `advance`.
+
+    It counts real time, as the real clock does: on the night the clocks go back, 30 minutes after
+    02:45 summer time is 02:15 winter time.
+    """
+
+    def __init__(self, start: datetime) -> None:
+        if start.tzinfo is None:
+            raise ValueError(
+                "a stand-in clock starts at a time in the family's time zone, such as tzinfo=ZoneInfo(...)"
+            )
+        self.zone = start.tzinfo
+        # Kept at a fixed offset, which counts real time; now() gives it in the family's zone. UTC or the
+        # server's own zone (None) give the same moments: no test can tell. KIT-13.
+        self._now = start.astimezone(UTC)  # pragma: no mutate
+        self._sleeping: list[tuple[datetime, anyio.Event]] = []
+
+    def now(self) -> datetime:
+        return self._now.astimezone(self.zone)
+
+    async def sleep(self, seconds: float) -> None:
+        woken = (self._now + timedelta(seconds=seconds), anyio.Event())
+        self._sleeping.append(woken)
+        try:
+            await woken[1].wait()
+        finally:
+            if woken in self._sleeping:
+                self._sleeping.remove(woken)
+
+    async def advance(self, by: timedelta = timedelta()) -> None:
+        """Move the time on by `by`, waking each sleeper in turn when its time comes, as the real clock would.
+
+        Returns once everything that was due has run as far as it can.
+        """
+        until, standing = self._now + by, 0
+        while True:
+            await _settled()
+            due = [wake for wake, _ in self._sleeping if wake <= until]
+            if not due:
+                break
+            moved = max(self._now, min(due))
+            standing = 0 if moved > self._now else standing + 1
+            if standing > _MAX_STANDING:
+                raise AssertionError('something sleeps for no time over and over: the clock cannot move on')
+            self._now = moved
+            for woken in [woken for woken in self._sleeping if woken[0] <= self._now]:
+                self._sleeping.remove(woken)
+                woken[1].set()
+        self._now = until
+        await _settled()
+
+
+async def _settled() -> None:
+    """Every task has run as far as it can, and no worker thread is still going.
+
+    A few turns first: anyio's own wait pauses a tenth of a second each time it finds a task still
+    going, and most tasks go no further than a few turns. A plain task, client or tool runs in a
+    worker thread, which its task only waits on: while one holds a place in anyio's threads, wait.
+    """
+    deadline = anyio.current_time() + _THREAD_PATIENCE
+    while True:
+        for _ in range(_TURNS):
+            await anyio.lowlevel.checkpoint()
+        await anyio.wait_all_tasks_blocked()
+        if anyio.to_thread.current_default_thread_limiter().borrowed_tokens == 0:
+            return
+        # A moment more or less on a ten-second limit: no test can tell. KIT-13.
+        if anyio.current_time() > deadline:  # pragma: no mutate
+            raise AssertionError(
+                f'a worker thread is still going after {_THREAD_PATIENCE} seconds: the clock cannot move on'
+            )
+        # Real time, for real work in a thread: the clock itself does not move.
+        await anyio.sleep(_THREAD_WAIT)
+
+
+_TURNS = 20
+_THREAD_WAIT = 0.001
+_THREAD_PATIENCE = 10
+_MAX_STANDING = 1000
+"""How often sleepers may be woken without the time moving on, before the stand-in clock calls it stuck."""
+
+
 @contextlib.asynccontextmanager
 async def connect(
-    service: Servable, path: str = '/mcp', mode: Mode = 'auto', *, caller: Caller = OWNER, keep: Keep | None = None
+    service: Servable,
+    path: str = '/mcp',
+    mode: Mode = 'auto',
+    *,
+    caller: Caller = OWNER,
+    keep: Keep | None = None,
+    clock: Clock | None = None,
 ) -> AsyncGenerator[Client]:
     """A real MCP client on one address of the service, running in-process, calling as `caller`.
-    `mode='legacy'` speaks the older handshake, as Claude's apps do today."""
+    `mode='legacy'` speaks the older handshake, as Claude's apps do today.
+    The connectors' tasks run on `clock`, if given.
+    """
     with _keeping(keep) as kept:
-        app = _app(service, caller, kept)
+        app = _app(service, caller, kept, clock)
         async with app.router.lifespan_context(app), client_on(app, path, token=_TOKEN, mode=mode) as client:
             yield client
 
 
 @contextlib.asynccontextmanager
 async def running(
-    service: Servable, *, caller: Caller = OWNER, keep: Keep | None = None
+    service: Servable, *, caller: Caller = OWNER, keep: Keep | None = None, clock: Clock | None = None
 ) -> AsyncGenerator[httpx2.AsyncClient]:
-    """A plain web client on the service, running in-process, sending `caller`'s token: for /connections."""
+    """A plain web client on the service, running in-process, sending `caller`'s token: for /connections and /health.
+    The connectors' tasks run on `clock`, if given."""
     with _keeping(keep) as kept:
-        app = _app(service, caller, kept)
+        app = _app(service, caller, kept, clock)
         async with app.router.lifespan_context(app), _web(app, headers={'Authorization': f'Bearer {_TOKEN}'}) as web:
             yield web
 
@@ -101,7 +200,7 @@ def _keeping(keep: Keep | None) -> Generator[Keep]:
         yield Keep(folder, Fernet.generate_key())
 
 
-def _app(service: Servable, caller: Caller, keep: Keep) -> Starlette:
+def _app(service: Servable, caller: Caller, keep: Keep | None, clock: Clock | None = None) -> Starlette:
     if isinstance(service, Service):
         door = Door(
             # The test door lets in only its personal token and never reads the service's name, so
@@ -109,16 +208,19 @@ def _app(service: Servable, caller: Caller, keep: Keep) -> Starlette:
             service.name,  # pragma: no mutate
             personal_tokens={_TOKEN: caller},
         )
-        return service.app(door=door, keep=keep)
+        return build_app(service, door, keep, clock)
     return service.app()
 
 
 async def find_problems(service: Servable) -> list[str]:
-    """Every rule the service breaks, as a client sees it. Empty when all is well."""
-    with _keeping(None) as keep:
-        app = _app(service, OWNER, keep)
-        async with app.router.lifespan_context(app):
-            return await _problems(app)
+    """Every rule the service breaks, as a client sees it. Empty when all is well.
+
+    It only lists the tools and reads /health: it signs no one in and calls no tool, so the service
+    runs without a place to keep sign-ins or data.
+    """
+    app = _app(service, OWNER, None)
+    async with app.router.lifespan_context(app):
+        return await _problems(app)
 
 
 async def _problems(app: Starlette) -> list[str]:
@@ -257,6 +359,6 @@ async def _address_problems(app: Starlette, group: dict[str, Any], tools: list[d
 async def _health_problems(app: Starlette) -> list[str]:
     async with _web(app) as web:
         answer = await web.get('/health')
-    if answer.status_code == 200 and answer.json() == {'status': 'ok'}:
+    if answer.status_code == 200 and answer.json().get('status') == 'ok':
         return []
     return ['/health must answer {"status": "ok"}']
