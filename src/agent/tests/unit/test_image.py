@@ -113,7 +113,7 @@ class Marcel:
             git(self.folder, 'push', 'origin', 'main')
         return git(self.folder, 'rev-parse', 'HEAD')
 
-    def build(self, commit: str = '', *, only_if_changed: bool = False) -> list[str]:
+    def build(self, commit: str | None = None, *, only_if_changed: bool = False) -> list[str]:
         self.time += timedelta(minutes=1)
         # From this folder, as the Makefile starts it.
         images = Images(self.folder / 'src/agent', self.docker, lambda: self.time)
@@ -172,11 +172,32 @@ def test_without_a_commit_it_is_the_newest_main_also_when_this_copy_is_behind(ma
     git(tmp_path, 'clone', str(tmp_path / 'origin.git'), 'other')
     theirs = marcel.commit()
 
-    Images(tmp_path / 'other', marcel.docker).build('')
+    Images(tmp_path / 'other', marcel.docker).build(None, only_if_changed=False)
 
     assert image_of(theirs) in marcel.docker.images
     built = datetime.fromisoformat(marcel.docker.images[image_of(theirs)]['labels'][BUILT])
     assert timedelta(0) <= datetime.now(UTC) - built < timedelta(minutes=5)
+
+
+def test_the_newest_main_is_meant_also_when_this_copy_is_on_a_branch(marcel: Marcel) -> None:
+    landed = marcel.commit()
+    git(marcel.folder, 'checkout', '-b', 'story')
+    marcel.commit(push=False)
+    git(marcel.folder, 'push', '-u', 'origin', 'story')
+
+    assert marcel.build()[0] == f'Built {image_of(landed)}.'
+
+
+def test_nothing_is_built_from_files_that_did_not_unpack(
+    marcel: Marcel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marcel.commit()
+    _program(tmp_path / 'bin', 'tar', 'cat > /dev/null; exit 2')
+    monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
+
+    with pytest.raises(subprocess.CalledProcessError):
+        marcel.build()
+    assert 'build' not in [words[0] for words in marcel.docker.asked]
 
 
 def test_a_commit_that_is_not_on_main_gets_no_image(marcel: Marcel) -> None:
@@ -229,6 +250,8 @@ def test_after_a_landing_that_changed_the_agent_or_the_kit_there_is_a_new_image(
 def test_after_a_landing_that_changed_something_else_there_is_none(marcel: Marcel, path: str) -> None:
     (image,) = marcel.land_and_build(1)
     marcel.commit(path)
+    # Unfinished work in this copy is not on main.
+    (marcel.folder / 'src/agent/code.py').write_text('mine')
     before = dict(marcel.docker.images)
 
     said = marcel.build(only_if_changed=True)

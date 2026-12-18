@@ -45,8 +45,8 @@ def _try_git(folder: Path, *words: str) -> subprocess.CompletedProcess[bytes]:
     """Inside a git hook, git names its own folder and index to everything it starts. Not to us."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
     # Not mutated: a Mac's disk ignores letter case, so GIT is git there (MAR-78).
-    command = ['git', *words]  # pragma: no mutate
-    return subprocess.run(command, cwd=folder, env=environment, capture_output=True)
+    command = ['git', '-C', str(folder), *words]  # pragma: no mutate
+    return subprocess.run(command, env=environment, capture_output=True)
 
 
 def _git(folder: Path, *words: str) -> bytes:
@@ -76,8 +76,8 @@ class Images:
     docker: Docker
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
 
-    def build(self, asked: str, *, only_if_changed: bool = False) -> list[str]:
-        """Builds the image of a commit on main (empty: the newest) and says what it did, line by line."""
+    def build(self, asked: str | None, *, only_if_changed: bool) -> list[str]:
+        """Builds the image of a commit on main (none: the newest) and says what it did, line by line."""
         commit = self._on_main(asked)
         short = _git(self.repo, 'rev-parse', '--short=8', commit).decode().strip()
         ours = self._ours()
@@ -94,12 +94,12 @@ class Images:
             said.append(f'{NAME}:{NEWEST} is {NAME}:{short}.')
         return said + self._remove_old(keeping=short)
 
-    def _on_main(self, asked: str) -> str:
+    def _on_main(self, asked: str | None) -> str:
         _git(self.repo, 'fetch', 'origin', 'main')
         main = _git(self.repo, 'rev-parse', 'FETCH_HEAD').decode().strip()
         if not asked:
             return main
-        commit = _git(self.repo, 'rev-parse', '--verify', '--end-of-options', f'{asked}^{{commit}}').decode().strip()
+        commit = _git(self.repo, 'rev-parse', '--verify', f'{asked}^{{commit}}').decode().strip()
         if _try_git(self.repo, 'merge-base', '--is-ancestor', commit, main).returncode != 0:
             raise SystemExit(f'{asked} is not on main. Only what landed gets an image.')
         return commit
@@ -134,9 +134,8 @@ class Images:
         for tag in tags:
             (image,) = json.loads(self.docker(['image', 'inspect', f'{NAME}:{tag}']))
             labels = image['Config'].get('Labels') or {}
-            commit, built = labels.get(COMMIT, ''), labels.get(BUILT, '')
-            if commit and built and (tag == NEWEST or commit.startswith(tag)):
-                found[tag] = _Image(tag, image['Id'], commit, built)
+            if {COMMIT, BUILT} <= labels.keys() and (tag == NEWEST or labels[COMMIT].startswith(tag)):
+                found[tag] = _Image(tag, image['Id'], labels[COMMIT], labels[BUILT])
         return found
 
     def _remove_old(self, keeping: str) -> list[str]:
@@ -168,7 +167,7 @@ class Images:
 
 def main(argv: Sequence[str] | None = None, *, docker: Docker = run_docker, platform: str = sys.platform) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument('commit', nargs='?', default='')
+    parser.add_argument('commit', nargs='?')
     parser.add_argument('--after-landing', action='store_true')
     asked = parser.parse_args(argv)
     if asked.after_landing and platform != 'linux':
