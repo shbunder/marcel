@@ -27,6 +27,8 @@ from marcel_kit import Caller, Connector, Door, Service, serve
 from marcel_kit.caller import door
 from marcel_kit.testing import client_on, connect
 
+PNG = Path(__file__).with_name('icon.png')
+
 pytestmark = pytest.mark.anyio
 
 
@@ -124,7 +126,7 @@ class Asker(TypedDict):
 
 def who_asks() -> Service:
     """A service with one tool for everyone that says who asks: the example's admin_status is the owner's alone."""
-    admin = Connector('admin', 'Who asks', for_='everyone')
+    admin = Connector('admin', 'Who asks', for_='everyone', png=PNG)
 
     @admin.tool(read_only=True, summary='I say who asks')
     def admin_asker(asker: Caller) -> Asker:
@@ -375,7 +377,7 @@ def test_a_question_cannot_name_the_caller_as_a_blank() -> None:
     class Added(TypedDict):
         line: str
 
-    notes = Connector('notes', 'Notes', for_='adults')
+    notes = Connector('notes', 'Notes', for_='adults', png=PNG)
 
     with pytest.raises(DeclarationError) as refused:
 

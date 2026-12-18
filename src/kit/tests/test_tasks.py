@@ -47,6 +47,8 @@ from marcel_kit import serve as serve_
 from marcel_kit.clock import TIME_ZONE, family_clock
 from marcel_kit.testing import StandInClock, connect, running
 
+PNG = Path(__file__).with_name('icon.png')
+
 pytestmark = pytest.mark.anyio
 
 ZONE = ZoneInfo('Europe/Brussels')
@@ -61,7 +63,7 @@ OUTSIDE: dict[str, Any] = {}
 
 # A family connector: the news, fetched every half hour and kept for the whole family.
 
-news = Connector('news', 'The headlines of the day', for_='everyone')
+news = Connector('news', 'The headlines of the day', for_='everyone', png=PNG)
 
 
 class Headlines(TypedDict):
@@ -110,6 +112,7 @@ bank = Connector(
     'bank',
     'Your bank account: what came in and went out',
     for_='adults',
+    png=PNG,
     sign_in=Form(
         fields=[
             Field('username', 'Username', 'The name you use at the bank'),
@@ -288,7 +291,7 @@ async def test_a_member_task_is_handed_the_members_own_client_caller_and_sign_in
 ) -> None:
     handed: list[tuple[str, str, str, threading.Thread]] = []
     bank_seen = Connector(
-        'seen', 'What a task is handed', for_='everyone', sign_in=bank.sign_in, client=Bank.from_sign_in
+        'seen', 'What a task is handed', for_='everyone', png=PNG, sign_in=bank.sign_in, client=Bank.from_sign_in
     )
 
     @bank_seen.every('1h')
@@ -333,7 +336,7 @@ async def test_a_member_task_runs_once_a_day_at_its_hour_on_the_familys_clock(ke
 async def test_a_daily_task_started_before_its_hour_runs_again_at_that_hour_the_same_day(
     keep: Keep, every: str, started: int
 ) -> None:
-    early = Connector('early', 'Fetched later the same day', for_='everyone')
+    early = Connector('early', 'Fetched later the same day', for_='everyone', png=PNG)
 
     @early.every(every)
     async def early_fetch() -> None:
@@ -380,7 +383,7 @@ async def test_a_member_who_switches_off_while_a_run_is_going_gets_no_data_back(
     keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
 ) -> None:
     gate = anyio.Event()
-    gated = Connector('gated', 'A bank that answers slowly', for_='everyone', sign_in=bank.sign_in)
+    gated = Connector('gated', 'A bank that answers slowly', for_='everyone', png=PNG, sign_in=bank.sign_in)
 
     @gated.every('1h')
     async def gated_fetch(folder: Folder) -> None:
@@ -425,7 +428,7 @@ async def test_a_run_still_going_when_the_next_is_due_is_skipped_and_noted(
     keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
 ) -> None:
     gate = anyio.Event()
-    slow = Connector('slow', 'A task that takes long', for_='everyone')
+    slow = Connector('slow', 'A task that takes long', for_='everyone', png=PNG)
 
     @slow.every('30m')
     async def slow_crawl() -> None:
@@ -455,7 +458,7 @@ async def test_a_run_still_going_when_the_next_is_due_is_skipped_and_noted(
 
 async def test_a_plain_task_still_going_does_not_hold_up_stopping_the_service(keep: Keep, clock: StandInClock) -> None:
     stuck, started = threading.Event(), threading.Event()
-    slow = Connector('slow', 'A plain task that hangs', for_='everyone')
+    slow = Connector('slow', 'A plain task that hangs', for_='everyone', png=PNG)
 
     @slow.every('30m')
     def slow_hang() -> None:
@@ -476,7 +479,7 @@ async def test_a_plain_task_still_going_does_not_hold_up_stopping_the_service(ke
 
 
 async def test_a_run_cut_off_when_the_service_stops_runs_again_at_the_start(keep: Keep, clock: StandInClock) -> None:
-    slow = Connector('slow', 'A task that takes long', for_='everyone')
+    slow = Connector('slow', 'A task that takes long', for_='everyone', png=PNG)
 
     @slow.every('daily 03:00')
     async def slow_crawl() -> None:
@@ -533,7 +536,7 @@ async def test_a_run_not_yet_due_does_not_run_at_the_start(keep: Keep) -> None:
 
 def crawler(ends: list[str]) -> Service:
     """A service with one nightly task. Each run ends as the next of `ends` says; with none left, it goes on and on."""
-    slow = Connector('slow', 'A task that takes long', for_='everyone')
+    slow = Connector('slow', 'A task that takes long', for_='everyone', png=PNG)
 
     @slow.every('daily 03:00')
     async def slow_crawl() -> None:
@@ -672,7 +675,7 @@ async def test_a_run_cut_off_by_a_normal_stop_does_not_use_up_the_one_made_up_ru
 
 
 async def test_only_the_run_that_was_going_is_made_up_not_those_of_other_tasks_and_members(keep: Keep) -> None:
-    slow = Connector('slow', 'A site that is slow for ben', for_='everyone', sign_in=bank.sign_in)
+    slow = Connector('slow', 'A site that is slow for ben', for_='everyone', png=PNG, sign_in=bank.sign_in)
 
     @slow.every('daily 03:00')
     async def slow_crawl(caller: Caller) -> None:
@@ -800,7 +803,7 @@ async def test_an_unexpected_error_shows_only_its_kind_as_its_message_may_hold_a
 
 
 async def test_an_error_in_words_is_cut_at_300_characters(keep: Keep, clock: StandInClock) -> None:
-    long = Connector('long', 'A task that says much', for_='everyone')
+    long = Connector('long', 'A task that says much', for_='everyone', png=PNG)
 
     @long.every('1h')
     async def long_run() -> None:
@@ -816,6 +819,7 @@ async def test_an_entry_of_a_list_is_never_in_an_error(keep: Keep, clock: StandI
         'feeds',
         'News feeds you follow by link',
         for_='everyone',
+        png=PNG,
         lists=[Entries('feeds', 'Feeds', 'Feeds you follow', value='Link', secret=True)],
     )
 
@@ -864,7 +868,7 @@ async def test_health_keeps_what_it_showed_across_a_restart(keep: Keep) -> None:
     new_york = ZoneInfo('America/New_York')
     start = datetime(2026, 12, 18, 4, 0, tzinfo=new_york)
     gate = anyio.Event()
-    slow = Connector('slow', 'A task that takes long', for_='everyone')
+    slow = Connector('slow', 'A task that takes long', for_='everyone', png=PNG)
 
     @slow.every('30m')
     async def slow_crawl() -> None:
@@ -904,7 +908,7 @@ async def test_nothing_is_written_down_in_a_minute_when_nothing_ran(keep: Keep, 
 
 
 async def test_an_error_without_words_is_named_by_its_kind_too(keep: Keep, clock: StandInClock) -> None:
-    broken = Connector('broken', 'A task that breaks', for_='everyone')
+    broken = Connector('broken', 'A task that breaks', for_='everyone', png=PNG)
 
     @broken.every('1h')
     async def broken_run() -> None:
@@ -938,7 +942,7 @@ async def test_the_bank_refusing_the_sign_in_stops_the_members_connection(keep: 
 async def test_a_task_that_refuses_a_sign_in_its_connector_does_not_have_is_an_error(
     keep: Keep, clock: StandInClock
 ) -> None:
-    odd = Connector('odd', 'A task that says a sign-in was refused', for_='everyone')
+    odd = Connector('odd', 'A task that says a sign-in was refused', for_='everyone', png=PNG)
 
     @odd.every('1h')
     async def odd_run() -> None:
@@ -1073,7 +1077,7 @@ def refusal(declare: Callable[[], Any]) -> str:
 
 @pytest.mark.parametrize('every', ['30', '0m', '30s', '1d', 'daily 3:00', 'daily 24:00', 'daily 03:60', 'weekly', ''])
 def test_a_task_on_a_clock_the_kit_does_not_know_is_refused(every: str) -> None:
-    connector = Connector('news', 'The news', for_='everyone')
+    connector = Connector('news', 'The news', for_='everyone', png=PNG)
 
     def news_refresh() -> None:
         """Fetch."""
@@ -1086,7 +1090,7 @@ def test_a_task_on_a_clock_the_kit_does_not_know_is_refused(every: str) -> None:
 
 @pytest.mark.parametrize('every', ['1m', '30m', '2h', 'daily 00:00', 'daily 23:59'])
 def test_a_task_on_a_clock_the_kit_knows_is_declared(every: str) -> None:
-    connector = Connector('news', 'The news', for_='everyone')
+    connector = Connector('news', 'The news', for_='everyone', png=PNG)
 
     @connector.every(every)
     def news_refresh() -> None:
@@ -1097,7 +1101,7 @@ def test_a_task_on_a_clock_the_kit_knows_is_declared(every: str) -> None:
 
 
 def test_a_task_takes_only_what_the_kit_hands_it() -> None:
-    connector = Connector('news', 'The news', for_='everyone')
+    connector = Connector('news', 'The news', for_='everyone', png=PNG)
 
     def news_refresh(topic: str, folder: Folder) -> None:
         """Fetch."""
@@ -1110,7 +1114,7 @@ def test_a_task_takes_only_what_the_kit_hands_it() -> None:
 
 @pytest.mark.parametrize('takes', [Caller, SignIn])
 def test_a_family_task_has_no_caller_and_no_sign_in(takes: type) -> None:
-    connector = Connector('news', 'The news', for_='everyone')
+    connector = Connector('news', 'The news', for_='everyone', png=PNG)
 
     def news_refresh(handed: Any) -> None:
         """Fetch."""
@@ -1123,7 +1127,7 @@ def test_a_family_task_has_no_caller_and_no_sign_in(takes: type) -> None:
 
 
 def test_a_task_is_named_after_its_connector_and_once() -> None:
-    connector = Connector('news', 'The news', for_='everyone')
+    connector = Connector('news', 'The news', for_='everyone', png=PNG)
 
     def refresh() -> None:
         """Fetch."""
@@ -1273,7 +1277,7 @@ async def test_a_stand_in_clock_says_so_when_a_worker_thread_never_finishes() ->
 @pytest.mark.parametrize('keeps', ['a task', 'a tool that takes a folder'])
 def test_a_service_that_keeps_data_needs_its_data_folder(monkeypatch: pytest.MonkeyPatch, keeps: str) -> None:
     monkeypatch.delenv('MARCEL_KIT_DATA', raising=False)
-    weather = Connector('weather', 'The weather', for_='everyone')
+    weather = Connector('weather', 'The weather', for_='everyone', png=PNG)
     if keeps == 'a task':
 
         @weather.every('1h')

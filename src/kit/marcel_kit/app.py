@@ -5,7 +5,10 @@ Each address is its own FastMCP server over streamable HTTP, so a client that ad
 `/mcp/media` sees only the media tools. What travels (see `meta` and `description` below):
 
 - Standard MCP wherever it exists: the tool's title, the four hints, the output schema, and
-  the address's `instructions`: what each connector there is for, one line each.
+  the address's `instructions`: what each connector there is for, one line each. The
+  connector's PNG is the address's icon (`icons` on serverInfo), sent whole, as a `data:` address:
+  a client has nothing to fetch, and nothing is served without a token. On MCP 2026-07-28 the
+  library puts serverInfo, icon included, in every answer, so a PNG should be small.
 - Marcel's additions in the tool's `_meta`, under `marcel/`. Other clients ignore them.
 - The service's own description in the `experimental` capability, under `marcel/kit`. The
   library cannot put `_meta` on serverInfo or on the initialize result, and the newer
@@ -13,6 +16,7 @@ Each address is its own FastMCP server over streamable HTTP, so a client that ad
   Claude's apps use today). `experimental` reaches every client, in either protocol era.
 """
 
+import base64
 import contextlib
 import typing
 from collections.abc import AsyncGenerator, Sequence
@@ -86,6 +90,7 @@ def _server(service: Service, connectors: Sequence[Connector], door: Door, keep:
     server = FastMCP(
         service.name,
         instructions=instructions(connectors),
+        icons=icons(connectors),
         auth=door,
         experimental_capabilities={DESCRIPTION: description(service, connectors)},
     )
@@ -111,6 +116,19 @@ def _server(service: Service, connectors: Sequence[Connector], door: Door, keep:
 def instructions(connectors: Sequence[Connector]) -> str:
     """The standard MCP instructions at one address: what each connector there is for, one line each."""
     return '\n'.join(f'{connector.name}: {connector.description}' for connector in connectors)
+
+
+def icons(connectors: Sequence[Connector]) -> list[mt.Icon]:
+    """The standard MCP icon of one address: its connector's PNG.
+
+    The address for everything has one icon too, as the standard's list is for one picture in
+    several sizes: that of the main connector, or without one, of the first.
+    """
+    shown = sorted(connectors, key=lambda connector: not connector.main)[:1]
+    return [
+        mt.Icon(src=f'data:image/png;base64,{base64.b64encode(connector.png).decode()}', mime_type='image/png')
+        for connector in shown
+    ]
 
 
 def description(service: Service, connectors: Sequence[Connector]) -> dict[str, Any]:

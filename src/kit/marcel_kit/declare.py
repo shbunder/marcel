@@ -21,6 +21,7 @@ import inspect
 import typing
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, overload
 
 import anyio
@@ -100,8 +101,10 @@ class Connector:
 
     `for_`: everyone, adults, owner or children-with-permission. `name`: what the member calls it,
     made from the id if left out. `sign_in`: what each member signs in with, `Form(...)` or
-    `OAuth(...)`; left out, it needs no sign-in. `icon`: the name of the Apple SF Symbol the app
-    shows for it, such as "calendar"; left out, a plain plug. `lists`: lists of named entries,
+    `OAuth(...)`; left out, it needs no sign-in. `png`: its icon, which every connector has: a
+    PNG file in its own folder, `Path(__file__).with_name('calendar.png')`. Any MCP client gets it.
+    `icon`: the name of the Apple SF Symbol the iPhone app shows for it instead, such as
+    "calendar"; left out, a plain plug. `lists`: lists of named entries,
     `Entries(...)`, the member changes after connecting; without a sign-in, the connection is on
     once a list has an entry. `client`: a function that builds the client the tools reach the
     outside with, from the member's `SignIn` (or from nothing, with neither a sign-in nor lists).
@@ -114,6 +117,7 @@ class Connector:
         description: str,
         *,
         for_: str,
+        png: str | Path | None = None,
         name: str | None = None,
         icon: str | None = None,
         sign_in: Form | OAuth | None = None,
@@ -123,12 +127,14 @@ class Connector:
         opt_in: bool = False,
     ) -> None:
         client_type, client_problems = _client(client, takes_sign_in=sign_in is not None or bool(lists))
+        picture, png_problems = _picture(connector_id, png)
         _refuse(
             f'connector {connector_id!r}',
             rules.connector_id_problems(connector_id)
             + rules.one_line_problems('description', description)
             + ([] if name is None else rules.one_line_problems('name', name))
             + rules.audience_problems(for_)
+            + png_problems
             + rules.icon_problems(icon)
             + _sign_in_problems(sign_in)
             + _lists_problems(lists)
@@ -138,6 +144,8 @@ class Connector:
         self.description = description
         self.for_ = for_
         self.name = name or _title(connector_id)
+        # Only tells the type checker what refusing a missing PNG already made sure of. KIT-10c.
+        self.png = typing.cast(bytes, picture)  # pragma: no mutate
         self.icon = icon
         self.sign_in = sign_in
         self.lists = list(lists)
@@ -358,6 +366,19 @@ def _every(when: str) -> tuple[Every | None, list[str]]:
         return Every.parse(when), []
     except ValueError as wrong:
         return None, [str(wrong)]
+
+
+def _picture(connector_id: str, png: str | Path | None) -> tuple[bytes | None, list[str]]:
+    """What is in the connector's PNG file, and what is wrong with the file, if anything."""
+    if png is None:
+        return None, [
+            f"needs png=, its icon as a PNG file beside its code: Path(__file__).with_name('{connector_id}.png')"
+        ]
+    try:
+        picture = Path(png).read_bytes()
+    except OSError:
+        return None, [f'its icon {png} is missing or cannot be read']
+    return picture, rules.png_problems(png, picture)
 
 
 def _client(client: Callable[..., Any] | None, *, takes_sign_in: bool) -> tuple[type | None, list[str]]:

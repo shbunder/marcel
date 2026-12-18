@@ -15,13 +15,24 @@ Run it on this machine:  uv run uvicorn --factory service:service.app --port 743
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TypedDict
 
 from marcel_kit import Connector, Field, Form, SignIn, SignInRefused, serve
 
+HERE = Path(__file__).parent
+"""This folder, where each connector's icon is: a PNG named after it. Draw your own for yours."""
+
 # --- notes: no sign-in ----------------------------------------------------------------------
 
-notes = Connector('notes', 'The family notes: read them, add a line', for_='everyone', main=True, icon='note.text')
+notes = Connector(
+    'notes',
+    'The family notes: read them, add a line',
+    for_='everyone',
+    png=HERE / 'notes.png',
+    main=True,
+    icon='note.text',
+)
 
 NOTES: list[str] = []
 """Kept in memory, so they are gone after a restart. Keep yours in a file under MARCEL_KIT_DATA."""
@@ -88,6 +99,7 @@ library = Connector(
     'library',
     'Your library card: what you have on loan',
     for_='adults',
+    png=HERE / 'library.png',
     name='Library',
     icon='books.vertical',
     sign_in=Form(

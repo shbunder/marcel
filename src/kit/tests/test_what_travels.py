@@ -1,11 +1,14 @@
 """What a real MCP client receives from the example service, at its address for everything."""
 
+from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 import pytest
 
 from marcel_kit import Connector, Service, serve
 from marcel_kit.testing import connect
+
+PNG = Path(__file__).with_name('icon.png')
 
 pytestmark = pytest.mark.anyio
 
@@ -45,7 +48,7 @@ async def test_a_writing_tool_left_to_its_defaults_is_careful_destructive_reachi
     class Sent(TypedDict):
         sent: bool
 
-    mail = Connector('mail', 'Mail', for_='adults')
+    mail = Connector('mail', 'Mail', for_='adults', png=PNG)
 
     @mail.tool(read_only=False, summary='I send a mail', ask='Send it?', button='Send')
     def mail_send(to: str) -> Sent:
@@ -76,7 +79,7 @@ async def test_a_reading_tool_left_to_its_defaults_reaches_outside_and_does_not_
     class Weather(TypedDict):
         degrees: int
 
-    weather = Connector('weather', 'Weather', for_='everyone')
+    weather = Connector('weather', 'Weather', for_='everyone', png=PNG)
 
     @weather.tool(read_only=True, summary='I look up the weather')
     def weather_today(place: str) -> Weather:
@@ -100,7 +103,7 @@ async def test_a_reading_tool_left_to_its_defaults_reaches_outside_and_does_not_
 
 
 async def test_a_connector_left_to_its_defaults_is_not_main_and_not_opt_in() -> None:
-    family = serve('test-family', Connector('weather', 'Weather', for_='everyone'), kit=1)
+    family = serve('test-family', Connector('weather', 'Weather', for_='everyone', png=PNG), kit=1)
 
     async with connect(family) as client:
         capabilities = client.session.server_capabilities
@@ -270,7 +273,7 @@ async def test_every_address_gives_the_services_name(service: Service, path: str
 
 
 async def test_the_whole_docstring_travels_as_written_even_with_a_section_for_the_arguments() -> None:
-    weather = Connector('weather', 'Weather', for_='everyone')
+    weather = Connector('weather', 'Weather', for_='everyone', png=PNG)
 
     @weather.tool(
         read_only=False, summary='I set the place', ask='Set {place}?', button='Set it', title='Set the place'

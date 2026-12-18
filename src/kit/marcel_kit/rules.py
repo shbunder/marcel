@@ -24,6 +24,8 @@ NEGATIONS = frozenset({'no', 'not', 'never', "don't", 'dont', 'cancel', 'nope'})
 CONNECTOR_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
 ICON = re.compile(r'[a-z0-9.]{1,64}')
 """An Apple SF Symbol name, such as envelope.badge. Whether Apple has it is the app's to find out."""
+PNG = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+"""How every PNG file starts: its signature, then the header of its first part."""
 VERB = re.compile(r'[a-z][a-z0-9_]*')
 BLANK = re.compile(r'\{([^{}]*)\}')
 
@@ -44,6 +46,10 @@ def icon_problems(icon: object) -> list[str]:
     if icon is None or (isinstance(icon, str) and ICON.fullmatch(icon)):
         return []
     return [f'icon {icon!r} must be the name of an SF Symbol: lowercase letters, digits and dots, at most 64 long']
+
+
+def png_problems(file: object, content: bytes) -> list[str]:
+    return [] if content.startswith(PNG) else [f'its icon {file} is not a PNG image']
 
 
 def audience_problems(audience: object) -> list[str]:

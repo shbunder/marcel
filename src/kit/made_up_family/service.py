@@ -17,6 +17,7 @@ import json
 import os
 from collections.abc import Callable
 from datetime import date, datetime, time
+from pathlib import Path
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
@@ -28,6 +29,8 @@ from starlette.routing import Route
 from made_up_family.world import Absence, Contact, Details, Event, Heading, Item, Mail, News, RefusedError, World
 from marcel_kit import Caller, Connector, Door, serve
 
+HERE = Path(__file__).parent
+"""This folder, where each connector's icon is: a PNG named after it."""
 NAME = 'made-up-family'
 KEY = 'MADE_UP_FAMILY_KEY'
 GENT = ZoneInfo('Europe/Brussels')
@@ -40,22 +43,32 @@ def today() -> date:
 WORLD = World(today())
 
 mail = Connector(
-    'mail', 'Your mail: read the inbox and what you sent, look a mail up, send one', for_='adults', icon='envelope'
+    'mail',
+    'Your mail: read the inbox and what you sent, look a mail up, send one',
+    for_='adults',
+    png=HERE / 'mail.png',
+    icon='envelope',
 )
 calendar = Connector(
-    'calendar', 'Your calendar: see what is planned, add, move or cancel an appointment', for_='adults', icon='calendar'
+    'calendar',
+    'Your calendar: see what is planned, add, move or cancel an appointment',
+    for_='adults',
+    png=HERE / 'calendar.png',
+    icon='calendar',
 )
 
 contacts = Connector(
     'contacts',
     'Your contacts: look someone up, add someone, change their details',
     for_='adults',
+    png=HERE / 'contacts.png',
     icon='person.crop.circle',
 )
 school = Connector(
     'school',
     "Noor's school site, Sint-Barbaracollege: its news, Noor's agenda and homework, reporting her absent",
     for_='everyone',
+    png=HERE / 'school.png',
     icon='graduationcap',
 )
 

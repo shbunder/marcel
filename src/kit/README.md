@@ -20,10 +20,17 @@ Marcel does. Marcel's real-model checks run against it (see [the quality gates](
 ## Declaring tools
 
 ```python
+from pathlib import Path
 from typing import TypedDict
 from marcel_kit import Connector, serve
 
-media = Connector('media', 'Films and series: look one up, ask for one', for_='everyone', main=True)
+media = Connector(
+    'media',
+    'Films and series: look one up, ask for one',
+    for_='everyone',
+    main=True,
+    png=Path(__file__).with_name('media.png'),
+)
 
 
 class Found(TypedDict):
@@ -52,6 +59,12 @@ service = serve('our-family', media, kit=1)
 - A connector is what a member switches on in the app. It has one audience, one sign-in and its own
   tools, and it can be in its own module. `serve` takes the family's connectors in the order the app
   shows them and checks the rules that apply across connectors.
+- `png` is the connector's icon: a PNG file in the connector's own folder, as a path. Every connector
+  must have one. Any MCP client gets it as the standard `icons` (see "What a client receives"). Keep it small,
+  such as 128 by 128 pixels and a few kilobytes: newer clients (MCP 2026-07-28) get it whole with every
+  answer, older ones once, when they connect. The iPhone app shows the SF
+  Symbol named by `icon` instead. Do not export an SF Symbol as the PNG: Apple's licence limits where they
+  may be used.
 - `read_only` has no default. A read-only tool runs without asking. A tool that changes
   something (`read_only=False`) must have `ask` (the question, with `{argument}` blanks and
   `[optional parts]`) and `button` (the words on the yes button); a read-only one may not.
@@ -72,6 +85,7 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | Service | `kit=1` (the only version so far) |
 | Connector id | lowercase letters, digits and `_`, starts with a letter, at most 32 characters, unique in the service |
 | Connector | one-line description; `for_` is `everyone`, `adults`, `owner` or `children-with-permission`; at most one `main` connector; at most 10 tools |
+| Connector's `png` | a file that is there and is a PNG |
 | Tool name | `<connector>_<verb>`, unique in the service |
 | Summary | one line, at most 160 characters, starts with "I " |
 | Docstring | not empty |
@@ -172,6 +186,7 @@ icloud = Connector(
     'Your iCloud calendar and mail',
     for_='adults',
     name='iCloud',
+    png=Path(__file__).with_name('icloud.png'),
     icon='calendar',
     sign_in=Form(
         fields=[
@@ -241,7 +256,9 @@ class ICloud:
     def events(self, day: str) -> list[Event]: ...  # many more methods than tools, as you like
 
 
-icloud = Connector('icloud', 'Your iCloud calendar', for_='adults', sign_in=Form(...), client=ICloud.from_sign_in)
+icloud = Connector(
+    'icloud', 'Your iCloud calendar', for_='adults', png=..., sign_in=Form(...), client=ICloud.from_sign_in
+)
 
 
 @icloud.tool(read_only=True, summary='I read your calendar')
@@ -282,6 +299,7 @@ ics = Connector(
     'Calendars you subscribe to with a link',
     for_='everyone',
     name='Calendars',
+    png=Path(__file__).with_name('ics_calendar.png'),
     lists=[
         Entries(
             'calendars',
@@ -432,9 +450,10 @@ hour or a member's bank transactions once a night. It is the connector's own: it
 Marcel's job list, and the AI never sees it.
 
 ```python
+from pathlib import Path
 from marcel_kit import Connector, Folder, TaskFailed
 
-news = Connector('news', 'The headlines of the day', for_='everyone')
+news = Connector('news', 'The headlines of the day', for_='everyone', png=Path(__file__).with_name('news.png'))
 
 
 @news.every('30m')
@@ -514,6 +533,8 @@ outside; it goes when they switch it off.
 - Standard MCP: the tool's `title`; `readOnlyHint`, `destructiveHint`, `idempotentHint`,
   `openWorldHint` (all four always sent); `outputSchema` and structured answers; and each
   address's `instructions`: one line per connector there, its name and description.
+- Also standard: `icons` in serverInfo, the PNG of the address's connector, as a `data:` address, so
+  there is nothing more to fetch. `/mcp` sends that of the `main` connector, or without one, of the first.
 - In the tool's `_meta`: `marcel/summary`, `marcel/group`, `marcel/for`, `marcel/startsLoaded`,
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
