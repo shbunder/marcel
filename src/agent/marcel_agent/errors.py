@@ -59,7 +59,8 @@ class _PlainEventStream(AGUIEventStream):
     async def handle_builtin_tool_return(self, part: NativeToolReturnPart) -> AsyncIterator[BaseEvent]:
         # LIB-1: Claude may send the result of its own tool search only in its next reply, after the
         # phone's answer or the member's yes. The library's stream never saw that search start there and
-        # fails on its result. The app was shown nothing of the search, so it is shown nothing of this.
+        # fails on its result. The app saw the search start in the earlier reply; its late result is left out.
+        # The conversation still keeps it: it is saved from the run, not from what the app is sent.
         if part.tool_call_id not in self._builtin_tool_call_ids:
             return
         async for event in super().handle_builtin_tool_return(part):

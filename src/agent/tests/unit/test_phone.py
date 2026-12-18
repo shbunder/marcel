@@ -98,7 +98,6 @@ def test_after_a_search_of_the_models_own_and_a_question_for_the_phone_its_answe
     """LIB-1: Claude searched for tools with its own search and asked the phone in the same step, and the
     search's result came only with Claude's next reply. The library's stream had not seen the search start
     there, so the phone's answer ended in an error (seen with the real model, 2026-12-17)."""
-    asked: list[str] = []
 
     async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls | Any]:
         answered = any(isinstance(part, ToolReturnPart) for part in messages[-1].parts)
@@ -107,6 +106,17 @@ def test_after_a_search_of_the_models_own_and_a_question_for_the_phone_its_answe
             yield {
                 0: NativeToolSearchReturnPart(
                     content={'discovered_tools': []}, tool_call_id='srvtoolu_1', provider_name='anthropic'
+                )
+            }
+            # And a search of this reply's own, which the app is shown as always.
+            yield {
+                1: NativeToolSearchCallPart(
+                    args={'queries': ['maps']}, tool_call_id='srvtoolu_3', provider_name='anthropic'
+                )
+            }
+            yield {
+                2: NativeToolSearchReturnPart(
+                    content={'discovered_tools': []}, tool_call_id='srvtoolu_3', provider_name='anthropic'
                 )
             }
             yield 'You are in Gent.'
@@ -125,15 +135,19 @@ def test_after_a_search_of_the_models_own_and_a_question_for_the_phone_its_answe
             for event in events_in(first.text)
             if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] == 'phone_location'
         ]
-        asked.append(question['toolCallId'])
         body = turn_body('')
         body['messages'] = [
             {'id': str(uuid.uuid4()), 'role': 'tool', 'toolCallId': question['toolCallId'], 'content': WHERE}
         ]
         answer = marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ann-app-token'})
 
-    assert [event['type'] for event in events_in(answer.text) if event['type'] == 'RUN_ERROR'] == []
+    events = events_in(answer.text)
+    assert [event['type'] for event in events if event['type'] == 'RUN_ERROR'] == []
     assert reply_text(answer.text) == 'You are in Gent.'
+    # Of the two results, only the search the app saw start: the late one is left out, not passed on.
+    [started] = [event['toolCallId'] for event in events if event['type'] == 'TOOL_CALL_START']
+    assert 'srvtoolu_3' in started
+    assert [event['toolCallId'] for event in events if event['type'] == 'TOOL_CALL_RESULT'] == [started]
 
 
 def test_a_search_of_the_models_own_that_ends_in_the_same_reply_reaches_the_app(marcel: AppDriver) -> None:
