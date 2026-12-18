@@ -105,6 +105,8 @@ def assistant_block(assistant: Assistant) -> str:
 _LONGEST_NAME_TOLD = 40
 # The marks names are written with: a straight and a curly apostrophe, a hyphen and a full stop.
 _MARKS_IN_NAMES = "'\u2019-."
+# Unicode counts these two as letters, but they look like a closing quote.
+_LETTERS_LIKE_A_QUOTE = {0x02BA: ' ', 0x02EE: ' '}
 
 
 def member_block(name: str) -> str:
@@ -116,7 +118,7 @@ def member_block(name: str) -> str:
     """
     plain = ''.join(
         character if unicodedata.category(character)[0] in 'LMN' or character in _MARKS_IN_NAMES else ' '
-        for character in name
+        for character in name.translate(_LETTERS_LIKE_A_QUOTE)
     )
     told = ' '.join(plain.split())[:_LONGEST_NAME_TOLD].rstrip()
     if not any(character.isalnum() for character in told):
