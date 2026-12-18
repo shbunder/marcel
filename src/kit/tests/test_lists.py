@@ -42,6 +42,8 @@ from marcel_kit import (
 )
 from marcel_kit.testing import connect
 
+PNG = Path(__file__).with_name('icon.png')
+
 pytestmark = pytest.mark.anyio
 
 KEY = Fernet.generate_key()
@@ -74,6 +76,7 @@ ics = Connector(
     'ics',
     'Calendars you subscribe to with a link',
     for_='everyone',
+    png=PNG,
     name='ICS Calendars',
     icon='calendar',
     lists=[calendars],
@@ -209,7 +212,7 @@ async def test_a_member_keeps_several_entries_in_the_order_they_were_added(keep:
 
 
 async def test_a_member_a_connection_is_not_for_is_shown_its_lists_without_entries(keep: Keep) -> None:
-    grown_up = Connector('cal', 'Calendars by link', for_='adults', name='Calendars', lists=[calendars])
+    grown_up = Connector('cal', 'Calendars by link', for_='adults', png=PNG, name='Calendars', lists=[calendars])
     service = serve('example-family', grown_up, kit=1)
 
     shown = await connection(keep, 'cas-token', service, 'cal')
@@ -227,7 +230,7 @@ async def test_a_secret_value_never_comes_back_and_is_kept_encrypted(keep: Keep,
 
 async def test_a_value_that_is_not_secret_is_shown(keep: Keep) -> None:
     open_list = Entries('places', 'Places', 'Places to look up the weather for', value='Town')
-    weather = Connector('weather', 'The weather for your places', for_='everyone', lists=[open_list])
+    weather = Connector('weather', 'The weather for your places', for_='everyone', png=PNG, lists=[open_list])
     service = serve('example-family', weather, kit=1)
 
     answer = await post(
@@ -342,7 +345,7 @@ class Reader:
 
 
 async def test_a_client_is_built_from_the_entries(keep: Keep) -> None:
-    with_client = Connector('ics', 'Calendars by link', for_='everyone', lists=[calendars], client=Reader)
+    with_client = Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[calendars], client=Reader)
 
     @with_client.tool(read_only=True, summary='I count the links you gave')
     def ics_links(reader: Reader) -> Seen:
@@ -360,7 +363,7 @@ async def test_a_client_is_built_from_the_entries(keep: Keep) -> None:
 
 async def test_a_new_sign_in_keeps_the_members_entries(keep: Keep) -> None:
     account = Form(fields=[Field('user', 'User', 'Your name at the calendar service')])
-    both = Connector('cal', 'Your calendars', for_='everyone', sign_in=account, lists=[calendars])
+    both = Connector('cal', 'Your calendars', for_='everyone', png=PNG, sign_in=account, lists=[calendars])
 
     @both.tool(read_only=True, summary='I look at your calendars')
     def cal_seen(sign_in: SignIn) -> Seen:
@@ -379,7 +382,7 @@ async def test_a_new_sign_in_keeps_the_members_entries(keep: Keep) -> None:
 
 async def test_changing_one_list_leaves_the_others(keep: Keep) -> None:
     places = Entries('places', 'Places', 'Places to look up the weather for', value='Town')
-    two = Connector('ics', 'Calendars and places', for_='everyone', lists=[calendars, places])
+    two = Connector('ics', 'Calendars and places', for_='everyone', png=PNG, lists=[calendars, places])
 
     @two.tool(read_only=True, summary='I look at your calendars and places')
     def ics_both(sign_in: SignIn) -> Seen:
@@ -459,7 +462,7 @@ async def test_a_list_that_does_not_exist_is_not_found(keep: Keep) -> None:
 
 
 async def test_a_list_of_a_connection_the_member_may_not_have_is_refused(keep: Keep) -> None:
-    grown_up = Connector('cal', 'Calendars by link', for_='adults', name='Calendars', lists=[calendars])
+    grown_up = Connector('cal', 'Calendars by link', for_='adults', png=PNG, name='Calendars', lists=[calendars])
     service = serve('example-family', grown_up, kit=1)
 
     answer = await post(
@@ -495,7 +498,7 @@ async def test_the_list_requests_need_a_signed_note_or_a_personal_token(keep: Ke
 
 
 def declared(listed: Entries) -> Connector:
-    return Connector('ics', 'Calendars by link', for_='everyone', lists=[listed])
+    return Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[listed])
 
 
 @pytest.mark.parametrize(
@@ -557,7 +560,7 @@ def test_every_problem_of_every_list_is_said_at_once() -> None:
     ]
 
     with pytest.raises(DeclarationError) as refused:
-        Connector('ics', 'Calendars by link', for_='everyone', lists=lists)  # type: ignore[arg-type]
+        Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=lists)  # type: ignore[arg-type]
 
     assert str(refused.value) == (
         "connector 'ics': lists= takes only Entries(...); "
@@ -570,11 +573,11 @@ def test_every_problem_of_every_list_is_said_at_once() -> None:
 
 def test_a_connector_lists_each_list_once() -> None:
     with pytest.raises(DeclarationError, match=r"two lists are named 'calendars'"):
-        Connector('ics', 'Calendars by link', for_='everyone', lists=[calendars, calendars])
+        Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[calendars, calendars])
 
 
 def test_a_tool_may_take_a_sign_in_in_a_connector_with_lists_only() -> None:
-    plain = Connector('plain', 'Nothing to sign in to', for_='everyone')
+    plain = Connector('plain', 'Nothing to sign in to', for_='everyone', png=PNG)
 
     with pytest.raises(DeclarationError, match=r'takes a SignIn'):
 
@@ -588,7 +591,7 @@ def test_a_client_of_a_connector_with_lists_takes_the_sign_in() -> None:
     def no_argument() -> Reader: ...
 
     with pytest.raises(DeclarationError, match=r"client= takes one argument, the member's SignIn"):
-        Connector('ics', 'Calendars by link', for_='everyone', lists=[calendars], client=no_argument)
+        Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[calendars], client=no_argument)
 
 
 def test_an_entry_never_shows_its_value_in_a_repr() -> None:
@@ -601,7 +604,9 @@ def test_an_entry_never_shows_its_value_in_a_repr() -> None:
 async def test_a_connector_with_two_lists_is_on_with_an_entry_in_one(keep: Keep) -> None:
     places = Entries('places', 'Places', 'Places to look up the weather for', value='Town')
     service = serve(
-        'example-family', Connector('ics', 'Calendars and places', for_='everyone', lists=[calendars, places]), kit=1
+        'example-family',
+        Connector('ics', 'Calendars and places', for_='everyone', png=PNG, lists=[calendars, places]),
+        kit=1,
     )
 
     await post(keep, 'ben-token', '/connections/ics/lists/calendars/entries', {'name': 'Work', 'value': WORK}, service)
@@ -620,7 +625,9 @@ async def test_a_check_may_be_async_and_runs_on_the_services_own_loop(keep: Keep
 
     check = (lambda entry: answers(entry)) if wrapped else answers
     listed = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=check)
-    service = serve('example-family', Connector('ics', 'Calendars by link', for_='everyone', lists=[listed]), kit=1)
+    service = serve(
+        'example-family', Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[listed]), kit=1
+    )
 
     answer = await post(
         keep, 'ben-token', '/connections/ics/lists/calendars/entries', {'name': 'Old', 'value': DEAD}, service
@@ -644,7 +651,9 @@ async def test_another_members_call_is_answered_while_a_plain_check_is_still_wai
 
     await add(keep, 'ann-token', 'School', SCHOOL)
     listed = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=waits)
-    slow = serve('example-family', Connector('slow', 'Calendars by link', for_='everyone', lists=[listed]), kit=1)
+    slow = serve(
+        'example-family', Connector('slow', 'Calendars by link', for_='everyone', png=PNG, lists=[listed]), kit=1
+    )
 
     async def bens_entry() -> None:
         path = '/connections/slow/lists/calendars/entries'
@@ -688,7 +697,9 @@ def reader_check(reader: Reader) -> None:
 async def test_a_form_check_that_asks_for_the_client_is_handed_the_members_entries(keep: Keep) -> None:
     SEEN_BY_CHECK.clear()
     account = Form(fields=[Field('user', 'User', 'Your name at the calendar service')], check=reader_check)
-    both = Connector('cal', 'Your calendars', for_='everyone', sign_in=account, lists=[calendars], client=Reader)
+    both = Connector(
+        'cal', 'Your calendars', for_='everyone', png=PNG, sign_in=account, lists=[calendars], client=Reader
+    )
     service = serve('example-family', both, kit=1)
     await post(keep, 'ben-token', '/connections/cal/lists/calendars/entries', {'name': 'Work', 'value': WORK}, service)
 
@@ -700,7 +711,7 @@ async def test_a_form_check_that_asks_for_the_client_is_handed_the_members_entri
 
 async def test_a_sign_in_that_stopped_working_keeps_the_entries(keep: Keep) -> None:
     account = Form(fields=[Field('user', 'User', 'Your name at the calendar service')])
-    both = Connector('cal', 'Your calendars', for_='everyone', sign_in=account, lists=[calendars])
+    both = Connector('cal', 'Your calendars', for_='everyone', png=PNG, sign_in=account, lists=[calendars])
 
     @both.tool(read_only=True, summary='I look at your calendars')
     def cal_seen(sign_in: SignIn) -> Seen:
@@ -732,7 +743,9 @@ def meanwhile(keep: Keep, name: str) -> Service:
             )
 
     listed = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=slow)
-    service = serve('example-family', Connector('ics', 'Calendars by link', for_='everyone', lists=[listed]), kit=1)
+    service = serve(
+        'example-family', Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[listed]), kit=1
+    )
     return service
 
 
@@ -757,9 +770,13 @@ async def test_a_name_taken_while_the_entry_was_checked_is_refused(keep: Keep) -
             keep, 'ben-token', '/connections/ics/lists/calendars/entries', {'name': 'Work', 'value': SCHOOL}, plain
         )
 
-    plain = serve('example-family', Connector('ics', 'Calendars by link', for_='everyone', lists=[first]), kit=1)
+    plain = serve(
+        'example-family', Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[first]), kit=1
+    )
     checked = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=slow)
-    service = serve('example-family', Connector('ics', 'Calendars by link', for_='everyone', lists=[checked]), kit=1)
+    service = serve(
+        'example-family', Connector('ics', 'Calendars by link', for_='everyone', png=PNG, lists=[checked]), kit=1
+    )
 
     answer = await post(
         keep, 'ben-token', '/connections/ics/lists/calendars/entries', {'name': 'Work', 'value': WORK}, service

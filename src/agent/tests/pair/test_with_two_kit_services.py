@@ -35,6 +35,7 @@ FIRST = 'example-family'
 SECOND = 'second-family'
 
 SECOND_SERVICE = f"""
+from pathlib import Path
 from typing import TypedDict
 
 import uvicorn
@@ -52,6 +53,7 @@ diary = Connector(
     'diary',
     'A pretend diary, for trying a second service: one test password opens it',
     for_='adults',
+    png=Path('tests/icon.png'),
     sign_in=Form(fields=[Field('password', 'Password', 'The diary password', secret=True)], check=diary_check),
 )
 

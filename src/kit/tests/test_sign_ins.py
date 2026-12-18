@@ -35,6 +35,8 @@ from jwt.algorithms import OKPAlgorithm
 from marcel_kit import Caller, Connector, Door, Field, Form, Keep, OAuth, Service, SignIn, SignInRefused, serve
 from marcel_kit.testing import connect
 
+PNG = Path(__file__).with_name('icon.png')
+
 pytestmark = pytest.mark.anyio
 
 KEY = Fernet.generate_key()
@@ -204,7 +206,7 @@ async def test_the_app_lists_every_connection_with_its_state_what_it_reads_and_w
 async def test_a_connection_without_an_icon_and_a_field_without_an_example_show_null_for_them(keep: Keep) -> None:
     family = serve(
         'example-family',
-        Connector('mail', 'Mail', for_='everyone', sign_in=Form(fields=[Field('code', 'Code', 'A')])),
+        Connector('mail', 'Mail', for_='everyone', png=PNG, sign_in=Form(fields=[Field('code', 'Code', 'A')])),
         kit=1,
     )
 
@@ -231,7 +233,7 @@ async def test_a_connection_for_adults_shows_as_not_for_children_to_a_child(serv
 async def test_a_connection_a_child_needs_a_parents_permission_for_shows_as_not_for_children_for_now(
     keep: Keep,
 ) -> None:
-    family = serve('example-family', Connector('games', 'Games', for_='children-with-permission'), kit=1)
+    family = serve('example-family', Connector('games', 'Games', for_='children-with-permission', png=PNG), kit=1)
 
     for_cas = await listing(family, keep, 'cas-token')
     for_ben = await listing(family, keep, 'ben-token')
@@ -516,7 +518,7 @@ async def test_a_tool_of_an_adults_connector_without_a_sign_in_is_refused_to_a_c
 async def test_a_tool_of_a_connector_a_child_needs_permission_for_is_refused_to_a_child_and_runs_for_an_adult(
     keep: Keep,
 ) -> None:
-    games = Connector('games', 'Games', for_='children-with-permission')
+    games = Connector('games', 'Games', for_='children-with-permission', png=PNG)
     ran: list[str] = []
 
     @games.tool(read_only=True, summary='I say who asks')
@@ -612,7 +614,7 @@ class Opened(TypedDict):
 
 
 async def test_a_tool_that_says_a_sign_in_was_refused_in_a_connector_without_one_gives_an_error(keep: Keep) -> None:
-    films = Connector('films', 'Films', for_='everyone')
+    films = Connector('films', 'Films', for_='everyone', png=PNG)
 
     @films.tool(read_only=True, summary='I open the film list')
     def films_open() -> Opened:
@@ -632,7 +634,11 @@ async def test_a_member_s_sign_ins_to_two_connections_are_both_kept(keep: Keep) 
         'example-family',
         *(
             Connector(
-                connection, connection.capitalize(), for_='everyone', sign_in=Form(fields=[Field('code', 'Code', 'A')])
+                connection,
+                connection.capitalize(),
+                for_='everyone',
+                png=PNG,
+                sign_in=Form(fields=[Field('code', 'Code', 'A')]),
             )
             for connection in ('mail', 'calendar')
         ),
@@ -784,6 +790,7 @@ def films_service(check: Any = None, switched_off: Any = None) -> Service:
         'films',
         'Films on the family server',
         for_='everyone',
+        png=PNG,
         sign_in=Form(
             fields=[
                 Field('server', 'Server', 'Where the family films are', per='family'),
@@ -976,7 +983,11 @@ async def test_an_async_tool_without_its_sign_in_says_not_connected(keep: Keep) 
 
 async def test_an_oauth_connection_shows_as_off_and_its_tools_say_not_connected(keep: Keep) -> None:
     calendar = Connector(
-        'calendar', 'Calendar', for_='everyone', sign_in=OAuth('https://a.example/auth', 'https://a.example/token')
+        'calendar',
+        'Calendar',
+        for_='everyone',
+        png=PNG,
+        sign_in=OAuth('https://a.example/auth', 'https://a.example/token'),
     )
 
     @calendar.tool(read_only=True, summary='I read the calendar')
@@ -1060,7 +1071,9 @@ async def test_a_service_without_a_form_sign_in_needs_no_key(monkeypatch: pytest
     monkeypatch.delenv('MARCEL_KIT_DATA', raising=False)
     family = serve(
         'example-family',
-        Connector('calendar', 'Calendar', for_='everyone', sign_in=OAuth('https://a.example', 'https://b.example')),
+        Connector(
+            'calendar', 'Calendar', for_='everyone', png=PNG, sign_in=OAuth('https://a.example', 'https://b.example')
+        ),
         kit=1,
     )
     served = family.app(door=door())

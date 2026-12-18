@@ -6,6 +6,7 @@ it the way a family does (`uv sync`), and run its own tests there. Its settings 
 too: every setting the kit reads is in `settings.env` with a safe default, and no secret is.
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -92,6 +93,21 @@ def test_secrets_go_in_env_local_which_git_keeps_out() -> None:
     assert '.env.local' in ignored
     assert 'settings.env' not in ignored
     assert '.env.local' in written('settings.env')
+
+
+def test_each_of_the_templates_connectors_has_its_own_icon() -> None:
+    spec = importlib.util.spec_from_file_location('template_service', TEMPLATE / 'service.py')
+    assert spec is not None and spec.loader is not None
+    template = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(template)
+
+    icons = {connector.id: connector.png for connector in template.service.connectors}
+
+    assert icons == {name: (TEMPLATE / f'{name}.png').read_bytes() for name in ('notes', 'library')}
+
+
+def test_the_image_takes_the_connectors_icons_along() -> None:
+    assert 'COPY service.py *.png ./\n' in written('Dockerfile')
 
 
 def test_compose_reads_env_local_after_env_and_joins_marcels_network() -> None:

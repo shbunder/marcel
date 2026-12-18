@@ -10,12 +10,15 @@ template a family starts from.
 Run it with:  uv run uvicorn --factory example.service:service.app
 """
 
+from pathlib import Path
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel
 
 from marcel_kit import Caller, Connector, Entries, Entry, Field, Form, SignIn, SignInRefused, serve
 
+HERE = Path(__file__).parent
+"""This folder, where each connector's icon is: a PNG named after it."""
 ACCEPTED = {'password': 'open-sesame'}
 """The one password the pretend vault accepts, for any username. A test may change it."""
 OUTSIDE: list[str] = []
@@ -47,13 +50,30 @@ def vault_switched_off(caller: Caller, forget: bool) -> None:
     SWITCHED_OFF.append((caller.member, forget))
 
 
-media = Connector('media', 'Films and series: look one up, ask for one', for_='everyone', main=True, icon='film')
-notes = Connector('notes', 'The family notes: read them, add a line', for_='adults', opt_in=True, icon='note.text')
-admin = Connector('admin', 'Looking after this service: what it holds', for_='owner', icon='gearshape')
+media = Connector(
+    'media',
+    'Films and series: look one up, ask for one',
+    for_='everyone',
+    png=HERE / 'media.png',
+    main=True,
+    icon='film',
+)
+notes = Connector(
+    'notes',
+    'The family notes: read them, add a line',
+    for_='adults',
+    png=HERE / 'notes.png',
+    opt_in=True,
+    icon='note.text',
+)
+admin = Connector(
+    'admin', 'Looking after this service: what it holds', for_='owner', png=HERE / 'admin.png', icon='gearshape'
+)
 vault = Connector(
     'vault',
     'A pretend outside vault, for trying sign-ins: one test password opens it',
     for_='adults',
+    png=HERE / 'vault.png',
     name='Vault',
     icon='lock',
     sign_in=Form(

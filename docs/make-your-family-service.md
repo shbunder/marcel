@@ -33,6 +33,7 @@ What you get:
 | File | What it is |
 |---|---|
 | `service.py` | The service: two connectors to change or replace |
+| `notes.png`, `library.png` | Each connector's icon (from the kit version after 0.4.0) |
 | `tests/test_service.py` | Its tests: the kit's check on every tool, and calls through a real client |
 | `pyproject.toml` | The kit and any other library you need |
 | `settings.env` | Every setting, with a safe default. In git, so no secrets |
@@ -74,10 +75,14 @@ A read-only tool runs immediately. When a tool changes something, Marcel first a
 question and button text that you provide.
 
 ```python
+from pathlib import Path
 from typing import TypedDict
 from marcel_kit import Connector, serve
 
-notes = Connector('notes', 'The family notes: read them, add a line', for_='everyone', main=True)
+notes = Connector(
+    'notes', 'The family notes: read them, add a line', for_='everyone', main=True,
+    png=Path(__file__).with_name('notes.png'),  # its icon, beside this file
+)
 
 
 class Added(TypedDict):
@@ -101,6 +106,13 @@ service = serve('our-family', notes, kit=1)  # every connector, in the order the
 
 - `for_` is `everyone`, `adults`, `owner` or `children-with-permission`. The kit rejects calls from
   anyone else without running the tool.
+- `png` is the connector's icon, a PNG file you keep beside its code. Every connector needs one from the
+  next kit version, the one after 0.4.0 (kit-0.4.0 does not know `png=` yet). Claude Code and other
+  MCP clients get it as the standard MCP icon. A small square picture will do, such as 128 by 128
+  pixels and a few kilobytes. Keep it small: newer clients get it whole with every answer. Draw your own, or use one whose licence allows
+  it. Do not export Apple's SF Symbols: their licence limits where they may be used.
+- The service does not start when the file is missing or is not a PNG. It says which connector it is.
+- `icon='note.text'` is something else, and optional: the name of the SF Symbol the iPhone app shows.
 - The return type is a `TypedDict` or a pydantic model. The kit checks every answer against it before
   sending it.
 - `read_only` is required. A tool that changes something also needs `ask` and `button`, and a read-only
@@ -119,6 +131,7 @@ your client with the values of the member who is calling.
 
 ```python
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TypedDict
 
 from marcel_kit import Connector, Field, Form, SignIn, SignInRefused
@@ -143,6 +156,7 @@ def library_check(library: Library) -> None:
 
 library = Connector(
     'library', 'Your library card: what you have on loan', for_='adults', name='Library',
+    png=Path(__file__).with_name('library.png'),
     sign_in=Form(
         fields=[
             Field('card', 'Card number', 'The number on your library card'),
@@ -185,6 +199,8 @@ entries through the service's connection screens; no one else sees them.
 A connector with lists and no sign-in is on once a list has an entry.
 
 ```python
+from pathlib import Path
+
 from marcel_kit import Connector, Entries, Entry, SignIn, SignInRefused
 
 
@@ -196,6 +212,7 @@ def calendar_answers(entry: Entry) -> None:
 
 calendars = Connector(
     'calendars', 'Calendars you subscribe to with a link', for_='everyone',
+    png=Path(__file__).with_name('calendars.png'),
     lists=[
         Entries(
             'calendars', 'Calendars', 'Calendars you subscribe to with a link',
@@ -389,6 +406,17 @@ Only if you add a background task or a `Folder`:
 - A member who connected before you moved up gets their background tasks after their next call to one
   of the service's tools, or after opening the connections in the app. Until then the service does not
   know whose sign-in it holds.
+
+## Moving up to the next kit version
+
+Not released yet: kit-0.4.0 is the newest. From the version after it, every connector needs a PNG icon.
+When you move up:
+
+1. Put a PNG in each connector's own folder, beside its code, and name it in the declaration:
+   `png=Path(__file__).with_name('notes.png')`. Without one, the service does not start.
+2. Let the `Dockerfile` copy the pictures too. In the template's, that is `COPY service.py *.png ./`.
+
+`icon=`, the SF Symbol the iPhone app shows, stays as it is.
 
 ## What is not built yet
 

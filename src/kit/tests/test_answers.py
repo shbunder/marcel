@@ -1,5 +1,6 @@
 """Every answer is checked against its declared shape before it leaves the service."""
 
+from pathlib import Path
 from typing import Any, TypedDict
 
 import pytest
@@ -7,6 +8,8 @@ from pydantic import BaseModel
 
 from marcel_kit import Caller, Connector, Service, serve
 from marcel_kit.testing import connect
+
+PNG = Path(__file__).with_name('icon.png')
 
 pytestmark = pytest.mark.anyio
 
@@ -41,7 +44,7 @@ ANSWERS: dict[str, Any] = {}
 @pytest.fixture
 def family() -> Service:
     """Declared inside each test, so mutation testing links declaring to these tests."""
-    media = Connector('media', 'Films', for_='everyone')
+    media = Connector('media', 'Films', for_='everyone', png=PNG)
 
     @media.tool(read_only=True, summary='I look up films')
     def media_search(title: str) -> Found:

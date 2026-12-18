@@ -17,7 +17,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-COPY service.py ./
+# The service, and each connector's icon.
+COPY service.py *.png ./
 
 # Its own user, and the folder the sign-ins are kept in (a volume, see compose.yml).
 RUN useradd --uid 1000 --create-home service && mkdir /data && chown service /data

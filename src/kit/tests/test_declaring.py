@@ -5,12 +5,15 @@ itself. What the same rules look like to a client is in test_check.py.
 """
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, TypedDict
 
 import pytest
 from pydantic import BaseModel
 
 from marcel_kit import Connector, DeclarationError, serve
+
+PNG = Path(__file__).with_name('icon.png')
 
 
 class Answer(TypedDict):
@@ -22,7 +25,7 @@ class ModelAnswer(BaseModel):
 
 
 def a_connector(connector_id: str = 'media', *, main: bool = False) -> Connector:
-    return Connector(connector_id, 'Films and series', for_='everyone', main=main)
+    return Connector(connector_id, 'Films and series', for_='everyone', png=PNG, main=main)
 
 
 def declare_reader(
@@ -101,26 +104,26 @@ def test_two_connectors_may_not_share_an_id() -> None:
 
 
 def test_a_connector_says_who_may_have_it_from_the_four_audiences() -> None:
-    assert refusal(lambda: Connector('media', 'Films', for_='kids')) == (
+    assert refusal(lambda: Connector('media', 'Films', for_='kids', png=PNG)) == (
         "connector 'media': for 'kids' must be one of everyone, adults, owner, children-with-permission"
     )
 
 
 @pytest.mark.parametrize('audience', ['everyone', 'adults', 'owner', 'children-with-permission'])
 def test_each_of_the_four_audiences_is_accepted(audience: str) -> None:
-    assert Connector('media', 'Films', for_=audience).for_ == audience
+    assert Connector('media', 'Films', for_=audience, png=PNG).for_ == audience
 
 
 @pytest.mark.parametrize('description', ['', '   ', 'Films\nand series'])
 def test_a_connector_description_is_one_line_that_is_not_empty(description: str) -> None:
-    assert refusal(lambda: Connector('media', description, for_='everyone')) == (
+    assert refusal(lambda: Connector('media', description, for_='everyone', png=PNG)) == (
         "connector 'media': description must be one line that is not empty"
     )
 
 
 def test_a_service_has_at_most_one_main_connector() -> None:
-    media = Connector('media', 'Films', for_='everyone', main=True)
-    notes = Connector('notes', 'Notes', for_='everyone', main=True)
+    media = Connector('media', 'Films', for_='everyone', png=PNG, main=True)
+    notes = Connector('notes', 'Notes', for_='everyone', png=PNG, main=True)
 
     assert refusal(lambda: serve('test-family', media, notes, kit=1)) == (
         "service 'test-family': a service has at most one main connector"
@@ -128,7 +131,7 @@ def test_a_service_has_at_most_one_main_connector() -> None:
 
 
 def test_a_connector_keeps_what_it_was_declared_with() -> None:
-    connector = Connector('notes', 'The family notes', for_='adults', main=True, opt_in=True)
+    connector = Connector('notes', 'The family notes', for_='adults', png=PNG, main=True, opt_in=True)
 
     assert (connector.id, connector.description, connector.for_, connector.main, connector.opt_in, connector.tools) == (
         'notes',

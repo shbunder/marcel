@@ -23,6 +23,8 @@ from cryptography.fernet import Fernet
 from marcel_kit import Caller, Connector, DeclarationError, Field, Form, Keep, SignIn, SignInRefused, serve
 from marcel_kit.testing import connect, running
 
+PNG = Path(__file__).with_name('icon.png')
+
 KIT = Path(__file__).parent.parent
 ANN, BEN = Caller('ann', 'owner'), Caller('ben', 'member')
 
@@ -42,7 +44,7 @@ def refusal(declare: Callable[[], Any]) -> str:
 
 
 def notes() -> Connector:
-    return Connector('notes', 'The family notes', for_='everyone')
+    return Connector('notes', 'The family notes', for_='everyone', png=PNG)
 
 
 # --- A connector stands alone ----------------------------------------------------------------
@@ -133,13 +135,14 @@ def type_errors(tmp_path: Path, code: str) -> tuple[list[int], int]:
 
 
 HEADER = """
+    from pathlib import Path
     from typing import TypedDict
     from marcel_kit import Connector
 
     class Answer(TypedDict):
         ok: bool
 
-    notes = Connector('notes', 'The family notes', for_='everyone')
+    notes = Connector('notes', 'The family notes', for_='everyone', png=Path(__file__).with_name('notes.png'))
 """
 
 
@@ -214,7 +217,10 @@ def reader(connector: Connector, name: str, *, starts_loaded: bool = False) -> N
 
 
 def test_serve_puts_the_connectors_together_in_the_order_given() -> None:
-    weather, news = Connector('weather', 'The weather', for_='everyone'), Connector('news', 'News', for_='everyone')
+    weather, news = (
+        Connector('weather', 'The weather', for_='everyone', png=PNG),
+        Connector('news', 'News', for_='everyone', png=PNG),
+    )
 
     service = serve('our-family', weather, news, kit=1)
 
@@ -228,7 +234,7 @@ def test_two_connectors_with_one_id_are_refused() -> None:
 
 
 def test_a_tool_name_used_twice_is_refused() -> None:
-    notes_one, notes_extra = notes(), Connector('notes_extra', 'More notes', for_='everyone')
+    notes_one, notes_extra = notes(), Connector('notes_extra', 'More notes', for_='everyone', png=PNG)
     reader(notes_one, 'notes_extra_list')
     reader(notes_extra, 'notes_extra_list')
 
@@ -238,7 +244,10 @@ def test_a_tool_name_used_twice_is_refused() -> None:
 
 
 def test_only_one_tool_in_the_service_may_start_loaded() -> None:
-    weather, news = Connector('weather', 'The weather', for_='everyone'), Connector('news', 'News', for_='everyone')
+    weather, news = (
+        Connector('weather', 'The weather', for_='everyone', png=PNG),
+        Connector('news', 'News', for_='everyone', png=PNG),
+    )
     reader(weather, 'weather_today', starts_loaded=True)
     reader(news, 'news_today', starts_loaded=True)
 
@@ -248,8 +257,8 @@ def test_only_one_tool_in_the_service_may_start_loaded() -> None:
 
 
 def test_only_one_connector_may_be_the_main_one() -> None:
-    weather = Connector('weather', 'The weather', for_='everyone', main=True)
-    news = Connector('news', 'News', for_='everyone', main=True)
+    weather = Connector('weather', 'The weather', for_='everyone', png=PNG, main=True)
+    news = Connector('news', 'News', for_='everyone', png=PNG, main=True)
 
     assert refusal(lambda: serve('our-family', weather, news, kit=1)) == (
         "service 'our-family': a service has at most one main connector"
@@ -300,6 +309,7 @@ def vault_connector(**form: Any) -> Connector:
         'vault',
         'The family vault',
         for_='everyone',
+        png=PNG,
         sign_in=Form(fields=fields, **form),
         client=Vault.from_sign_in,
     )
@@ -371,7 +381,7 @@ async def test_a_connector_without_a_sign_in_builds_its_client_from_nothing(keep
     def weather_client() -> Vault:
         return Vault('the family', BUILT)
 
-    weather = Connector('weather', 'The weather', for_='everyone', client=weather_client)
+    weather = Connector('weather', 'The weather', for_='everyone', png=PNG, client=weather_client)
 
     @weather.tool(read_only=True, summary='I look at the weather')
     def weather_where(vault: Vault) -> Seen:
@@ -389,7 +399,7 @@ async def test_an_async_client_is_waited_for(keep: Keep) -> None:
     async def weather_client() -> Vault:
         return Vault('the family', BUILT)
 
-    weather = Connector('weather', 'The weather', for_='everyone', client=weather_client)
+    weather = Connector('weather', 'The weather', for_='everyone', png=PNG, client=weather_client)
 
     @weather.tool(read_only=True, summary='I look at the weather')
     async def weather_where(vault: Vault) -> Seen:
@@ -430,14 +440,15 @@ def test_a_client_without_a_return_type_is_refused() -> None:
         '(a lambda has none: write a def, or give the class itself)'
     )
     assert (
-        refusal(lambda: Connector('vault', 'The vault', for_='everyone', client=lambda: Vault('x', BUILT))) == expected
+        refusal(lambda: Connector('vault', 'The vault', for_='everyone', png=PNG, client=lambda: Vault('x', BUILT)))
+        == expected
     )
-    assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', client=build)) == expected
+    assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', png=PNG, client=build)) == expected
 
     def maybe() -> Vault | None:
         return None
 
-    assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', client=maybe)) == expected
+    assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', png=PNG, client=maybe)) == expected
 
 
 def test_a_client_takes_the_sign_in_exactly_when_the_connector_has_one() -> None:
@@ -448,12 +459,14 @@ def test_a_client_takes_the_sign_in_exactly_when_the_connector_has_one() -> None
         return Vault(sign_in['username'], BUILT)
 
     fields = [Field('username', 'Username', 'Your name')]
-    assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', client=from_sign_in)) == (
+    assert refusal(lambda: Connector('vault', 'The vault', for_='everyone', png=PNG, client=from_sign_in)) == (
         "connector 'vault': without a sign-in or a list, client= takes no argument"
     )
     assert (
         refusal(
-            lambda: Connector('vault', 'The vault', for_='everyone', sign_in=Form(fields=fields), client=from_nothing)
+            lambda: Connector(
+                'vault', 'The vault', for_='everyone', png=PNG, sign_in=Form(fields=fields), client=from_nothing
+            )
         )
         == "connector 'vault': client= takes one argument, the member's SignIn"
     )
@@ -476,6 +489,7 @@ async def test_a_client_that_returns_self_is_asked_for_by_its_own_class(keep: Ke
         'shelf',
         'The shelf',
         for_='everyone',
+        png=PNG,
         sign_in=Form(fields=[Field('username', 'Username', 'Your name')]),
         client=Shelf.from_sign_in,
     )
@@ -543,7 +557,11 @@ async def test_a_check_without_types_to_read_still_works_on_a_connector_without_
 
     fields = [Field('username', 'Username', 'Your name')]
     shelf = Connector(
-        'shelf', 'The shelf', for_='everyone', sign_in=Form(fields=fields, check=functools.partial(check, 'home'))
+        'shelf',
+        'The shelf',
+        for_='everyone',
+        png=PNG,
+        sign_in=Form(fields=fields, check=functools.partial(check, 'home')),
     )
 
     @shelf.tool(read_only=True, summary='I look at the shelf')
@@ -631,7 +649,7 @@ class Settings:
 
 @pytest.mark.anyio
 async def test_a_client_may_be_built_by_a_method_of_an_object(keep: Keep) -> None:
-    weather = Connector('weather', 'The weather', for_='everyone', client=Settings('Ghent').weather)
+    weather = Connector('weather', 'The weather', for_='everyone', png=PNG, client=Settings('Ghent').weather)
 
     @weather.tool(read_only=True, summary='I look at the weather')
     def weather_where(vault: Vault) -> Seen:
@@ -657,8 +675,8 @@ async def test_a_client_may_be_the_class_itself_and_a_builder_may_have_optional_
         return Vault(f'{sign_in["username"]} within {timeout}', BUILT)
 
     fields = [Field('username', 'Username', 'Your name')]
-    library = Connector('library', 'The library', for_='everyone', sign_in=Form(fields=fields), client=Library)
-    shelf = Connector('shelf', 'The shelf', for_='everyone', sign_in=Form(fields=fields), client=from_sign_in)
+    library = Connector('library', 'The library', for_='everyone', png=PNG, sign_in=Form(fields=fields), client=Library)
+    shelf = Connector('shelf', 'The shelf', for_='everyone', png=PNG, sign_in=Form(fields=fields), client=from_sign_in)
 
     @library.tool(read_only=True, summary='I look at your card')
     def library_card(it: Library) -> Seen:
@@ -688,7 +706,7 @@ async def test_a_plain_client_is_built_away_from_the_services_own_loop(keep: Kee
         where.append(threading.current_thread() is threading.main_thread())
         return Vault('the family', BUILT)
 
-    weather = Connector('weather', 'The weather', for_='everyone', client=weather_client)
+    weather = Connector('weather', 'The weather', for_='everyone', png=PNG, client=weather_client)
 
     @weather.tool(read_only=True, summary='I look at the weather')
     async def weather_where(vault: Vault) -> Seen:
@@ -703,8 +721,10 @@ async def test_a_plain_client_is_built_away_from_the_services_own_loop(keep: Kee
 
 def test_a_tool_asking_for_a_client_its_connector_does_not_build_is_refused() -> None:
     fields = [Field('username', 'Username', 'Your name')]
-    icloud = Connector('icloud', 'iCloud', for_='everyone', sign_in=Form(fields=fields), client=Vault.from_sign_in)
-    calendar = Connector('calendar', 'A calendar link', for_='everyone')
+    icloud = Connector(
+        'icloud', 'iCloud', for_='everyone', png=PNG, sign_in=Form(fields=fields), client=Vault.from_sign_in
+    )
+    calendar = Connector('calendar', 'A calendar link', for_='everyone', png=PNG)
 
     @calendar.tool(read_only=True, summary='I read the calendar')
     def calendar_today(vault: Vault) -> Seen:
