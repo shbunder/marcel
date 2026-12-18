@@ -533,8 +533,11 @@ def test_a_service_that_answers_unreadably_for_hours_is_not_down(marcel: AppDriv
     assert told(marcel) == []
 
 
-def test_a_service_that_answers_only_with_an_error_is_down(marcel: AppDriver, harry: Harry) -> None:
-    harry.instead = httpx2.Response(502)
+@pytest.mark.parametrize('instead', [httpx2.Response(502), httpx2.ReadTimeout('timed out')])
+def test_a_service_that_answers_only_with_an_error_or_hangs_is_down(
+    marcel: AppDriver, harry: Harry, instead: httpx2.Response | Exception
+) -> None:
+    harry.instead = instead
 
     stays_so(marcel, minutes=65)
 
@@ -602,6 +605,45 @@ def test_one_service_down_is_told_beside_one_that_answers(harry: Harry) -> None:
         stays_so(marcel, minutes=60)
 
         assert told(marcel) == ['The connection service home has not answered for an hour.']
+
+
+def test_a_service_back_with_an_answer_marcel_cannot_read_is_back(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+
+    harry.instead = httpx2.Response(200, content=b'not JSON')
+    marcel.look_at_the_tasks()
+
+    assert told(marcel) == [DOWN, UP]
+
+
+def test_each_of_two_owners_is_told_that_a_service_is_down_and_back(marcel: AppDriver, harry: Harry) -> None:
+    marcel.family.change('ben', role='owner')
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+    harry.instead = None
+    marcel.look_at_the_tasks()
+
+    assert [(to.address[0], body) for to, _, body in marcel.pushed] == [
+        ('a', DOWN),
+        ('b', DOWN),
+        ('a', UP),
+        ('b', UP),
+    ]
+
+
+def test_two_services_down_at_once_are_both_told_each_way(harry: Harry) -> None:
+    home = Harry('home')
+    with start_marcel(kits=[harry.service, home.service]) as marcel:
+        give_phones(marcel)
+        harry.instead = home.instead = httpx2.ConnectError('nobody there')
+        stays_so(marcel, minutes=65)
+        assert told(marcel) == [DOWN, 'The connection service home has not answered for an hour.']
+
+        harry.instead = home.instead = None
+        marcel.look_at_the_tasks()
+
+        assert told(marcel)[2:] == [UP, 'The connection service home answers again.']
 
 
 def test_a_service_taken_away_while_it_was_down_starts_anew(marcel: AppDriver, harry: Harry) -> None:
