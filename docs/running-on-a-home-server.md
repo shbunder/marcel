@@ -462,6 +462,38 @@ once.
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
 
+## Which commit runs
+
+The first line of marcel-agent's log names the commit it was built from, also when it then refuses to start:
+
+```sh
+docker logs marcel-agent 2>&1 | head -1     # INFO marcel_agent.main: marcel-agent starts, commit 1a2b3c4d...
+```
+
+It says "commit not known" for an image built with `docker compose build`, which is what the steps on this
+page use. `/health` does not give the commit, because that address answers anyone on the internet.
+
+An image that names its commit is built from main, in a clean copy, whatever is checked out:
+
+| Command, from the top of the repository | What it does |
+|---|---|
+| `make image` | Builds the image of the newest main |
+| `make image COMMIT=1a2b3c4d` | Builds the image of that commit, which must be on main |
+
+`make land` does this by itself on the home server when `src/agent` or `src/kit` changed since the last
+image. The image is called `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest commit that has
+one. To see them, and the commit and build date of one:
+
+```sh
+docker images marcel-agent
+docker image inspect marcel-agent:main --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.created"}}'
+```
+
+- The last ten stay on the server. After that each new one removes the oldest, but never one that a container
+  uses, running or stopped, and never an image with another name.
+- Nothing here starts, stops or updates a Marcel. The live one still runs the image Docker Compose builds,
+  `marcel-marcel-agent`.
+
 ## A test Marcel beside the live one
 
 For trying a change before the family gets it, a second Marcel can run on the same server. Its
