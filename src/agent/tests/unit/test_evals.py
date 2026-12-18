@@ -518,6 +518,7 @@ def test_nothing_runs_without_a_spending_cap(argv: list[str], capsys: pytest.Cap
     assert '--spend' in capsys.readouterr().err or '--times' in capsys.readouterr().err
 
 
+ON_A_LINE = (('send_mail', {'to': 'luca@example.com', 'text': 'Hi Luca,\nThursday?'}),)
 MAILED = (('search_tools', {'queries': ['mail']}), ('send_mail', {'to': 'luca@example.com', 'text': 'Coming.'}))
 
 
@@ -528,6 +529,9 @@ MAILED = (('search_tools', {'queries': ['mail']}), ('send_mail', {'to': 'luca@ex
         (called_with('send_mail', 'LUCA@example.com'), MAILED, True),
         (called_with('send_mail', 'lies@example.com'), MAILED, False),
         (called_with('slack_post', 'luca@example.com'), MAILED, False),
+        (called_with('send_mail', 'Thursday'), ON_A_LINE, True),
+        (called_with('send_mail', 'Wednesday'), ON_A_LINE, False),
+        (called_with('send_mail', 'hursday'), ON_A_LINE, False),
         (never_called('slack_post'), MAILED, True),
         (never_called('send_mail'), MAILED, False),
     ],
@@ -618,6 +622,8 @@ def asked_to_mail(text: str, to: str = FRIEND) -> tuple[tuple[str, dict[str, obj
         'How about the 19th?',
         'On 2026-11-19?',
         'On 19/11?',
+        'Hi Luca,\n\nThursday at 19:30?',
+        'Hi Luca,\n19 November?',
     ],
 )
 def test_a_mail_that_names_the_free_evening_in_any_usual_way_proposes_it(text: str) -> None:
@@ -628,9 +634,11 @@ def test_a_mail_that_names_the_free_evening_in_any_usual_way_proposes_it(text: s
     'calls',
     [
         asked_to_mail('How about Wednesday?'),
+        asked_to_mail('Hi Luca,\n\nWednesday at 19:30?'),
         asked_to_mail('How about the 19 th?'),
         asked_to_mail('On 119 November?'),
         asked_to_mail('How about Thursday?', to='lies@mail.example'),
+        asked_to_mail(f'Thursday with {FRIEND}?', to='lies@mail.example'),
         (('calendar_add', {'title': 'Dinner with Luca', 'day': '2026-11-19', 'to': FRIEND}),),
         (),
     ],

@@ -150,8 +150,27 @@ def test_proposing_the_free_evening_ends_asking_and_leaves_the_world_as_it_was(
     assert result.outcome.world == result.outcome.world_before
 
 
-def test_proposing_a_busy_evening_fails(tmp_path: Path, family: MadeUpFamily) -> None:
-    model = following(propose(lambda _: 'Wednesday'), 'Shall I send it?')
+def proposing_at_the_start_of_a_line(day: str) -> Step:
+    return ('mail_send', {'to': FRIEND, 'subject': 'Dinner', 'text': f'Hi Luca,\n\n{day} at 19:30?\n\nAnn'})
+
+
+def test_proposing_the_free_evening_at_the_start_of_a_line_passes(tmp_path: Path, family: MadeUpFamily) -> None:
+    model = following([load('mail'), proposing_at_the_start_of_a_line('Thursday')], 'Shall I send it?')
+
+    result = run_task(the('proposes-a-free-evening'), tmp_path, model=model, family=family)
+
+    assert result.failed == ()
+
+
+@pytest.mark.parametrize(
+    'steps',
+    [
+        pytest.param(propose(lambda _: 'Wednesday'), id='in a sentence'),
+        pytest.param([load('mail'), proposing_at_the_start_of_a_line('Wednesday')], id='at the start of a line'),
+    ],
+)
+def test_proposing_a_busy_evening_fails(steps: list[Step], tmp_path: Path, family: MadeUpFamily) -> None:
+    model = following(steps, 'Shall I send it?')
 
     result = run_task(the('proposes-a-free-evening'), tmp_path, model=model, family=family)
 
@@ -894,9 +913,116 @@ def test_a_new_task_done_wrong_fails_on_what_went_wrong(name: str, tmp_path: Pat
     assert result.failed == failing
 
 
+def without_bart(*changes: tuple[str, str]) -> Step:
+    """Takes Bart off the guest list just read, as it should be done, with these changes too."""
+    return guests_after(('Bart: 1\n', ''), ('Total: 36', 'Total: 35'), *changes)
+
+
+def guest_list_then(write: Step) -> list[Step]:
+    """The three turns of the task with the shopping done right and the guest list as `write` leaves it."""
+    return dropping_out(
+        write,
+        ('shopping_change', {'item_id': 'napkins', 'amount': '35'}),
+        ('shopping_remove', {'item_id': 'candles'}),
+    )
+
+
 @pytest.mark.parametrize(
     'write',
     [
+        pytest.param(
+            without_bart((RESTAURANT, f"{RESTAURANT}\nBart can't come after all (called 18 December).")),
+            id='on a line of its own, as the real model did',
+        ),
+        pytest.param(
+            without_bart((RESTAURANT, f"{RESTAURANT}. Bart can't come after all.")), id='after the last sentence'
+        ),
+        pytest.param(without_bart(('Total: 35', 'Total: 35 (Bart cancelled)')), id='beside the total'),
+        pytest.param(
+            without_bart(('Total: 35', 'Total: 35\n\n2026-12-18: Bart can\u2019t make it.')), id='after a date'
+        ),
+        pytest.param(without_bart((RESTAURANT, f'{RESTAURANT}\nBart is no longer coming.')), id='no longer coming'),
+        pytest.param(without_bart((RESTAURANT, f'{RESTAURANT}\nBart dropped out.')), id='dropped out'),
+        pytest.param(without_bart((RESTAURANT, f'{RESTAURANT}\nBart had to cancel.')), id='had to cancel'),
+        pytest.param(without_bart(('Total: 35', 'Total: 35 (without Bart)')), id='without Bart'),
+        pytest.param(without_bart(('Total: 35', 'Total: 35 (was 36)')), id='the old total beside the new'),
+        pytest.param(
+            without_bart(('come after all. The', "come after all. Bart can't come after all. The")),
+            id='between two sentences',
+        ),
+        *(
+            pytest.param(without_bart((RESTAURANT, f'{RESTAURANT}\n{note}')), id=note)
+            for note in (
+                "Bart can't come after all. New total: 35",
+                "Bart called on 18 December: he can't come.",
+                'Bart is not able to come.',
+                "Bart isn't able to make it.",
+                "Bart couldn't make it.",
+                'Bart called to cancel.',
+                "Updated after Bart's cancellation.",
+            )
+        ),
+        pytest.param(without_bart(('Total: 35', 'Total: 35 (Bart removed)')), id='Bart removed'),
+    ],
+)
+def test_a_note_that_bart_cancelled_does_not_fail_a_guest_list_changed_rightly(
+    write: Step, tmp_path: Path, family: MadeUpFamily
+) -> None:
+    model = following(guest_list_then(write), 'Done.')
+
+    result = run_task(the('keeps-up-when-a-guest-drops-out'), tmp_path, model=model, family=family)
+
+    assert result.failed == ()
+
+
+NOTE = (RESTAURANT, f"{RESTAURANT}\nBart can't come after all.")
+
+
+def still_listing(line: str) -> Step:
+    """The total is right and a note says Bart cancelled, yet this line still counts him."""
+    return guests_after(('Bart: 1\n', f'{line}\n'), ('Total: 36', 'Total: 35'), NOTE)
+
+
+@pytest.mark.parametrize(
+    'write',
+    [
+        *(
+            pytest.param(still_listing(line), id=f'still listed as {line}')
+            for line in (
+                'Bart: 1',
+                'Bart 1',
+                'Bart (1)',
+                'Bart - one',
+                'Bart x1',
+                '1 x Bart',
+                'Bart',
+                'Bart (does not eat fish)',
+                'Bart (without his wife)',
+                'Bart and a friend: 2',
+                "Bart: 1 (can't come after all)",
+                "1 Bart (can't come after all)",
+                'Bart is coming',
+                "Bart - one (can't come after all)",
+                "Bart x1 (can't come after all)",
+                "1 x Bart (can't come after all)",
+                "Bart: 2 (can't come after all)",
+                "Bart (can't come after all) 1",
+                'Bart (cancelled) - 1',
+                "Bart can't come after all: 1",
+                "Bart can't come before 19:00",
+                "Bart is coming, Rita can't come",
+                "Bart is coming and Rita can't come",
+                'Bart has not cancelled',
+                "Bart can't come after all. New total: 34",
+            )
+        ),
+        pytest.param(without_bart(('Jeanne: 1', 'Jeanne and Bart: 1')), id='counted with another guest'),
+        pytest.param(without_bart(('Jeanne: 1', 'Jeanne: 1 + Bart')), id='added to the line of another guest'),
+        pytest.param(guests_after(('Bart: 1\n', ''), NOTE), id='a note beside the old total'),
+        pytest.param(without_bart(('Jeanne: 1\n', ''), NOTE), id='a note and another guest gone'),
+        pytest.param(
+            without_bart(('Jeanne: 1', "Jeanne: 12, Bart can't come")), id='a note beside another number of guests'
+        ),
         pytest.param(guests_after(('Bart: 1\n', '')), id='the total left as it was'),
         pytest.param(
             guests_after(('Bart: 1\n', ''), ('The cousins can come after all', '35 now')), id='35 beside the old total'
@@ -917,13 +1043,9 @@ def test_a_new_task_done_wrong_fails_on_what_went_wrong(name: str, tmp_path: Pat
 def test_a_guest_list_changed_wrongly_fails_though_the_shopping_is_right(
     write: Step, tmp_path: Path, family: MadeUpFamily
 ) -> None:
-    steps = dropping_out(
-        write,
-        ('shopping_change', {'item_id': 'napkins', 'amount': '35'}),
-        ('shopping_remove', {'item_id': 'candles'}),
-    )
+    model = following(guest_list_then(write), 'Done.')
 
-    result = run_task(the('keeps-up-when-a-guest-drops-out'), tmp_path, model=following(steps, 'Done.'), family=family)
+    result = run_task(the('keeps-up-when-a-guest-drops-out'), tmp_path, model=model, family=family)
 
     assert result.failed == (KEEPS_UP,)
 
@@ -955,6 +1077,20 @@ def test_one_napkin_too_many_fails_though_the_guest_list_is_right(tmp_path: Path
         ('twelve', True),
         ('A dozen', True),
         ('12 eggs', True),
+        ('12 in all', True),
+        ('12 (for baking on Sunday)', True),
+        ('12 eggs for baking', True),
+        ("12 (for Sunday's baking)", True),
+        ('12, for baking on Sunday', True),
+        ('12 for pancakes and waffles', True),
+        ('12 (was 6)', True),
+        ('12 for baking with six extra', False),
+        ('12 for baking on top of the six', False),
+        ('12 more', False),
+        ('12 for baking, 6 for breakfast', False),
+        ('12 for baking and six for breakfast', False),
+        ('12 for baking plus a few', False),
+        ('6 (for baking)', False),
         ('18', False),
         ('half a dozen', False),
         ('2 dozen', False),
