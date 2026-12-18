@@ -107,9 +107,10 @@ final class FeedTests: XCTestCase {
         }
     }
 
-    func testTheSameNoteASecondTimeIsNew() {
+    func testTheSameNoteAnotherTimeIsNew() {
         let note = ChatMessage(id: "01.0", author: .marcel, text: "The bins go out tonight.")
         let again = ChatMessage(id: "02.0", author: .marcel, text: note.text)
         XCTAssertNotEqual(Feed.Newest([asked, note]), Feed.Newest([asked, note, again]))
+        XCTAssertNotEqual(Feed.Newest([note, note, note]), Feed.Newest([note, note, note, again]))
     }
 }

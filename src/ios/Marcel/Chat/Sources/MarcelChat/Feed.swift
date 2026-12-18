@@ -35,9 +35,9 @@ enum Feed {
 
         private let said: [Said]
 
-        /// The last few, not only the last: the same note can come twice in a row.
+        /// More than the last one: a job can leave the same note time after time.
         init(_ messages: [ChatMessage]) {
-            said = messages.suffix(3).map {
+            said = messages.suffix(20).map {
                 Said(author: $0.author, text: $0.text, isArriving: $0.isArriving, steps: $0.work?.steps ?? [],
                      jobLines: $0.jobLines)
             }

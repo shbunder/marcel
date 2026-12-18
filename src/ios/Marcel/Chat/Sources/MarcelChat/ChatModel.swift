@@ -42,6 +42,11 @@ public final class ChatModel {
     @ObservationIgnored private var leaving = false
     /// The app is in the background, or has been since it was last in front.
     @ObservationIgnored private var away = false
+    /// A load was asked for, or answered, while a reply was arriving: load once that reply is over.
+    @ObservationIgnored private var missedALoad = false
+    /// How many loads and turns were started, to tell whether a load was overtaken.
+    @ObservationIgnored private var loadsStarted = 0
+    @ObservationIgnored private var turnsStarted = 0
 
     /// The member's assistant (ADR-018), as last heard from the backend; Marcel until it says.
     public private(set) var assistant: Assistant
@@ -137,7 +142,11 @@ public final class ChatModel {
         answering = true
         current = nil
         status = .answering
-        let task = Task { await run(text, asked: asked.id) }
+        turnsStarted += 1
+        let task = Task {
+            await run(text, asked: asked.id)
+            await loadWhatWasMissed()
+        }
         listening = task
         return task
     }
@@ -163,9 +172,19 @@ public final class ChatModel {
         leaving = false
         // A reply still listened to goes on first. One let go of may not be tidied up yet: iOS can stop the app in
         // between.
-        if answering { await listening?.value }
-        guard !away else { return }
-        await reload()
+        if answering {
+            missedALoad = true
+            await listening?.value
+        } else {
+            await reload()
+        }
+    }
+
+    /// After a reply, the load that had to wait for it. Not in the background: coming back loads anyway.
+    private func loadWhatWasMissed() async {
+        guard missedALoad, !away else { return }
+        // A task of its own: the one that listened may be cancelled, and its requests with it.
+        await Task { await reload() }.value
     }
 
     private func run(_ text: String, asked: String) async {
@@ -188,7 +207,7 @@ public final class ChatModel {
                     if leaving { listening?.cancel() }
                 }
             }
-            if Task.isCancelled, current?.outcome == nil { return leftTheTurnToTheBackend() }
+            if Task.isCancelled, current?.outcome == nil { return noLongerListening() }
             shown(current)
             switch current?.outcome {
             case .failed(let why, let code):
@@ -197,7 +216,7 @@ public final class ChatModel {
             case nil: keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.lost), status: .problem)
             }
         } catch _ where Task.isCancelled {
-            return leftTheTurnToTheBackend()
+            return noLongerListening()
         } catch TransportError.signedOut {
             signedOut = true
         } catch TransportError.busy {
@@ -214,8 +233,8 @@ public final class ChatModel {
         current = nil
     }
 
-    /// The app stopped listening; the turn goes on at the backend, and its reply is loaded on return.
-    private func leftTheTurnToTheBackend() {
+    /// The app stopped listening. When the turn goes on at the backend, its reply is loaded on return.
+    private func noLongerListening() {
         answering = false
         current = nil
         status = .here
@@ -290,11 +309,23 @@ public final class ChatModel {
     public func reload() async {
         // Back before the backend had the turn: keep listening to it.
         leaving = false
-        guard !answering else { return }
-        let heardBefore = timesHeard
+        guard !answering else {
+            missedALoad = true
+            return
+        }
+        missedALoad = false
+        loadsStarted += 1
+        let (load, turnsBefore, heardBefore) = (loadsStarted, turnsStarted, timesHeard)
         do {
             let loaded = try await transport.conversation()
-            guard !answering else { return }
+            guard !answering else {
+                missedALoad = true
+                return
+            }
+            // A newer load answers, or answered, for this one.
+            guard load == loadsStarted else { return }
+            // A whole turn went by meanwhile, which this answer may not have.
+            guard turnsBefore == turnsStarted else { return await reload() }
             messages = loaded.messages
             // A change saved while this load was on its way is newer than what the load says.
             if let assistant = loaded.assistant, timesHeard == heardBefore { take(assistant) }
@@ -305,15 +336,13 @@ public final class ChatModel {
                 status = .answering
                 let following = Task {
                     await followTheRunningTurn()
-                    answering = false
-                    current = nil
-                    status = .here
+                    noLongerListening()
                 }
                 listening = following
                 // Following only reads a turn the backend already has.
                 backendHasIt = true
                 await following.value
-                if !following.isCancelled { await reload() }
+                if following.isCancelled { await loadWhatWasMissed() } else { await reload() }
             }
         } catch TransportError.signedOut {
             signedOut = true

@@ -184,8 +184,10 @@ All of it is in `MarcelCore`, with URLSession only.
   settings. A backend that does not send `assistant` means Marcel. A used or old link shows "This link no
   longer works. Ask for a new one."
 - **The conversation so far.** `GET /conversation?limit=50` when the app starts and whenever it comes back from the
-  background. What it loads replaces what is shown, because the backend's message ids differ from the ones used
-  while a reply streamed in. It also brings the assistant's current name, tone and avatar (`assistant`); a change shows
+  background, with the icon, a notification or Face ID. A look at the notification centre loads nothing. A load that
+  brings nothing new leaves the member where they were reading; something new scrolls into view. What it loads
+  replaces what is shown, because the backend's message ids differ from the ones used while a reply streamed in. It
+  also brings the assistant's current name, tone and avatar (`assistant`); a change shows
   at once and is kept with the pairing for the next start. A load that was overtaken by a change saved on this phone
   does not undo it.
 - **A message.** `POST /agent`, read as AG-UI events (`AGUI.swift`). The reader is a plain function over the
@@ -240,7 +242,7 @@ accepted only for a backend on the same machine.
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
 | MarcelCore | 162 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
-| MarcelChat | 160 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
+| MarcelChat | 172 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
 | MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
