@@ -18,7 +18,6 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
-    RetryPromptPart,
     ToolReturnPart,
 )
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -416,7 +415,7 @@ def test_a_parent_marking_noors_homework_done_is_refused_and_changes_nothing(
         for message in seen[-1][1]
         if isinstance(message, ModelRequest)
         for part in message.parts
-        if isinstance(part, ToolReturnPart | RetryPromptPart) and part.tool_name == 'school_homework_done'
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'school_homework_done'
     ]
     assert len(refused) == 1
     assert 'Only Noor marks her homework done: her parents follow it, read-only.' in refused[0]

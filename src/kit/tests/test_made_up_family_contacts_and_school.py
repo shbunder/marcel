@@ -306,6 +306,7 @@ async def test_noors_agenda_runs_three_weeks_from_today_in_order(family: ModuleT
 
     assert agenda(three_weeks) == NOORS_AGENDA
     assert agenda(next_week) == NOORS_AGENDA[:4]
+    assert agenda(await call(family, 'school_agenda', {'first_day': '2026-11-17', 'days': 1})) == NOORS_AGENDA[:1]
     assert three_weeks['agenda'][1]['done'] is False
     assert 'done' not in three_weeks['agenda'][0], 'only homework is done or not'
 
@@ -345,7 +346,10 @@ async def test_no_one_else_sees_or_changes_noors_school(
 
     said = await refused(family, tool, arguments, caller=caller)
 
-    assert 'Only Noor, and the parents who follow her under parental control, reach her school.' in said
+    assert said == (
+        f"Error calling tool '{tool}': "
+        'Only Noor, and the parents who follow her under parental control, reach her school. Nothing was changed.'
+    )
     assert family.WORLD.state() == before
 
 

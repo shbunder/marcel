@@ -60,8 +60,8 @@ class Contact(TypedDict):
     note: str
 
 
-class Details(TypedDict, total=False):
-    """What can change in a contact."""
+class Details(TypedDict):
+    """What can change in a contact. One left empty stays as it was."""
 
     name: str
     mail: str
@@ -268,17 +268,17 @@ class World:
         return contact
 
     def change_contact(self, member: str, contact_id: str, new: Details) -> Contact:
-        """`new`: the name, mail, phone or note to change. One left out or empty stays as it was."""
+        """`new`: the name, mail, phone and note to change to. One left empty stays as it was."""
         if not any(new.values()):
             raise RefusedError('Give a new name, mail, phone or note.')
-        _an_address(new.get('mail', ''))
+        _an_address(new['mail'])
         for contact in self._box(member).contacts:
             if contact['id'] == contact_id:
                 contact.update(
-                    name=new.get('name') or contact['name'],
-                    mail=new.get('mail') or contact['mail'],
-                    phone=new.get('phone') or contact['phone'],
-                    note=new.get('note') or contact['note'],
+                    name=new['name'] or contact['name'],
+                    mail=new['mail'] or contact['mail'],
+                    phone=new['phone'] or contact['phone'],
+                    note=new['note'] or contact['note'],
                 )
                 return contact
         raise RefusedError(f'There is no contact {contact_id} in your contacts.')
