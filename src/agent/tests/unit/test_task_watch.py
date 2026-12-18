@@ -619,4 +619,5 @@ def test_while_the_server_runs_it_keeps_looking_and_logs_a_look_that_fails(
 
 
 def test_the_server_looks_every_five_minutes_unless_told_otherwise(marcel: AppDriver) -> None:
-    assert Answering(marcel.agent, 900, jobs=marcel.jobs).look_at_tasks_every == 300
+    told_in = watch(marcel).told
+    assert Answering(marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in).look_at_tasks_every == 300

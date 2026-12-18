@@ -83,7 +83,7 @@ class Answering:
     nightly backups from the start and every hour after, and tells the owner of one that stopped
     (OPS-8); None: nobody looks. `tasks_told`: the file that keeps what the owner was told of the connection
     services' background tasks (KIT-13b), looked at from the start and every `look_at_tasks_every` seconds
-    after; None, for either: not on its own.
+    after; None: not on its own.
     """
 
     agent: MarcelAgent
@@ -92,7 +92,7 @@ class Answering:
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
     backups: BackupWatch | None = field(default=None, kw_only=True)
-    tasks_told: Path | None = field(default=None, kw_only=True)
+    tasks_told: Path = field(kw_only=True)
     look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
@@ -123,16 +123,14 @@ def create_app(
         push=push,
         max_seconds=answering.max_seconds_per_turn,
     )
-    tasks = None
-    if answering.tasks_told is not None:
-        tasks = TaskWatch(
-            services=services,
-            told=answering.tasks_told,
-            family=family,
-            conversations=conversations,
-            turns=main_turns,
-            push=push,
-        )
+    tasks = TaskWatch(
+        services=services,
+        told=answering.tasks_told,
+        family=family,
+        conversations=conversations,
+        turns=main_turns,
+        push=push,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
