@@ -6,10 +6,16 @@ from __future__ import annotations
 
 import io
 import os
+import signal
 import socket
+import subprocess
+import sys
+import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 import hands
 import journeys
@@ -251,6 +257,20 @@ class TheGate(unittest.TestCase):
         )
 
 
+class InterruptedWhileStopping(FakeBackend):
+    """A backend that gets Ctrl-C the first time it is being stopped, before it has stopped."""
+
+    def __init__(self):
+        super().__init__()
+        self.tries = 0
+
+    def stop(self):
+        self.tries += 1
+        if self.tries == 1:
+            os.kill(os.getpid(), signal.SIGINT)
+        super().stop()
+
+
 def passing(tester):
     tester.start_backend()
 
@@ -260,11 +280,25 @@ def failing(tester):
     raise journeys.Failed('"Heard 1." is not on screen after 10 s.')
 
 
+def stopped_by(*signals):
+    """A journey that is stopped from outside halfway, by each of these signals in turn."""
+
+    def play(tester):
+        tester.start_backend()
+        for number in signals:
+            os.kill(os.getpid(), number)
+        raise AssertionError("the journey went on after the stop")
+
+    return play
+
+
 def journey(name, play):
     return journeys.Journey(name, f"The {name} journey", "anywhere", "something", "something", play)
 
 
-class Running(OwnSimulator):
+class Runs(OwnSimulator):
+    """Runs journeys.main with a stand-in phone and stand-in backends."""
+
     def setUp(self):
         super().setUp()
         self.pictures = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".test-pictures")
@@ -272,8 +306,10 @@ class Running(OwnSimulator):
         self.backends = []
         self.addCleanup(setattr, journeys, "JOURNEYS", self.saved_journeys)
 
+    backend = FakeBackend
+
     def new_backend(self):
-        self.backends.append(FakeBackend())
+        self.backends.append(self.backend())
         return self.backends[-1]
 
     def journeys_on(self, phone, *argv):
@@ -289,6 +325,8 @@ class Running(OwnSimulator):
             os.rmdir(self.pictures)
         super().tearDown()
 
+
+class Running(Runs):
     def test_says_for_each_whether_it_passed_with_a_picture_where_it_failed(self):
         journeys.JOURNEYS = [journey("good", passing), journey("bad", failing)]
         phone = Phone(WELCOME)
@@ -348,6 +386,170 @@ class Running(OwnSimulator):
         journeys.JOURNEYS = [journey("good", passing)]
         self.journeys_on(Phone(WELCOME))
         self.assertEqual(os.environ["MARCEL_SIMULATOR"], "Marcel Journeys")
+
+
+class StoppedHalfway(Runs):
+    """Ctrl-C (SIGINT) or a plain kill (SIGTERM) in the middle of a run."""
+
+    def setUp(self):
+        super().setUp()
+        self.handlers = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+        for number, handler in self.handlers.items():
+            self.addCleanup(signal.signal, number, handler)
+        # Without this, a SIGTERM that journeys.py does not catch would end the whole test run.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
+
+    def stop_with(self, number, *argv):
+        journeys.JOURNEYS = [journey("stopped", stopped_by(number)), journey("next", passing)]
+        phone = Phone(WELCOME)
+        out, err, code = self.journeys_on(phone, *argv)
+        return phone, out, err, code
+
+    def journeys_on(self, phone, *argv):
+        try:
+            return super().journeys_on(phone, *argv)
+        except KeyboardInterrupt:
+            self.fail("the stop came out as an error trace")
+
+    def test_stops_the_backend_and_the_simulator_and_plays_no_more(self):
+        for number, expected in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
+            with self.subTest(signal=number.name):
+                self.backends = []
+                phone, out, err, code = self.stop_with(number)
+                self.assertEqual([backend.stopped for backend in self.backends], [True])
+                self.assertEqual(phone.actions()[-1], ["xcrun", "simctl", "shutdown", UDID])
+                self.assertEqual(code, expected)
+                self.assertIn("Stopped before the end", err)
+                self.assertNotIn("journeys passed", out)
+
+    def test_keep_leaves_the_simulator_running(self):
+        phone, _, _, code = self.stop_with(signal.SIGINT, "--keep")
+        self.assertEqual([backend.stopped for backend in self.backends], [True])
+        self.assertFalse(any("shutdown" in command for command in phone.commands))
+        self.assertEqual(code, 130)
+
+    def test_while_the_simulator_starts_it_is_shut_down_too(self):
+        phone = Phone(WELCOME)
+        self.interrupt(phone, "bootstatus")
+        _, _, code = self.journeys_on(phone)
+        self.assertEqual(phone.actions()[-1], ["xcrun", "simctl", "shutdown", UDID])
+        self.assertEqual(code, 130)
+
+    def test_while_the_app_is_built_the_simulator_is_left_alone(self):
+        phone = Phone(WELCOME)
+        self.interrupt(phone, "make")
+        _, _, code = self.journeys_on(phone)
+        self.assertFalse(any("shutdown" in command for command in phone.commands))
+        self.assertEqual(code, 130)
+
+    def test_a_second_ctrl_c_does_not_cut_the_cleaning_up_short(self):
+        phone = Phone(WELCOME)
+        shut_down = self.interrupt(phone, "shutdown")
+        journeys.JOURNEYS = [journey("stopped", stopped_by(signal.SIGINT))]
+        _, _, code = self.journeys_on(phone)
+        self.assertEqual(shut_down, ["shutdown"])
+        self.assertEqual(code, 130)
+
+    def test_ctrl_c_during_the_shutdown_at_the_end_does_not_cut_it_short(self):
+        phone = Phone(WELCOME)
+        shut_down = self.interrupt(phone, "shutdown")
+        journeys.JOURNEYS = [journey("good", passing)]
+        _, _, code = self.journeys_on(phone)
+        self.assertEqual(shut_down, ["shutdown"])
+        self.assertEqual(code, 0)
+
+    def test_ctrl_c_while_a_finished_journey_stops_its_backend_still_stops_it(self):
+        self.backend = InterruptedWhileStopping
+        journeys.JOURNEYS = [journey("good", passing), journey("next", passing)]
+        phone = Phone(WELCOME)
+        _, _, code = self.journeys_on(phone)
+        self.assertEqual([backend.stopped for backend in self.backends], [True])
+        self.assertEqual(phone.actions()[-1], ["xcrun", "simctl", "shutdown", UDID])
+        self.assertEqual(code, 130)
+
+    def test_a_second_ctrl_c_does_not_cut_stopping_the_backend_short(self):
+        self.backend = InterruptedWhileStopping
+        _, _, _, code = self.stop_with(signal.SIGINT, "--keep")
+        self.assertEqual([(backend.stopped, backend.tries) for backend in self.backends], [(True, 1)])
+        self.assertEqual(code, 130)
+
+    def test_the_command_that_shuts_the_simulator_down_ignores_a_stop_too(self):
+        phone = Phone(WELCOME)
+        run, seen = phone.run, []
+
+        def looking(command):
+            if "shutdown" in command:
+                seen.extend(signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM))
+            return run(command)
+
+        phone.run = looking
+        journeys.JOURNEYS = [journey("good", passing)]
+        self.journeys_on(phone)
+        # Ignored, and not caught by a handler: only that passes on to the commands started from here.
+        self.assertEqual(seen, [signal.SIG_IGN, signal.SIG_IGN])
+
+    def test_a_simulator_that_will_not_shut_down_is_said_in_one_line(self):
+        phone = Phone(WELCOME)
+        run = phone.run
+
+        def refusing(command):
+            if "shutdown" in command:
+                raise journeys.Failed("xcrun simctl failed: no such device")
+            return run(command)
+
+        phone.run = refusing
+        journeys.JOURNEYS = [journey("stopped", stopped_by(signal.SIGINT))]
+        _, err, code = self.journeys_on(phone)
+        self.assertIn("The simulator could not be shut down: xcrun simctl failed: no such device", err)
+        self.assertEqual(code, 130)
+
+    def test_afterwards_the_signals_do_what_they_did_before(self):
+        before = [signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)]
+        self.stop_with(signal.SIGINT)
+        self.assertEqual([signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)], before)
+
+    def interrupt(self, phone, word):
+        """Sends Ctrl-C while the phone runs the command with this word. Gives back the commands that still ended."""
+        run, ended = phone.run, []
+
+        def interrupted(command):
+            said = run(command)
+            if word in command:
+                os.kill(os.getpid(), signal.SIGINT)
+                ended.append(word)
+            return said
+
+        phone.run = interrupted
+        return ended
+
+
+class ABackendThatIsStillStarting(unittest.TestCase):
+    def test_is_stopped_too_when_the_run_is_stopped(self):
+        started = []
+        popen, sleep = subprocess.Popen, time.sleep
+
+        def silent(command, **options):
+            started.append(popen([sys.executable, "-c", "import time; time.sleep(60)"], **options))
+            return started[-1]
+
+        def stopped(_):
+            time.sleep = sleep  # once: stopping the backend waits too
+            raise journeys.Stopped(signal.SIGINT)
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, folder)
+        log = os.path.join(folder, "backend.log")
+        self.addCleanup(os.remove, log)
+        data = os.path.join(folder, "data")
+        os.mkdir(data)
+        with mock.patch.object(subprocess, "Popen", silent), mock.patch.object(time, "sleep", stopped), \
+                mock.patch.object(tempfile, "mkdtemp", lambda **_: data):
+            with self.assertRaises(journeys.Stopped):
+                journeys.Backend(log)
+        self.addCleanup(started[0].wait)
+        self.addCleanup(started[0].kill)
+        self.assertIsNotNone(started[0].poll(), "the backend is still running")
+        self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
 class TheTen(unittest.TestCase):

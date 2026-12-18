@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from types import FrameType
 from typing import Callable, List, Optional
 
 import hands
@@ -44,12 +45,22 @@ STILL = 0.3
 """Seconds between two looks that must find something to tap in the same place."""
 NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+"""Ctrl-C and a plain kill."""
 COMMAND_A, BACKSPACE = ("227", "4"), "42"
 """The keys that select everything in a field and delete it."""
 
 
 class Failed(Exception):
     """A step of a journey did not work. The message says what was expected and what was on screen."""
+
+
+class Stopped(BaseException):
+    """The run was asked to stop. Not an Exception, so that no step takes it for a failure and goes on."""
+
+    def __init__(self, number: int) -> None:
+        super().__init__(number)
+        self.number = number
 
 
 # --- The gate -------------------------------------------------------------------------------------------------------
@@ -143,9 +154,13 @@ class Backend:
                 [*command, "--folder", self.folder], cwd=AGENT, stdout=out, stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-        self.link = self._link()
-        self.gate = Gate(self.port)
-        self.gate.open()
+        try:
+            self.link = self._link()
+            self.gate = Gate(self.port)
+            self.gate.open()
+        except BaseException:  # also when the run is stopped meanwhile: nobody else knows this backend yet
+            self.stop()
+            raise
 
     @property
     def pairing_link(self) -> str:
@@ -162,7 +177,6 @@ class Backend:
                 break
             time.sleep(0.5)
             waited += 0.5
-        self.stop()
         raise Failed(f"The stand-in backend printed no pairing link. Its log: {self.log}")
 
     def stop(self) -> None:
@@ -613,7 +627,11 @@ def play(number: int, journey: Journey, tester: Tester, pictures: str) -> Outcom
         except Failed:
             picture = None
     finally:
-        tester.finish()
+        try:
+            tester.finish()
+        except Stopped:  # asked to stop while the backend was stopping: finish that first
+            tester.finish()
+            raise
     return Outcome(journey, number, failure, picture, time.monotonic() - started)
 
 
@@ -647,6 +665,27 @@ def listing() -> str:
     return "\n".join(parts)
 
 
+def stop(number: int, _: Optional[FrameType]) -> None:
+    """What Ctrl-C and a plain kill do during a run: end it, and let the cleaning up that follows finish."""
+    let_it_finish()
+    sys.stderr.write("\nStopping…\n")
+    raise Stopped(number)
+
+
+def let_it_finish() -> None:
+    """From here on a stop is ignored, also by the commands started from here."""
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+
+
+def shut_down(phone: hands.Phone) -> None:
+    let_it_finish()
+    try:
+        phone.simctl("shutdown", phone.udid)
+    except Failed as failure:
+        sys.stderr.write(f"The simulator could not be shut down: {failure}\n")
+
+
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
     parser.add_argument("journeys", nargs="*", help="names or numbers; all ten when left out")
@@ -665,23 +704,38 @@ def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_bac
         return 1
     os.makedirs(args.pictures, exist_ok=True)
     phone = hands.Phone(run, time.sleep)
+    before = {number: signal.signal(number, stop) for number in STOP_SIGNALS}
     try:
-        if not args.no_build:
-            print("Building the app…", flush=True)
-            run(["make", "--no-print-directory", "-C", hands.IOS, "app"])
-        phone.simctl("bootstatus", phone.udid, "-b")
+        return run_all(picked, phone, args, new_backend)
     except Failed as failure:
         sys.stderr.write(f"{failure}\n")
         return 1
+    except Stopped as stopped:
+        sys.stderr.write("Stopped before the end.\n")
+        return 128 + stopped.number  # what a shell gives for a command ended by this signal
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
+def run_all(picked: list[tuple[int, Journey]], phone: hands.Phone, args: argparse.Namespace, new_backend) -> int:
+    """Builds the app, starts the simulator and plays the journeys. However it ends, the simulator is shut down."""
+    if not args.no_build:
+        print("Building the app…", flush=True)
+        phone.run(["make", "--no-print-directory", "-C", hands.IOS, "app"])
+    udid = phone.udid  # looked up, or made, before there is something to shut down
     outcomes = []
-    for number, journey in picked:
-        log = os.path.join(args.pictures, f"{number:02d}-{journey.name}-backend.log")
-        tester = Tester(phone, new_backend or (lambda log=log: Backend(log)))
-        outcome = play(number, journey, tester, args.pictures)
-        print(line(outcome), flush=True)
-        outcomes.append(outcome)
-    if not args.keep:
-        phone.simctl("shutdown", phone.udid)
+    try:
+        phone.simctl("bootstatus", udid, "-b")
+        for number, journey in picked:
+            log = os.path.join(args.pictures, f"{number:02d}-{journey.name}-backend.log")
+            tester = Tester(phone, new_backend or (lambda log=log: Backend(log)))
+            outcome = play(number, journey, tester, args.pictures)
+            print(line(outcome), flush=True)
+            outcomes.append(outcome)
+    finally:
+        if not args.keep:
+            shut_down(phone)
     passed = sum(outcome.failure is None for outcome in outcomes)
     print(f"\n{passed} of {len(outcomes)} journeys passed.")
     return 0 if passed == len(outcomes) else 1
