@@ -13,9 +13,9 @@ from pydantic_ai import UsageLimits
 from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
-from marcel_agent import history
+from marcel_agent import history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
@@ -248,6 +248,11 @@ def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
     @door.get('/health')
     async def health() -> dict[str, str]:
         return {'status': 'ok'}
+
+    @door.get('/pair')
+    async def pairing_link_in_a_browser() -> HTMLResponse:
+        """What a member sees who taps the pairing link instead of pasting it in the app."""
+        return HTMLResponse(pairing_page.PAGE, headers=pairing_page.HEADERS)
 
     @door.post('/pair')
     async def pair(request: _PairingRequest) -> dict[str, object]:
