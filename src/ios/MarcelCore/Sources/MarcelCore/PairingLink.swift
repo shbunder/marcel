@@ -12,12 +12,13 @@ public struct PairingLink: Equatable, Sendable {
     /// Plain HTTP only reaches a backend on this machine (the simulator next to a backend on the laptop).
     static let thisMachine: Set<String> = ["127.0.0.1", "localhost", "::1"]
 
-    /// Reads a scanned or pasted link. Throws `PairingLinkError.notAPairingLink` for anything else.
+    /// Reads a scanned or pasted link. Throws `PairingLinkError.notSafe` for a pairing link with plain HTTP to another
+    /// machine, and `.notAPairingLink` for anything else.
     public init(_ text: String) throws {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var parts = URLComponents(string: text),
               let scheme = parts.scheme?.lowercased(), let host = parts.host, !host.isEmpty,
-              scheme == "https" || (scheme == "http" && Self.thisMachine.contains(Self.bare(host))),
+              scheme == "https" || scheme == "http",
               parts.user == nil, parts.password == nil, parts.query == nil,
               parts.path.hasSuffix("/pair"),
               let code = parts.fragment, !code.isEmpty, code.count <= Self.longestCode,
@@ -26,6 +27,7 @@ public struct PairingLink: Equatable, Sendable {
         parts.fragment = nil
         parts.path = String(parts.path.dropLast("/pair".count))
         guard let backend = parts.url else { throw PairingLinkError.notAPairingLink }
+        guard scheme == "https" || Self.thisMachine.contains(Self.bare(host)) else { throw PairingLinkError.notSafe }
         self.backend = backend
         self.code = code
     }
@@ -38,9 +40,17 @@ public struct PairingLink: Equatable, Sendable {
 
 public enum PairingLinkError: Error, LocalizedError, Equatable {
     case notAPairingLink
+    /// A pairing link in every other way, but plain HTTP to another machine.
+    case notSafe
 
     public var errorDescription: String? {
-        "That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who "
-            + "runs Marcel at home."
+        switch self {
+        case .notAPairingLink:
+            "That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who "
+                + "runs Marcel at home."
+        case .notSafe:
+            "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link "
+                + "that starts with https://."
+        }
     }
 }

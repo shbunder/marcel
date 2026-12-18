@@ -23,7 +23,8 @@ final class PairingLinkTests: XCTestCase {
 
     func testABackendOnThisMachineMayUsePlainHTTP() throws {
         // What the backend prints when it runs on the laptop next to the simulator.
-        for address in ["http://127.0.0.1:7420", "http://localhost:7420", "http://[::1]:7420"] {
+        for address in ["http://127.0.0.1:7420", "http://localhost:7420", "http://[::1]:7420",
+                        "http://LOCALHOST:7420"] {
             let link = try PairingLink("\(address)/pair#abc")
             XCTAssertEqual(link.backend.absoluteString, address)
             XCTAssertEqual(link.code, "abc")
@@ -45,7 +46,12 @@ final class PairingLinkTests: XCTestCase {
             "https://marcel.example.org/pairing#abc",
             "https://marcel.example.org/pair/more#abc",
             "https:///pair#abc",                             // no address
-            "http://marcel.example.org/pair#abc",            // plain HTTP to another machine
+            "http://marcel.example.org/pair",                // plain HTTP and no code: not a pairing link either
+            "http://marcel.example.org/pair#two words",
+            "http://marcel.example.org/pair?x=1#abc",
+            "http://marcel.example.org/pairing#abc",
+            "http://someone:secret@marcel.example.org/pair#abc",
+            "http:///pair#abc",
             "https://someone:secret@marcel.example.org/pair#abc",
             "marcel://pair?code=abc",                        // the October app's link
             "ftp://marcel.example.org/pair#abc",
@@ -58,9 +64,28 @@ final class PairingLinkTests: XCTestCase {
         }
     }
 
+    func testPlainHTTPToAnotherMachineIsRefusedForThatReason() {
+        for text in ["http://192.168.1.20:7466/pair#abc", "http://marcel.example.org/pair#abc",
+                     "HTTP://marcel.example.org/marcel/pair#abc", " http://[fd00::1]:7420/pair#abc\n",
+                     // Another machine whose name only begins like this one.
+                     "http://localhost.example.org/pair#abc", "http://127.0.0.1.example.org/pair#abc"] {
+            XCTAssertThrowsError(try PairingLink(text), "\"\(text)\" should be refused") { error in
+                XCTAssertEqual(error as? PairingLinkError, .notSafe, text)
+            }
+        }
+    }
+
+    func testTheRefusalOfPlainHTTPSaysWhatToAskFor() {
+        XCTAssertEqual(
+            PairingLinkError.notSafe.localizedDescription,
+            "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link "
+                + "that starts with https://.")
+    }
+
     func testTheRefusalSaysWhatALinkLooksLike() {
-        let message = PairingLinkError.notAPairingLink.localizedDescription
-        XCTAssertTrue(message.contains("/pair#"), message)
-        XCTAssertFalse(message.contains("Error"), "plain words, not an error dump: \(message)")
+        XCTAssertEqual(
+            PairingLinkError.notAPairingLink.localizedDescription,
+            "That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who "
+                + "runs Marcel at home.")
     }
 }
