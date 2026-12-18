@@ -434,6 +434,47 @@ once.
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
 
+## A test Marcel beside the live one
+
+For trying a change before the family gets it, a second Marcel can run on the same server. Its
+members are made up (Ann, Pieter and Noor), and so is everything it can reach: its only connection is
+the made-up family's service in `src/kit/made_up_family`. Nothing you do there reaches a real member.
+It shares nothing with the live Marcel:
+
+| | Live | Test |
+|---|---|---|
+| Docker Compose project | `marcel` | `marcel-test` |
+| Containers | `marcel-agent` | `marcel-test`, `marcel-test-family` |
+| Port on the server | 7420 | 7421 |
+| Data folder | `~/.marcel` | `~/.marcel-test` |
+| Backup folder | `~/marcel-backups` | `~/marcel-test-backups` |
+| Settings | `.env`, `.env.local` | `settings.env`, `.env.local`, both in `src/agent/factory/marcel-test/` |
+
+Make its private settings once. Give it a model key of its own:
+
+```sh
+install -m 600 /dev/null src/agent/factory/marcel-test/.env.local
+$EDITOR src/agent/factory/marcel-test/.env.local      # ANTHROPIC_API_KEY=..., MARCEL_PUBLIC_URL=https://...
+```
+
+Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. Then, from the top of the
+repository:
+
+| Command | What it does |
+|---|---|
+| `make test-marcel-start` | Starts it and waits until both containers are healthy. The first time it also builds them, makes the two folders, adds the three members and prints their pairing links |
+| `make test-marcel-update` | Builds the code of this folder, whatever branch it is on, and replaces both containers with it. Run `git pull` first for the newest main |
+| `make test-marcel-stop` | Stops it and removes its containers. The folders stay, so the next start goes on where it was |
+
+- Use these commands, not `docker compose` in the top folder: that one is the live Marcel.
+- Its connection is fixed in `compose.yml`: a connection setting in its `.env.local` has no effect.
+- For a new pairing link: `docker exec marcel-test /app/.venv/bin/python -m marcel_agent.members relink ann`.
+- The made-up family's mail, calendar and the rest are kept in memory and built around the day the
+  service starts. `docker restart marcel-test-family` gives a fresh world around today.
+- It has no nightly backup. Don't make a timer for it.
+- To begin again with empty conversations, stop it, remove `~/.marcel-test` and start it.
+- Like the live one, it writes as user id 1000, so start it as that user.
+
 ## What it costs
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.

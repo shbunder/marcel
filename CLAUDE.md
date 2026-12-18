@@ -47,6 +47,7 @@ Run from the repo root.
 | `make check-agent` | marcel-agent only, about a minute: lint, types, tests with coverage, CRAP score, layering rules |
 | `make check-all` | Everything, including mutation testing and the tests as another provider |
 | `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on main |
+| `make test-marcel-start` | Starts the test Marcel beside the live one; `-update` and `-stop` too |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
 | `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |

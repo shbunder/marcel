@@ -1,0 +1,72 @@
+# The test Marcel: a second marcel-agent beside the family's live one, with the made-up family's
+# service as its only connection. Start it with `make test-marcel-start`, from the repo root; see
+# docs/running-on-a-home-server.md, "A test Marcel beside the live one".
+#
+# It shares no name, port, folder or settings file with the live Marcel (docker-compose.yml in the
+# repo root). Nothing here may be set from the shell, so a setting meant for the live one cannot
+# reach it. tests/unit/test_marcel_test.py keeps it so.
+
+name: marcel-test
+
+services:
+  marcel-test:
+    container_name: marcel-test
+    build: ../..
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7421:7420"
+    env_file:
+      - path: settings.env
+      # The test Marcel's own model key and public address. Not in git.
+      - path: .env.local
+        required: false
+    # The made-up family's service, its only connection. Set here because this wins over both files: a
+    # private file copied from the live Marcel's cannot connect the test Marcel to the family's real service.
+    environment:
+      MARCEL_CONNECTIONS_URL: http://made-up-family:7430/mcp
+      MARCEL_CONNECTIONS_SERVICE: made-up-family
+      MARCEL_CONNECTIONS: ""
+    volumes:
+      - type: bind
+        source: ${HOME}/.marcel-test
+        target: /data
+        bind:
+          create_host_path: false
+      # Only for a backup made by hand: the test Marcel has no nightly one.
+      - type: bind
+        source: ${HOME}/marcel-test-backups
+        target: /backup
+        bind:
+          create_host_path: false
+    healthcheck: &health
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7420/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Looks more often while starting, so `make test-marcel-start` is not kept waiting.
+      start_period: 60s
+      start_interval: 2s
+
+  # The made-up family (src/kit/made_up_family). It keeps everything in memory: each start builds its
+  # world afresh, around that day. No port on the server: only the test Marcel reaches it.
+  made-up-family:
+    container_name: marcel-test-family
+    build:
+      context: ../../../kit
+      dockerfile: made_up_family/Dockerfile
+    restart: unless-stopped
+    # It lets in only who signs with the test Marcel's key, so it first asks the test Marcel for the
+    # public half. Without an answer it stops, and Docker starts it again.
+    depends_on:
+      marcel-test:
+        condition: service_healthy
+    command:
+      - sh
+      - -ec
+      - |
+        MARCEL_KIT_AGENT_KEYS=$$(python -c "import urllib.request as web; print(web.urlopen('http://marcel-test:7420/.well-known/jwks.json', timeout=10).read().decode())")
+        export MARCEL_KIT_AGENT_KEYS
+        exec uvicorn --factory made_up_family.service:app --host 0.0.0.0 --port 7430
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7430/health')"]
