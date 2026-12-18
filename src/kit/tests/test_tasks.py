@@ -329,17 +329,21 @@ async def test_a_member_task_runs_once_a_day_at_its_hour_on_the_familys_clock(ke
     assert await call(keep, ANN, 'bank_transactions') == {'transactions': [1, 2, 3]}
 
 
-async def test_a_daily_task_started_before_its_hour_runs_again_at_that_hour_the_same_day(keep: Keep) -> None:
-    early = Connector('early', 'Fetched before breakfast', for_='everyone')
+@pytest.mark.parametrize(('every', 'started'), [('daily 03:30', 1), ('daily 20:00', 15)])
+async def test_a_daily_task_started_before_its_hour_runs_again_at_that_hour_the_same_day(
+    keep: Keep, every: str, started: int
+) -> None:
+    early = Connector('early', 'Fetched later the same day', for_='everyone')
 
-    @early.every('daily 03:30')
+    @early.every(every)
     async def early_fetch() -> None:
         """Counts its runs."""
         RUNS.append(('early_fetch', None))
 
-    clock = StandInClock(datetime(2026, 12, 19, 1, 0, tzinfo=ZONE))
+    clock = StandInClock(datetime(2026, 12, 19, started, 0, tzinfo=ZONE))
+    hour, minute = (int(part) for part in every.removeprefix('daily ').split(':'))
     async with up(keep, clock, serve_('example-family', early, kit=1)):
-        await clock.advance(timedelta(hours=2, minutes=29))
+        await clock.advance(datetime(2026, 12, 19, hour, minute, tzinfo=ZONE) - timedelta(minutes=1) - clock.now())
         assert runs_of('early_fetch') == 1
         await clock.advance(timedelta(minutes=1))
         assert runs_of('early_fetch') == 2
@@ -462,7 +466,7 @@ async def test_a_plain_task_still_going_does_not_hold_up_stopping_the_service(ke
     try:
         with anyio.fail_after(5):
             async with running(serve_('example-family', slow, kit=1), keep=keep, clock=clock):
-                await anyio.to_thread.run_sync(started.wait)
+                assert await anyio.to_thread.run_sync(started.wait, 5)
     finally:
         stuck.set()
 
@@ -561,7 +565,8 @@ async def test_health_after_a_success(keep: Keep, clock: StandInClock) -> None:
 async def test_health_after_a_failure_says_what_went_wrong_in_words_and_never_a_secret(
     keep: Keep, clock: StandInClock
 ) -> None:
-    await sign_in(keep, ANN, username='ann-at-bank', password='ann-at-bank-pw9')
+    # The username is inside the password, and sorts after it: the longest is taken out first.
+    await sign_in(keep, ANN, username='zed', password='pw-zed-9')
     async with up(keep, clock):
         pass
     OUTSIDE['bank_down'] = True
