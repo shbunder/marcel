@@ -85,7 +85,8 @@ class JobNotePart(
 
     instruction: str
     # Which run it tells of, so the app is not shown it a second time while it is also still on the job list
-    # (JOB-2b). Never sent to the model. None on a note kept before JOB-2b.
+    # (JOB-2b), and the note is not kept a second time (MAR-39). Never sent to the model. None on a note kept
+    # before JOB-2b.
     run: str | None = None
 
 
@@ -220,6 +221,8 @@ class JobRuns:
             self.jobs.forget(member_id, list(done))
 
     async def _add(self, member_id: str, done: list[JobNotePart]) -> bool:
+        """Keeps the notes the conversation does not hold yet. It can hold one that is still on the job list:
+        the server stopped, or a file could not be written, between the two (MAR-39). False: not now."""
         # Stored under the member's id and scope only, so the scope here cannot change what is
         # read. Kept as a second lock. JOB-1.
         store = self.conversations.for_the_model(member_id)
@@ -227,10 +230,21 @@ class JobRuns:
         if main is not None and main.deferred_tool_requests is not None:
             return False
         main = main or Conversation(conversation_id=member_id)
+        kept = await self._runs_kept(member_id)
         for note in done:
-            main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
+            if note.run not in kept:
+                main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
         await store.save(main, scope=member_id)
         return True
+
+    async def _runs_kept(self, member_id: str) -> set[str | None]:
+        """The runs whose notes the member's whole conversation holds. Not the model's copy: a summary may
+        have taken the place of a note there."""
+        # Stored under the member's id and scope only, so the scope here cannot change what is
+        # read. Kept as a second lock. MAR-39.
+        whole = await self.conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
+        messages = [] if whole is None else whole.messages
+        return {note.run for message in messages if (note := job_note_in(message)) is not None}
 
 
 async def owes_an_answer(conversations: MemberConversations, member_id: str) -> bool:

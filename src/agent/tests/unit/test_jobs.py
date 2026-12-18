@@ -321,7 +321,9 @@ def test_a_started_job_is_kept_as_started_until_it_is_finished_and_told(members:
     assert finished == [Outcome(first, 'Once.', None), Outcome(second, 'Daily.', 'Done daily.')]
     assert again.outcomes('ann') == [Outcome(first, 'Once.', None)]
     assert first != second
-    assert re.fullmatch(r'run-[0-9a-f]{6}', first)
+    # Long enough that no two runs ever share one: a note is known by it for as long as the conversation is
+    # kept, and one taken for an earlier run's would be lost (MAR-39).
+    assert re.fullmatch(r'run-[0-9a-f]{32}', first)
     assert [job.instruction for job in again.of('ann')] == ['Daily.']
     assert again.members() == ['ann']
 

@@ -10,7 +10,12 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai import Conversation
-from pydantic_ai.conversation_store import ConversationConflict, ConversationEntry, ConversationRecord
+from pydantic_ai.conversation_store import (
+    ConversationConflict,
+    ConversationEntry,
+    ConversationRecord,
+    ConversationStore,
+)
 from pydantic_ai.messages import (
     CompactionPart,
     ModelMessage,
@@ -31,6 +36,7 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MODELS_COPY, MemberConversations, TwoCopies
 from marcel_agent.family import Assistant
 from marcel_agent.history import for_the_app
+from marcel_agent.job_runs import job_note_in
 from marcel_agent.side_chats import where_it_stood
 from marcel_agent.summaries import SUMMARY_INSTRUCTIONS, window_of
 from tests.support.app_driver import AppDriver, start_marcel
@@ -739,6 +745,47 @@ def test_a_jobs_outcome_reaches_the_model_without_a_new_summary() -> None:
     assert isinstance(last[0].parts[0], CompactionPart)
     # The job's outcome, as the note added to the conversation for the model.
     assert '</job_note>' in _texts(last)
+
+
+def test_a_jobs_note_a_summary_took_up_before_it_was_off_the_job_list_is_not_kept_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MAR-39: the model's copy no longer holds the note then; the whole conversation does."""
+
+    def not_written(member_id: str, runs: list[str]) -> None:
+        raise OSError('the job list cannot be written')
+
+    with start_marcel(GPT_5, window=400_000) as marcel:
+        marcel.jobs.add('ann', 'Remind Ann to put the bins out.', datetime(2026, 12, 13, 9, 0), 'once')
+        with monkeypatch.context() as patched:
+            patched.setattr(marcel.jobs, 'forget', not_written)
+            with pytest.raises(OSError, match='the job list cannot be written'):
+                marcel.run_due_jobs()
+        # Then a long talk, and a turn that summarises all but the last of it.
+        asyncio.run(_talked_on(marcel.conversations, _exchanges(10, sent_last=270_000)))
+        marcel.say('ann', 'the new message')
+        in_the_models_copy = asyncio.run(_job_notes(marcel.conversations.for_the_model('ann')))
+        waiting = len(marcel.jobs.outcomes('ann'))
+
+        marcel.run_due_jobs()
+
+        assert (in_the_models_copy, waiting) == (0, 1)
+        assert asyncio.run(_job_notes(marcel.conversations.of('ann'))) == 1
+        assert marcel.jobs.outcomes('ann') == []
+
+
+async def _talked_on(conversations: MemberConversations, history: list[ModelMessage]) -> None:
+    store = conversations.of('ann')
+    kept = await store.load('ann', scope='ann')
+    assert kept is not None
+    kept.messages.extend(history)
+    await store.save(kept, scope='ann')
+
+
+async def _job_notes(store: ConversationStore) -> int:
+    kept = await store.load('ann', scope='ann')
+    assert kept is not None
+    return sum(job_note_in(message) is not None for message in kept.messages)
 
 
 def test_a_side_chats_note_reaches_the_model_and_the_app_shows_it_by_the_same_id() -> None:
