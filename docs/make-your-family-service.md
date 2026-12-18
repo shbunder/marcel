@@ -272,6 +272,8 @@ def bank_transactions(folder: Folder) -> Transactions:
 - Marcel reads `/health` every 5 minutes. When a task's last 3 runs failed, or it has not worked for 24
   hours while a run failed or got stuck, the owner's phone is told once, with the task's and the
   service's name only. The error goes into the owner's conversation. Told once more when it works again.
+- When the whole service does not answer for an hour, the owner's phone is told that too, with the service's
+  name only, and once more when it answers again.
 - In tests, tasks run only on a clock you give: `running(service, keep=keep, clock=StandInClock(...))`
   from `marcel_kit.testing`. `await clock.advance(timedelta(hours=1))` moves it on.
 
