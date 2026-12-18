@@ -8,12 +8,15 @@ entries through its `SignIn` (or its client), so the AI never sees a value.
 """
 
 import re
+import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypedDict
 
+import anyio
+import anyio.to_thread
 import httpx2
 import jwt
 import pytest
@@ -606,12 +609,17 @@ async def test_a_connector_with_two_lists_is_on_with_an_entry_in_one(keep: Keep)
     assert (await connection(keep, 'ben-token', service))['state'] == 'on'
 
 
-async def test_a_check_may_be_async(keep: Keep) -> None:
+@pytest.mark.parametrize('wrapped', [False, True], ids=['async', 'plain, handing back an async one'])
+async def test_a_check_may_be_async_and_runs_on_the_services_own_loop(keep: Keep, wrapped: bool) -> None:
+    where: list[bool] = []
+
     async def answers(entry: Entry) -> None:
+        where.append(threading.current_thread() is threading.main_thread())
         if entry.value == DEAD:
             raise SignInRefused('The calendar could not be read: it answered 404')
 
-    listed = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=answers)
+    check = (lambda entry: answers(entry)) if wrapped else answers
+    listed = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=check)
     service = serve('example-family', Connector('ics', 'Calendars by link', for_='everyone', lists=[listed]), kit=1)
 
     answer = await post(
@@ -620,6 +628,40 @@ async def test_a_check_may_be_async(keep: Keep) -> None:
 
     assert (answer.status_code, answer.json()) == (422, {'refused': 'The calendar could not be read: it answered 404'})
     assert entries_of(await connection(keep, 'ben-token', service)) == []
+    assert where == [True], "it may use what belongs to the service's own loop, such as a web client"
+
+
+async def test_another_members_call_is_answered_while_a_plain_check_is_still_waiting(keep: Keep) -> None:
+    started, answered = threading.Event(), threading.Event()
+    in_time: list[bool] = []
+    refused: list[httpx2.Response] = []
+
+    def waits(entry: Entry) -> None:
+        """A check waiting on the outside: it goes on once the other member has their answer, or after five seconds."""
+        started.set()
+        in_time.append(answered.wait(5))
+        raise SignInRefused('The calendar could not be read: it answered 404')
+
+    await add(keep, 'ann-token', 'School', SCHOOL)
+    listed = Entries('calendars', 'Calendars', 'Calendars by link', value='Link', check=waits)
+    slow = serve('example-family', Connector('slow', 'Calendars by link', for_='everyone', lists=[listed]), kit=1)
+
+    async def bens_entry() -> None:
+        path = '/connections/slow/lists/calendars/entries'
+        refused.append(await post(keep, 'ben-token', path, {'name': 'Work', 'value': WORK}, slow))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(bens_entry)
+        assert await anyio.to_thread.run_sync(started.wait, 5)
+        # Served beside the slow one on the same event loop, as every call to one service is.
+        anns = await call(keep, ANN)
+        answered.set()
+
+    assert anns.structured_content == {'calendars': [['School', SCHOOL]]}
+    assert in_time == [True], "the other member's call waited for the check"
+    assert [(answer.status_code, answer.json()) for answer in refused] == [
+        (422, {'refused': 'The calendar could not be read: it answered 404'})
+    ]
 
 
 @pytest.mark.parametrize('body', [{'name': ''}, {}, {'name': 'x' * 61}, {'name': 'a\nb'}])

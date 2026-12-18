@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import stat
+import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, TypedDict
 
+import anyio
+import anyio.to_thread
 import httpx2
 import jwt
 import mcp.types as mt
@@ -869,6 +872,37 @@ async def test_a_check_may_be_async_and_sees_the_family_setting_with_the_member_
 
     assert (refused.status_code, refused.json()) == (422, {'refused': 'the server did not know that token'})
     assert seen == [{'server': 'nuc.home', 'token': 'anns'}, {'server': 'nuc.home', 'token': 'wrong'}]
+
+
+async def test_another_members_call_is_answered_while_a_plain_check_is_still_waiting(keep: Keep) -> None:
+    started, answered = threading.Event(), threading.Event()
+    in_time: list[bool] = []
+    refused: list[httpx2.Response] = []
+
+    def check(sign_in: SignIn) -> None:
+        """Ben's check waits on the outside: it goes on once Ann has an answer, or after five seconds."""
+        if sign_in['token'] == 'bens':
+            started.set()
+            in_time.append(answered.wait(5))
+            raise SignInRefused('the server did not know that token')
+
+    family = films_service(check)
+    await sign_in(family, keep, 'ann-token', {'server': 'nuc.home', 'token': 'anns'}, connection='films')
+
+    async def ben_signs_in() -> None:
+        refused.append(await sign_in(family, keep, 'ben-token', {'token': 'bens'}, connection='films'))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(ben_signs_in)
+        assert await anyio.to_thread.run_sync(started.wait, 5)
+        anns = await call(family, keep, ANN, 'films_where')
+        answered.set()
+
+    assert anns.structured_content == {'server': 'nuc.home', 'token': 'anns'}
+    assert in_time == [True], "the other member's call waited for the check"
+    assert [(answer.status_code, answer.json()) for answer in refused] == [
+        (422, {'refused': 'the server did not know that token'})
+    ]
 
 
 async def test_an_async_tool_whose_sign_in_stopped_marks_it_stopped(keep: Keep) -> None:

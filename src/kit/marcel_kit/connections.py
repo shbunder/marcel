@@ -26,7 +26,7 @@ from typing import Any, cast
 from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector
 from marcel_kit.kept import Folder, Keep, KeyChangedError
-from marcel_kit.signins import Entries, Entry, Field, Form, SignIn
+from marcel_kit.signins import Entries, Entry, Field, Form, SignIn, run_check
 
 _log = logging.getLogger('marcel_kit')
 
@@ -224,7 +224,7 @@ async def add_entry(
     _not_named(listed, kept.entries(caller.member, connector.id, listed.id), name, but=None)
     entry = Entry(secrets.token_hex(6), name, value)
     if listed.check is not None:
-        await _done(listed.check(entry))
+        await run_check(listed.check, entry)
     # The check may wait on the outside, while other requests change the list: read it again.
     entries = kept.entries(caller.member, connector.id, listed.id)
     _not_named(listed, entries, name, but=None)
