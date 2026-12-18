@@ -117,7 +117,9 @@ def member_block(name: str) -> str:
     on one line, cut off at 40 characters, between quotes it cannot hold itself: it reads as a name.
     """
     plain = ''.join(
-        character if unicodedata.category(character)[0] in 'LMN' or character in _MARKS_IN_NAMES else ' '
+        character
+        if unicodedata.category(character).startswith(('L', 'M', 'N')) or character in _MARKS_IN_NAMES
+        else ' '
         for character in name.translate(_LETTERS_LIKE_A_QUOTE)
     )
     told = ' '.join(plain.split())[:_LONGEST_NAME_TOLD].rstrip()
