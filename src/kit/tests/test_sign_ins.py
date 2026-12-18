@@ -112,6 +112,9 @@ def kept_file(keep_folder: Path, member: str) -> Path:
     return keep_folder / 'sign-ins' / hashlib.sha256(member.encode()).hexdigest()
 
 
+BEN_MET = {'marcel/caller': {'member': 'ben', 'role': 'member'}}
+"""Who the member is, as the service last met them: kept beside their sign-ins, for the connectors' tasks (KIT-13)."""
+
 VAULT_OFF = {
     'id': 'vault',
     'name': 'Vault',
@@ -250,7 +253,7 @@ async def test_a_wrong_password_is_refused_with_its_reason_and_nothing_is_kept(
 
     assert (answer.status_code, answer.json()) == (422, {'refused': 'the vault did not accept that password'})
     assert example.OUTSIDE == ['ben']
-    assert not kept_file(tmp_path / 'data', 'ben').exists()
+    assert json.loads(Fernet(KEY).decrypt(kept_file(tmp_path / 'data', 'ben').read_bytes())) == BEN_MET
     assert (await listing(example.service, keep, 'ben-token'))['vault']['state'] == 'off'
 
 
@@ -265,7 +268,8 @@ async def test_the_values_are_encrypted_on_disk_with_the_familys_key_and_only_th
     assert b'open-sesame' not in written
     assert b'ben-at-the-vault' not in written
     assert json.loads(Fernet(KEY).decrypt(written)) == {
-        'vault': {'values': {'username': 'ben-at-the-vault', 'password': 'open-sesame'}}
+        'vault': {'values': {'username': 'ben-at-the-vault', 'password': 'open-sesame'}},
+        **BEN_MET,
     }
     assert stat.S_IMODE(os.stat(kept).st_mode) == 0o600
 
@@ -568,7 +572,8 @@ async def test_a_sign_in_the_outside_refuses_later_shows_as_stopped_with_its_dat
         'stopped': stopped['stopped'],
     }
     assert json.loads(Fernet(KEY).decrypt(kept_file(tmp_path / 'data', 'ben').read_bytes())) == {
-        'vault': {'values': BENS, 'stopped': stopped['stopped']}
+        'vault': {'values': BENS, 'stopped': stopped['stopped']},
+        **BEN_MET,
     }
 
 
@@ -670,7 +675,7 @@ async def test_switching_off_removes_the_values_and_the_tools_say_not_connected(
     result = await call(example.service, keep, BEN, 'vault_list')
 
     assert (answer.status_code, answer.json()) == (200, {'connection': VAULT_OFF})
-    assert json.loads(Fernet(KEY).decrypt(kept_file(tmp_path / 'data', 'ben').read_bytes())) == {}
+    assert json.loads(Fernet(KEY).decrypt(kept_file(tmp_path / 'data', 'ben').read_bytes())) == BEN_MET
     assert (result.meta or {})['marcel/notConnected']['state'] == 'off'
     assert example.SWITCHED_OFF == [('ben', False)]
 
@@ -932,16 +937,18 @@ def test_a_service_with_a_form_sign_in_keeps_them_where_its_settings_say(
     ('settings', 'message'),
     [
         pytest.param(
-            {}, 'this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA', id='none'
+            {},
+            'this service keeps sign-ins, lists or data, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
+            id='none',
         ),
         pytest.param(
             {'MARCEL_KIT_DATA': '/data'},
-            'this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
+            'this service keeps sign-ins, lists or data, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
             id='no key',
         ),
         pytest.param(
             {'MARCEL_KIT_SECRET_KEY': KEY.decode()},
-            'this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
+            'this service keeps sign-ins, lists or data, so it needs MARCEL_KIT_SECRET_KEY and MARCEL_KIT_DATA',
             id='no data folder',
         ),
         pytest.param(

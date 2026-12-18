@@ -1,12 +1,19 @@
-"""Where the service keeps each member's sign-ins: its own data folder, encrypted with the family's key.
+"""What the service keeps in its own data folder: each member's sign-ins, and each connector's data.
 
-One file per member, named by a hash of the member's id, and one for the family's own settings.
-Each file is one Fernet token (AES with an HMAC, from the `cryptography` library) holding, per
-connection, the values given, if the sign-in stopped working, when and why, and the entries of
-each of its lists:
+**Sign-ins**, in `sign-ins/`, encrypted with the family's key. One file per member, named by a
+hash of the member's id, and one for the family's own settings. Each file is one Fernet token (AES
+with an HMAC, from the `cryptography` library) holding, per connection, the values given, if the
+sign-in stopped working, when and why, and the entries of each of its lists; and, under
+`marcel/caller`, who the member is, as the service last met them (a connector's own tasks run for
+the members the service has met, see tasks.py):
 
     {"vault": {"values": {"username": "ben", "password": "..."}, "stopped": {"at": "...", "reason": "..."}}}
     {"ics": {"entries": {"calendars": [{"id": "1f0c9a2b7d3e", "name": "Work", "value": "https://..."}]}}}
+    {"marcel/caller": {"member": "ben", "role": "member"}}
+
+**A connector's data**, in `connectors/<connector>/`: a `Folder` per member (named by the same hash)
+or `family`, which the connector's tasks and tools keep what they fetched in. Plain files, readable
+by the service's own user alone. Switching a connection off removes the member's folder.
 
 Nothing is held in memory between calls: every read goes to the file, so a restart loses nothing.
 """
@@ -14,6 +21,8 @@ Nothing is held in memory between calls: every read goes to the file, so a resta
 import hashlib
 import json
 import os
+import re
+import shutil
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,8 +30,13 @@ from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from marcel_kit.caller import Caller
+
 SECRET_KEY = 'MARCEL_KIT_SECRET_KEY'
 DATA = 'MARCEL_KIT_DATA'
+CALLER = 'marcel/caller'
+"""Who a member's file belongs to. A connector's id has no slash, so it never clashes with one."""
+_A_MEMBER_FILE = re.compile(r'[0-9a-f]{64}')
 
 
 class KeyChangedError(ValueError):
@@ -36,7 +50,8 @@ class Keep:
     """
 
     def __init__(self, folder: Path | str, key: bytes | str) -> None:
-        self.folder = Path(folder) / 'sign-ins'
+        self.data = Path(folder)
+        self.folder = self.data / 'sign-ins'
         self._fernet = Fernet(key)
 
     def entry(self, whose: str | None, connection: str) -> dict[str, Any]:
@@ -62,15 +77,37 @@ class Keep:
         self._change(whose, connection, {**self.entry(whose, connection), 'stopped': {'at': at, 'reason': reason}})
 
     def remove(self, whose: str | None, connection: str) -> None:
+        """Forget the member's (or the family's) sign-in and entries for one connection, and its data folder."""
         self._change(whose, connection, None)
+        shutil.rmtree(self.folder_of(whose, connection).path, ignore_errors=True)
+
+    def meet(self, caller: Caller) -> None:
+        """Write down who the member is and their role, if that changed since the service last met them."""
+        record = self._read(caller.member)
+        met = {'member': caller.member, 'role': caller.role}
+        if record.get(CALLER) != met:
+            self._write(caller.member, {**record, CALLER: met})
+
+    def met(self) -> list[Caller]:
+        """Every member the service has met, by id, with their role as last met."""
+        records = [
+            self._read_file(path) for path in sorted(self.folder.glob('*')) if _A_MEMBER_FILE.fullmatch(path.name)
+        ]
+        found = [Caller(**record[CALLER]) for record in records if CALLER in record]
+        return sorted(found, key=lambda caller: caller.member)
+
+    def folder_of(self, whose: str | None, connection: str) -> 'Folder':
+        """The data folder of one connector, for one member (or, given None, the family)."""
+        return Folder(self.data / 'connectors' / connection / _file_name(whose))
 
     def _path(self, whose: str | None) -> Path:
-        return self.folder / ('family' if whose is None else hashlib.sha256(whose.encode()).hexdigest())
+        return self.folder / _file_name(whose)
 
     def _read(self, whose: str | None) -> dict[str, Any]:
         path = self._path(whose)
-        if not path.exists():
-            return {}
+        return self._read_file(path) if path.exists() else {}
+
+    def _read_file(self, path: Path) -> dict[str, Any]:
         try:
             return json.loads(self._fernet.decrypt(path.read_bytes()))
         except InvalidToken:
@@ -81,26 +118,78 @@ class Keep:
         record.pop(connection, None)
         if entry is not None:
             record[connection] = entry
-        # Written beside the old file and then moved over it, so a crash never leaves half a file.
-        # mkstemp makes the file readable by the service's own user alone.
-        self.folder.mkdir(parents=True, exist_ok=True)
-        # Made in the same folder so the move is one step on one disk. Made anywhere else on the same
-        # disk, the move works the same, so no test can tell where it was made. KIT-4.
-        handle, written = tempfile.mkstemp(dir=self.folder)  # pragma: no mutate
+        self._write(whose, record)
+
+    def _write(self, whose: str | None, record: dict[str, Any]) -> None:
+        write_whole(self._path(whose), self._fernet.encrypt(json.dumps(record).encode()))
+
+
+def write_whole(path: Path, content: bytes, *, make_folder: bool = True) -> None:
+    """Write a file beside the old one and then move it over, so a crash never leaves half a file.
+
+    mkstemp makes the file readable by the service's own user alone, and its folder is made so too,
+    unless told not to make it.
+    """
+    if make_folder:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Made in the same folder so the move is one step on one disk. Made anywhere else on the same
+    # disk, the move works the same, so no test can tell where it was made. KIT-4.
+    handle, written = tempfile.mkstemp(dir=path.parent)  # pragma: no mutate
+    try:
         with os.fdopen(handle, 'wb') as file:
-            file.write(self._fernet.encrypt(json.dumps(record).encode()))
-        os.replace(written, self._path(whose))
+            file.write(content)
+        os.replace(written, path)
+    except OSError:
+        os.unlink(written)
+        raise
+
+
+def _file_name(whose: str | None) -> str:
+    return 'family' if whose is None else hashlib.sha256(whose.encode()).hexdigest()
 
 
 def _lists_in(entry: dict[str, Any]) -> dict[str, Any]:
     return {'entries': entry['entries']} if 'entries' in entry else {}
 
 
+class Folder:
+    """A connector's data folder, for one member or the family: what its tasks fetched, for its tools to read.
+
+    `read` and `write` keep one JSON value under a plain file name, such as "transactions.json";
+    a file is written whole or not at all. `path` is the folder itself, for anything else.
+    """
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = Path(path)
+
+    def read(self, name: str) -> Any:
+        """The value kept under `name`, or None when nothing is."""
+        file = self._file(name)
+        return json.loads(file.read_bytes()) if file.exists() else None
+
+    def write(self, name: str, value: Any) -> None:
+        """Keep `value` under `name`, in place of what was kept there.
+
+        The folder is not made again: one removed while a task was running (the member switched the
+        connection off) stays removed, and the write fails.
+        """
+        # False and None both leave the folder unmade: no test can tell. KIT-13.
+        write_whole(self._file(name), json.dumps(value).encode(), make_folder=False)  # pragma: no mutate
+
+    def _file(self, name: str) -> Path:
+        if not _PLAIN_NAME.fullmatch(name):
+            raise ValueError(f'{name!r} must be a plain file name: letters, digits, - _ and ., not starting with .')
+        return self.path / name
+
+
+_PLAIN_NAME = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}')
+
+
 def keep() -> Keep:
     """The service's sign-ins, as its settings say where and with which key. Stops the start without them."""
     key, folder = os.environ.get(SECRET_KEY), os.environ.get(DATA)
     if not key or not folder:
-        raise ValueError(f'this service keeps sign-ins or lists, so it needs {SECRET_KEY} and {DATA}')
+        raise ValueError(f'this service keeps sign-ins, lists or data, so it needs {SECRET_KEY} and {DATA}')
     try:
         return Keep(folder, key)
     except ValueError:

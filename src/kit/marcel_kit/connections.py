@@ -25,7 +25,7 @@ from typing import Any, cast
 
 from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector
-from marcel_kit.kept import Keep, KeyChangedError
+from marcel_kit.kept import Folder, Keep, KeyChangedError
 from marcel_kit.signins import Entries, Entry, Field, Form, SignIn
 
 _log = logging.getLogger('marcel_kit')
@@ -101,6 +101,20 @@ def _lists(connector: Connector, caller: Caller, kept: Keep) -> dict[str, tuple[
         )
         for listed in connector.lists
     }
+
+
+def meet(caller: Caller, keep: Keep | None) -> None:
+    """Write down that the service met this member, with their role, so the connectors' tasks can run for them."""
+    if keep is not None:
+        keep.meet(caller)
+
+
+def folder(connector: Connector, caller: Caller | None, keep: Keep | None) -> Folder:
+    """The connector's data folder: the member's own on a connector a member connects, the family's otherwise."""
+    whose = caller.member if connector.per_member and caller is not None else None
+    found = _kept(keep).folder_of(whose, connector.id)
+    found.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return found
 
 
 def _barred(audience: str, role: str) -> str | None:

@@ -394,7 +394,9 @@ def test_a_service_with_a_list_does_not_start_without_its_key_and_data_folder(mo
     monkeypatch.delenv('MARCEL_KIT_SECRET_KEY', raising=False)
     monkeypatch.delenv('MARCEL_KIT_DATA', raising=False)
 
-    with pytest.raises(ValueError, match=r'^this service keeps sign-ins or lists, so it needs MARCEL_KIT_SECRET_KEY'):
+    with pytest.raises(
+        ValueError, match=r'^this service keeps sign-ins, lists or data, so it needs MARCEL_KIT_SECRET_KEY'
+    ):
         SERVICE.app(door=door())
 
 
