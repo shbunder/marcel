@@ -200,7 +200,7 @@ def _keeping(keep: Keep | None) -> Generator[Keep]:
         yield Keep(folder, Fernet.generate_key())
 
 
-def _app(service: Servable, caller: Caller, keep: Keep, clock: Clock | None = None) -> Starlette:
+def _app(service: Servable, caller: Caller, keep: Keep | None, clock: Clock | None = None) -> Starlette:
     if isinstance(service, Service):
         door = Door(
             # The test door lets in only its personal token and never reads the service's name, so
@@ -213,11 +213,14 @@ def _app(service: Servable, caller: Caller, keep: Keep, clock: Clock | None = No
 
 
 async def find_problems(service: Servable) -> list[str]:
-    """Every rule the service breaks, as a client sees it. Empty when all is well."""
-    with _keeping(None) as keep:
-        app = _app(service, OWNER, keep)
-        async with app.router.lifespan_context(app):
-            return await _problems(app)
+    """Every rule the service breaks, as a client sees it. Empty when all is well.
+
+    It only lists the tools and reads /health: it signs no one in and calls no tool, so the service
+    runs without a place to keep sign-ins or data.
+    """
+    app = _app(service, OWNER, None)
+    async with app.router.lifespan_context(app):
+        return await _problems(app)
 
 
 async def _problems(app: Starlette) -> list[str]:

@@ -839,6 +839,25 @@ async def test_the_service_writes_down_whom_it_met_once_and_on_a_tool_call_too(k
     assert (keep.data / 'sign-ins').stat().st_mode & 0o777 == 0o700
 
 
+@pytest.mark.parametrize(
+    ('method', 'path'),
+    [
+        ('GET', '/connections'),
+        ('POST', '/connections/bank/sign-in'),
+        ('POST', '/connections/bank/switch-off'),
+        ('POST', '/connections/bank/lists/cards/entries'),
+        ('POST', '/connections/bank/lists/cards/entries/1f0c9a2b7d3e/rename'),
+        ('POST', '/connections/bank/lists/cards/entries/1f0c9a2b7d3e/remove'),
+    ],
+)
+async def test_every_connection_screen_writes_down_whom_the_service_met(keep: Keep, method: str, path: str) -> None:
+    """Even a request that is refused: the door let the member in, so their tasks may run for them."""
+    async with running(SERVICE, caller=BEN, keep=keep) as web:
+        await web.request(method, path, json={})
+
+    assert keep.met() == [BEN]
+
+
 async def test_a_members_folder_is_theirs_alone_on_the_server(keep: Keep, clock: StandInClock) -> None:
     await sign_in(keep, ANN)
     async with up(keep, clock):
