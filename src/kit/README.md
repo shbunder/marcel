@@ -482,6 +482,11 @@ missed, and so does a run cut off because the service stopped. A plain task stil
 service stops is not waited for, but its thread is: Docker stops the program after 10 seconds.
 A member's task that raises `SignInRefused` stops the member's sign-in, as a tool does.
 
+**After a hard stop** (killed, out of memory, a power cut) a run that was cut off is made up once,
+at the next start. If that run is cut off by a hard stop too, it counts as failed and waits for its
+next time, because the task itself may be what brings the service down. Another task that was
+running at both hard stops is marked as failed too: the kit cannot tell which one caused them.
+
 **When it fails.** Raise `TaskFailed('the bank did not answer')` to say why in words: `/health`
 shows them. Any other error shows only its kind, `ConnectionError (the details are in the
 service's log)`, because its message may hold a secret (a library's error often names the whole

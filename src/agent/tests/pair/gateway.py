@@ -1,8 +1,9 @@
 """A gateway like the older Harry, run as its own program for the pair tests:  python -m tests.pair.gateway
 
 An ordinary MCP server reached with each member's own connections token, in the way the older Harry
-is. It lets in one token, given in GATEWAY_TOKEN, and offers two tools: one that only reads and
-tells who is asking, and one that changes something. It stands in for the outside world only.
+is. It listens on the open socket whose file descriptor is in GATEWAY_FD. It lets in one token,
+given in GATEWAY_TOKEN, and offers two tools: one that only reads and tells who is asking, and one
+that changes something. It stands in for the outside world only.
 """
 
 import os
@@ -56,7 +57,6 @@ def only_with(token: str, app: App) -> App:
 if __name__ == '__main__':
     uvicorn.run(
         only_with(os.environ['GATEWAY_TOKEN'], gateway.streamable_http_app()),
-        host='127.0.0.1',
-        port=int(os.environ['GATEWAY_PORT']),
+        fd=int(os.environ['GATEWAY_FD']),
         log_level='warning',
     )

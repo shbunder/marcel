@@ -21,6 +21,7 @@ import time
 import urllib.request
 from collections.abc import AsyncIterator, Callable, Generator, Iterator
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, cast
 
@@ -50,6 +51,7 @@ from marcel_agent.family import Assistant, hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE, Notes
 from tests.support.app_driver import events_in, reply_text, turn_body
+from tests.support.held_port import address_of, hold_a_port
 
 # Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
 KIT = next(folder / 'src' / 'kit' for folder in Path(__file__).parents if (folder / 'src' / 'kit').is_dir())
@@ -81,10 +83,11 @@ CATALOGUE = 'The following capabilities are deferred and can be loaded using the
 """How the model library starts the list of groups it shows the model."""
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
+@pytest.fixture
+def nobody() -> Generator[str]:
+    """An address for MCP where nothing answers, and where no other program can start to."""
+    with hold_a_port() as held:
+        yield f'{address_of(held)}/mcp'
 
 
 @pytest.fixture(scope='module')
@@ -95,21 +98,25 @@ def marcels_key(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return folder / KEY_FILE
 
 
-def _the_example(port: int) -> list[str]:
-    return ['uvicorn', '--factory', 'example.service:service.app', '--host', '127.0.0.1', '--port', str(port)]
+def _the_example(fd: int) -> list[str]:
+    return ['uvicorn', '--factory', 'example.service:service.app', '--fd', str(fd)]
 
 
 class Running:
     """The kit's example service, running as its own program, knowing marcel-agent's public key."""
 
     def __init__(
-        self, key: Path, port: int | None = None, *, program: Callable[[int], list[str]] | None = None
+        self, key: Path, held: socket.socket | None = None, *, program: Callable[[int], list[str]] | None = None
     ) -> None:
-        """`program`: what to run, given the port. Left out, the kit's example service."""
-        self.port = port or _free_port()
-        self.address = f'http://127.0.0.1:{self.port}/mcp'
+        """`held`: the port to run on; left out, a free one. `program`: what to run, given the
+        file descriptor of the socket it listens on; left out, the kit's example service."""
+        self._held = held or hold_a_port()
+        self.port: int = self._held.getsockname()[1]
+        self._base = address_of(self._held)
+        self.address = f'{self._base}/mcp'
         self._started = subprocess.Popen(
-            ['uv', 'run', '--quiet', '--project', str(KIT), *(program or _the_example)(self.port)],
+            ['uv', 'run', '--quiet', '--project', str(KIT), *(program or _the_example)(self._held.fileno())],
+            pass_fds=[self._held.fileno()],
             cwd=KIT,
             env={
                 **os.environ,
@@ -133,7 +140,7 @@ class Running:
         while time.monotonic() < deadline:
             assert self._started.poll() is None, 'the kit service stopped while starting'
             try:
-                with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/health', timeout=1) as answer:
+                with urllib.request.urlopen(f'{self._base}/health', timeout=1) as answer:
                     if json.load(answer)['status'] == 'ok':
                         return
             except OSError:
@@ -143,6 +150,7 @@ class Running:
     def stop(self) -> None:
         self._started.terminate()
         self._started.wait(timeout=10)
+        self._held.close()
 
 
 @pytest.fixture(scope='module')
@@ -337,6 +345,24 @@ VAULT = f'- {SERVICE}/vault: A pretend outside vault, for trying sign-ins: one t
 
 
 # What the model sees first.
+
+
+def test_no_other_program_can_take_the_port_while_the_service_starts(marcels_key: Path) -> None:
+    """The moment between choosing the port and using it, on a computer where other sessions test too (MAR-43)."""
+    refused: list[int] = []
+
+    def while_another_wants_it(fd: int) -> list[str]:
+        with socket.socket(fileno=os.dup(fd)) as handed:
+            port = handed.getsockname()[1]
+        with pytest.raises(OSError, match='Address already in use'):
+            HTTPServer(('127.0.0.1', port), BaseHTTPRequestHandler)
+        refused.append(port)
+        return _the_example(fd)
+
+    running = Running(marcels_key, program=while_another_wants_it)
+    running.stop()
+
+    assert refused == [running.port]
 
 
 def test_before_loading_the_model_sees_one_line_per_group_the_member_may_have_and_the_tool_that_starts_loaded(
@@ -550,9 +576,8 @@ def test_a_service_that_stopped_after_a_group_was_loaded_fails_the_call_with_a_p
 
 
 def test_a_service_that_is_down_when_marcel_starts_shows_one_line_and_loading_it_says_so_plainly(
-    marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    nobody: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    nobody = f'http://127.0.0.1:{_free_port()}/mcp'
     for marcel in _marcel(nobody, SERVICE, marcels_key, tmp_path, monkeypatch):
         reply = _ask(marcel, 'ben', 'Is Up here?')
 
@@ -571,10 +596,10 @@ def test_a_service_that_is_down_when_marcel_starts_shows_one_line_and_loading_it
 def test_a_service_that_comes_up_after_marcel_is_offered_from_the_next_message(
     marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    port = _free_port()
-    for marcel in _marcel(f'http://127.0.0.1:{port}/mcp', SERVICE, marcels_key, tmp_path, monkeypatch):
+    held = hold_a_port()
+    for marcel in _marcel(f'{address_of(held)}/mcp', SERVICE, marcels_key, tmp_path, monkeypatch):
         while_down = _ask(marcel, 'ben', 'Is Up here?')
-        running = Running(marcels_key, port)
+        running = Running(marcels_key, held)
         try:
             SHOWN.clear()
             once_up = _ask(marcel, 'ben', 'Is Up here?')

@@ -84,7 +84,7 @@ class Form:
     from them, if it asks for it by its type), and raises `SignInRefused` with the reason to
     refuse them. A plain (not async) check runs in a worker thread. `switched_off` is called with
     the member and whether to forget what was learned from the connection, after the member
-    switches it off.
+    switches it off; a plain one runs in a worker thread too.
     """
 
     fields: Sequence[Field]
@@ -117,14 +117,14 @@ class Entries:
     check: EntryCheck | None = None
 
 
-async def run_check(check: Callable[[Any], Awaitable[None] | None], given: Any) -> None:
-    """Run a form's or a list's check on what it was given. It raises SignInRefused to refuse it.
+async def run_declared(function: Callable[..., Awaitable[None] | None], *given: Any) -> None:
+    """Run a form's or a list's check, or a form's `switched_off`, on what it is given. What it raises is passed on.
 
-    It is called in a worker thread, like a plain tool: a plain check may wait on the outside, and
-    must not hold up the other members' calls. What an async check hands back is waited for here,
-    on the service's own loop. A plain check cannot start a task on that loop itself: make it async.
+    It is called in a worker thread, like a plain tool: a plain function may wait on the outside, and
+    must not hold up the other members' calls. What an async one hands back is waited for here, on
+    the service's own loop. A plain function cannot start a task on that loop itself: make it async.
     """
-    waiting = await anyio.to_thread.run_sync(check, given)
+    waiting = await anyio.to_thread.run_sync(function, *given)
     if inspect.isawaitable(waiting):
         await waiting
 

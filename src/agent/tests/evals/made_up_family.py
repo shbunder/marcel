@@ -1,9 +1,9 @@
 """The made-up family (EVAL-3), started for the real-model checks the way a family starts its own service.
 
 Its service (`src/kit/made_up_family/`) runs as its own program, built with the connection kit,
-on a free port, knowing marcel-agent's public key. Each task's Marcel is pointed at it by its
-address and name, and reaches it the way it reaches a real family's service: one group at a time,
-with a signed note naming the member on every call. Before a task the runner builds its world
+on a free port held for it, knowing marcel-agent's public key. Each task's Marcel is pointed at it
+by its address and name, and reaches it the way it reaches a real family's service: one group at a
+time, with a signed note naming the member on every call. Before a task the runner builds its world
 afresh; after it, reads what is true. Both go to `/world`, with a key only this run knows.
 """
 
@@ -11,7 +11,6 @@ import base64
 import contextlib
 import json
 import os
-import socket
 import subprocess
 import time
 import urllib.error
@@ -21,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from marcel_agent.notes import KEY_FILE, Notes
+from tests.support.held_port import address_of, hold_a_port
 
 NAME = 'made-up-family'
 """The name the service was made with, which marcel-agent's notes name as their audience."""
@@ -38,14 +38,21 @@ class MadeUpFamily:
     def __init__(self, folder: Path) -> None:
         Notes.in_folder(folder).public_keys()
         self.key_file = folder / KEY_FILE
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            port = probe.getsockname()[1]
-        self._base = f'http://127.0.0.1:{port}'
+        self._held = hold_a_port()
+        self._base = address_of(self._held)
         self.address = f'{self._base}/mcp'
         self._key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-        self._started = subprocess.Popen(
-            [*_UV, 'uvicorn', '--factory', 'made_up_family.service:app', '--host', '127.0.0.1', '--port', str(port)],
+        self._started = self._start()
+        try:
+            self._wait_until_up()
+        except BaseException:
+            self.stop()
+            raise
+
+    def _start(self) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            [*_UV, 'uvicorn', '--factory', 'made_up_family.service:app', '--fd', str(self._held.fileno())],
+            pass_fds=[self._held.fileno()],
             cwd=KIT,
             env={
                 **os.environ,
@@ -55,11 +62,6 @@ class MadeUpFamily:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        try:
-            self._wait_until_up()
-        except BaseException:
-            self.stop()
-            raise
 
     def reset(self) -> dict[str, Any]:
         """Builds the world afresh, around today in Gent. Gives it."""
@@ -72,6 +74,7 @@ class MadeUpFamily:
     def stop(self) -> None:
         self._started.terminate()
         self._started.wait(timeout=10)
+        self._held.close()
 
     def _world(self, path: str, sent: bytes | None = None) -> dict[str, Any]:
         asked = urllib.request.Request(

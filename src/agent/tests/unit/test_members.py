@@ -2,9 +2,15 @@
 
 import getpass
 import inspect
+import io
+import logging
+import os
+import re
+import sys
 from pathlib import Path
 
 import pytest
+import zxingcpp
 
 from marcel_agent.family import FamilyFile
 from marcel_agent.members import main, pairing_link
@@ -438,3 +444,208 @@ def test_an_empty_assistants_name_counts_as_a_change_to_refuse_not_as_no_change(
         main(['change', 'ann', '--assistant-name', ''])
 
     assert str(stopped.value) == 'Not changed: an assistant needs a name'
+
+
+class Terminal(io.TextIOWrapper):
+    """Stands in for the owner's terminal, and draws what is printed as the pixels a camera sees."""
+
+    def __init__(self, encoding: str = 'utf-8') -> None:
+        self._kept = io.BytesIO()
+        super().__init__(self._kept, encoding=encoding, newline='')
+
+    def isatty(self) -> bool:
+        return True
+
+    def lines(self) -> list[str]:
+        self.flush()
+        return self._kept.getvalue().decode(self.encoding).splitlines()
+
+    def picture(self, text: int, background: int) -> list[list[int]]:
+        """Rows of grey values, two rows for each line and one column for each character, with the
+        terminal's own colours wherever the printed text sets none."""
+        rows: list[list[int]] = []
+        colours = [text, background]
+        for line in self.lines():
+            top: list[int] = []
+            bottom: list[int] = []
+            for style, character in re.findall(r'\x1b\[([\d;]*)m|(.)', line):
+                if not character:
+                    colours = _after(style, colours, [text, background])
+                    continue
+                ink, paper = colours
+                # Any other character is text: half covered, so the camera sees something there.
+                upper, lower = {' ': (paper, paper), '▀': (ink, paper), '▄': (paper, ink), '█': (ink, ink)}.get(
+                    character, (ink, paper)
+                )
+                top.append(upper)
+                bottom.append(lower)
+            rows += [top, bottom]
+        width = max(len(row) for row in rows) + 8
+        return [row + [background] * (width - len(row)) for row in rows]
+
+
+def _after(style: str, colours: list[int], own: list[int]) -> list[int]:
+    """The text and background colour after one colour command; an unknown command fails the test."""
+    known = {'0': own, '38;5;16;48;5;231': [0, 255]}
+    assert style in known, f'a colour command this terminal does not know: {style!r}'
+    return known[style]
+
+
+def _read_back(picture: list[list[int]]) -> list[str]:
+    """What a separate QR reader makes of the picture. Light on dark does not count: not every camera reads it."""
+    size = 6
+    pixels = b''.join(bytes(grey for grey in row for _ in range(size)) * size for row in picture)
+    image = memoryview(pixels).cast('B', shape=[len(picture) * size, len(picture[0]) * size])
+    return [
+        found.text
+        for found in zxingcpp.read_barcodes(
+            image, zxingcpp.BarcodeFormats(zxingcpp.BarcodeFormat.QRCode), try_invert=False
+        )
+    ]
+
+
+def _in_a_terminal(monkeypatch: pytest.MonkeyPatch, terminal: Terminal, columns: int = 80) -> Terminal:
+    # Called in the test, not as a fixture: pytest puts its own output back in between.
+    monkeypatch.setenv('TERM', 'xterm')
+    # The width comes from the terminal itself: shells do not pass COLUMNS on to programs.
+    monkeypatch.delenv('COLUMNS', raising=False)
+    monkeypatch.setattr(os, 'get_terminal_size', lambda _: os.terminal_size((columns, 24)))
+    monkeypatch.setattr(sys, 'stdout', terminal)
+    return terminal
+
+
+def _run(action: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only what this action prints reaches the terminal: for `relink`, the member is added out of sight."""
+    if action == 'relink':
+        with monkeypatch.context() as out_of_sight:
+            out_of_sight.setattr(sys, 'stdout', io.StringIO())
+            main(['add', 'Cas'], ask=asked([]))
+        main(['relink', 'cas'])
+    else:
+        main(['add', 'Cas'], ask=asked([]))
+
+
+DARK = (230, 20)
+LIGHT = (20, 250)
+
+
+@pytest.mark.parametrize('action', ['add', 'relink'])
+@pytest.mark.parametrize('colours', [DARK, LIGHT], ids=['dark', 'light'])
+def test_the_link_can_be_scanned_from_the_terminal(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, action: str, colours: tuple[int, int]
+) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal())
+    _run(action, monkeypatch)
+
+    shown = terminal.lines()
+    assert shown[2].startswith('  https://marcel.example.org/pair#'), 'the link stays on its own line, for copying'
+    assert _read_back(terminal.picture(*colours)) == [shown[2].strip()]
+    assert shown[-1] == 'Open the Marcel app on that phone and scan or paste it.'
+    assert sorted(kept.name for kept in data_dir.iterdir()) == ['family.json', 'family.json.lock'], 'no picture is kept'
+
+
+def test_the_link_goes_to_the_terminal_and_nowhere_else(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.NOTSET)
+    _in_a_terminal(monkeypatch, Terminal())
+
+    main(['add', 'Cas'], ask=asked([]))
+
+    assert caplog.records == []
+    assert capsys.readouterr() == ('', '')
+
+
+def test_the_code_has_the_empty_border_a_camera_needs_and_leaves_the_terminals_colours_alone(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal())
+    main(['add', 'Cas'], ask=asked([]))
+
+    code = terminal.lines()[3:-1]
+    assert all(line.startswith('\x1b[38;5;16;48;5;231m') and line.endswith('\x1b[0m') for line in code)
+    drawn = [re.sub(r'\x1b\[[\d;]*m', '', line) for line in code]
+    assert {len(line) for line in drawn} == {45}
+    # Four squares on every side; a line is two squares high.
+    assert [line.strip() for line in drawn[:2] + drawn[-2:]] == [''] * 4
+    assert all(line[:4] == line[-4:] == ' ' * 4 for line in drawn)
+    assert drawn[2][4:11] == '█▀▀▀▀▀█', 'the corner starts right after the border'
+
+
+def _can_be_scanned(terminal: Terminal) -> bool:
+    return _read_back(terminal.picture(*DARK)) == [terminal.lines()[2].strip()]
+
+
+def _only_the_link(shown: list[str]) -> bool:
+    return (
+        len(shown) == 4
+        and shown[2].startswith('  http')
+        and '/pair#' in shown[2]
+        and shown[3] == 'Open the Marcel app on that phone and scan or paste it.'
+    )
+
+
+@pytest.mark.parametrize('action', ['add', 'relink'])
+def test_piped_into_a_file_or_another_program_only_the_link_is_printed(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal())
+    monkeypatch.setattr(terminal, 'isatty', lambda: False)
+
+    _run(action, monkeypatch)
+
+    assert _only_the_link(terminal.lines())
+
+
+@pytest.mark.parametrize(('columns', 'fits'), [(45, True), (44, False)])
+def test_a_code_wider_than_the_terminal_is_left_out(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, columns: int, fits: bool
+) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal(), columns)
+
+    main(['add', 'Cas'], ask=asked([]))
+
+    assert _can_be_scanned(terminal) is fits
+    assert _only_the_link(terminal.lines()) is not fits
+
+
+def test_a_link_too_long_for_any_code_is_still_printed(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('MARCEL_PUBLIC_URL', f'https://marcel.example.org/{"a" * 3000}')
+    terminal = _in_a_terminal(monkeypatch, Terminal(), columns=10_000)
+
+    main(['add', 'Cas'], ask=asked([]))
+
+    assert _only_the_link(terminal.lines())
+
+
+# GBK, the older Chinese encoding, has two of the three block characters.
+@pytest.mark.parametrize('encoding', ['ascii', 'gbk'])
+def test_a_terminal_that_cannot_show_the_characters_gets_only_the_link(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal(encoding))
+
+    main(['add', 'Cas'], ask=asked([]))
+
+    assert _only_the_link(terminal.lines())
+
+
+def test_a_terminal_without_colours_gets_only_the_link(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal())
+    monkeypatch.setenv('TERM', 'dumb')
+
+    main(['add', 'Cas'], ask=asked([]))
+
+    assert _only_the_link(terminal.lines())
+
+
+def test_a_terminal_that_does_not_say_what_it_is_gets_the_code(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    terminal = _in_a_terminal(monkeypatch, Terminal())
+    monkeypatch.delenv('TERM')
+
+    main(['add', 'Cas'], ask=asked([]))
+
+    assert _can_be_scanned(terminal)
