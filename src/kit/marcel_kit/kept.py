@@ -124,12 +124,14 @@ class Keep:
         write_whole(self._path(whose), self._fernet.encrypt(json.dumps(record).encode()))
 
 
-def write_whole(path: Path, content: bytes) -> None:
+def write_whole(path: Path, content: bytes, *, make_folder: bool = True) -> None:
     """Write a file beside the old one and then move it over, so a crash never leaves half a file.
 
-    mkstemp makes the file readable by the service's own user alone, and its folder is made so too.
+    mkstemp makes the file readable by the service's own user alone, and its folder is made so too,
+    unless told not to make it.
     """
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if make_folder:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Made in the same folder so the move is one step on one disk. Made anywhere else on the same
     # disk, the move works the same, so no test can tell where it was made. KIT-4.
     handle, written = tempfile.mkstemp(dir=path.parent)  # pragma: no mutate
@@ -166,8 +168,12 @@ class Folder:
         return json.loads(file.read_bytes()) if file.exists() else None
 
     def write(self, name: str, value: Any) -> None:
-        """Keep `value` under `name`, in place of what was kept there."""
-        write_whole(self._file(name), json.dumps(value).encode())
+        """Keep `value` under `name`, in place of what was kept there.
+
+        The folder is not made again: one removed while a task was running (the member switched the
+        connection off) stays removed, and the write fails.
+        """
+        write_whole(self._file(name), json.dumps(value).encode(), make_folder=False)
 
     def _file(self, name: str) -> Path:
         if not _PLAIN_NAME.fullmatch(name):

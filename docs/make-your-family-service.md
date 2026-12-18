@@ -247,8 +247,10 @@ def bank_transactions(folder: Folder) -> Transactions:
   connection off removes the member's folder.
 - A task runs when the service starts, then on its clock. A run missed while the service was down
   runs once at the start. A run still going when the next is due is skipped.
-- `/health` shows each task's last run, last success and last error. The error leaves out every
-  value the member gave, but `/health` answers anyone: never put another secret in an error.
+- `/health` shows each task's last run, last success and last error. To say why it failed, raise
+  `TaskFailed('the bank did not answer')` (from `marcel_kit`); any other error shows only its kind,
+  such as `ConnectionError`, because its message could hold a secret. The full error is in the
+  service's log. `/health` answers anyone: never put a secret in `TaskFailed`'s words.
 - In tests, tasks run only on a clock you give: `running(service, keep=keep, clock=StandInClock(...))`
   from `marcel_kit.testing`. `await clock.advance(timedelta(hours=1))` moves it on.
 

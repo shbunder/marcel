@@ -23,7 +23,7 @@ import contextlib
 import tempfile
 from collections import Counter
 from collections.abc import AsyncGenerator, Generator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import anyio
@@ -69,7 +69,11 @@ def check(service: Servable) -> None:
 
 
 class StandInClock:
-    """A clock for tests: it starts at `start`, in the family's time zone, and moves only by `advance`."""
+    """A clock for tests: it starts at `start`, in the family's time zone, and moves only by `advance`.
+
+    It counts real time, as the real clock does: on the night the clocks go back, 30 minutes after
+    02:45 summer time is 02:15 winter time.
+    """
 
     def __init__(self, start: datetime) -> None:
         if start.tzinfo is None:
@@ -77,11 +81,11 @@ class StandInClock:
                 "a stand-in clock starts at a time in the family's time zone, such as tzinfo=ZoneInfo(...)"
             )
         self.zone = start.tzinfo
-        self._now = start
+        self._now = start.astimezone(UTC)
         self._sleeping: list[tuple[datetime, anyio.Event]] = []
 
     def now(self) -> datetime:
-        return self._now
+        return self._now.astimezone(self.zone)
 
     async def sleep(self, seconds: float) -> None:
         woken = (self._now + timedelta(seconds=seconds), anyio.Event())

@@ -432,14 +432,17 @@ hour or a member's bank transactions once a night. It is the connector's own: it
 Marcel's job list, and the AI never sees it.
 
 ```python
-from marcel_kit import Connector, Folder
+from marcel_kit import Connector, Folder, TaskFailed
 
 news = Connector('news', 'The headlines of the day', for_='everyone')
 
 
 @news.every('30m')
 def news_refresh(folder: Folder) -> None:
-    folder.write('headlines.json', fetch_headlines())  # your own code
+    headlines = fetch_headlines()  # your own code
+    if headlines is None:
+        raise TaskFailed('the news site did not answer')  # these words show in /health
+    folder.write('headlines.json', headlines)
 
 
 @news.tool(read_only=True, summary='I read the headlines')
@@ -468,13 +471,21 @@ family's otherwise. Tasks and tools that take a `Folder` get the same one, so a 
 the task fetched. `folder.read(name)` and `folder.write(name, value)` keep one JSON value under a
 plain file name, written whole or not at all; `folder.path` is the folder itself, for anything
 else. Folders and files are readable by the service's own user alone, and are not encrypted.
-Switching a connection off removes the member's folder.
+Switching a connection off removes the member's folder; a run still going then fails to write,
+so nothing comes back.
 
 **When it runs.** The kit looks once a minute. A task runs when the service starts (for a member,
 within a minute of connecting), then on its clock. One run at a time for each task and member: a
 run still going when the next is due is skipped, and that is noted in `/health` and in the
 server's log. A run missed while the service was down runs once at the start, however many were
-missed. A member's task that raises `SignInRefused` stops the member's sign-in, as a tool does.
+missed, and so does a run cut off because the service stopped. A plain task still going when the
+service stops is not waited for, but its thread is: Docker stops the program after 10 seconds.
+A member's task that raises `SignInRefused` stops the member's sign-in, as a tool does.
+
+**When it fails.** Raise `TaskFailed('the bank did not answer')` to say why in words: `/health`
+shows them. Any other error shows only its kind, `ConnectionError (the details are in the
+service's log)`, because its message may hold a secret (a library's error often names the whole
+link, a token included). The server's log has every error whole.
 
 **What `/health` shows.** A row per task, and for a member's task, per member whose connection is
 on or stopped:
@@ -482,15 +493,16 @@ on or stopped:
 ```json
 {"status": "ok", "tasks": [{"connector": "bank", "task": "bank_fetch", "every": "daily 03:00",
   "member": "ann", "lastRun": "2026-12-19T03:00:00+01:00", "lastSuccess": "2026-12-18T03:00:00+01:00",
-  "lastError": {"at": "2026-12-19T03:00:00+01:00", "error": "ConnectionError: the bank did not answer"},
+  "lastError": {"at": "2026-12-19T03:00:00+01:00", "error": "the bank did not answer"},
   "failedInARow": 1, "lastSkipped": null}]}
 ```
 
-`member` is `null` for the family's task. An error is its kind and message on one line, at most
-300 characters, with every value the member gave in a sign-in or a list replaced by `•••`.
-`/health` answers anyone, so do not put a secret the kit cannot know (such as a token the bank
-gave) in an error's message. What `/health` shows is kept in `tasks.json` in the data folder, so
-it is the same after a restart.
+`member` is `null` for the family's task. The words of a `TaskFailed` or `SignInRefused` are one
+line of at most 300 characters, with every value the member gave in a sign-in or a list replaced
+by `•••`. `/health` answers anyone, so never put a secret the kit cannot know (such as a token the
+bank gave) in those words. What `/health` shows is kept in `tasks.json` in the data folder, so it
+is the same after a restart. A row stays while the member's connection is on, or stopped by the
+outside; it goes when they switch it off.
 
 ## What a client receives
 

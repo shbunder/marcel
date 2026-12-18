@@ -11,8 +11,13 @@ That is noted, in /health and in the server's log, and the next one is due on th
 
 What happened is kept in the data folder (`tasks.json`) and shown in /health, a row per task and
 member: the last run, the last success, the last error in words, how many runs in a row failed
-and the last run skipped. An error is told by its kind and message, with every value the member
-gave in a sign-in or a list taken out, and on one line: /health answers anyone.
+and the last run skipped. /health answers anyone, so an error shows its words only when the
+connector chose them: `TaskFailed('the bank did not answer')`, or `SignInRefused`. Even then, every
+value the member gave in a sign-in or a list is taken out, and it is one line of at most 300
+characters. Any other error shows only its kind, such as "ConnectionError": its message may hold
+anything, a link with a token in it included. The server's log has it whole.
+
+A run cut off because the service stops counts as not run: it runs again at the start.
 
 A member's task that raises `SignInRefused` marks the member's sign-in as stopped, as a tool does:
 it does not run for them again until they sign in again.
@@ -23,7 +28,7 @@ import inspect
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import anyio
@@ -34,7 +39,7 @@ from marcel_kit.clock import Clock
 from marcel_kit.connections import Look, folder, key_changed, look, stop
 from marcel_kit.declare import Connector, Service, Task
 from marcel_kit.kept import Keep, KeyChangedError, write_whole
-from marcel_kit.signins import Form, SignIn, SignInRefused
+from marcel_kit.signins import Form, SignIn, SignInRefused, TaskFailed
 
 _log = logging.getLogger('marcel_kit')
 
@@ -43,6 +48,7 @@ TICK = 60
 HIDDEN = '•••'
 """What a value the member gave is replaced by in an error."""
 MAX_ERROR = 300
+IN_THE_LOG = "(the details are in the service's log)"
 CONNECTED = ('on', 'stopped')
 """A member's row stays in /health while their connection is on, or stopped by the outside."""
 
@@ -58,6 +64,8 @@ class Row:
     last_error: dict[str, str] | None = None
     failed_in_a_row: int = 0
     last_skipped: datetime | None = None
+    before: tuple[datetime | None, datetime | None] = (None, None)
+    """`handled` and `last_run` before the run going now: put back if it is cut off, so it runs again at the start."""
 
     def shown(self) -> dict[str, Any]:
         return {
@@ -135,7 +143,11 @@ class Background:
             return [(None, None)]
         if members is None:
             return []
-        seen = {member: look(connector, member, self.keep) for member in members}
+        try:
+            seen = {member: look(connector, member, self.keep) for member in members}
+        except KeyChangedError as error:
+            key_changed(error)
+            return []
         self._forget_all_but(
             connector, task, {member.member for member, looked in seen.items() if looked.state in CONNECTED}
         )
@@ -157,8 +169,9 @@ class Background:
     ) -> None:
         key = (connector.id, task.name, None if caller is None else caller.member)
         row = self.rows.setdefault(key, Row())
-        if row.handled is not None and task.every.next_after(row.handled, self.clock.zone) > now:
+        if row.handled is not None and _utc(task.every.next_after(row.handled, self.clock.zone)) > _utc(now):
             return
+        row.before = (row.handled, row.last_run)
         row.handled = now
         if key in self.running:
             row.last_skipped = now
@@ -180,15 +193,20 @@ class Background:
         row = self.rows[key]
         try:
             await _call(task, await self._hand(connector, task, caller, sign_in))
+        except anyio.get_cancelled_exc_class():
+            # The service is stopping: the run did not happen, so it is due again at the start.
+            row.handled, row.last_run = row.before
+            raise
         except SignInRefused as refused:
             if caller is not None and isinstance(connector.sign_in, Form):
                 stop(connector, caller, self.keep, str(refused))
             self._failed(row, _words(str(refused), sign_in))
+        except TaskFailed as failed:
+            self._failed(row, _words(str(failed), sign_in))
         except Exception as error:
+            # Its message may hold anything, a link with a token in it included: the log has it, /health its kind.
             _log.exception('%s failed', _who(task, caller))
-            self._failed(
-                row, _words(f'{type(error).__name__}: {error}' if str(error) else type(error).__name__, sign_in)
-            )
+            self._failed(row, f'{type(error).__name__} {IN_THE_LOG}')
         else:
             row.last_success, row.failed_in_a_row = self.clock.now(), 0
         finally:
@@ -252,7 +270,9 @@ class Background:
 async def _call(task: Task, handed: dict[str, Any]) -> None:
     """A plain (not async) task runs in a worker thread, so it holds up neither the tools nor the other tasks.
 
-    When the service stops, a plain task still going is left to finish on its own.
+    When the service stops, the kit does not wait for a plain task still going, but Python waits
+    for its thread before the program ends: Docker stops it after 10 seconds. Its files are written
+    whole or not at all, so nothing is left half-written.
     """
     if inspect.iscoroutinefunction(task.function):
         await task.function(**handed)
@@ -266,6 +286,11 @@ def _words(said: str, sign_in: SignIn) -> str:
     for value in sorted({value for value in given if value}, key=len, reverse=True):
         said = said.replace(value, HIDDEN)
     return ' '.join(said.split())[:MAX_ERROR]
+
+
+def _utc(moment: datetime) -> datetime:
+    """Compared in UTC: two times in the family's zone compare by the wall clock, which goes back once a year."""
+    return moment.astimezone(UTC)
 
 
 def _who(task: Task, caller: Caller | None) -> str:

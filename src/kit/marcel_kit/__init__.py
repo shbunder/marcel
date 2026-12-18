@@ -1,7 +1,7 @@
 from marcel_kit.caller import Caller, Door
 from marcel_kit.declare import Connector, DeclarationError, Service, serve
 from marcel_kit.kept import Folder, Keep
-from marcel_kit.signins import Entries, Entry, Field, Form, OAuth, SignIn, SignInRefused
+from marcel_kit.signins import Entries, Entry, Field, Form, OAuth, SignIn, SignInRefused, TaskFailed
 
 __all__ = [
     'Caller',
@@ -18,5 +18,6 @@ __all__ = [
     'Service',
     'SignIn',
     'SignInRefused',
+    'TaskFailed',
     'serve',
 ]

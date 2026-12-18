@@ -12,7 +12,7 @@ import os
 import re
 import typing
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, tzinfo
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
@@ -84,7 +84,8 @@ class Every:
     def next_after(self, moment: datetime, zone: tzinfo) -> datetime:
         """When the task is next due after a run (or a skipped run) at `moment`."""
         if self.interval is not None:
-            return moment + self.interval
+            # Counted in real time: on the wall clock, the night the clocks go back has an hour twice.
+            return (moment.astimezone(UTC) + self.interval).astimezone(zone)
         # Only tells the type checker what parse already made sure of: without an interval, a time of day. KIT-13.
         at = typing.cast(time, self.at)  # pragma: no mutate
         local = moment.astimezone(zone)

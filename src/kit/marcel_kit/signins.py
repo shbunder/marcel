@@ -24,6 +24,10 @@ class SignInRefused(Exception):  # noqa: N818 -- it reads as what happened: the 
     """The outside did not accept the sign-in. The message is the reason, in plain words, for the member."""
 
 
+class TaskFailed(Exception):  # noqa: N818 -- it reads as what happened: the task failed
+    """A connector's task could not do its work. The message says why, in plain words: /health shows it."""
+
+
 @dataclass(frozen=True)
 class Entry:
     """One entry of a member's list: its id, the name the member gave it, and its value (never in a repr)."""
