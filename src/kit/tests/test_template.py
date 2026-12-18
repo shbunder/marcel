@@ -52,7 +52,7 @@ def test_the_template_takes_the_kit_from_marcels_repository_pinned_to_a_tag() ->
     assert project['tool']['uv']['sources']['marcel-kit'] == {
         'git': MARCEL,
         'subdirectory': 'src/kit',
-        'tag': 'kit-0.3.0',
+        'tag': 'kit-0.4.0',
     }
 
 

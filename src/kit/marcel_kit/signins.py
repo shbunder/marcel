@@ -13,9 +13,12 @@ family's) and the entries of each list, as kept by the service. The AI never see
 parameter. A tool, or a check, raises `SignInRefused` when the outside does not accept the values.
 """
 
+import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
+
+import anyio.to_thread
 
 from marcel_kit.caller import Caller
 
@@ -79,8 +82,9 @@ class Form:
 
     `check` is called with the values before they are kept (or with the connector's client, built
     from them, if it asks for it by its type), and raises `SignInRefused` with the reason to
-    refuse them. `switched_off` is called with the member and whether to forget what was learned
-    from the connection, after the member switches it off.
+    refuse them. A plain (not async) check runs in a worker thread. `switched_off` is called with
+    the member and whether to forget what was learned from the connection, after the member
+    switches it off.
     """
 
     fields: Sequence[Field]
@@ -98,8 +102,8 @@ class Entries:
     `value`: the label of an entry's value, such as "Link"; `value_help`, `example` and `link`
     say more about it, as for a form's field. `secret`: kept encrypted and never sent back, so
     it takes no example. `check` is called with each new entry before it is kept, and raises
-    `SignInRefused` with the reason to refuse it. A renamed entry is not checked again: its
-    value did not change.
+    `SignInRefused` with the reason to refuse it. A plain (not async) check runs in a worker
+    thread. A renamed entry is not checked again: its value did not change.
     """
 
     id: str
@@ -111,6 +115,18 @@ class Entries:
     link: str | None = None
     secret: bool = False
     check: EntryCheck | None = None
+
+
+async def run_check(check: Callable[[Any], Awaitable[None] | None], given: Any) -> None:
+    """Run a form's or a list's check on what it was given. It raises SignInRefused to refuse it.
+
+    It is called in a worker thread, like a plain tool: a plain check may wait on the outside, and
+    must not hold up the other members' calls. What an async check hands back is waited for here,
+    on the service's own loop. A plain check cannot start a task on that loop itself: make it async.
+    """
+    waiting = await anyio.to_thread.run_sync(check, given)
+    if inspect.isawaitable(waiting):
+        await waiting
 
 
 @dataclass(frozen=True)
