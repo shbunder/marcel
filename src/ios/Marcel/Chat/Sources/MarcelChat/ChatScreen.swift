@@ -143,10 +143,11 @@ struct ChatAvatarButton: View {
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
         .padding(.bottom, 4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(word.map { "\(name), \($0)" } ?? name)
+        // One button in words for VoiceOver. Without it, VoiceOver tools find the avatar's own "Marcel is free" and the
+        // status word inside the button, as buttons of their own.
+        .accessibilityRepresentation { Button(word.map { "\(name), \($0)" } ?? name, action: open) }
         .accessibilityHint("Shows your connections, settings and this phone")
-        .accessibilityAddTraits([.isButton, .isHeader])
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

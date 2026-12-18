@@ -65,7 +65,7 @@ Every command exits with 0 when it worked and 1 when it did not, so a list of th
 hands() { python3 src/ios/scripts/hands.py "$@"; }
 hands launch --fresh -- -MarcelNoLock
 hands tap "Paste the link"
-hands tap "https://…/pair#…"          # the link field has no label, only its grey example
+hands tap "Link to your family's Marcel"   # the link field
 hands type "http://127.0.0.1:7466/pair#<code>"
 hands tap "Connect"
 hands tap "This is my Marcel"         # "Create your Marcel", step 1 of 3

@@ -73,12 +73,13 @@ the second shows a field with a "Connect" button. "Back" returns to the two butt
 appears on the same step and a pasted link stays in the field. A link looks like
 `https://<backend address>/pair#<one-time code>`. Plain `http` is accepted only for a backend on the same
 machine (`127.0.0.1` or `localhost`). For any other link the app explains why it can't use it. The simulator has no
-camera, so paste the link there.
+camera, so paste the link there. VoiceOver calls the field "Link to your family's Marcel".
 
 **Create your Marcel (AVATAR-3).** Shows once, straight after pairing, to a member who never picked an avatar. Three
 steps. The avatar: "Shuffle" draws another animal in other colours, "Keep this animal" or "Keep these colours" holds one
 of the two, and three others can be taken instead. The name, at most 30 letters. The tone (plain, warm or playful), each
-with the same answer said its way. Each step is saved on the backend as it is left (`PATCH /assistant`), so an app
+with the same answer said its way; VoiceOver reads each as one button ("Plain. Short and to the point. For example: …"),
+and says "Selected" only for the chosen one. Each step is saved on the backend as it is left (`PATCH /assistant`), so an app
 closed halfway loses nothing. When a step cannot be saved, the reason shows and "Do this later" goes on to the
 conversation. A second phone, or a backend that does not name the assistant, goes straight to the conversation.
 
@@ -230,15 +231,15 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 451 tests in five packages:
+`make -C src/ios test` runs 457 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
 | MarcelCore | 162 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
-| MarcelChat | 155 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`) |
-| MarcelWelcome | 19 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), and the look of each welcome step and the lock screen |
+| MarcelChat | 160 | Sending, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
+| MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
 version, iOS 26.4.1. On another version those tests stop and say so. After a deliberate change to how something

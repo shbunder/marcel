@@ -92,7 +92,8 @@ public struct WelcomeView: View {
             .accessibilityLabel("Camera, looking for the code")
         case .paste:
             VStack(spacing: PixelMetrics.steps(3)) {
-                WelcomeField(placeholder: "https://…/pair#…", text: $flow.pasted, still: still) {
+                WelcomeField(name: "Link to your family's Marcel", placeholder: "https://…/pair#…", text: $flow.pasted,
+                             still: still) {
                     Task { await flow.connect() }
                 }
                 WelcomeButton(title: flow.buttonTitle, fills: true, enabled: flow.canConnect) {
@@ -178,8 +179,10 @@ struct WelcomeTitle: View {
     }
 }
 
-/// A text field in the chat look; plain text in snapshots.
+/// A text field in the chat look; plain text in snapshots. VoiceOver reads its name, then what is in it or, while it is
+/// empty, its grey example.
 struct WelcomeField: View {
+    var name: String
     var placeholder: String
     @Binding var text: String
     var still: Bool
@@ -201,6 +204,8 @@ struct WelcomeField: View {
                     .foregroundStyle(Neutral.text(scheme).color)
             }
         }
+        // On the Group, so the real field gets it, not only the still drawing the tests read.
+        .accessibilityLabel(name)
         .padding(.horizontal, 14)
         .frame(minHeight: PixelMetrics.minTapTarget)
         .background(Capsule().fill(Neutral.field(scheme).color))
