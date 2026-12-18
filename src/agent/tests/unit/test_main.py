@@ -637,19 +637,21 @@ def test_the_copy_leaves_a_note_already_in_the_folder_alone(data_dir: Path) -> N
     assert (note.parent / 'zoo.md').read_text() == 'Ann loves the zoo.'
 
 
-def test_files_a_crash_left_half_made_in_memory_are_removed_at_start(data_dir: Path) -> None:
+def test_files_a_crash_left_half_made_are_removed_at_start(data_dir: Path) -> None:
+    """Which files count as left behind is in test_whole_files.py."""
     members = data_dir / 'members'
     for folder in ('ann/memory', 'ann/work'):
         (members / folder).mkdir(parents=True)
-    left = [members / '.memory-tmp-1-.memory-operations.json', members / 'ann/memory/.memory-tmp-2-MEMORY.md']
-    mine = members / 'ann/work/.memory-tmp-3-plan.md'
+    name = f'.memory-tmp-{"0a1b2c3d" * 4}-MEMORY.md'
+    left = [members / name, members / 'ann' / name, members / 'ann/memory' / name]
+    mine = members / 'ann/work' / name
     for path in (*left, mine):
         path.write_text('Half written.')
 
     assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
-    assert [path.exists() for path in left] == [False, False]
-    assert mine.read_text() == 'Half written.', "the member's own files are not memory's"
+    assert [path.exists() for path in left] == [False, False, False]
+    assert mine.read_text() == 'Half written.', "the member's own files are not Marcel's to remove"
 
 
 def test_the_memory_marcel_reads_is_the_file_in_the_members_folder(data_dir: Path) -> None:
