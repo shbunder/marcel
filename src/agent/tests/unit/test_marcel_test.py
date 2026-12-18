@@ -202,7 +202,23 @@ def test_left_out_the_home_folder_is_the_one_of_whoever_starts_it(home: Path, mo
     monkeypatch.setenv('HOME', str(home))
 
     assert main(['start'], run=Docker(home)) == 0
-    assert (home / '.marcel-test/family.json').exists()
+    assert sorted(folder.name for folder in home.iterdir()) == ['.marcel-test', 'marcel-test-backups']
+
+
+def test_who_is_there_already_is_read_from_the_file_marcel_agent_keeps(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exact path, not whether something is found there: a Mac's disk takes FAMILY.JSON for family.json."""
+    read: list[Path] = []
+
+    def family_file(path: Path) -> FamilyFile:
+        read.append(path)
+        return FamilyFile(path)
+
+    monkeypatch.setattr(marcel_test, 'FamilyFile', family_file)
+
+    assert main(['start'], home=home, run=Docker(home)) == 0
+    assert read == [home / '.marcel-test' / 'family.json']
 
 
 def test_a_later_start_adds_nobody_twice(home: Path) -> None:
