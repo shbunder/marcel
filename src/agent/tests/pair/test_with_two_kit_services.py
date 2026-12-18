@@ -67,13 +67,13 @@ def diary_read(sign_in: SignIn) -> Page:
 
 
 service = serve({SECOND!r}, *example.connectors, diary, kit=1)
-uvicorn.run(service.app(), host='127.0.0.1', port=int(__import__('sys').argv[1]), log_level='warning')
+uvicorn.run(service.app(), fd=int(__import__('sys').argv[1]), log_level='warning')
 """
 """The second service: the example, renamed, with a diary. Run inside the kit's own project."""
 
 
-def _second(port: int) -> list[str]:
-    return ['python', '-c', SECOND_SERVICE, str(port)]
+def _second(fd: int) -> list[str]:
+    return ['python', '-c', SECOND_SERVICE, str(fd)]
 
 
 @pytest.fixture(scope='module')

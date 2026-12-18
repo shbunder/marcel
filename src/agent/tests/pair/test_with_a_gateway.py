@@ -7,7 +7,6 @@ It and the model are the only stand-ins, so the test costs nothing.
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -32,6 +31,7 @@ from pydantic_ai.profiles import ModelProfile
 from marcel_agent.family import hash_token
 from marcel_agent.main import build_backend
 from tests.support.app_driver import events_in, reply_text, turn_body
+from tests.support.held_port import address_of, hold_a_port
 
 # The folder `tests` is in, found upwards, because mutation testing runs these tests from a copy.
 AGENT = Path(__file__).parents[2]
@@ -39,29 +39,25 @@ AGENT = Path(__file__).parents[2]
 CONN_TOKEN = 'ann-token-for-the-gateway'
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
-
-
 @pytest.fixture(scope='module')
 def gateway() -> Generator[str]:
     """A running gateway that lets in one token, CONN_TOKEN. Gives its address for MCP."""
-    port = _free_port()
+    held = hold_a_port()
     started = subprocess.Popen(
         [sys.executable, '-m', 'tests.pair.gateway'],
         cwd=AGENT,
-        env={**os.environ, 'GATEWAY_PORT': str(port), 'GATEWAY_TOKEN': CONN_TOKEN},
+        env={**os.environ, 'GATEWAY_FD': str(held.fileno()), 'GATEWAY_TOKEN': CONN_TOKEN},
+        pass_fds=[held.fileno()],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     try:
-        _wait_until_up(f'http://127.0.0.1:{port}/health', started)
-        yield f'http://127.0.0.1:{port}/mcp'
+        _wait_until_up(f'{address_of(held)}/health', started)
+        yield f'{address_of(held)}/mcp'
     finally:
         started.terminate()
         started.wait(timeout=10)
+        held.close()
 
 
 def _wait_until_up(health: str, started: subprocess.Popen[bytes]) -> None:
