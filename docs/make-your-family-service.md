@@ -365,8 +365,10 @@ What is new:
   [Work in the background](#work-in-the-background)).
 - A tool or a task can keep data between calls, in a `Folder`.
 - `/health` shows how each background task went. Without tasks it answers as before.
-- A background task cut off by a crash or a power cut is made up once at the next start. If that run is
-  cut off by a crash too, it counts as failed and waits for its next time.
+- A background task cut off by a hard stop (killed, out of memory, a power cut) is made up once at the
+  next start. If that run is cut off by a hard stop too, it counts as failed and waits for its next
+  time. Another task that was running at both hard stops is marked as failed too: the kit cannot tell
+  which one caused them.
 - A plain (not async) `check` of a form or a list no longer holds up other members' calls while it
   waits. It now runs in a worker thread.
 
