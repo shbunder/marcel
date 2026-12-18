@@ -22,13 +22,15 @@ def write(file: Path, text: str = '') -> None:
 def tree(tmp_path: Path) -> Path:
     write(tmp_path / AGENT / 'pyproject.toml', SETTINGS.format('"marcel_agent", "factory"'))
     write(tmp_path / KIT / 'pyproject.toml', SETTINGS.format('"marcel_kit", "made_up_family"'))
-    for name in ('api', 'conversations', 'job_runs', 'jobs', 'deep/inner'):
+    for name in ('agent', 'api', 'conversations', 'files', 'job_runs', 'jobs', 'deep/inner'):
         write(tmp_path / AGENT / f'marcel_agent/{name}.py')
     write(tmp_path / AGENT / 'factory/crap.py')
     for name in (
         'marcel_kit/signins',
         'marcel_kit/app',
+        'marcel_kit/connections',
         'marcel_kit/declare',
+        'marcel_kit/testing',
         'made_up_family/service',
         'made_up_family/world',
     ):
@@ -60,10 +62,15 @@ def tree(tmp_path: Path) -> Path:
             ['src/kit/tests/test_made_up_family_files.py'],
             ('made_up_family/service.py', 'made_up_family/world.py'),
         ),
+        # These names tell nothing, so they are written down.
+        (AGENT, ['src/agent/tests/unit/test_fallback.py'], ('marcel_agent/agent.py',)),
+        (AGENT, ['src/agent/tests/unit/test_long_results.py'], ('marcel_agent/files.py',)),
+        (KIT, ['src/kit/tests/test_check.py'], ('marcel_kit/testing.py',)),
+        (KIT, ['src/kit/tests/test_connectors.py'], ('marcel_kit/connections.py', 'marcel_kit/declare.py')),
         (AGENT, ['src/agent/tests/unit/test_phone.py', 'src/agent/tests/unit/test_rapid.py'], ()),
         # Not a test file, not planted in by the full run either, gone, or of the other package.
         (AGENT, ['src/agent/tests/evals/api.py', 'src/agent/Dockerfile', 'docs/api.py'], ()),
-        (KIT, ['src/kit/example/service.py', 'src/kit/marcel_kit/icon.png'], ()),
+        (KIT, ['src/kit/marcel_kit/icon.png'], ()),
         (AGENT, ['src/agent/marcel_agent/deleted.py'], ()),
         (AGENT, ['src/kit/marcel_kit/app.py', 'src/kit/tests/conftest.py', 'src/kit/uv.lock'], ()),
         (AGENT, [], ()),
@@ -97,6 +104,12 @@ def test_a_change_to_the_planting_or_the_shared_test_set_up_does_every_file(
     tree: Path, package: str, changed: str
 ) -> None:
     assert files_to_plant(tree, package, [changed.format(package)]) is None
+
+
+def test_a_change_to_the_example_service_does_every_file_of_the_kit(tree: Path) -> None:
+    """The kit's conftest.py hands that service to about 50 tests (MAR-93)."""
+    assert files_to_plant(tree, KIT, ['src/kit/example/service.py']) is None
+    assert files_to_plant(tree, AGENT, ['src/kit/example/service.py']) == ()
 
 
 def test_every_file_is_done_when_nobody_knows_what_changed(tree: Path) -> None:
@@ -143,7 +156,7 @@ def mutmut(package: Path, monkeypatch: pytest.MonkeyPatch) -> StandIn:
             package / 'bin/mutmut',
             '#!/bin/sh\necho "$(basename "$0") $@" >> asked\n'
             'if [ "$1" = results ]; then cat "results$(grep -c "^mutmut run" asked)"; '
-            f'exit {results_code}; fi\nmkdir -p mutants\ncp -R kept/ mutants/\n',
+            f'exit {results_code}; fi\nmkdir -p mutants\ncp -R kept/. mutants/\n',
         )
         (package / 'bin/mutmut').chmod(0o755)
         monkeypatch.setenv('PATH', f'{package / "bin"}:{os.environ["PATH"]}')

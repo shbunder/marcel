@@ -21,6 +21,15 @@ from pathlib import Path, PurePosixPath
 _ACCEPTED = ('killed', 'skipped')
 # What does the planting, for both packages.
 _PLANTING = ('src/agent/factory/plant.py', 'src/agent/factory/mutation_gate.py', 'src/agent/factory/land.py')
+# In a package's folder, what nearly every test goes through. The kit's conftest.py hands its tests the example service.
+_SHARED = ('tests/support/', 'example/')
+# Test files whose own name points to no product file, and the name they are read as.
+_READ_AS = {
+    'test_fallback': 'test_agent',
+    'test_long_results': 'test_files',
+    'test_check': 'test_testing',
+    'test_connectors': 'test_declare_connections',
+}
 _PROJECT = 'pyproject.toml'
 _SETTINGS = (_PROJECT, 'uv.lock', 'Makefile')
 # The tool's own folder: the code with the bugs in it, and what came of them.
@@ -33,7 +42,7 @@ def _is_for_every_file(package: str, path: str) -> bool:
     return (
         path in _PLANTING
         or path in [f'{package}/{name}' for name in _SETTINGS]
-        or path.startswith(f'{package}/tests/support/')
+        or path.startswith(tuple(f'{package}/{folder}' for folder in _SHARED))
         or (path.startswith(f'{package}/') and path.endswith('/conftest.py'))
     )
 
@@ -53,7 +62,8 @@ def _bare(name: str) -> str:
 
 def _tests(test: str, file: str) -> bool:
     """Is the name of the product file, or of a folder it is in, part of this test file's name?"""
-    words = PurePosixPath(test).stem.split('_')[1:]
+    name = PurePosixPath(test).stem
+    words = _READ_AS.get(name, name).split('_')[1:]
     endings = [''.join(words[start:]) for start in range(len(words))]
     parts = [_bare(part) for part in PurePosixPath(file).with_suffix('').parts]
     return any(ending.startswith(part) for ending in endings for part in parts)
