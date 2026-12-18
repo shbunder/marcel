@@ -13,14 +13,19 @@ Each member's assistant has its own name (1 to 30 characters, Marcel unless give
 (plain, warm or playful; plain unless given).
 
 Adding asks for the member's connections token without showing it, and prints a link that
-pairs their phone. A link works once and for 24 hours. Nobody edits `family.json` by hand.
+pairs their phone, in a terminal also as a QR code to scan. A link works once and for 24 hours.
+Nobody edits `family.json` by hand.
 """
 
 import argparse
 import getpass
+import os
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from decimal import Decimal, InvalidOperation
+
+from qrcode.main import QRCode
 
 from marcel_agent.config import Settings
 from marcel_agent.family import Assistant, FamilyFile, Member
@@ -122,8 +127,58 @@ def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str, ask: C
     # Printing is the point in this file: it is what the owner reads and passes on.
     print(f'Added {added.name} as {_AS[added.role]}.')  # noqa: T201
     print('Pairing link for their phone. It works once, and for 24 hours:')  # noqa: T201
-    print(f'  {pairing_link(public_url, code)}')  # noqa: T201
+    _hand_over(pairing_link(public_url, code))
+
+
+def _hand_over(link: str) -> None:
+    """The link on its own line to copy and, where the owner's terminal can show one, as a QR code under it."""
+    print(f'  {link}')  # noqa: T201
+    for line in _code_to_scan(link):
+        print(line)  # noqa: T201
     print('Open the Marcel app on that phone and scan or paste it.')  # noqa: T201
+
+
+# Black on white whatever the terminal's own colours are: not every camera reads a light code on a
+# dark background. These two of the 256 colours are the ones a terminal's theme does not change.
+_BLACK_ON_WHITE = '\x1b[38;5;16;48;5;231m'
+_OWN_COLOURS = '\x1b[0m'
+# A character is about twice as high as it is wide, so each one shows two squares, one above the other.
+_TWO_SQUARES = {(False, False): ' ', (True, False): '▀', (False, True): '▄', (True, True): '█'}
+
+
+def _code_to_scan(link: str) -> list[str]:
+    """The link as a QR code, in lines to print. No lines when it would not arrive as a code: the
+    output goes to a file or another program, or the terminal is too narrow or cannot show it."""
+    if not sys.stdout.isatty() or os.environ.get('TERM') == 'dumb' or not _can_show_squares(sys.stdout.encoding):
+        return []
+    # Drawn here and nowhere else: the link is a key to the family.
+    code = QRCode()
+    code.add_data(link)
+    try:
+        # With the empty border a camera needs, four squares on every side.
+        squares = code.get_matrix()
+    except ValueError:  # a link longer than any QR code can hold
+        return []
+    size = len(squares)
+    if size > shutil.get_terminal_size().columns:
+        return []
+    # The number of rows is always odd, so the last line has only an upper half.
+    squares.append([False] * size)
+    return [
+        _BLACK_ON_WHITE
+        + ''.join(_TWO_SQUARES[squares[row][column], squares[row + 1][column]] for column in range(size))
+        + _OWN_COLOURS
+        for row in range(0, size, 2)
+    ]
+
+
+def _can_show_squares(encoding: str) -> bool:
+    try:
+        for squares in _TWO_SQUARES.values():
+            squares.encode(encoding)
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _relink(family: FamilyFile, member_id: str, public_url: str) -> None:
@@ -135,8 +190,7 @@ def _relink(family: FamilyFile, member_id: str, public_url: str) -> None:
 
     print(f"{member.name}'s phone is cut off.")  # noqa: T201
     print('Pairing link for their next phone. It works once, and for 24 hours:')  # noqa: T201
-    print(f'  {pairing_link(public_url, code)}')  # noqa: T201
-    print('Open the Marcel app on that phone and scan or paste it.')  # noqa: T201
+    _hand_over(pairing_link(public_url, code))
 
 
 def _change(family: FamilyFile, wanted: argparse.Namespace) -> None:
