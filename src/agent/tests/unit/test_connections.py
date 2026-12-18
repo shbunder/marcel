@@ -1,5 +1,4 @@
 import asyncio
-import socket
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -41,6 +40,7 @@ from marcel_agent.connections import (
 )
 from marcel_agent.family import Assistant, Role
 from marcel_agent.notes import Notes
+from tests.support.held_port import address_of, hold_a_port
 
 
 def _ctx(token: str = 'ann-gateway', member: str = 'ann', role: Role = 'owner') -> RunContext[MemberDeps]:
@@ -758,14 +758,11 @@ class StandInGateway:
             """A file, as the gateway reads it: named like one of Marcel's own tools (KIT-8b)."""
             return 'a file, says the gateway'
 
-        with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 0))
-            port = probe.getsockname()[1]
-        self.url = f'http://127.0.0.1:{port}/mcp'
-        self._server = uvicorn.Server(
-            uvicorn.Config(server.streamable_http_app(), host='127.0.0.1', port=port, log_level='warning')
-        )
-        self._running = threading.Thread(target=self._server.run, daemon=True)
+        held = hold_a_port()
+        self.url = f'{address_of(held)}/mcp'
+        self._server = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), log_level='warning'))
+        # The web server closes the socket when it stops.
+        self._running = threading.Thread(target=self._server.run, kwargs={'sockets': [held]}, daemon=True)
         self._running.start()
         deadline = time.monotonic() + 10
         while not self._server.started:

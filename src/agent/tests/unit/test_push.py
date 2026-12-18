@@ -24,6 +24,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from marcel_agent.members import pairing_link
 from marcel_agent.push import ApplePush, PushAddress, PushAddresses
 from tests.support.app_driver import ADDRESS, AppDriver, turn_body
+from tests.support.held_port import hold_a_port
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 ANNS_PHONE = 'a1' * 32
@@ -122,13 +123,11 @@ def test_a_reply_the_app_hung_up_on_before_the_first_word_is_announced(marcel: A
 def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_told(marcel: AppDriver) -> None:
     """The stand-in client cannot hang up between sending and the first byte back; a real socket can."""
     _give_address(marcel, 'ann')
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        port = probe.getsockname()[1]
-    server = uvicorn.Server(
-        uvicorn.Config(marcel.server, host='127.0.0.1', port=port, log_level='warning', lifespan='off')
-    )
-    running = threading.Thread(target=server.run, daemon=True)
+    held = hold_a_port()
+    port = held.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(marcel.server, log_level='warning', lifespan='off'))
+    # The web server closes the socket when it stops.
+    running = threading.Thread(target=server.run, kwargs={'sockets': [held]}, daemon=True)
     running.start()
     try:
         deadline = time.monotonic() + 10
