@@ -15,36 +15,57 @@ final class VoiceOverTests: XCTestCase {
         + "for this."
 
     /// Step 3 of "Create your Marcel", with `tone` chosen.
-    private func toneStep(_ tone: Tone) async -> [VoiceOverTree.Element] {
+    private func toneStep(_ tone: Tone) async -> (YourMarcelModel, [VoiceOverTree.Element]) {
         let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
         let create = CreateMarcel(model: model)
         await create.next()
         await create.next()
         XCTAssertEqual(create.part, .tone)
         model.tone = tone
-        return VoiceOverTree.elements(of: CreateStepContent(create: create).environment(\.fieldsDrawnStill, true))
+        return (model, VoiceOverTree.elements(of: CreateStepContent(create: create)
+            .environment(\.fieldsDrawnStill, true)))
     }
 
-    /// Each tone is one button that reads its name, what it means and its example as sentences; only the chosen one
-    /// says "Selected".
+    /// Each tone is one button that reads its name, what it means and its example as sentences, and nothing else on
+    /// the step reads a card's lines; only the chosen one says "Selected".
     func testOnlyTheChosenToneSaysSelected() async {
         for (tone, chosen) in [(Tone.plain, plain), (.warm, warm), (.playful, playful)] {
-            let found = await toneStep(tone)
-            let tones = found.filter { [plain, warm, playful].contains($0.label) }
-            XCTAssertEqual(tones.map(\.label), [plain, warm, playful], "\(tone): \(found)")
-            XCTAssertTrue(tones.allSatisfy(\.isButton), "\(tone): \(found)")
+            let (_, found) = await toneStep(tone)
+            XCTAssertEqual(found.map(\.label), ["Back", "Step 3 of 3", "How should Marcel talk?",
+                                                "You can change this any time.", plain, warm, playful], "\(tone)")
+            XCTAssertTrue(found.suffix(3).allSatisfy(\.isButton), "\(tone): \(found)")
             XCTAssertEqual(found.filter(\.isSelected).map(\.label), [chosen], "\(tone): \(found)")
-            XCTAssertFalse(found.contains { $0.label == "Selected" }, "\(tone): the tick is read: \(found)")
         }
     }
 
-    /// The avatar at the top of the conversation is one button with the assistant's name, nothing inside it.
+    /// A VoiceOver double tap on a tone chooses that tone.
+    func testADoubleTapOnAToneChoosesIt() async {
+        let (model, found) = await toneStep(.plain)
+        let playfulButton = found.first { $0.label == playful }
+        XCTAssertEqual(playfulButton?.activate(), true)
+        XCTAssertEqual(model.tone, .playful)
+        let warmButton = found.first { $0.label == warm }
+        XCTAssertEqual(warmButton?.activate(), true)
+        XCTAssertEqual(model.tone, .warm)
+    }
+
+    /// The avatar at the top of the conversation is one button with the assistant's name. That nothing sits inside it
+    /// (the avatar's own "Juno is free" was a second button there) only `hands.py screen` shows: this tree never lists
+    /// what is inside an element.
     func testTheAvatarIsOneButtonWithTheAssistantsName() {
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil) {})
         XCTAssertEqual(found.map(\.label), ["Juno"])
         XCTAssertEqual(found.first?.hint, "Shows your connections, settings and this phone")
         XCTAssertEqual(found.first?.isButton, true)
         XCTAssertEqual(found.first?.isHeader, true)
+    }
+
+    /// A VoiceOver double tap on the avatar opens the sheet.
+    func testADoubleTapOnTheAvatarOpensTheSheet() {
+        var opened = 0
+        let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil) { opened += 1 })
+        XCTAssertEqual(found.first?.activate(), true)
+        XCTAssertEqual(opened, 1)
     }
 
     /// With a status word under it, the avatar reads the name and the word, once.

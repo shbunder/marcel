@@ -196,7 +196,6 @@ struct WelcomeField: View {
                 Text(text.isEmpty ? placeholder : text)
                     .foregroundStyle((text.isEmpty ? Neutral.quiet(scheme) : Neutral.text(scheme)).color)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityValue(text.isEmpty ? placeholder : text)
             } else {
                 TextField(placeholder, text: $text)
                     .textInputAutocapitalization(.never)
@@ -205,6 +204,7 @@ struct WelcomeField: View {
                     .foregroundStyle(Neutral.text(scheme).color)
             }
         }
+        // On the Group, so the real field gets it, not only the still drawing the tests read.
         .accessibilityLabel(name)
         .padding(.horizontal, 14)
         .frame(minHeight: PixelMetrics.minTapTarget)
