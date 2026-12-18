@@ -956,6 +956,87 @@ def test_a_token_the_gateway_refuses_only_at_its_list_still_ends_the_turn(
             _turns([], [connections_toolset(service.url, lists_within=AMPLY)], [])
 
 
+# Every way a gateway can go wrong while it opens its session or lists its tools (MAR-71). At `server/discover`
+# most of these only tell the library to open the older way, so there only a broken connection counts.
+
+BREAKS = ['closes', 'resets', 'breaks halfway']
+WRONG_ANSWERS = ['breaks a stream', 'no json', 'a page', 'no list', 202, 307]
+GOES_WRONG = [
+    *[('modern', 'server/discover', way) for way in BREAKS],
+    *[('older', 'initialize', way) for way in [*BREAKS, *WRONG_ANSWERS, 'fails', 500, 404]],
+    *[('older', 'notifications/initialized', way) for way in BREAKS[:2]],
+    *[(era, 'tools/list', way) for era in ('modern', 'older') for way in [*BREAKS, *WRONG_ANSWERS]],
+]
+
+
+@pytest.mark.parametrize(('era', 'step', 'way'), GOES_WRONG)
+def test_a_gateway_that_goes_wrong_in_any_way_leaves_the_member_an_answer_and_the_other_services_tools(
+    era: Literal['modern', 'older'], step: str, way: Any, tmp_path: Path
+) -> None:
+    other = _weather('other', tmp_path / 'key.pem', 'weather_alerts')
+    with listing_service(era=era) as service:
+        service.goes_wrong[step] = way
+        gateway = connections_toolset(service.url, kits=[other], answers_within=AMPLY, lists_within=AMPLY)
+        seen = _ended(lambda: _turns([other.capability()], [gateway], [('load_capability', {'id': 'other/weather'})]))
+
+    assert service.asked.count(step) == 1
+    for instructions, _ in seen.shown:
+        assert gateway_not_answering(service.url) in instructions
+    assert 'weather_alerts' in {tool.name for tool in seen.shown[-1][1]}
+
+
+@pytest.mark.parametrize('way', BREAKS)
+def test_a_gateway_whose_connection_broke_at_its_list_is_closed_without_an_error(
+    way: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The library can report one broken connection twice: at the list, and again when the session is closed."""
+    ctx = RunContext(deps=_ctx().deps, model=TestModel(), usage=RunUsage())
+
+    async def listed(url: str) -> object:
+        toolset = await connections_toolset(url, lists_within=AMPLY).for_run(ctx)
+        async with toolset:
+            return await toolset.get_tools(ctx)
+
+    with listing_service() as service:
+        service.goes_wrong['tools/list'] = way
+        assert asyncio.run(listed(service.url)) == {}
+
+    told = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+    assert [record.getMessage() for record in told] == [
+        f'The gateway at {service.url} opened a session but did not give its list of tools',
+        f'The session of the gateway at {service.url} broke before it was closed',
+    ]
+    assert all(record.exc_info is not None for record in told)
+
+
+@pytest.mark.parametrize('then', ['answers', *BREAKS])
+@pytest.mark.parametrize('status', [401, 403])
+def test_a_token_the_gateway_refuses_while_it_opens_ends_the_turn_even_if_the_connection_then_breaks(
+    status: int, then: Any
+) -> None:
+    with listing_service(era='older') as service:
+        service.goes_wrong = {'server/discover': status, 'initialize': status if then == 'answers' else then}
+        with pytest.raises(MCPError if then == 'answers' else RuntimeError):
+            _turns([], [connections_toolset(service.url, answers_within=AMPLY)], [])
+
+
+@pytest.mark.parametrize('step', ['server/discover', 'tools/list'])
+def test_a_fault_in_marcels_own_code_while_it_asks_the_gateway_still_ends_the_turn(
+    step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Here our own code runs inside the library, which can report it like a broken connection."""
+    sign = MembersToken.auth_flow
+
+    def broken(self: MembersToken, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
+        if step.encode() in request.content:
+            raise KeyError('a mistake of our own')
+        yield from sign(self, request)
+
+    monkeypatch.setattr(MembersToken, 'auth_flow', broken)
+    with listing_service() as service, pytest.raises((KeyError, RuntimeError), match='a mistake of our own'):
+        _turns([], [connections_toolset(service.url, lists_within=AMPLY)], [])
+
+
 def test_a_fault_in_marcels_own_code_while_the_gateway_lists_still_ends_the_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
