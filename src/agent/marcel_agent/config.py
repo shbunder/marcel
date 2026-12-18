@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     # The model side chats are answered by (ADR-017), for example a lighter one. Empty: the same
     # model as the main conversation.
     side_chat_model: str = ''
-    # Used when the main model refuses or is unavailable. Empty: the default for the main model's
+    # Used when the main model cannot answer (agent.py, _fallback). Empty: the default for the main model's
     # provider (FALLBACKS), so a family on another provider needs no Anthropic key. `none` turns it off.
     fallback_model: str = ''
     # Where the family lives, as a time zone name such as Europe/Brussels. Marcel is told the

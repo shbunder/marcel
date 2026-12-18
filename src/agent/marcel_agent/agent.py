@@ -14,9 +14,20 @@ from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, RunContext, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelEmptyResponseError,
+    ModelNotFoundError,
+    ModelQuotaExceededError,
+    ModelRequestRejectedError,
+    OutputTokenLimitExceeded,
+)
 from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
-from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.models import ModelRequestContext, parse_model_id
 from pydantic_ai.models.anthropic import AnthropicCompaction
+from pydantic_ai.providers import Provider, infer_provider_class
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionToolset
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
@@ -399,6 +410,40 @@ def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
     return own_summaries(window_of(settings.model))
 
 
+def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
+    """The fallback model, tried only where it can help (AUDIT-4): when the model asked cannot answer now, or
+    no longer exists. A request refused as wrong or too long would be refused again. A refused key or an empty
+    account is the provider's, so only a fallback at another provider gets past it.
+
+    Stored thinking needs nothing here: the library writes another provider's as plain text, and Anthropic
+    leaves out what the Claude model it is sent to cannot read."""
+
+    def can_help(error: Exception) -> bool:
+        if isinstance(error, ModelAuthenticationError | ModelQuotaExceededError):
+            # The error names the model that was asked, not its provider: the main one, or a side chat's (ADR-017).
+            asked = [model for model in (settings.model, settings.side_chat_model) if _name(model) == error.model_name]
+            return any(_provider(model) is not _provider(settings.fallback_model) for model in asked)
+        if isinstance(error, ModelRequestRejectedError):
+            return isinstance(error, ModelNotFoundError)
+        return isinstance(error, ModelAPIError)
+
+    # The three named errors also stand for a reply, not streamed, that ended that way: the library's defaults.
+    # Whether the fallback may answer after a safety refusal (ContentFilterError) is ARCH-2's to decide.
+    return ModelFallback(
+        settings.fallback_model,
+        fallback_on=[can_help, ModelEmptyResponseError, ContentFilterError, OutputTokenLimitExceeded],
+    )
+
+
+def _name(model: str) -> str:
+    return parse_model_id(model)[1]
+
+
+def _provider(model: str) -> type[Provider[Any]]:
+    """One provider can go by several names, such as `openai` and `openai-chat`, with one key."""
+    return infer_provider_class(model.partition(':')[0])
+
+
 def build_agent(
     settings: Settings,
     *,
@@ -446,7 +491,7 @@ def build_agent(
         capabilities.append(ConversationSearch(MainConversations(kept.conversations), scope='conversation'))
     capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:
-        capabilities.append(ModelFallback(settings.fallback_model))
+        capabilities.append(_fallback(settings))
     capabilities.extend(connections)
     return Agent(
         settings.model,
