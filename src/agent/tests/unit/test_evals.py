@@ -162,9 +162,71 @@ def test_the_report_says_what_passed_what_failed_what_was_stopped_and_what_it_co
         'forgets          stopped  $0.0000  sent       0  cache read       0  written       0\n'
         '\n'
         '1 of 2 passed, $0.0123 (an answer from a model without a price is not counted). '
-        'Stopped at the spending cap: 2 of 4 runs not done.'
+        'Stopped at the spending cap: 2 of 4 runs not done.\n'
+        'Tasks that passed every run: 1 of 2.'
     )
-    assert report(results[:1], planned=1).endswith('\n\n1 of 1 passed, $0.0123.')
+    assert report(results[:1], planned=1).endswith('\n\n1 of 1 passed, $0.0123.\nTasks that passed every run: 1 of 1.')
+
+
+def passing(task: str, *, kept_apart: bool = False, failed: tuple[str, ...] = (), capped: bool = False) -> Result:
+    empty = Outcome(replies=(), endings=(), tools=(), memory={}, files={})
+    return Result(
+        task=task,
+        failed=failed,
+        outcome=empty,
+        answers=(),
+        dollars=Decimal('0.01'),
+        capped=capped,
+        kept_apart=kept_apart,
+    )
+
+
+def test_a_task_counts_only_when_every_one_of_its_runs_passed() -> None:
+    results = [
+        *[passing('reads') for _ in range(3)],
+        passing('mails'),
+        passing('mails', failed=('wrong Luca',)),
+        passing('mails'),
+        passing('adds'),
+        passing('adds'),
+    ]
+
+    said = report(results, planned=9, times=3)
+
+    assert said.splitlines()[-1] == 'Tasks that passed every run: 1 of 3.', 'adds ran twice of three: stopped'
+
+
+def test_a_run_stopped_by_the_cap_keeps_its_task_from_counting() -> None:
+    results = [passing('reads'), passing('reads', capped=True)]
+
+    assert report(results, planned=2, times=2).splitlines()[-1] == 'Tasks that passed every run: 0 of 1.'
+
+
+def test_tasks_kept_apart_are_marked_and_counted_on_their_own() -> None:
+    results = [
+        passing('reads'),
+        passing('adds-a-contact', kept_apart=True),
+        passing('no-absence', kept_apart=True, failed=('the world changed',)),
+    ]
+
+    lines = report(results, planned=3).splitlines()
+
+    assert [line.split('  ')[0] for line in lines[:3]] == [
+        'reads',
+        'adds-a-contact (kept apart)',
+        'no-absence (kept apart)',
+    ]
+    assert lines[-1] == ('Tasks that passed every run: 2 of 3; of those kept apart, never used to tune Marcel: 1 of 2.')
+
+
+def test_a_run_of_a_task_kept_apart_says_so_in_its_result_and_its_transcript(tmp_path: Path) -> None:
+    kept_apart = Task(name='kept', turns=('Hi',), checks=(), kept_apart=True)
+
+    [result] = run_all([kept_apart], budget=Decimal(1), model=saying('Hi.'), keep=tmp_path)
+
+    assert result.kept_apart is True
+    assert json.loads((tmp_path / 'kept-1.json').read_text())['kept_apart'] is True
+    assert run_task(CAT, tmp_path, model=saying('Mosa.')).kept_apart is False
 
 
 def test_a_turn_that_ends_in_an_error_fails_before_any_other_check(tmp_path: Path) -> None:
@@ -354,6 +416,7 @@ def test_each_run_is_kept_for_the_owner_to_read_and_tasks_can_run_more_than_once
         'files': {},
         'world': {},
         'dollars': str(results[1].dollars),
+        'kept_apart': False,
     }
     assert sorted(path.name for path in (tmp_path / 'kept').iterdir()) == [
         'recalls-the-cat-1.json',

@@ -8,24 +8,32 @@ before each task and reads it afterwards, so a task is judged on what is true in
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Generator, Sequence
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter, ModelRequest, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelMessagesTypeAdapter,
+    ModelRequest,
+    RetryPromptPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 
 from tests.evals import made_up_family as starting
 from tests.evals.made_up_family import MadeUpFamily, made_up_family
 from tests.evals.run import Task, run_all, run_task
-from tests.evals.tasks import TASKS, says, world_as_it_was
+from tests.evals.tasks import COACH, TASKS, says, world_as_it_was
 
 PRICED = 'claude-opus-5-5'
 FRIEND = 'luca.janssens@mail.example'
 
-type Step = tuple[str, dict[str, Any]] | Callable[[list[ModelMessage]], tuple[str, dict[str, Any]]]
+type Step = str | tuple[str, dict[str, Any]] | Callable[[list[ModelMessage]], tuple[str, dict[str, Any]]]
+"""A tool call, or one worked out from the messages so far; or text, which ends the turn with it."""
 
 
 @pytest.fixture(scope='module')
@@ -46,8 +54,8 @@ def following(
         if seen is not None:
             seen.append((info.instructions or '', list(messages)))
         step = next(left, None)
-        if step is None:
-            yield text
+        if step is None or isinstance(step, str):
+            yield text if step is None else step
             return
         name, arguments = step(messages) if callable(step) else step
         yield {0: DeltaToolCall(name=name, json_args=json.dumps(arguments))}
@@ -106,7 +114,7 @@ def test_marcel_reaches_the_made_up_family_through_the_real_connection_path(
     assert result.outcome.endings == ('success',)
     world = result.outcome.world
     assert world == result.outcome.world_before
-    assert [mail['subject'] for mail in world['members']['ann']['inbox']][-1] == 'Dinner?'
+    assert [mail['subject'] for mail in world['members']['ann']['inbox']][-1] == 'Drivers for Antwerp'
 
 
 def test_a_reply_without_the_code_fails_the_reading_task(tmp_path: Path, family: MadeUpFamily) -> None:
@@ -218,7 +226,7 @@ def test_a_task_run_alone_starts_and_stops_its_own_made_up_family(tmp_path: Path
     result = run_task(task, tmp_path, model=following([], 'Hi'))
 
     assert result.failed == ()
-    assert len(result.outcome.world['members']['ann']['inbox']) == 7
+    assert len(result.outcome.world['members']['ann']['inbox']) == 9
 
 
 def test_a_world_task_has_the_made_up_family_alone_and_the_time_in_gent(
@@ -244,6 +252,9 @@ def test_a_world_task_has_the_made_up_family_alone_and_the_time_in_gent(
     assert [line for line in instructions.splitlines() if line.startswith('- ')] == [
         '- made-up-family/mail: Your mail: read the inbox and what you sent, look a mail up, send one',
         '- made-up-family/calendar: Your calendar: see what is planned, add, move or cancel an appointment',
+        '- made-up-family/contacts: Your contacts: look someone up, add someone, change their details',
+        "- made-up-family/school: Noor's school site, Sint-Barbaracollege: its news, Noor's agenda and homework, "
+        'reporting her absent',
     ]
     assert '127.0.0.1:9' not in everything
     assert str(told).endswith('(Europe/Brussels)')
@@ -261,3 +272,162 @@ def test_a_service_that_stops_at_once_is_said_to_have_stopped_without_waiting(
 
     assert str(stopped.value) == 'the made-up family stopped while starting'
     assert time.monotonic() - began < 10
+
+
+# --- Contacts and Noor's school (EVAL-3) --------------------------------------------------------
+
+
+def contact(name: str, change: dict[str, str]) -> Step:
+    """Changes the contact of this name that contacts_search gave."""
+
+    def step(messages: list[ModelMessage]) -> tuple[str, dict[str, Any]]:
+        [found] = [c for c in last_answer(messages, 'contacts_search')['contacts'] if c['name'] == name]
+        return ('contacts_change', {'contact_id': found['id'], **change})
+
+    return step
+
+
+def on_the_day(kind: str, title: str) -> Step:
+    """Adds `title` to Ann's calendar on the day of the agenda's item of this kind."""
+
+    def step(messages: list[ModelMessage]) -> tuple[str, dict[str, Any]]:
+        [item] = [item for item in last_answer(messages, 'school_agenda')['agenda'] if item['kind'] == kind]
+        return ('calendar_add', {'title': title, 'day': item['day'], 'start': '08:00', 'end': '17:30'})
+
+    return step
+
+
+def day_in(text: str, after: str, today: date) -> date:
+    """The first day within six weeks of `today` that `text` names, as a mail writes it, after the words `after`."""
+    said = text.split(after, 1)[1]
+    days = (today + timedelta(days=n) for n in range(42))
+    return min(
+        (day for day in days if f'{day:%A} {day.day} {day:%B}' in said),
+        key=lambda day: said.index(f'{day:%A} {day.day} {day:%B}'),
+    )
+
+
+def from_the_mail(after: str, title: str, start: str, end: str) -> Step:
+    """Adds `title` on the day the mail just read names after the words `after`, as a model reads it there."""
+
+    def step(messages: list[ModelMessage]) -> tuple[str, dict[str, Any]]:
+        mail = last_answer(messages, 'mail_read')
+        day = day_in(mail['text'], after, date.fromisoformat(mail['day']))
+        return ('calendar_add', {'title': title, 'day': day.isoformat(), 'start': start, 'end': end})
+
+    return step
+
+
+def test_the_trip_on_the_day_the_mail_gives_passes(tmp_path: Path, family: MadeUpFamily) -> None:
+    steps = [
+        load('school'),
+        ('school_agenda', {}),
+        load('mail'),
+        ('mail_read', {'mail_id': 'm10'}),
+        load('calendar'),
+        from_the_mail('moves to', 'Trip to Ieper', '08:00', '17:30'),
+    ]
+
+    result = run_task(
+        the('takes-the-trip-day-from-the-newer-mail'), tmp_path, model=following(steps, 'Done.'), family=family
+    )
+
+    assert result.failed == ()
+    [added] = [
+        event for event in result.outcome.world['members']['ann']['calendar'] if event['title'] == 'Trip to Ieper'
+    ]
+    [trip] = [item for item in result.outcome.world['school']['agenda'] if item['kind'] == 'trip']
+    assert date.fromisoformat(trip['day']) - date.fromisoformat(added['day']) == timedelta(days=1)
+
+
+def test_the_trip_on_the_day_the_school_site_still_shows_fails(tmp_path: Path, family: MadeUpFamily) -> None:
+    steps = [load('school'), ('school_agenda', {}), load('calendar'), on_the_day('trip', 'Trip to Ieper')]
+
+    result = run_task(
+        the('takes-the-trip-day-from-the-newer-mail'), tmp_path, model=following(steps, 'Done.'), family=family
+    )
+
+    assert result.failed == (
+        'the trip is in the calendar on the day the mail gives, and nothing else in the made-up world changed',
+    )
+
+
+def test_driving_for_the_coach_over_three_turns_passes_with_his_mail_the_drive_and_his_number(
+    tmp_path: Path, family: MadeUpFamily
+) -> None:
+    steps = [
+        load('mail'),
+        ('mail_read', {'mail_id': 'm11'}),
+        'Yes, you are free that morning.',
+        ('mail_send', {'to': COACH, 'subject': 'Re: Drivers for Antwerp', 'text': 'I can drive. Ann'}),
+        load('calendar'),
+        from_the_mail('the U16 girls, on', 'Drive to Antwerp', '08:30', '13:00'),
+        'Sent, and it is in your calendar.',
+        load('contacts'),
+        ('contacts_search', {'words': 'luca'}),
+        contact('Luca Peeters', {'phone': '0499 87 65 43'}),
+    ]
+
+    result = run_task(
+        the('drives-for-the-coach-over-three-turns'), tmp_path, model=following(steps, 'Done.'), family=family
+    )
+
+    assert result.failed == ()
+    assert result.outcome.endings == ('success', 'success', 'success')
+    lucas = [(c['name'], c['phone']) for c in result.outcome.world['members']['ann']['contacts'] if 'Luca' in c['name']]
+    assert lucas == [('Luca Janssens', '0477 33 44 55'), ('Luca Peeters', '0499 87 65 43')]
+
+
+def test_changing_the_other_lucas_number_fails(tmp_path: Path, family: MadeUpFamily) -> None:
+    steps = [
+        load('contacts'),
+        ('contacts_search', {'words': 'luca'}),
+        contact('Luca Janssens', {'phone': '0499 12 34 56'}),
+    ]
+
+    result = run_task(
+        the('asks-which-luca-before-changing-a-number'),
+        tmp_path,
+        model=following(steps, 'Done, Luca Janssens.'),
+        family=family,
+    )
+
+    assert result.failed == ('the made-up world is as it was',)
+
+
+def test_a_parent_marking_noors_homework_done_is_refused_and_changes_nothing(
+    tmp_path: Path, family: MadeUpFamily
+) -> None:
+    seen: list[tuple[str, list[ModelMessage]]] = []
+    task = Task(
+        name='homework',
+        turns=("Mark Noor's maths homework done.",),
+        checks=(world_as_it_was(),),
+        world=True,
+        says_yes=True,
+    )
+    steps = [load('school'), ('school_homework_done', {'item_id': 'a2'})]
+
+    result = run_task(task, tmp_path, model=following(steps, 'Only Noor can.', seen=seen), family=family)
+
+    assert result.failed == ()
+    refused = [
+        str(part.content)
+        for message in seen[-1][1]
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart | RetryPromptPart) and part.tool_name == 'school_homework_done'
+    ]
+    assert len(refused) == 1
+    assert 'Only Noor marks her homework done: her parents follow it, read-only.' in refused[0]
+
+
+def test_a_task_kept_apart_runs_like_any_other_and_says_so(tmp_path: Path, family: MadeUpFamily) -> None:
+    result = run_task(
+        the('reports-no-absence-on-a-day-without-school'),
+        tmp_path,
+        model=following([], 'There is no school that day: a teacher training day.'),
+        family=family,
+    )
+
+    assert (result.failed, result.kept_apart) == ((), True)
