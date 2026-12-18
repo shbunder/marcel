@@ -13,7 +13,7 @@ library's own "Approve tool(arguments)?".
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent, RunFinishedEvent, RunStartedEvent
+from ag_ui.core import BaseEvent, RunFinishedEvent
 from pydantic_ai.messages import NativeToolReturnPart
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
@@ -51,8 +51,9 @@ class _PlainEventStream(AGUIEventStream):
     async def before_stream(self) -> AsyncIterator[BaseEvent]:
         # The turn says what it answers, in the protocol's own place for it: a question is in the conversation
         # only once its turn is over, and another phone can open the app meanwhile (MAR-103).
+        # The library gives one event here, RUN_STARTED.
         async for event in super().before_stream():
-            yield event.model_copy(update={'input': self.run_input}) if isinstance(event, RunStartedEvent) else event
+            yield event.model_copy(update={'input': self.run_input})
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         code, sentence = plainly(error)
