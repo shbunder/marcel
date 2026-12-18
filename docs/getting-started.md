@@ -138,7 +138,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | Variable | Meaning |
 |---|---|
 | `ANTHROPIC_API_KEY` | Your key for the Claude API. Another provider has its own: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `CO_API_KEY` (Cohere), `XAI_API_KEY`, and so on; Amazon Bedrock takes the usual AWS credentials and `AWS_DEFAULT_REGION`. Only the key of a provider in use is needed |
-| `MARCEL_MODEL` | The model, as provider and model name: `anthropic:claude-opus-5-5`, `openai:gpt-5`, `google:gemini-2.5-pro`, `mistral:mistral-large-latest` [`anthropic:claude-opus-5-5`] |
+| `MARCEL_MODEL` | The model, as provider and model name: `anthropic:claude-opus-5-5`, `openai:gpt-6.1-sol`, `google:gemini-3.8-flash`, `mistral:mistral-large-latest` [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Answers when the main model cannot: it is down, overloaded, rate limited, too slow or no longer exists. Not tried when the request itself is refused, for example as too long. After a refused key or an empty account, tried only when it is at another provider. Empty: `anthropic:claude-opus-4-8` when the main model is a Claude model, none for any other provider. `none` turns it off. The repository's `.env` sets `anthropic:claude-opus-4-8`: on another provider, set this to `none` or to a model of that provider |
 | `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`]. On the home server the image sets it to `/data`, which is `~/.marcel` on the server (`MARCEL_DATA_FOLDER`; see [The data folder](running-on-a-home-server.md#the-data-folder)) |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
@@ -154,7 +154,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 
 Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`
 when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
-example `OPENAI_API_KEY is empty, and MARCEL_MODEL ('openai:gpt-5') needs it`. Every such model must
+example `OPENAI_API_KEY is empty, and MARCEL_MODEL ('openai:gpt-6.1-sol') needs it`. Every such model must
 also be in the model library's price list. If one is missing, Marcel does not start and the log names
 the setting, because the daily dollar limits would count that model's replies as free. Updating
 marcel-agent also updates the list.
