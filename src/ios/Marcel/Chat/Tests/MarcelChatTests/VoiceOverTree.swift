@@ -51,7 +51,30 @@ enum VoiceOverTree {
         windows.append(window)
         host.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        return onScreen()
+    }
 
+    /// The text fields of the view shown last, top to bottom, inside a scroll view too.
+    static func textFields() -> [UITextField] {
+        func fields(in view: UIView) -> [UITextField] {
+            view.subviews.flatMap { [$0 as? UITextField].compactMap { $0 } + fields(in: $0) }
+        }
+        guard let window = windows.last else { return [] }
+        return fields(in: window).sorted { $0.convert($0.bounds, to: window).minY < $1.convert($1.bounds, to: window).minY }
+    }
+
+    /// Whether iOS's own navigation bar shows over the view shown last.
+    static func showsNavigationBar() -> Bool {
+        func bar(in view: UIView) -> Bool {
+            !view.isHidden && view.alpha > 0 && (view is UINavigationBar || view.subviews.contains(where: bar))
+        }
+        return windows.last.map(bar) ?? false
+    }
+
+    /// The accessibility elements of the view shown last, as it is now: after a tap, for example. What is inside a
+    /// scroll view is not among them: the test runner does not get to see it.
+    static func onScreen() -> [Element] {
+        guard let shown = windows.last?.rootViewController?.view else { return [] }
         var found: [Element] = []
         func walk(_ object: NSObject, depth: Int) {
             guard depth < 40 else { return }
@@ -66,7 +89,7 @@ enum VoiceOverTree {
                 view.subviews.forEach { walk($0, depth: depth + 1) }
             }
         }
-        walk(host.view, depth: 0)
+        walk(shown, depth: 0)
         return found
     }
 
