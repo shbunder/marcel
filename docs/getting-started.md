@@ -217,7 +217,8 @@ src/agent/
     agent.py         the one agent
     connections.py   all code for connection services: reads what a kit service declares and offers its groups to the AI
     notes.py         the signed note that tells a kit service who is calling, and the key it is signed with
-    errors.py        a failed turn in plain words; a question in its tool's own words
+    errors.py        a failed turn in plain words; a question in its tool's own words; a built-in tool's
+                     result left out when its call started in an earlier reply
     files.py         each member's own folder, and Marcel's file tools on it
     main.py          puts the pieces together
     backup.py        copies the data folder, signing key and members' files included, into a dated folder; run nightly

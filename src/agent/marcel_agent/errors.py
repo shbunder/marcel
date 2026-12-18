@@ -14,6 +14,7 @@ import logging
 from collections.abc import AsyncIterator
 
 from ag_ui.core import BaseEvent, RunFinishedEvent
+from pydantic_ai.messages import NativeToolReturnPart
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
@@ -55,6 +56,16 @@ class _PlainEventStream(AGUIEventStream):
         async for event in super().on_error(Exception(sentence)):
             yield event.model_copy(update={'code': code})
 
+    async def handle_builtin_tool_return(self, part: NativeToolReturnPart) -> AsyncIterator[BaseEvent]:
+        # LIB-1: Claude may send the result of its own tool search only in its next reply, after the
+        # phone's answer or the member's yes. The library's stream never saw that search start there and
+        # fails on its result. The app saw the search start in the earlier reply; its late result is left out.
+        # The conversation still keeps it: it is saved from the run, not from what the app is sent.
+        if part.tool_call_id not in self._builtin_tool_call_ids:
+            return
+        async for event in super().handle_builtin_tool_return(part):
+            yield event
+
     async def after_stream(self) -> AsyncIterator[BaseEvent]:
         async for event in super().after_stream():
             yield _in_declared_words(event)
@@ -74,8 +85,9 @@ def _asked(interrupt: Interrupt) -> Interrupt:
 
 
 class PlainAdapter(AGUIAdapter):
-    """The model library's AG-UI handling, except that errors reach the app in plain words, and a
-    question in its tool's own words."""
+    """The model library's AG-UI handling, except that errors reach the app in plain words, a
+    question in its tool's own words, and a search result whose search the stream did not see is
+    left out (LIB-1)."""
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()
