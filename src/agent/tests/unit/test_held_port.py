@@ -19,9 +19,9 @@ def test_a_service_that_is_down_refuses_every_caller_at_once() -> None:
                 _call(address)
 
 
-def test_no_other_program_can_take_the_port_of_a_service_that_is_down() -> None:
+def test_the_port_of_a_service_that_is_down_is_not_free_for_another_program() -> None:
+    """Without SO_REUSEADDR: with it, a Mac gives the port to a program that asks for its very number."""
     with refusing() as address, socket.socket() as other, pytest.raises(OSError, match='Address already in use'):
-        other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         other.bind(('127.0.0.1', urlsplit(address).port or 0))
 
 

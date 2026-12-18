@@ -6,7 +6,7 @@ open, and the service is handed it: `pass_fds=[held.fileno()]`, and uvicorn's `-
 
 Keep it open until the service has stopped. Until a service listens on it, whoever calls gets no
 answer, and how differs per system: Linux refuses at once, a Mac leaves the caller waiting. A test
-about a service that does not answer uses one of the three below, meant to be the same on both
+about a service that does not answer uses one of the three below, which are the same on both
 (MAR-58): `refusing`, `silent` and `never_accepting`.
 """
 
@@ -29,9 +29,12 @@ def address_of(held: socket.socket) -> str:
 
 @contextmanager
 def refusing() -> Generator[str]:
-    """The address of a service that is down: whoever calls is refused at once, and no other program can
-    take the port. It is held by a connection going out from it, not by a socket that is only bound,
-    which a Mac does not refuse for."""
+    """The address of a service that is down: whoever calls is refused at once, and no program that asks
+    for a free port is given this one. It is held by a connection going out from it, not by a socket
+    that is only bound, which a Mac does not refuse for.
+
+    On a Mac a program that asks for this very number, with SO_REUSEADDR, still gets it. What would stop
+    that there, a socket bound to the port and not connected, also leaves callers waiting."""
     with socket.socket() as other_end, hold_a_port() as held:
         other_end.bind(('127.0.0.1', 0))
         other_end.listen()
@@ -50,10 +53,13 @@ def silent() -> Generator[str]:
 @contextmanager
 def never_accepting() -> Generator[str]:
     """The address of a service that does not even take the connection, as a machine that is off or
-    behind a firewall: its short queue is full and nobody empties it, so a new caller is left waiting."""
+    behind a firewall: a new caller is left waiting.
+
+    A Mac does that for a port that is held and not listened on. Linux refuses there, so then the port
+    is listened on with a short queue that nobody empties, and filled. (A Mac resets callers when the
+    queue is full, so that way does not work on both.)"""
     waiting: list[socket.socket] = []
     with hold_a_port() as held:
-        held.listen(1)
         try:
             while True:
                 assert len(waiting) < 300, 'the queue of callers never filled up'
@@ -62,6 +68,8 @@ def never_accepting() -> Generator[str]:
                 caller.settimeout(0.2)
                 try:
                     caller.connect(held.getsockname())
+                except ConnectionRefusedError:
+                    held.listen(1)
                 except TimeoutError:
                     break
             yield address_of(held)
