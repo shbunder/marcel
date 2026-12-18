@@ -27,6 +27,8 @@ public struct ChatScreen: View {
     @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
+    /// Whether new words are scrolled to: not while the member reads further up.
+    @State private var following = Following()
     @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
@@ -55,7 +57,9 @@ public struct ChatScreen: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Never disabled for typing; only the send button waits for the reply to finish.
                 ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                  focused: $typing, sendEnabled: model.canSend, look: look) { model.send() }
+                                  focused: $typing, sendEnabled: model.canSend, look: look) {
+                    if model.send() != nil { following.sent() }
+                }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
@@ -99,7 +103,7 @@ public struct ChatScreen: View {
                     }
                     ForEach(model.unsent) { message in
                         UnsentRow(message: message, look: look, canRetry: model.canRetry,
-                                  retry: { model.tryAgain(message.id) }, dismiss: { model.dismiss(message.id) })
+                                  retry: { if model.tryAgain(message.id) != nil { following.sent() } }, dismiss: { model.dismiss(message.id) })
                     }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
@@ -107,11 +111,21 @@ public struct ChatScreen: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            // A new message, or a reply that grew: keep the newest words in view. No animation: the words arriving
-            // are the motion. A load that brings nothing new leaves the member where they were reading.
-            .onChange(of: Feed.Newest(model.messages)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-            .onChange(of: model.unsent.count) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
+                following.moved(from: old, to: new)
+            }
+            .onScrollPhaseChange { _, phase in
+                if following.scrolling(phase.isScrolling && phase != .animating) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            }
+            // A new message, or a reply that grew: keep the newest words in view for a member at the bottom. No
+            // animation: the words arriving are the motion. A load that brings nothing new moves nothing.
+            .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
+            .onChange(of: model.unsent.count) { showNews(proxy) }
         }
+    }
+
+    private func showNews(_ proxy: ScrollViewProxy) {
+        if following.shouldShowNews() { proxy.scrollTo(Self.end, anchor: .bottom) }
     }
 }
 

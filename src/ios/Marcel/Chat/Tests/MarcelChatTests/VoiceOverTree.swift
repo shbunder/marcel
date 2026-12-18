@@ -51,7 +51,12 @@ enum VoiceOverTree {
         windows.append(window)
         host.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        return elements(in: host.view)
+    }
 
+    /// The accessibility elements of a view a test shows in a window of its own.
+    static func elements(in root: UIView) -> [Element] {
+        switchOn()
         var found: [Element] = []
         func walk(_ object: NSObject, depth: Int) {
             guard depth < 40 else { return }
@@ -66,7 +71,7 @@ enum VoiceOverTree {
                 view.subviews.forEach { walk($0, depth: depth + 1) }
             }
         }
-        walk(host.view, depth: 0)
+        walk(root, depth: 0)
         return found
     }
 
