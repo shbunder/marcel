@@ -5,22 +5,28 @@ Through the app's endpoint, with the scripted model and the test's clock (Sunday
 """
 
 import asyncio
+import contextlib
 import functools
+import json
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import anyio.to_thread
 import pytest
-from pydantic_ai.messages import ModelMessage, UserPromptPart
+from pydantic_ai import RunContext
+from pydantic_ai.capabilities import Capability
+from pydantic_ai.messages import ModelMessage, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.toolsets import FunctionToolset
 
-from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED
+from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MemberDeps
 from marcel_agent.config import Settings
+from marcel_agent.connections import members_token
 from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, NEEDS_YOU, job_note_in
 from marcel_agent.jobs import UnreadableJobsError
 from tests.support.app_driver import AppDriver, start_marcel, turn_body
@@ -28,8 +34,10 @@ from tests.support.app_driver import AppDriver, start_marcel, turn_body
 ANN = {'Authorization': 'Bearer ann-app-token'}
 BEN = {'Authorization': 'Bearer ben-app-token'}
 ANNS_PHONE = 'a1' * 32
+BENS_PHONE = 'b2' * 32
 NOW = datetime(2026, 12, 13, 9, 0)
 BINS = 'Remind Ann to put the bins out.'
+FOOTBALL = 'Remind Ben of football.'
 ANSWER_NOT_KEPT = f'This job was started, but its answer could not be kept, so it may or may not have been done: {BINS}'
 
 
@@ -199,25 +207,28 @@ GPT_5 = Settings(model='openai:gpt-5')
 BOTH_STORES = pytest.mark.parametrize('settings', [CLAUDE, GPT_5], ids=['claude', 'gpt-5'])
 
 
+@pytest.mark.parametrize('member', ['ann', 'ben'])
 @BOTH_STORES
 def test_no_message_from_the_member_starts_while_the_note_is_written(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, member: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    busy_while_saving: list[bool] = []
+    busy_while_saving: list[list[str]] = []
     with start_marcel(settings) as marcel:
-        write = marcel.conversations.of('ann').write_record
+        write = marcel.conversations.of(member).write_record
 
         async def watched(record: Any, **kwargs: Any) -> Any:
-            if record.conversation_id == 'ann':
-                busy_while_saving.append(marcel.server.state.turns.running('ann'))
+            if record.conversation_id == member:
+                turns = marcel.server.state.turns
+                busy_while_saving.append([each for each in ('ann', 'ben') if turns.running(each)])
             return await write(record, **kwargs)
 
-        marcel.jobs.add('ann', BINS, NOW, 'once')
-        monkeypatch.setattr(marcel.conversations.of('ann'), 'write_record', watched)
+        marcel.jobs.add(member, BINS, NOW, 'once')
+        monkeypatch.setattr(marcel.conversations.of(member), 'write_record', watched)
 
         marcel.run_due_jobs()
 
-    assert busy_while_saving == [True]
+    # The member alone: the rest of the family can go on talking to Marcel.
+    assert busy_while_saving == [[member]]
 
 
 def test_the_note_says_when_the_job_ran(marcel: AppDriver) -> None:
@@ -808,7 +819,10 @@ def stop_before_the_note_is_off_the_job_list(marcel: AppDriver, monkeypatch: pyt
 
     with monkeypatch.context() as patched:
         patched.setattr(marcel.jobs, 'forget', stopped)
-        with pytest.raises(OSError, match='stopped before the job list was written'):
+        with (
+            the_round_ends_for_everyone(marcel),
+            pytest.raises(OSError, match='stopped before the job list was written'),
+        ):
             marcel.run_due_jobs()
 
 
@@ -1062,6 +1076,16 @@ async def goes_away(messages: list[ModelMessage], info: AgentInfo) -> AsyncItera
     raise RuntimeError('the model went away')
 
 
+@contextlib.contextmanager
+def the_round_ends_for_everyone(marcel: AppDriver) -> Generator[None]:
+    """`run_due` fails as soon as one member's round does, while another member's still runs. What the test broke
+    must stay broken until theirs has ended too."""
+    yield
+    portal = marcel.client.portal
+    assert portal is not None
+    portal.call(nothing_else_moves)
+
+
 def a_round_on_a_full_disk(marcel: AppDriver, monkeypatch: pytest.MonkeyPatch, *, reply: Any = bins_tonight) -> None:
     """One round of jobs in which what a job did cannot be written in the job file."""
 
@@ -1072,6 +1096,7 @@ def a_round_on_a_full_disk(marcel: AppDriver, monkeypatch: pytest.MonkeyPatch, *
         patched.setattr(marcel.jobs, 'finish', full)
         with (
             marcel.agent.override(model=FunctionModel(stream_function=reply)),
+            the_round_ends_for_everyone(marcel),
             pytest.raises(OSError, match='the disk is full'),
         ):
             marcel.run_due_jobs()
@@ -1258,3 +1283,230 @@ def test_a_missed_job_is_never_noted_as_started_when_the_job_file_can_be_written
         assert stored_notes(marcel) == [f'This job was missed: it was due on Sunday 13 December at 09:00. {BINS}']
         assert told_to(marcel) == [JOB_FAILED]
         assert marcel.model.sent == []
+
+
+# MAR-22: whose job it is. Ann is the family's first member, so a mistake that takes the first one shows only in
+# what happens to Ben's jobs, and only when both have a phone.
+
+
+def both_phones(marcel: AppDriver) -> None:
+    phone(marcel)
+    response = marcel.client.put('/push', json={'address': BENS_PHONE, 'sandbox': True}, headers=BEN)
+    assert response.status_code == 204, response.text
+
+
+def told_on(marcel: AppDriver) -> dict[str, list[str]]:
+    """What each member's phone was told."""
+    by_phone = {ANNS_PHONE: 'ann', BENS_PHONE: 'ben'}
+    told: dict[str, list[str]] = {'ann': [], 'ben': []}
+    for to, _, body in marcel.pushed:
+        told[by_phone[to.address]].append(body)
+    return told
+
+
+def notes_of_both(marcel: AppDriver) -> dict[str, list[str]]:
+    return {member: stored_notes(marcel, member) for member in ('ann', 'ben')}
+
+
+async def bens_goes_wrong(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    """Ann's job is done and Ben's fails, so each has an answer and a notification of their own."""
+    yield 'Bins tonight.'
+    if FOOTBALL in str(messages):
+        raise RuntimeError('the model went away')
+
+
+BENS_FAILED = f'This job could not be done this time: {FOOTBALL}'
+
+
+def test_each_members_job_runs_with_their_own_memory_and_connections() -> None:
+    secrets = ('The bike code is 1111.', 'The bike code is 2222.')
+    mailbox = FunctionToolset[MemberDeps]()
+
+    @mailbox.tool
+    def whose_mailbox(ctx: RunContext[MemberDeps]) -> str:
+        """A connection: it knows the caller by the token a gateway is sent."""
+        return members_token(ctx)
+
+    async def looks_around(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        returned = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if 'Now is the time for a job' not in str(messages):
+            if returned:
+                yield 'Noted.'
+            else:
+                secret = next(secret for secret in secrets if secret in str(messages))
+                yield {0: DeltaToolCall(name='write_memory', json_args=json.dumps({'content': secret}))}
+        elif returned:
+            remembered = [secret for secret in secrets if secret in str(messages)]
+            yield f'{returned[0].content}: {remembered}'
+        else:
+            yield {0: DeltaToolCall(name='whose_mailbox', json_args='{}')}
+
+    with start_marcel(connections=[Capability[MemberDeps](id='mail', toolsets=[mailbox])]) as marcel:
+        with marcel.agent.override(model=FunctionModel(stream_function=looks_around)):
+            marcel.say('ann', secrets[0])
+            marcel.say('ben', secrets[1])
+            marcel.jobs.add('ann', BINS, NOW, 'once')
+            marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+
+            marcel.run_due_jobs()
+
+        assert notes_of_both(marcel) == {
+            'ann': [f'ann-gateway-token: {[secrets[0]]}'],
+            'ben': [f'ben-gateway-token: {[secrets[1]]}'],
+        }
+
+
+@pytest.mark.parametrize('member', ['ann', 'ben'])
+def test_only_the_phone_of_the_member_whose_job_it_was_is_told(marcel: AppDriver, member: str) -> None:
+    both_phones(marcel)
+    marcel.jobs.add(member, BINS, NOW, 'once')
+
+    marcel.run_due_jobs()
+
+    assert told_on(marcel) == {'ann': [], 'ben': []} | {member: [JOB_DONE]}
+
+
+def test_in_one_round_each_member_gets_their_own_note_and_notification(marcel: AppDriver) -> None:
+    both_phones(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+
+    with marcel.agent.override(model=FunctionModel(stream_function=bens_goes_wrong)):
+        marcel.run_due_jobs()
+
+    assert notes_of_both(marcel) == {'ann': ['Bins tonight.'], 'ben': [BENS_FAILED]}
+    assert told_on(marcel) == {'ann': [JOB_DONE], 'ben': [JOB_FAILED]}
+
+
+def test_answers_that_waited_in_memory_and_their_notifications_each_reach_their_own_member(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both_phones(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+    a_round_on_a_full_disk(marcel, monkeypatch, reply=bens_goes_wrong)
+    meanwhile = (notes_of_both(marcel), told_on(marcel))
+
+    marcel.run_due_jobs()
+
+    assert meanwhile == ({'ann': [], 'ben': []}, {'ann': [], 'ben': []})
+    assert notes_of_both(marcel) == {'ann': ['Bins tonight.'], 'ben': [BENS_FAILED]}
+    assert told_on(marcel) == {'ann': [JOB_DONE], 'ben': [JOB_FAILED]}
+
+
+@pytest.mark.parametrize('member', ['ann', 'ben'])
+def test_what_waits_for_one_member_is_taken_up_when_nothing_waits_for_another(
+    marcel: AppDriver, member: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(to: Any, *, body: str) -> None:
+        raise OSError('the push addresses cannot be read')
+
+    nothing: dict[str, list[str]] = {'ann': [], 'ben': []}
+    both_phones(marcel)
+    marcel.jobs.add(member, BINS, NOW, 'once')
+    a_round_on_a_full_disk(marcel, monkeypatch)
+    # First the answer is all that waits, then the notification is.
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.server.state.jobs.push, 'answered', broken)
+        with pytest.raises(OSError, match='the push addresses cannot be read'):
+            marcel.run_due_jobs()
+    meanwhile = (notes_of_both(marcel), told_on(marcel))
+
+    marcel.run_due_jobs()
+
+    assert meanwhile == (nothing | {member: ['Bins tonight.']}, nothing)
+    assert told_on(marcel) == nothing | {member: [JOB_DONE]}
+
+
+def test_notifications_that_could_not_be_sent_each_reach_their_own_member_later(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(member: Any, *, body: str) -> None:
+        raise OSError('the push addresses cannot be read')
+
+    both_phones(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.server.state.jobs.push, 'answered', broken)
+        with (
+            marcel.agent.override(model=FunctionModel(stream_function=bens_goes_wrong)),
+            the_round_ends_for_everyone(marcel),
+            pytest.raises(OSError, match='the push addresses cannot be read'),
+        ):
+            marcel.run_due_jobs()
+
+    marcel.run_due_jobs()
+    marcel.run_due_jobs()
+
+    assert told_on(marcel) == {'ann': [JOB_DONE], 'ben': [JOB_FAILED]}
+
+
+@BOTH_STORES
+def test_notes_that_could_not_be_taken_off_the_job_list_are_each_kept_once_by_their_own_member(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with start_marcel(settings) as marcel:
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+        with marcel.agent.override(model=FunctionModel(stream_function=bens_goes_wrong)):
+            stop_before_the_note_is_off_the_job_list(marcel, monkeypatch)
+        still_listed = [len(marcel.jobs.outcomes(member)) for member in ('ann', 'ben')]
+
+        marcel.run_due_jobs()
+
+        assert still_listed == [1, 1]
+        assert notes_of_both(marcel) == {'ann': ['Bins tonight.'], 'ben': [BENS_FAILED]}
+        assert [marcel.jobs.outcomes(member) for member in ('ann', 'ben')] == [[], []]
+
+
+@pytest.mark.parametrize('member', ['ann', 'ben'])
+def test_a_job_that_was_missed_or_cut_off_is_told_to_its_own_member_only(marcel: AppDriver, member: str) -> None:
+    both_phones(marcel)
+    marcel.jobs.start(member, marcel.jobs.add(member, BINS, NOW, 'once'))
+    marcel.jobs.add(member, FOOTBALL, NOW, 'once')
+    marcel.clock.passes(hours=4)
+
+    marcel.run_due_jobs()
+
+    missed = f'This job was missed: it was due on Sunday 13 December at 09:00. {FOOTBALL}'
+    nothing: dict[str, list[str]] = {'ann': [], 'ben': []}
+    assert notes_of_both(marcel) == nothing | {member: [ANSWER_NOT_KEPT, missed]}
+    assert told_on(marcel) == nothing | {member: [JOB_FAILED]}
+
+
+@pytest.mark.parametrize(('busy', 'free'), [('ann', 'ben'), ('ben', 'ann')])
+def test_a_note_waits_for_its_own_members_conversation_and_not_for_anothers(
+    busy: str, free: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A minute to say the question was shown: on a slow computer the phone would otherwise be told of that too.
+    monkeypatch.setattr('tests.support.app_driver.SEEN_WITHIN', 60)
+    with start_marcel() as marcel:
+        both_phones(marcel)
+        marcel.ask_marcel_to_send_a_mail(busy)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        marcel.jobs.add('ben', BINS, NOW, 'once')
+
+        with marcel.agent.override(model=FunctionModel(stream_function=bins_tonight)):
+            marcel.run_due_jobs()
+
+        assert notes_of_both(marcel) == {busy: [], free: ['Bins tonight.']}
+        # Only the note waits: both phones are told.
+        assert told_on(marcel) == {'ann': [JOB_DONE], 'ben': [JOB_DONE]}
+
+
+@pytest.mark.parametrize(('busy', 'free'), [('ann', 'ben'), ('ben', 'ann')])
+def test_a_note_waits_while_its_own_member_is_answered_and_not_while_another_is(
+    marcel: AppDriver, busy: str, free: str
+) -> None:
+    marcel.say_and_lose_the_connection(busy, 'Tell me a long story', marcel_finishes=False)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.jobs.add('ben', BINS, NOW, 'once')
+
+    with marcel.agent.override(model=FunctionModel(stream_function=bins_tonight)):
+        marcel.run_due_jobs()
+    meanwhile = notes_of_both(marcel)
+    marcel.let_marcel_finish()
+    marcel.wait_for_the_reply(busy)
+
+    assert meanwhile == {busy: [], free: ['Bins tonight.']}
