@@ -187,6 +187,10 @@ class AppDriver:
         assert response.status_code == 200, response.text
         return response.json()['token']
 
+    def tap(self, link: str) -> Response:
+        """Open the pairing link in a browser. What follows the # stays in the browser, as on a real phone."""
+        return self.client.get(link.partition('#')[0].removeprefix(ADDRESS))
+
     def try_to_pair(self, link: str) -> Response:
         address, _, code = link.partition('/pair#')
         assert address == ADDRESS, link

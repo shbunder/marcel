@@ -42,7 +42,7 @@ have only ever run in the simulator. It is linked at `refs/marcel-src/ios`.
 
 **Works today in the backend:** the owner adds a member with a command, which prints a
 pairing link that works once and for 24 hours; the app trades the code in the link for its app
-token. The first member added is the owner. "Create your Marcel" follows pairing, in three
+token. Tapped in Messages, the link opens a plain page in the browser that says to paste it in the app. The first member added is the owner. "Create your Marcel" follows pairing, in three
 steps: avatar, name, tone. Invites from inside the app, and the first win, are not built.
 
 The app token is kept in the iPhone's Keychain. Face ID to open the app is a setting, on by default.

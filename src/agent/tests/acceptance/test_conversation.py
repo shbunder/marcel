@@ -54,6 +54,17 @@ def test_a_pairing_link_works_once(marcel: AppDriver) -> None:
     assert marcel.try_to_pair(link).status_code == 404
 
 
+def test_a_member_who_taps_the_pairing_link_is_told_to_paste_it_in_the_app(marcel: AppDriver) -> None:
+    link = marcel.add_member('Cas')
+
+    page = marcel.tap(link)
+
+    assert page.status_code == 200
+    assert 'Open the Marcel app and paste this link' in page.text
+    # Looking at the page does not use the link up.
+    assert marcel.say_with(marcel.pair(link), 'Hello') == 'Heard 1. Last: Hello'
+
+
 def test_marcel_asks_first_and_acts_once_the_member_agrees(marcel: AppDriver) -> None:
     question = marcel.ask_marcel_to_send_a_mail('ann')
     assert marcel.outbox == []

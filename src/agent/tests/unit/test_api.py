@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import replace
+from html.parser import HTMLParser
 
 import pytest
 from httpx2 import Response
@@ -101,6 +102,65 @@ def test_a_pairing_code_far_longer_than_any_real_one_is_refused_unread(marcel: A
     # Anyone on the internet can call this address, so it does not take in whatever it is sent.
     assert marcel.client.post('/pair', json={'code': 'x' * 200}).status_code == 404
     assert marcel.client.post('/pair', json={'code': 'x' * 201}).status_code == 422
+
+
+class _Page(HTMLParser):
+    """The tags and attributes of a page, as a browser reads them."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.tags: set[str] = set()
+        self.attributes: set[str] = set()
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.add(tag)
+        self.attributes.update(name for name, _ in attrs)
+
+
+def test_the_page_at_the_pairing_link_is_not_kept_and_does_not_pass_its_address_on(marcel: AppDriver) -> None:
+    page = marcel.client.get('/pair')
+
+    assert page.status_code == 200
+    assert page.headers['content-type'] == 'text/html; charset=utf-8'
+    assert page.headers['cache-control'] == 'no-store'
+    assert page.headers['referrer-policy'] == 'no-referrer'
+
+
+def test_the_page_at_the_pairing_link_holds_no_script_and_loads_nothing(marcel: AppDriver) -> None:
+    page = marcel.client.get('/pair')
+
+    # Only these: no script, image, frame, form or link to anything, and no attribute that names an address
+    # or runs something, such as src, href or onload.
+    shown = _Page(page.text)
+    assert shown.tags == {'html', 'head', 'meta', 'title', 'style', 'body', 'main', 'h1', 'p'}
+    assert shown.attributes == {'lang', 'charset', 'name', 'content'}
+    assert 'url(' not in page.text
+    assert '@import' not in page.text
+    # And the browser is told to refuse them, whatever the page says.
+    assert page.headers['content-security-policy'] == "default-src 'none'; style-src 'unsafe-inline'"
+
+
+def test_the_page_at_the_pairing_link_is_readable_on_a_phone_in_light_and_dark(marcel: AppDriver) -> None:
+    page = marcel.client.get('/pair').text
+
+    assert '<h1>Open the Marcel app and paste this link</h1>' in page
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    assert 'color-scheme: light dark;' in page
+
+
+def test_the_page_at_the_pairing_link_is_the_same_for_everyone(marcel: AppDriver) -> None:
+    before = marcel.client.get('/pair')
+    link = marcel.add_member('Cas')
+    waiting = marcel.tap(link)
+    token = marcel.pair(link)
+    used = marcel.tap(link)
+    from_a_paired_phone = marcel.client.get('/pair', headers={'Authorization': f'Bearer {token}'})
+
+    for page in (waiting, used, from_a_paired_phone):
+        assert page.status_code == before.status_code
+        assert page.text == before.text
+        assert page.headers == before.headers
 
 
 def test_a_member_added_while_the_backend_runs_does_not_disturb_the_others(marcel: AppDriver) -> None:

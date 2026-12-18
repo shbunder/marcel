@@ -39,7 +39,7 @@ one conversation per member. It knows no connection.
 
 | File | What it does | State |
 |---|---|---|
-| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `POST /agent/seen` is the app saying it has shown the end of the turn by this run id, so the phone is not told of it (PUSH-3). `GET /conversation` gives the newest part of the conversation so far, with the member's assistant's current name, tone and avatar. `PATCH /assistant` changes any of the three for the member, and nothing else of theirs (AVATAR-2). `POST /pair` pairs a new phone and says who it belongs to and what their assistant is called. `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. The app's connection screens, relayed to the family's connection service for the member: `GET /connections`, `POST /connections/<id>/sign-in`, `POST /connections/<id>/switch-off` (below). The member's side chats under `/side-chats` (below). | built |
+| `marcel_agent/api.py` | The door. `POST /agent` runs one turn for the member the app token belongs to and streams events back. `GET /agent` gives that member's latest turn again, for an app that lost its connection. `POST /agent/seen` is the app saying it has shown the end of the turn by this run id, so the phone is not told of it (PUSH-3). `GET /conversation` gives the newest part of the conversation so far, with the member's assistant's current name, tone and avatar. `PATCH /assistant` changes any of the three for the member, and nothing else of theirs (AVATAR-2). `POST /pair` pairs a new phone and says who it belongs to and what their assistant is called. `GET /pair` is a plain page for a member who taps the pairing link and lands in a browser; its text is in `marcel_agent/pairing_page.py` (BE-13). `GET /.well-known/jwks.json` gives the public key connection services check notes with. `GET /health`. The app's connection screens, relayed to the family's connection service for the member: `GET /connections`, `POST /connections/<id>/sign-in`, `POST /connections/<id>/switch-off` (below). The member's side chats under `/side-chats` (below). | built |
 | `marcel_agent/side_chats.py` | Side chats (ADR-017): starting one, listing, finding and deleting a member's own, titling one after its first message, what a new side chat is told of the main conversation, and adding a note from a side chat to the end of the main conversation. | built |
 | `marcel_agent/turns.py` | Keeps a turn going on the server when the app's connection drops, and keeps each member's latest turn so the app can ask for it again. One turn per member at a time, and one per side chat. A member's turn the app has not said it showed within 10 seconds of its end is announced on the phone (PUSH-3): the connection alone cannot tell, as a phone that vanishes without closing seems to read to the end. A new message counts as having seen the turn before it. | built; kept in memory only |
 | `marcel_agent/family.py` | Who belongs to the family, their role, their daily limit, and their assistant's name (1 to 30 characters on one line, no `<` or `>`, Marcel unless given), tone (plain, warm or playful) and avatar (the app's short code, such as `giraffe-00k8-0jeq`; none until picked, and the model is never told it). Keeps `family.json`. Pairs a new phone: a one-time code is traded for an app token. Codes and app tokens are stored only as a hash. | built |
@@ -256,7 +256,9 @@ server's files, one work folder per member. Anything outside goes through a conn
 - Each app holds one **app token**. marcel-agent stores only its hash **(built)**.
 - A phone gets its app token by **pairing (built)**: the owner adds the member with a command,
   which prints a link holding a one-time code, good for 24 hours. The app sends the code to
-  `POST /pair` and gets the token back, once.
+  `POST /pair` and gets the token back, once. The code comes after the `#` in the link, which a browser
+  never sends: whoever opens the link in a browser gets the same plain page, with no script in it and
+  nothing loaded, that says to paste the link in the app.
 - For each member marcel-agent holds that member's **connections token** and passes it on to
   an older gateway service; a kit service gets a signed note instead. The model never sees
   either token.
@@ -336,7 +338,8 @@ Decided by the owner on 2026-12-12:
 - **Approval is checked on the server.** The history is kept on the server, so an app cannot
   approve a call the model never made.
 - **marcel-agent publishes no description of itself** and answers nothing without an app
-  token, except `/health` and `/pair`, which needs a pairing code that has not been used **(built)**.
+  token, except `/health`, the public key for connection services, the plain page at the pairing link, and
+  `POST /pair`, which needs a pairing code that has not been used **(built)**.
 - **If Claude refuses or is down,** an older Claude model answers instead **(built, configurable)**.
 
 ## Known gaps
