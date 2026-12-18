@@ -19,12 +19,14 @@ One session does this and builds nothing itself. The round never stops for one s
 3. **Land in groups.** Take built stories that belong together, then
    `make land BRANCHES="story/a story/b"`. It checks them once, together, and puts what passed on main.
    A branch that fails or clashes goes back to its builder. Never fix it yourself. It sees only branches in
-   this computer's copy of the repository: fetch a branch built elsewhere first.
+   this computer's copy of the repository: fetch a branch built elsewhere first. Bugs are planted only in
+   the files the group changed; every file is done at night, so look at that run each morning. A group that
+   changes the app lands only on a Mac: anywhere else nothing lands, and nobody is sent back for it.
 4. **Put the group on the test Marcel**, never on the family's live one. Name the version.
 5. **Hand it to the functional testers**: intelligence and the app. They test that version while the
    builders are already on the next group.
 6. **Proven** means the testers found nothing that breaks the story. Only a proven version may go to live,
-   and only when the owner agrees.
+   and only when the owner agrees, and only from a commit on which a full run on every file has passed.
 7. Keep the board up to date at each step. The owner reads only that.
 
 Messages between sessions are for a question that one session can answer and that stops the work. Status

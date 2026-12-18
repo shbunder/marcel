@@ -7,39 +7,81 @@ and checked once, together. Passed: exactly what was checked goes to main on Git
 each is checked again alone, so the good ones land and the bad one is named.
 
 What the branches change decides what is checked: marcel-agent, the kit, the app, or nothing for
-words only. When somebody changes main during the checks, words are taken in; code means checking
-again.
+words only. Bugs are planted only in the files they changed (factory/plant.py says which); the full
+run on all files is at night. A group that changes the app lands only on a machine with Xcode.
+
+When somebody changes main during the checks, words are taken in; code means checking again.
 """
 
 import argparse
 import fcntl
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import chain, compress
 from pathlib import Path
 
-KIT = 'make -C src/kit check-all'
-AGENT = 'make -C src/agent check-all'
+from factory.plant import files_to_plant
+
+KIT = 'make -C src/kit check'
+AGENT = 'make -C src/agent check other-provider'
 APP = 'make -C src/ios check'
 _INSTALL = ('make -C src/agent install', 'make -C src/kit install')
 _TRIES = 3
+_NEEDS_A_MAC = (
+    'NOTHING landed: this group changes the app (src/ios/), and this machine has no xcodebuild. Land it on a Mac.'
+)
 
 type Checker = Callable[[Path, tuple[str, ...]], bool]
 """Runs these checks in this folder: did all of them pass?"""
 
 
-def checks_for(files: Iterable[str]) -> tuple[str, ...]:
-    """The checks a change to these files needs. marcel-agent's tests start real kit services, and
-    the kit is measured by the scripts in this folder, so each of those two needs both."""
-    paths = tuple(files)
-    kit = any(path.startswith(('src/kit/', 'src/agent/factory/')) for path in paths)
-    agent = kit or any(path.startswith('src/agent/') for path in paths)
-    app = any(path.startswith('src/ios/') for path in paths)
-    return tuple(check for check, needed in ((KIT, kit), (AGENT, agent), (APP, app)) if needed)
+@dataclass(frozen=True)
+class Plan:
+    """What a change needs before it may land."""
+
+    checks: tuple[str, ...]
+    planted: tuple[str, ...]
+    """Where bugs are planted, in words."""
+
+
+def _planting(tree: Path, package: str, changed: list[str] | None) -> Plan:
+    files = files_to_plant(tree, package, changed)
+    if files is None:
+        return Plan((f'make -C {package} mutation',), (f'all files of {package}',))
+    if not files:
+        return Plan((), ())
+    return Plan(
+        (f'make -C {package} mutation-changed PLANT_IN="{" ".join(files)}"',),
+        tuple(f'{package}/{file}' for file in files),
+    )
+
+
+def _touches(changed: list[str] | None, *folders: str) -> bool:
+    """When nobody knows what changed, everything did."""
+    return changed is None or any(path.startswith(folders) for path in changed)
+
+
+def plan(tree: Path, changed: list[str] | None) -> Plan:
+    """The checks a change to these files needs, the slow planting last. marcel-agent's tests start
+    real kit services, and the kit is measured by the scripts in this folder, so each of those two
+    needs both."""
+    kit = _touches(changed, 'src/kit/', 'src/agent/factory/')
+    agent = kit or _touches(changed, 'src/agent/')
+    app = _touches(changed, 'src/ios/')
+    checks = tuple(compress((KIT, AGENT, APP), (kit, agent, app)))
+    packages = compress(('src/kit', 'src/agent'), (kit, agent))
+    planting = [_planting(tree, package, changed) for package in packages]
+    return Plan(
+        checks + tuple(chain.from_iterable(part.checks for part in planting)),
+        tuple(chain.from_iterable(part.planted for part in planting)),
+    )
 
 
 def _clean_environment() -> dict[str, str]:
@@ -53,7 +95,7 @@ def run_checks(tree: Path, checks: tuple[str, ...]) -> bool:
     with tempfile.TemporaryDirectory() as temporary:
         environment = {**_clean_environment(), 'PYTEST_DEBUG_TEMPROOT': temporary}
         return all(
-            subprocess.run(command.split(), cwd=tree, env=environment).returncode == 0
+            subprocess.run(shlex.split(command), cwd=tree, env=environment).returncode == 0
             for command in (*_INSTALL, *checks)
         )
 
@@ -78,6 +120,10 @@ class Report:
     clashed: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
     """Passed, but main kept changing while they were checked."""
+    planted: tuple[str, ...] = ()
+    """Where bugs were planted, for what landed."""
+    needs_mac: bool = False
+    """The group changes the app, and this machine cannot check that. Nothing of it was tried."""
 
     def __add__(self, other: 'Report') -> 'Report':
         return Report(
@@ -85,16 +131,23 @@ class Report:
             self.failed + other.failed,
             self.clashed + other.clashed,
             self.unsettled + other.unsettled,
+            tuple(dict.fromkeys(self.planted + other.planted)),
         )
 
     def lines(self) -> list[str]:
+        if self.needs_mac:
+            return [_NEEDS_A_MAC]
         kinds = (
             ('landed', self.landed),
             ('FAILED the checks', self.failed),
             ('CLASHES with main or a branch before it', self.clashed),
             ('NOT landed, main kept changing, try again', self.unsettled),
         )
-        return [f'{says}: {name}' for says, names in kinds for name in names]
+        lines = [f'{says}: {name}' for says, names in kinds for name in names]
+        if self.landed:
+            places = ', '.join(self.planted) or 'no file, none that gets them was changed'
+            lines.append(f'planted bugs in: {places}. The full run on all files is at night.')
+        return lines
 
 
 @contextmanager
@@ -136,14 +189,23 @@ class _Landing:
                 _git(self.tree, 'merge', '--abort')
         return fits
 
-    def _changed(self, old: str, new: str) -> list[str]:
-        return _git(self.tree, 'diff', '--name-only', old, new).splitlines()
+    def _changed(self, *between: str) -> list[str] | None:
+        """The files, a moved one under both its names. None when git cannot tell."""
+        done = _try_git(self.tree, 'diff', '--name-only', '--no-renames', '-z', *between)
+        return done.stdout.split('\0')[:-1] if done.returncode == 0 else None
+
+    def _needs_a_mac(self, branches: Sequence[str]) -> bool:
+        """Looks at each branch on its own: one that clashes would not be in the merged folder."""
+        if shutil.which('xcodebuild'):
+            return False
+        main = self._newest_main()
+        return any(_touches(self._changed(f'{main}...{branch}'), 'src/ios/') for branch in branches)
 
     def _push(self, base: str) -> bool:
         """What was checked goes to main. Words that came to main meanwhile are taken in first."""
         newest = self._newest_main()
         if newest != base and (
-            checks_for(self._changed(base, newest))
+            plan(self.tree, self._changed(base, newest)).checks
             or _try_git(self.tree, 'merge', '-m', 'Land on the newest main', newest).returncode != 0
         ):
             return False
@@ -155,14 +217,16 @@ class _Landing:
             base = self._newest_main()
             fits = self._merge(base, branches)
             clashed = tuple(branch for branch in branches if branch not in fits)
-            checks = checks_for(self._changed(base, 'HEAD'))
-            if checks and not self.check(self.tree, checks):
+            needed = plan(self.tree, self._changed(base, 'HEAD'))
+            if needed.checks and not self.check(self.tree, needed.checks):
                 return Report(failed=tuple(fits), clashed=clashed)
             if self._push(base):
-                return Report(landed=tuple(fits), clashed=clashed)
+                return Report(landed=tuple(fits), clashed=clashed, planted=needed.planted)
         return Report(unsettled=tuple(branches))
 
     def land(self, branches: Sequence[str]) -> Report:
+        if self._needs_a_mac(branches):
+            return Report(needs_mac=True)
         report = self.together(branches)
         if len(report.failed) > 1:
             alone = [self.together([branch]) for branch in report.failed]
