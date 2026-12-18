@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 import mcp.types as mcp_types
+from mcp import MCPError
 from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
@@ -55,6 +56,10 @@ MANY_GROUPS = 15
 
 ANSWERS_WITHIN = 5.0
 """Seconds a connection service is given to open a session. One that takes longer counts as not answering."""
+
+LISTS_WITHIN = 5.0
+"""Seconds an open session is given to list the service's tools. One that takes longer counts as not
+answering. Only the list: a tool call may take long."""
 
 _log = logging.getLogger(__name__)
 
@@ -159,6 +164,16 @@ def _written(value: Any) -> str:
 class _ConnectionService(MCPToolset[MemberDeps]):
     """One connection service, as the member of this turn may use it."""
 
+    def __init__(self, url: str, *, lists_within: float, **settings: Any) -> None:
+        """`lists_within`: seconds it is given to list its tools. A tool call keeps the library's own limit."""
+        super().__init__(url, **settings)
+        self.lists_within = lists_within
+
+    async def list_tools(self) -> list[mcp_types.Tool]:
+        """The service's tools. Raises TimeoutError when they do not come in time."""
+        async with asyncio.timeout(self.lists_within):
+            return await super().list_tools()
+
     def _is_kit(self) -> bool:
         return KIT in (self.capabilities.experimental or [])
 
@@ -173,17 +188,24 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
-        """Ask the member first, unless the tool only reads, in the tool's own words if it has them."""
-        declaration = declared(tool.tool_def, kit=self._is_kit())
-        if not declaration.reads and not ctx.tool_call_approved:
-            raise ApprovalRequired(metadata=declaration.approval(tool_args))
+        self._ask_first(tool_args, ctx, tool)
         # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
         # connection service offers yet, so no test can tell it from None. KIT-1b.
         return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
 
+    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]) -> None:
+        """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
+        declaration = declared(tool.tool_def, kit=self._is_kit())
+        if not declaration.reads and not ctx.tool_call_approved:
+            raise ApprovalRequired(metadata=declaration.approval(tool_args))
+
 
 def connections_toolset(
-    url: str, *, kits: Sequence['KitService'] = (), answers_within: float = ANSWERS_WITHIN
+    url: str,
+    *,
+    kits: Sequence['KitService'] = (),
+    answers_within: float = ANSWERS_WITHIN,
+    lists_within: float = LISTS_WITHIN,
 ) -> AbstractToolset[MemberDeps]:
     """Tools from a gateway, opened per turn with the member's own connections token.
 
@@ -200,13 +222,14 @@ def connections_toolset(
         auth=members_token,
         tool_error_behavior='failed',
         init_timeout=answers_within,
+        lists_within=lists_within,
     )
     return connected.defer_loading()
 
 
 class _Gateway(_ConnectionService):
-    """A gateway such as the first Harry, as one turn uses it. One that cannot be reached leaves the turn
-    going without its tools, and the AI is told so."""
+    """A gateway such as the first Harry, as one turn uses it. One that cannot be reached, or does not
+    give its list of tools, leaves the turn going without its tools, and the AI is told so."""
 
     def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
         super().__init__(url, **settings)
@@ -229,7 +252,8 @@ class _Gateway(_ConnectionService):
             return self
 
     async def __aexit__(self, *args: Any) -> bool | None:
-        if self._down:
+        # A gateway that was never reached has nothing to close. One that hung later has.
+        if not self.is_running:
             return None
         return await super().__aexit__(*args)
 
@@ -242,7 +266,15 @@ class _Gateway(_ConnectionService):
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
         if self._down:
             return {}
-        tools = await super().get_tools(ctx)
+        try:
+            tools = await super().get_tools(ctx)
+        except TimeoutError as error:
+            _log.warning(
+                'The gateway at %s opened a session but did not give its list of tools', self._url, exc_info=error
+            )
+            # The library lists the tools before it asks for the instructions, so the AI is told at once.
+            self._down = True
+            return {}
         held = _held_by(self._kits)
         for name in tools.keys() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
@@ -386,10 +418,16 @@ class _Group(_ConnectionService):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
+        self._ask_first(tool_args, ctx, tool)
         try:
+            # The MCP library needs the list once per session, to check an answer, and would ask for it after
+            # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
+            # The first call also opens the session, within the same limit.
+            await self.list_tools()
             return await super().call_tool(name, tool_args, ctx, tool)
-        except (RuntimeError, httpx2.HTTPError) as error:
-            # The library reports a service it cannot reach as a RuntimeError, caused by the HTTP error.
+        except (RuntimeError, httpx2.HTTPError, TimeoutError, MCPError) as error:
+            # The library reports a service it cannot reach as a RuntimeError, caused by the HTTP error. The last
+            # two come from the list alone: of a call, the library tells the AI itself.
             _log.warning('%s could not be reached at %s', name, self._url, exc_info=error)
             raise ToolFailed(not_answering(self._service)) from error
 
@@ -440,6 +478,7 @@ class KitService:
         self._notes = notes
         self._transport = transport
         self._answers_within = answers_within
+        self.lists_within = LISTS_WITHIN
         # The kit services listed before this one. A tool named like one of theirs is theirs.
         self._earlier = tuple(earlier)
         self._told: set[str] = set()
@@ -452,11 +491,15 @@ class KitService:
     def _note(self, member: str, role: str) -> 'SignedNote':
         return SignedNote(self._notes, member=member, role=role, audience=self.service)
 
+    def _reader(self, address: str, note: 'SignedNote') -> _ConnectionService:
+        """To read the service's tools with at this address, outside any turn's tools."""
+        return _ConnectionService(address, auth=note, init_timeout=self._answers_within, lists_within=self.lists_within)
+
     async def refresh(self) -> bool:
         """Read the service's groups and tools at its address for all groups. False if it did not answer;
         the last copy is kept then. Read as the owner, who may have every group; the copy is filtered
         per member."""
-        reader = MCPToolset(self.url, auth=self._note(ISSUER, 'owner'), init_timeout=self._answers_within)
+        reader = self._reader(self.url, self._note(ISSUER, 'owner'))
         try:
             async with reader:
                 # The library types this as possibly missing; it is set once the session is open,
@@ -525,6 +568,7 @@ class KitService:
             tools=[tool for tool in tools if _starts_loaded(tool) is starting],
             tool_error_behavior='failed',
             init_timeout=self._answers_within,
+            lists_within=self.lists_within,
         )
 
     async def loaded(self, capability: object, ctx: RunContext[MemberDeps]) -> str | None:
@@ -538,9 +582,7 @@ class KitService:
         if group is None:
             return None
         address = f'{self.url}/{group}'
-        checker = MCPToolset(
-            address, auth=self._note(ctx.deps.member_id, ctx.deps.role), init_timeout=self._answers_within
-        )
+        checker = self._reader(address, self._note(ctx.deps.member_id, ctx.deps.role))
         try:
             async with checker:
                 listed = await checker.list_tools()

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import httpx2
 import jwt
@@ -20,9 +20,11 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import ToolAnnotations, ToolDefinition
-from pydantic_ai.toolsets import DeferredLoadingToolset
+from pydantic_ai.toolsets import AbstractToolset, DeferredLoadingToolset, WrapperToolset
+from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import MemberDeps, build_agent
@@ -30,6 +32,7 @@ from marcel_agent.config import Settings
 from marcel_agent.connections import (
     KIT,
     MANY_GROUPS,
+    NOT_ANSWERING_LINE,
     Copy,
     Declaration,
     Group,
@@ -43,6 +46,7 @@ from marcel_agent.connections import (
 from marcel_agent.family import Assistant, Role
 from marcel_agent.notes import Notes
 from tests.support.held_port import address_of, hold_a_port, never_accepting, silent
+from tests.support.listing_service import SLOW_TOOL_TAKES, listing_service
 
 
 def _ctx(token: str = 'ann-gateway', member: str = 'ann', role: Role = 'owner') -> RunContext[MemberDeps]:
@@ -801,6 +805,175 @@ def test_a_kit_service_that_hangs_is_given_up_on_at_the_start_at_a_load_and_at_a
 
     assert said == _not_answering('fam')
     assert seen.answers == [_not_answering('fam')]
+
+
+# A service that opens its session and only then hangs, on its list of tools (MAR-59). Only the listing
+# is handed a short time; opening keeps its five seconds, so a busy computer does not change what is tested.
+
+ERAS = pytest.mark.parametrize('era', ['modern', 'older'])
+AT_ONCE = 0.05
+"""Seconds a hanging list is waited for in these tests."""
+AMPLY = 60.0
+"""Seconds a healthy list gets in these tests: never reached."""
+
+
+def _ended[T](step: Callable[[], T]) -> T:
+    """What `step` gives. Run beside the test, so that one that waits for the library's five minutes fails
+    the test instead. The twenty seconds are only that guard: no step comes near it, on a busy computer either."""
+    given: list[T] = []
+    running = threading.Thread(target=lambda: given.append(step()), daemon=True)
+    running.start()
+    running.join(timeout=20)
+    assert not running.is_alive(), 'still waiting for the list of tools'
+    assert given, 'the step failed; its error is in the output'
+    return given[0]
+
+
+def _with_weather(url: str, key: Path, *, lists_within: float) -> KitService:
+    """A kit service whose tools were read before, with one group and one tool in it."""
+    kit = KitService(url, service='fam', notes=Notes(key))
+    kit.lists_within = lists_within
+    kit.copy = Copy.of(
+        _described(_entry('weather')),
+        [_kit_tool('weather_forecast', 'weather', starts_loaded=True), _kit_tool('weather_slowly', 'weather')],
+    )
+    return kit
+
+
+def test_a_service_is_given_five_seconds_to_list_its_tools_unless_told_otherwise(tmp_path: Path) -> None:
+    assert inspect.signature(connections_toolset).parameters['lists_within'].default == 5.0
+    assert KitService(NOBODY, service='fam', notes=Notes(tmp_path / 'key.pem')).lists_within == 5.0
+
+
+@ERAS
+def test_a_gateway_that_hangs_on_its_list_is_given_up_on_and_the_other_services_tools_stay(
+    era: Literal['modern', 'older'], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    other = _weather('other', tmp_path / 'key.pem', 'weather_alerts')
+    with listing_service(era=era) as service:
+        service.listing = 'hangs'
+        gateway = connections_toolset(service.url, kits=[other], lists_within=AT_ONCE)
+        seen = _ended(lambda: _turns([other.capability()], [gateway], [('load_capability', {'id': 'other/weather'})]))
+
+    for instructions, _ in seen.shown:
+        assert gateway_not_answering(service.url) in instructions
+    assert 'weather_alerts' in {tool.name for tool in seen.shown[-1][1]}
+    # Given up on once, not again at every step of the same turn.
+    assert service.asked.count('tools/list') == 1
+    # The session that did open is closed like any other. Only the older kind has something to close.
+    assert service.asked.count('DELETE') == (1 if era == 'older' else 0)
+    told = [record for record in caplog.records if 'list of tools' in record.getMessage()]
+    assert [record.getMessage() for record in told] == [
+        f'The gateway at {service.url} opened a session but did not give its list of tools'
+    ]
+    assert told[0].exc_info is not None
+
+
+@ERAS
+def test_a_gateway_that_hangs_on_its_list_after_a_good_turn_is_told_as_a_line(era: Literal['modern', 'older']) -> None:
+    with listing_service(era=era) as service:
+        toolset = connections_toolset(service.url, lists_within=AMPLY)
+
+        def hang_from_the_second(turn: int) -> None:
+            if turn == 1:
+                service.listing = 'hangs'
+                _the_gateway_in(toolset).lists_within = AT_ONCE
+
+        seen = _ended(lambda: _turns([], [toolset], [], [], before_turn=hang_from_the_second))
+
+    down = gateway_not_answering(service.url)
+    (first_instructions, first_tools), (second_instructions, second_tools) = seen.shown
+    # What was sent before stays the same, so the prompt cache holds.
+    assert first_instructions == second_instructions == ''
+    assert [tool.name for tool in first_tools] == ['search_tools']
+    assert [tool.name for tool in second_tools] == []
+    assert down not in _lines_said(seen.sent[0])
+    assert down in _lines_said(seen.sent[1])
+
+
+def _the_gateway_in(toolset: AbstractToolset[MemberDeps]) -> Any:
+    """The gateway itself, inside the library's layer that makes its tools found by search."""
+    assert isinstance(toolset, WrapperToolset)
+    return toolset.wrapped
+
+
+def test_a_tool_call_may_take_longer_than_the_list_of_tools_may() -> None:
+    async def called(toolset: AbstractToolset[MemberDeps]) -> object:
+        ctx = RunContext(deps=_ctx().deps, model=TestModel(), usage=RunUsage())
+        async with await toolset.for_run(ctx) as running:
+            tools = await running.get_tools(ctx)
+            _the_gateway_in(running).lists_within = SLOW_TOOL_TAKES / 10
+            return await running.call_tool('weather_slowly', {}, ctx, tools['weather_slowly'])
+
+    with listing_service() as service:
+        answer = asyncio.run(called(connections_toolset(service.url, lists_within=AMPLY)))
+
+    assert 'sunny at last' in str(answer)
+
+
+@ERAS
+def test_a_kit_service_that_hangs_on_its_list_is_given_up_on_at_the_start_and_at_a_load(
+    era: Literal['modern', 'older'], tmp_path: Path
+) -> None:
+    with listing_service(era=era) as service:
+        service.listing = 'hangs'
+        kit = KitService(service.url, service='fam', notes=Notes(tmp_path / 'key.pem'))
+        kit.lists_within = AT_ONCE
+        assert _ended(lambda: asyncio.run(kit.refresh())) is False
+        first = _ended(lambda: _turns([kit.capability()], [], []))
+
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AT_ONCE)
+        said = _ended(lambda: asyncio.run(kit.loaded('fam/weather', _ctx(member='ben', role='member'))))
+
+    assert f'- fam: {NOT_ANSWERING_LINE}' in first.shown[0][0]
+    assert said == _not_answering('fam')
+    assert service.asked.count('tools/list') == 3
+
+
+@ERAS
+def test_a_tool_of_a_kit_service_that_hangs_on_its_list_is_not_called_and_the_model_is_told(
+    era: Literal['modern', 'older'], tmp_path: Path
+) -> None:
+    """The MCP library lists the tools by itself after the first call of a session. With a list that hangs,
+    the tool had done its work, and the member waited, and the model heard that the call had failed."""
+    with listing_service(era=era) as service:
+        service.listing = 'hangs'
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AT_ONCE)
+        seen = _ended(lambda: _turns([kit.capability()], [], [('weather_forecast', {})]))
+
+    assert seen.answers == [_not_answering('fam')]
+    assert 'tools/call' not in service.asked
+
+
+def test_the_first_call_of_a_group_opens_its_session_within_the_time_for_the_list(tmp_path: Path) -> None:
+    with silent() as address:
+        kit = _with_weather(address, tmp_path / 'key.pem', lists_within=AT_ONCE)
+        kit_turn = _ended(lambda: _turns([kit.capability()], [], [('weather_forecast', {}), ('weather_forecast', {})]))
+
+    assert kit_turn.answers == [_not_answering('fam')] * 2
+
+
+def test_a_kit_service_that_fails_on_its_list_is_said_not_to_answer(tmp_path: Path) -> None:
+    with listing_service() as service:
+        service.listing = 'fails'
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        seen = _turns([kit.capability()], [], [('weather_forecast', {})])
+
+    assert seen.answers == [_not_answering('fam')]
+    assert 'tools/call' not in service.asked
+
+
+def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn(tmp_path: Path) -> None:
+    with listing_service() as service:
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        seen = _turns([kit.capability()], [], [('weather_forecast', {}), ('weather_forecast', {})])
+
+    assert 'sunny, says the service' in str(seen.answers)
+    assert [method for method in service.asked if method.startswith('tools/')] == [
+        'tools/list',
+        'tools/call',
+        'tools/call',
+    ]
 
 
 class StandInGateway:
