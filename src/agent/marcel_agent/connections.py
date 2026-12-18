@@ -307,13 +307,15 @@ class _Gateway(_ConnectionService):
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
 """What the library raises for a service that goes wrong: its connection fails or breaks, it takes too long, it
 answers with an error, or with something that is not what was asked for."""
+_SAID_OF_THE_SERVICE = ('Unsupported protocol version from the server', 'Reached auto-pagination limit')
+"""Two more such faults, which the library raises as a plain RuntimeError: only its words tell them from others."""
 
 
 def _by_the_service(error: BaseException | None) -> bool:
     """Whether an error of the library comes from the service, not from a fault in our own code. The library
     may wrap the error that says so in a RuntimeError, a time-out in two."""
     while error is not None:
-        if isinstance(error, _SERVICES_OWN):
+        if isinstance(error, _SERVICES_OWN) or any(words in str(error) for words in _SAID_OF_THE_SERVICE):
             return True
         error = error.__cause__
     return False

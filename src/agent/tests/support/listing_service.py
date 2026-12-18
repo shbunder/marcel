@@ -28,19 +28,33 @@ SLOW_TOOL_TAKES = 0.1
 """Seconds the tool weather_slowly takes."""
 SLOW_OPENING_TAKES = 0.2
 """Seconds a service that opens slowly lets a caller wait for its session."""
+ELSEWHERE = 'http://127.0.0.1:9/elsewhere'
 LEFT = 'left while the session was opening'
 
 type Way = Literal[
-    'answers', 'hangs', 'fails', 'closes', 'resets', 'breaks halfway', 'breaks a stream', 'no json', 'a page', 'no list'
+    'answers',
+    'hangs',
+    'fails',
+    'closes',
+    'resets',
+    'breaks halfway',
+    'breaks a stream',
+    'no json',
+    'a page',
+    'no list',
+    'unknown version',
+    'no end',
 ]
 """What a step does. `closes`, `resets`: the connection ends without an answer, as when the service crashes, or
 is cut off. `breaks halfway`, `breaks a stream`: it ends in the middle of an answer. `no json`, `a page`,
-`no list`: a whole answer, with a 200, that is not MCP, or is MCP and not what was asked for."""
+`no list`: a whole answer, with a 200, that is not MCP, or is MCP and not what was asked for.
+`unknown version`: the session is opened in a version of MCP that nobody knows. `no end`: the older era's list, where
+every page says there is another."""
 
 
 class ListingService:
     """`listing`: what it does when asked for its tools; a test may change it while the service runs.
-    A number is an HTTP status it answers with, and nothing else.
+    A number is an HTTP status it answers with, and nothing else; 307 sends the caller ELSEWHERE.
     `goes_wrong`: the same for any other step, by its MCP method; `GET` and `DELETE` are the older era's
     waiting stream and the closing of its session.
     `opens_slowly`: whether it takes SLOW_OPENING_TAKES to open a session.
@@ -138,10 +152,10 @@ class ListingService:
         elif way == 'fails':
             await _refuse(request, send)
         elif isinstance(way, int):
-            await _say(send, b'', status=way)
+            await _say(send, b'', status=way, to=ELSEWHERE if way == 307 else None)
         elif way in _WHOLE:
             kind, content = _WHOLE[way]
-            await _say(send, content % json.dumps(request.get('id')).encode(), kind=kind)
+            await _say(send, content % {b'id': json.dumps(request.get('id')).encode()}, kind=kind)
         else:
             if way in _BEGUN:
                 kind, content = _BEGUN[way]
@@ -162,9 +176,18 @@ class ListingService:
 
 
 _WHOLE: dict[str, tuple[bytes, bytes]] = {
-    'no json': (b'application/json', b'<this is not JSON, for %s>'),
-    'a page': (b'text/html', b'<p>Down for maintenance (%s)</p>'),
-    'no list': (b'application/json', b'{"jsonrpc": "2.0", "id": %s, "result": {"tools": "none"}}'),
+    'no json': (b'application/json', b'<this is not JSON, for %(id)s>'),
+    'a page': (b'text/html', b'<p>Down for maintenance (%(id)s)</p>'),
+    'no list': (b'application/json', b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"tools": "none"}}'),
+    'unknown version': (
+        b'application/json',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"protocolVersion": "1999-01-01", "capabilities": {}, '
+        b'"serverInfo": {"name": "old", "version": "1"}}}',
+    ),
+    'no end': (
+        b'application/json',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"tools": [], "nextCursor": "%(id)s"}}',
+    ),
 }
 _BEGUN: dict[str, tuple[bytes, bytes]] = {
     'breaks halfway': (b'application/json', b'{"jsonrpc": "2.0", '),
@@ -200,9 +223,13 @@ async def _refuse(request: dict[str, object], send: Send) -> None:
     await _say(send, content, kind=b'application/json')
 
 
-async def _say(send: Send, content: bytes, *, status: int = 200, kind: bytes = b'', more: bool = False) -> None:
+async def _say(
+    send: Send, content: bytes, *, status: int = 200, kind: bytes = b'', more: bool = False, to: str | None = None
+) -> None:
     """An answer, or with `more` the beginning of one."""
     headers = [(b'content-type', kind)] if kind else []
+    if to is not None:
+        headers.append((b'location', to.encode()))
     await send({'type': 'http.response.start', 'status': status, 'headers': headers})
     await send({'type': 'http.response.body', 'body': content, 'more_body': more})
 

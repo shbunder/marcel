@@ -15,6 +15,7 @@ import jwt
 import mcp.types as mcp_types
 import pytest
 import uvicorn
+from fastmcp.client.mixins.tools import ClientToolsMixin
 from mcp import MCPError
 from mcp.server import MCPServer
 from pydantic_ai import Agent, ApprovalRequired, RunContext
@@ -963,7 +964,7 @@ BREAKS = ['closes', 'resets', 'breaks halfway']
 WRONG_ANSWERS = ['breaks a stream', 'no json', 'a page', 'no list', 202, 307]
 GOES_WRONG = [
     *[('modern', 'server/discover', way) for way in BREAKS],
-    *[('older', 'initialize', way) for way in [*BREAKS, *WRONG_ANSWERS, 'fails', 500, 404]],
+    *[('older', 'initialize', way) for way in [*BREAKS, *WRONG_ANSWERS, 'fails', 500, 404, 'unknown version']],
     *[('older', 'notifications/initialized', way) for way in BREAKS[:2]],
     *[(era, 'tools/list', way) for era in ('modern', 'older') for way in [*BREAKS, *WRONG_ANSWERS]],
 ]
@@ -983,6 +984,19 @@ def test_a_gateway_that_goes_wrong_in_any_way_leaves_the_member_an_answer_and_th
     for instructions, _ in seen.shown:
         assert gateway_not_answering(service.url) in instructions
     assert 'weather_alerts' in {tool.name for tool in seen.shown[-1][1]}
+
+
+def test_a_gateway_whose_list_never_ends_is_treated_like_one_that_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The library gives up after 250 pages; here after three, or the test would take ten seconds.
+    monkeypatch.setattr(ClientToolsMixin.list_tools, '__defaults__', (3,))
+    with listing_service(era='older') as service:
+        service.goes_wrong['tools/list'] = 'no end'
+        seen = _turns([], [connections_toolset(service.url, lists_within=AMPLY)], [])
+
+    assert gateway_not_answering(service.url) in seen.shown[0][0]
+    assert service.asked.count('tools/list') == 3
 
 
 @pytest.mark.parametrize('way', BREAKS)
@@ -1007,6 +1021,46 @@ def test_a_gateway_whose_connection_broke_at_its_list_is_closed_without_an_error
         f'The session of the gateway at {service.url} broke before it was closed',
     ]
     assert all(record.exc_info is not None for record in told)
+
+
+def test_an_error_of_the_turn_itself_is_not_hidden_by_a_gateway_whose_connection_broke() -> None:
+    ctx = RunContext(deps=_ctx().deps, model=TestModel(), usage=RunUsage())
+
+    async def goes_wrong_itself(url: str) -> None:
+        toolset = await connections_toolset(url, lists_within=AMPLY).for_run(ctx)
+        async with toolset:
+            await toolset.get_tools(ctx)
+            raise KeyError('from the turn')
+
+    with listing_service() as service, pytest.raises(KeyError, match='from the turn'):
+        service.goes_wrong['tools/list'] = 'closes'
+        asyncio.run(goes_wrong_itself(service.url))
+
+
+@pytest.mark.parametrize('way', [*BREAKS, 500])
+def test_a_gateway_that_goes_wrong_only_when_it_is_closed_takes_nothing_from_the_turn(way: Any) -> None:
+    with listing_service(era='older') as service:
+        service.goes_wrong['DELETE'] = way
+        seen = _turns([], [connections_toolset(service.url, lists_within=AMPLY)], [])
+
+    assert service.asked.count('DELETE') == 1
+    assert gateway_not_answering(service.url) not in seen.shown[0][0]
+    assert [tool.name for tool in seen.shown[0][1]] == ['search_tools']
+
+
+def test_a_fault_in_marcels_own_code_while_the_gateway_is_closed_still_ends_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    close = MCPToolset.__aexit__
+
+    async def broken(self: MCPToolset[MemberDeps], *args: Any) -> None:
+        await close(self, *args)
+        if not self.is_running:
+            raise KeyError('a mistake of our own')
+
+    monkeypatch.setattr(MCPToolset, '__aexit__', broken)
+    with listing_service() as service, pytest.raises(KeyError, match='a mistake of our own'):
+        _turns([], [connections_toolset(service.url, lists_within=AMPLY)], [])
 
 
 @pytest.mark.parametrize('then', ['answers', *BREAKS])
