@@ -51,8 +51,9 @@ public enum ConversationHistory {
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
-            case "activity" where message.activityType == "job_note":
-                // What a job the member asked for did, added by the backend while nobody watched (JOB-1).
+            case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
+                // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
+                // owner only, that a connection's background task keeps failing or works again (KIT-13b).
                 guard let text = message.note?.text else { continue }
                 endReply()
                 rows.append(ChatMessage(id: message.id, author: .marcel, text: text, time: time))

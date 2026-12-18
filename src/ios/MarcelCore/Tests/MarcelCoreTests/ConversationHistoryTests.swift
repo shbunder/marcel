@@ -142,6 +142,35 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertNil(rows[2].work)
     }
 
+    func testANoteAboutAFailingBackgroundTaskShowsAsAJobsNoteDoes() throws {
+        let failing = "The background task bank_fetch of harry keeps failing. The last error: the bank did not answer"
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Good morning"},
+            {"id": "b", "role": "assistant", "content": "Morning!"},
+            {"id": "c", "role": "activity", "activityType": "task_note",
+             "content": {"service": "harry", "task": "bank_fetch", "member": null, "working": false,
+                         "text": "\(failing)"}},
+            {"id": "d", "role": "assistant", "content": "Anything else?"},
+            {"id": "e", "role": "activity", "activityType": "task_note",
+             "content": {"service": "harry", "task": "bank_fetch", "member": "Ben", "working": true,
+                         "text": "It works again."}},
+            {"id": "f", "role": "assistant", "content": "One."},
+            {"id": "g", "role": "activity", "activityType": "task_note", "content": {"service": "harry"}},
+            {"id": "h", "role": "assistant", "content": "Two."}
+        ], "times": {"c": "2026-12-18T07:00:01.5+00:00", "e": "2026-12-18T09:30:00+00:00"}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.id), ["a", "b", "c", "d", "e", "f"], "a row of its own, and none without a text")
+        XCTAssertEqual(rows.map(\.text), ["Good morning", "Morning!", failing, "Anything else?", "It works again.",
+                                          "One.\n\nTwo."])
+        guard rows.count == 6 else { return }
+        XCTAssertEqual(rows[2], ChatMessage(id: "c", author: .marcel, text: failing,
+                                            time: time("2026-12-18T07:00:01.5+00:00")))
+        XCTAssertEqual(rows[4].time, Date(timeIntervalSince1970: 1_797_586_200))
+    }
+
     func testAJobLineShowsUnderTheReplyItBelongsTo() throws {
         let json = """
         {"messages": [
