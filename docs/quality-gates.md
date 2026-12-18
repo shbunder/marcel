@@ -42,6 +42,9 @@ kit, or both, the app's checks, or nothing when only words changed. If it passes
 goes to main. If it fails, each branch is checked again alone: the good ones land, the bad one is named. The
 script is `src/agent/factory/land.py`.
 
+On the home server, `make land` then builds marcel-agent's image if its code or the kit's changed, named by the
+commit (`src/agent/factory/image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+
 Everything is checked in full, the tests as another provider included, except mutation testing (since
 2026-12-18). At a landing, bugs are planted only where the group changed something:
 
@@ -54,16 +57,17 @@ Everything is checked in full, the tests as another provider included, except mu
 | The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every file of both packages |
 | Something git cannot tell | Every file of both packages |
 
-The bar is the same: one planted bug that is not caught stops the landing. The last line of the landing says
-which files were done. `src/agent/factory/plant.py` chooses the files and plants the bugs.
+The bar is the same: one planted bug that is not caught stops the landing. After the names of what landed, the
+line `planted bugs in:` says which files were done. What happened to the image comes after it.
+`src/agent/factory/plant.py` chooses the files and plants the bugs.
 
 The full run on every file is done every night on GitHub (`.github/workflows/check.yml`), and by
 `make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
 not at the landing. So update the family's live Marcel only from a commit on which a full run has passed.
 
 The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
-lands nothing, and the landing ends with one line that says so. Nothing is wrong with those branches: land
-the group on a Mac.
+lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
+on a Mac.
 
 ### Why mutation testing as well as coverage
 
