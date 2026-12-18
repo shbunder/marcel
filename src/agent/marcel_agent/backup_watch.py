@@ -22,6 +22,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from marcel_agent.family import FamilyFile
@@ -120,11 +121,19 @@ def _write(path: Path, late: set[str]) -> None:
     write_whole(path, json.dumps({'late': sorted(late)}).encode())
 
 
+class Looks(Protocol):
+    """Something the server looks at every so often."""
+
+    async def look(self) -> None: ...
+
+
 @contextlib.asynccontextmanager
-async def watching(watch: BackupWatch | None, seconds: float | None = LOOK_EVERY) -> AsyncGenerator[None]:
-    """While the server runs, the backups are looked at at once and every `seconds` after. None, for the
-    watch or the seconds: never on their own."""
-    task = None if watch is None or seconds is None else asyncio.create_task(_every(watch, seconds))
+async def watching(
+    watch: Looks | None, seconds: float | None = LOOK_EVERY, *, at: str = 'the backups'
+) -> AsyncGenerator[None]:
+    """While the server runs, `watch` looks at once and every `seconds` after. None, for the watch or the
+    seconds: never on its own. `at`: what it looks at, for the log."""
+    task = None if watch is None or seconds is None else asyncio.create_task(_every(watch, seconds, at))
     try:
         yield
     finally:
@@ -134,10 +143,10 @@ async def watching(watch: BackupWatch | None, seconds: float | None = LOOK_EVERY
                 await task
 
 
-async def _every(watch: BackupWatch, seconds: float) -> None:
+async def _every(watch: Looks, seconds: float, at: str) -> None:
     while True:
         try:
             await watch.look()
         except Exception:
-            _log.exception('Looking at the backups failed; trying again later')
+            _log.exception('Looking at %s failed; trying again later', at)
         await asyncio.sleep(seconds)

@@ -3,7 +3,12 @@
 Coding agents may not edit this folder (a hook blocks it). Change it only on the owner's say-so.
 """
 
-from tests.support.app_driver import AppDriver
+import httpx2
+
+from marcel_agent.connections import KitService
+from marcel_agent.notes import Notes
+from marcel_agent.push import PushAddress
+from tests.support.app_driver import AppDriver, start_marcel
 
 
 def test_a_family_member_gets_an_answer(marcel: AppDriver) -> None:
@@ -135,3 +140,41 @@ def test_someone_without_a_valid_token_cannot_change_an_assistant(marcel: AppDri
 
     assert marcel.client.patch('/assistant', json={'name': 'Juno'}).status_code == 401
     assert marcel.client.patch('/assistant', json={'name': 'Juno'}, headers=nobody).status_code == 401
+
+
+def test_the_owner_hears_once_when_a_connections_background_task_keeps_failing_and_once_when_it_works_again() -> None:
+    failed = 3
+
+    def health(_: httpx2.Request) -> httpx2.Response:
+        success = '2026-12-13T09:00:00+00:00'
+        error = {'at': success, 'error': 'the bank did not answer'}
+        row = {'connector': 'bank', 'task': 'bank_fetch', 'member': None, 'lastSuccess': success, 'lastSkipped': None}
+        return httpx2.Response(200, json={'tasks': [{**row, 'failedInARow': failed, 'lastError': error}]})
+
+    def harry(notes: Notes) -> KitService:
+        stand_in = httpx2.MockTransport(health)
+        return KitService('http://harry:7430/mcp', service='harry', notes=notes, transport=stand_in)
+
+    with start_marcel(kit=harry) as marcel:
+        for member, phone in (('ann', 'a' * 64), ('ben', 'b' * 64)):
+            headers = {'Authorization': f'Bearer {member}-app-token'}
+            marcel.client.put('/push', json={'address': phone, 'sandbox': False}, headers=headers)
+
+        marcel.look_at_the_tasks()
+        marcel.look_at_the_tasks()
+        failed = 0
+        marcel.look_at_the_tasks()
+        marcel.look_at_the_tasks()
+
+        # Only Ann, the owner, and without the error: it passes through Apple.
+        anns_phone = PushAddress('a' * 64, sandbox=False)
+        assert marcel.pushed == [
+            (anns_phone, 'Marcel', 'The background task bank_fetch of harry keeps failing.'),
+            (anns_phone, 'Marcel', 'The background task bank_fetch of harry works again.'),
+        ]
+        told = {
+            member: marcel.client.get('/conversation', headers={'Authorization': f'Bearer {member}-app-token'}).text
+            for member in ('ann', 'ben')
+        }
+        assert 'the bank did not answer' in told['ann']
+        assert 'bank_fetch' not in told['ben']

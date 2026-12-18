@@ -556,6 +556,13 @@ class KitService:
             _log.warning('%s answered GET /connections with a list Marcel could not read', self.service)
         return listed
 
+    async def health(self) -> bytes:
+        """What the service says at /health, which answers anyone: no note is sent. Raises httpx2.HTTPError
+        when it does not answer, or not with a 200."""
+        async with httpx2.AsyncClient(transport=self._transport, timeout=SCREENS_WAIT) as client:
+            answer = await client.get(f'{self.origin}/health')
+            return answer.raise_for_status().content
+
     @property
     def origin(self) -> str:
         """Where the connection screens are: the scheme, host and port of the service's MCP
