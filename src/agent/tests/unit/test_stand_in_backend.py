@@ -55,6 +55,30 @@ def test_no_model_named_in_the_shell_is_ever_used(tmp_path: Path, monkeypatch: p
     assert reply_text(main_turn.text) == 'Heard 1. Last: Hello'
 
 
+def test_a_note_added_from_outside_is_in_the_conversation_of_a_running_backend(tmp_path: Path) -> None:
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Hello'), headers=headers)
+        main(['--folder', str(tmp_path), '--add-note', 'The bins go out tonight.'], serve=never)
+        *_, last = client.get('/conversation', headers=headers).json()['messages']
+        after = client.post('/agent', json=turn_body('And again'), headers=headers)
+    assert last['activityType'] == 'job_note'
+    assert last['content']['text'] == 'The bins go out tonight.'
+    assert reply_text(after.text) == 'Heard 2. Last: And again'
+
+
+def test_a_note_needs_the_folder_of_a_backend(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(['--add-note', 'The bins go out tonight.'], serve=never)
+    assert '--add-note needs --folder' in capsys.readouterr().err
+
+
+def never(*_: object, **__: object) -> None:
+    raise AssertionError('it served')
+
+
 Served = list[tuple[object, str, int]]
 
 

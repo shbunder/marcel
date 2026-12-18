@@ -49,6 +49,14 @@ from it, and the app then refuses the link with "That is not a Marcel pairing li
 
 Never pair the app with the live Marcel or use the owner's link or token for testing.
 
+To see what the app does with something that arrives while it is in the background, go to the home screen
+(`axe button home --udid <the simulator's id>`) and add a job's note to the conversation of the running stand-in. Its
+folder is in the second line it prints:
+
+```sh
+cd src/agent && uv run python -m tests.support.stand_in_backend --folder <its folder> --add-note "The bins go out tonight."
+```
+
 **3. Drive the app** with `hands.py`:
 
 | Command | What it does |
@@ -152,13 +160,13 @@ journey failed. All ten take about seven minutes.
 | 1 | first-answer | The app never installed | Paste the link, "Create your Marcel" as offered, say "Hello from the tester" | "Heard 1. Last: Hello from the tester" |
 | 2 | refused-links | The app never installed | Paste a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that starts with https://." |
 | 3 | your-own-marcel | Just paired | Take one of the three other animals, name it Juno, choose Playful, open Settings | "Message Juno…" in the field; Settings shows that animal, Juno and Playful |
-| 4 | comes-back | In the conversation | Say "Remember this", close and open the app, say "And this" | Both earlier lines, then "Heard 2. Last: And this" |
+| 4 | comes-back | In the conversation | Say "Remember this", close and open the app, say "And this"; type "Not sent yet", go to the home screen, a job's note arrives, tap the icon | Both earlier lines, then "Heard 2. Last: And this"; after the icon the note "The bins go out tonight.", and "Not sent yet" still in the field |
 | 5 | out-of-reach | In the conversation | The home server goes out of reach; say "Are you there"; it comes back; tap "Try again" | "That didn't work. Your message is kept on this phone…" and "out of reach", then "Heard 1. Last: Are you there" |
 | 6 | kept-after-restart | In the conversation | The home server goes out of reach; say "Do not lose me"; close and open the app | The message, "That didn't work…" and "Try again" |
 | 7 | rename-in-settings | In the conversation | Avatar, Settings, Name: Pip, Save, Back; close and open the app; say something | "Name, Pip", "Message Pip…" before and after, then an answer |
 | 8 | connections | In the conversation | Avatar, Connections, Back | "No connections yet. The person who runs Marcel at home adds them." (the stand-in has none) |
 | 9 | disconnect | In the conversation | Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app | The backend's address under This phone, then the welcome screen, also after opening again |
-| 10 | find-old | In the conversation | Say "The very first note" and 9 more, close and open the app, scroll up | The first note is out of sight, then it and its answer come into sight |
+| 10 | find-old | In the conversation | Say "The very first note" and 9 more, scroll up, go to the home screen and back; close and open the app, scroll up | The first note is still in sight on coming back; after opening again it is out of sight, then it and its answer come into sight |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
