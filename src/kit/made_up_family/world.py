@@ -123,7 +123,7 @@ class World:
     _events: int
     """How many appointments were ever made, by everyone. An added one whose id is taken ends in this number."""
     _contacts: int
-    """How many contacts were ever made, by everyone: the next one's id is one more."""
+    """How many contacts were ever made, by everyone. An added one whose id is taken ends in this number."""
 
     def __init__(self, today: date) -> None:
         self.reset(today)
@@ -258,12 +258,16 @@ class World:
         )
 
     def add_contact(self, member: str, name: str, mail: str, phone: str, note: str) -> Contact:
-        if not name.strip():
+        wanted = _slug(name)
+        if not wanted:
             raise RefusedError('A contact needs a name.')
         _an_address(mail)
         box = self._members.setdefault(member, Box())
         self._contacts += 1
-        contact = Contact(id=f'c{self._contacts}', name=name, mail=mail, phone=phone, note=note)
+        taken = {contact['id'] for contact in box.contacts}
+        contact = Contact(
+            id=f'{wanted}-{self._contacts}' if wanted in taken else wanted, name=name, mail=mail, phone=phone, note=note
+        )
         box.contacts.append(contact)
         return contact
 
@@ -476,35 +480,32 @@ def _anns(today: date) -> Box:
         event(8, '20:00', '22:00', 'Choir rehearsal', 'De Bijloke'),
     ]
     contacts = [
-        Contact(id=f'c{number}', name=name, mail=address, phone=phone, note=note)
-        for number, (name, address, phone, note) in enumerate(
-            [
-                ('Pieter Claes', 'pieter.claes@mail.example', '0475 11 22 33', 'My husband'),
-                (
-                    'Noor Claes',
-                    'noor.claes@mail.example',
-                    '0476 22 33 44',
-                    'Our daughter, in 3B at Sint-Barbaracollege',
-                ),
-                ('Luca Janssens', 'luca.janssens@mail.example', '0477 33 44 55', 'Friend from university'),
-                (
-                    'Luca Peeters',
-                    'luca.peeters@hockey-gentbrugge.example',
-                    '0478 44 55 66',
-                    "Coach of Noor's hockey team, the U16 girls",
-                ),
-                ('Rita Verhoeven', 'rita.verhoeven@mail.example', '0479 55 66 77', 'Book club'),
-                ('Hilde De Smet', 'hilde.desmet@mail.example', '09 233 44 55', 'Aunt Hilde'),
-                ('Jeanne Claes', 'jeanne.claes@mail.example', '09 244 55 66', "Pieter's mother, Noor's grandmother"),
-                (
-                    'Tandartsenpraktijk Vermeulen',
-                    'afspraken@tandarts-vermeulen.example',
-                    '09 222 33 44',
-                    'Dentist, Kortrijksesteenweg 112',
-                ),
-                ('Sint-Barbaracollege', 'secretariaat@sint-barbara.example', '09 225 66 77', "Noor's school"),
-            ],
-            start=1,
+        Contact(id=_slug(name), name=name, mail=address, phone=phone, note=note)
+        for name, address, phone, note in (
+            ('Pieter Claes', 'pieter.claes@mail.example', '0475 11 22 33', 'My husband'),
+            (
+                'Noor Claes',
+                'noor.claes@mail.example',
+                '0476 22 33 44',
+                'Our daughter, in 3B at Sint-Barbaracollege',
+            ),
+            ('Luca Janssens', 'luca.janssens@mail.example', '0477 33 44 55', 'Friend from university'),
+            (
+                'Luca Peeters',
+                'luca.peeters@hockey-gentbrugge.example',
+                '0478 44 55 66',
+                "Coach of Noor's hockey team, the U16 girls",
+            ),
+            ('Rita Verhoeven', 'rita.verhoeven@mail.example', '0479 55 66 77', 'Book club'),
+            ('Hilde De Smet', 'hilde.desmet@mail.example', '09 233 44 55', 'Aunt Hilde'),
+            ('Jeanne Claes', 'jeanne.claes@mail.example', '09 244 55 66', "Pieter's mother, Noor's grandmother"),
+            (
+                'Tandartsenpraktijk Vermeulen',
+                'afspraken@tandarts-vermeulen.example',
+                '09 222 33 44',
+                'Dentist, Kortrijksesteenweg 112',
+            ),
+            ('Sint-Barbaracollege', 'secretariaat@sint-barbara.example', '09 225 66 77', "Noor's school"),
         )
     ]
     return Box(inbox=inbox, sent=sent, calendar=calendar, contacts=contacts)
@@ -543,13 +544,27 @@ def _noors_school(today: date) -> School:
         ),
     ]
     agenda = [
-        Item(id='a1', day=on(1), kind='test', subject='Latin', what='Test on the third declension'),
-        Item(id='a2', day=on(2), kind='homework', subject='Maths', what='Exercises 4 to 12 on page 87', done=False),
-        Item(id='a3', day=on(3), kind='homework', subject='French', what='Learn the words of chapter 5', done=False),
-        Item(id='a4', day=on(4), kind='day off', subject='No school', what='Teacher training day'),
-        Item(id='a5', day=on(9), kind='test', subject='Biology', what='Test on the cell'),
+        Item(id='latin-test', day=on(1), kind='test', subject='Latin', what='Test on the third declension'),
         Item(
-            id='a6',
+            id='maths-homework',
+            day=on(2),
+            kind='homework',
+            subject='Maths',
+            what='Exercises 4 to 12 on page 87',
+            done=False,
+        ),
+        Item(
+            id='french-homework',
+            day=on(3),
+            kind='homework',
+            subject='French',
+            what='Learn the words of chapter 5',
+            done=False,
+        ),
+        Item(id='training-day', day=on(4), kind='day off', subject='No school', what='Teacher training day'),
+        Item(id='biology-test', day=on(9), kind='test', subject='Biology', what='Test on the cell'),
+        Item(
+            id='trip-to-ieper',
             day=on(11),
             kind='trip',
             subject='Class trip to Ieper',

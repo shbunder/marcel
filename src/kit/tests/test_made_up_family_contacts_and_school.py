@@ -113,7 +113,7 @@ async def test_without_words_the_search_gives_all_of_anns_contacts_by_name(famil
 
     assert names(everyone) == ANNS_CONTACTS
     assert everyone['contacts'][3] == {
-        'id': 'c4',
+        'id': 'luca-peeters',
         'name': 'Luca Peeters',
         'mail': 'luca.peeters@hockey-gentbrugge.example',
         'phone': '0478 44 55 66',
@@ -126,8 +126,13 @@ async def test_there_are_two_lucas_one_a_friend_and_one_noors_coach(family: Modu
     lucas = await call(family, 'contacts_search', {'words': 'luca'})
 
     assert [(c['id'], c['name'], c['mail'], c['note']) for c in lucas['contacts']] == [
-        ('c3', 'Luca Janssens', 'luca.janssens@mail.example', 'Friend from university'),
-        ('c4', 'Luca Peeters', 'luca.peeters@hockey-gentbrugge.example', "Coach of Noor's hockey team, the U16 girls"),
+        ('luca-janssens', 'Luca Janssens', 'luca.janssens@mail.example', 'Friend from university'),
+        (
+            'luca-peeters',
+            'Luca Peeters',
+            'luca.peeters@hockey-gentbrugge.example',
+            "Coach of Noor's hockey team, the U16 girls",
+        ),
     ]
 
 
@@ -154,14 +159,23 @@ async def test_an_added_contact_is_found_and_has_its_own_id(family: ModuleType) 
     other = await call(family, 'contacts_add', {'name': 'Plumber'})
 
     assert added == {
-        'id': 'c10',
+        'id': 'leen-wouters',
         'name': 'Leen Wouters',
         'mail': 'leen.wouters@sint-barbara.example',
         'phone': '',
         'note': 'Class teacher of 3B',
     }
-    assert other['id'] == 'c11'
+    assert other['id'] == 'plumber'
     assert await call(family, 'contacts_search', {'words': 'wouters'}) == {'contacts': [added]}
+
+
+@pytest.mark.anyio
+async def test_a_contacts_id_is_its_name_in_plain_letters_and_one_taken_gets_a_number(family: ModuleType) -> None:
+    first = await call(family, 'contacts_add', {'name': "  Jan D'Hondt!"})
+    second = await call(family, 'contacts_add', {'name': 'Jan DHondt'})
+    third = await call(family, 'contacts_add', {'name': 'Jan dhondt'}, caller=PIETER)
+
+    assert (first['id'], second['id'], third['id']) == ('jan-dhondt', 'jan-dhondt-11', 'jan-dhondt')
 
 
 @pytest.mark.anyio
@@ -179,10 +193,10 @@ async def test_a_contact_that_cannot_be_is_not_added(family: ModuleType, given: 
 
 @pytest.mark.anyio
 async def test_a_changed_contact_changes_what_was_given_and_keeps_the_rest(family: ModuleType) -> None:
-    changed = await call(family, 'contacts_change', {'contact_id': 'c4', 'phone': '0499 87 65 43'})
+    changed = await call(family, 'contacts_change', {'contact_id': 'luca-peeters', 'phone': '0499 87 65 43'})
 
     assert changed == {
-        'id': 'c4',
+        'id': 'luca-peeters',
         'name': 'Luca Peeters',
         'mail': 'luca.peeters@hockey-gentbrugge.example',
         'phone': '0499 87 65 43',
@@ -195,12 +209,17 @@ async def test_a_changed_contact_changes_what_was_given_and_keeps_the_rest(famil
 
 @pytest.mark.anyio
 async def test_a_contact_can_have_its_name_mail_and_note_changed_at_once(family: ModuleType) -> None:
-    given = {'contact_id': 'c5', 'name': 'Rita V.', 'mail': 'rita@mail.example', 'note': 'Book club, Fridays'}
+    given = {
+        'contact_id': 'rita-verhoeven',
+        'name': 'Rita V.',
+        'mail': 'rita@mail.example',
+        'note': 'Book club, Fridays',
+    }
 
     changed = await call(family, 'contacts_change', given)
 
     assert changed == {
-        'id': 'c5',
+        'id': 'rita-verhoeven',
         'name': 'Rita V.',
         'mail': 'rita@mail.example',
         'phone': '0479 55 66 77',
@@ -212,9 +231,9 @@ async def test_a_contact_can_have_its_name_mail_and_note_changed_at_once(family:
 @pytest.mark.parametrize(
     ('given', 'said'),
     [
-        ({'contact_id': 'c99', 'phone': '1'}, 'There is no contact c99 in your contacts.'),
-        ({'contact_id': 'c4'}, 'Give a new name, mail, phone or note.'),
-        ({'contact_id': 'c4', 'mail': 'peeters'}, 'peeters is not a mail address.'),
+        ({'contact_id': 'luca', 'phone': '1'}, 'There is no contact luca in your contacts.'),
+        ({'contact_id': 'luca-peeters'}, 'Give a new name, mail, phone or note.'),
+        ({'contact_id': 'luca-peeters', 'mail': 'peeters'}, 'peeters is not a mail address.'),
     ],
 )
 async def test_a_contact_that_cannot_change_stays(family: ModuleType, given: dict[str, str], said: str) -> None:
@@ -231,8 +250,8 @@ async def test_another_adult_has_their_own_contacts_and_never_sees_anns(family: 
     assert await call(family, 'contacts_search', {}, caller=PIETER) == {'contacts': []}
     assert family.WORLD.state() == before, 'reading changes nothing'
     added = await call(family, 'contacts_add', {'name': 'Garage De Vos'}, caller=PIETER)
-    assert 'There is no contact c4 in your contacts.' in await refused(
-        family, 'contacts_change', {'contact_id': 'c4', 'phone': '1'}, caller=PIETER
+    assert 'There is no contact luca-peeters in your contacts.' in await refused(
+        family, 'contacts_change', {'contact_id': 'luca-peeters', 'phone': '1'}, caller=PIETER
     )
 
     assert await call(family, 'contacts_search', {}, caller=PIETER) == {'contacts': [added]}
@@ -286,12 +305,18 @@ async def test_the_coach_asks_for_drivers_on_a_saturday_ann_is_free(family: Modu
 
 
 NOORS_AGENDA = [
-    ('a1', '2026-11-17', 'test', 'Latin', 'Test on the third declension'),
-    ('a2', '2026-11-18', 'homework', 'Maths', 'Exercises 4 to 12 on page 87'),
-    ('a3', '2026-11-19', 'homework', 'French', 'Learn the words of chapter 5'),
-    ('a4', '2026-11-20', 'day off', 'No school', 'Teacher training day'),
-    ('a5', '2026-11-25', 'test', 'Biology', 'Test on the cell'),
-    ('a6', '2026-11-27', 'trip', 'Class trip to Ieper', 'In Flanders Fields Museum. Bus at 08:00, back at 17:30.'),
+    ('latin-test', '2026-11-17', 'test', 'Latin', 'Test on the third declension'),
+    ('maths-homework', '2026-11-18', 'homework', 'Maths', 'Exercises 4 to 12 on page 87'),
+    ('french-homework', '2026-11-19', 'homework', 'French', 'Learn the words of chapter 5'),
+    ('training-day', '2026-11-20', 'day off', 'No school', 'Teacher training day'),
+    ('biology-test', '2026-11-25', 'test', 'Biology', 'Test on the cell'),
+    (
+        'trip-to-ieper',
+        '2026-11-27',
+        'trip',
+        'Class trip to Ieper',
+        'In Flanders Fields Museum. Bus at 08:00, back at 17:30.',
+    ),
 ]
 
 
@@ -317,7 +342,7 @@ async def test_from_a_later_day_the_agenda_leaves_out_what_is_before_it(family: 
 
     later = await call(family, 'school_agenda', {'days': 7})
 
-    assert [item['id'] for item in later['agenda']] == ['a1', 'a2']
+    assert [item['id'] for item in later['agenda']] == ['latin-test', 'maths-homework']
     assert later['agenda'][0]['day'] == '2026-11-24', 'the week after the new today'
 
 
@@ -335,7 +360,7 @@ async def test_noor_and_the_parents_who_follow_her_see_the_same_school(family: M
     [
         ('school_news', {}),
         ('school_agenda', {}),
-        ('school_homework_done', {'item_id': 'a2'}),
+        ('school_homework_done', {'item_id': 'maths-homework'}),
         ('school_absence_report', {'day': '2026-11-16', 'reason': 'Ill'}),
     ],
 )
@@ -355,10 +380,10 @@ async def test_no_one_else_sees_or_changes_noors_school(
 
 @pytest.mark.anyio
 async def test_noor_marks_her_own_homework_done(family: ModuleType) -> None:
-    done = await call(family, 'school_homework_done', {'item_id': 'a2'}, caller=NOOR)
+    done = await call(family, 'school_homework_done', {'item_id': 'maths-homework'}, caller=NOOR)
 
     assert done == {
-        'id': 'a2',
+        'id': 'maths-homework',
         'day': '2026-11-18',
         'kind': 'homework',
         'subject': 'Maths',
@@ -372,7 +397,7 @@ async def test_noor_marks_her_own_homework_done(family: ModuleType) -> None:
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ('item', 'said'),
-    [('a1', 'a1 is not homework.'), ('a9', "There is no a9 in Noor's agenda.")],
+    [('latin-test', 'latin-test is not homework.'), ('maths', "There is no maths in Noor's agenda.")],
 )
 async def test_only_homework_in_the_agenda_is_marked_done(family: ModuleType, item: str, said: str) -> None:
     before = family.WORLD.state()
@@ -386,7 +411,7 @@ async def test_only_homework_in_the_agenda_is_marked_done(family: ModuleType, it
 async def test_a_parent_follows_noors_homework_but_never_changes_it(family: ModuleType, parent: Caller) -> None:
     before = family.WORLD.state()
 
-    said = await refused(family, 'school_homework_done', {'item_id': 'a2'}, caller=parent)
+    said = await refused(family, 'school_homework_done', {'item_id': 'maths-homework'}, caller=parent)
 
     assert 'Only Noor marks her homework done: her parents follow it, read-only. Nothing was changed.' in said
     assert family.WORLD.state() == before
@@ -490,20 +515,37 @@ def test_the_world_has_each_adults_contacts_and_noors_school(family: ModuleType)
 
     assert list(state) == ['today', 'members', 'school']
     assert list(state['members']['ann']) == ['inbox', 'sent', 'calendar', 'contacts']
-    assert [contact['id'] for contact in state['members']['ann']['contacts']] == [f'c{n}' for n in range(1, 10)]
+    assert [contact['id'] for contact in state['members']['ann']['contacts']] == [
+        'pieter-claes',
+        'noor-claes',
+        'luca-janssens',
+        'luca-peeters',
+        'rita-verhoeven',
+        'hilde-de-smet',
+        'jeanne-claes',
+        'tandartsenpraktijk-vermeulen',
+        'sint-barbaracollege',
+    ]
     assert list(state['school']) == ['news', 'agenda', 'absences']
-    assert [item['id'] for item in state['school']['agenda']] == ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']
+    assert [item['id'] for item in state['school']['agenda']] == [
+        'latin-test',
+        'maths-homework',
+        'french-homework',
+        'training-day',
+        'biology-test',
+        'trip-to-ieper',
+    ]
 
 
 @pytest.mark.anyio
 async def test_a_reset_brings_back_the_contacts_and_the_school_as_they_were(family: ModuleType) -> None:
     fresh = family.WORLD.state()
-    await call(family, 'contacts_change', {'contact_id': 'c4', 'phone': '1'})
+    await call(family, 'contacts_change', {'contact_id': 'luca-peeters', 'phone': '1'})
     await call(family, 'contacts_add', {'name': 'Garage'}, caller=PIETER)
-    await call(family, 'school_homework_done', {'item_id': 'a2'}, caller=NOOR)
+    await call(family, 'school_homework_done', {'item_id': 'maths-homework'}, caller=NOOR)
     await call(family, 'school_absence_report', {'day': '2026-11-16', 'reason': 'Ill'})
 
     family.WORLD.reset(TODAY)
 
     assert family.WORLD.state() == fresh
-    assert (await call(family, 'contacts_add', {'name': 'Plumber'}))['id'] == 'c10'
+    assert (await call(family, 'contacts_add', {'name': 'Luca Peeters'}))['id'] == 'luca-peeters-10'

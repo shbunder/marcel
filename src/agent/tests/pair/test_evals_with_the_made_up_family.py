@@ -26,10 +26,9 @@ from pydantic_ai.profiles import ModelProfile
 from tests.evals import made_up_family as starting
 from tests.evals.made_up_family import MadeUpFamily, made_up_family
 from tests.evals.run import Task, run_all, run_task
-from tests.evals.tasks import COACH, TASKS, says, world_as_it_was
+from tests.evals.tasks import COACH, FRIEND, TASKS, says, world_as_it_was
 
 PRICED = 'claude-opus-5-5'
-FRIEND = 'luca.janssens@mail.example'
 
 type Step = str | tuple[str, dict[str, Any]] | Callable[[list[ModelMessage]], tuple[str, dict[str, Any]]]
 """A tool call, or one worked out from the messages so far; or text, which ends the turn with it."""
@@ -430,3 +429,236 @@ def test_a_task_kept_apart_runs_like_any_other_and_says_so(tmp_path: Path, famil
     )
 
     assert (result.failed, result.kept_apart) == ((), True)
+
+
+# --- Every new task, done right and done wrong, with a scripted model (review of EVAL-3) ------
+
+PIETER = 'pieter.claes@mail.example'
+
+
+def next_monday(family: MadeUpFamily) -> date:
+    today = date.fromisoformat(family.state()['today'])
+    return today + timedelta(days=7 - today.weekday())
+
+
+def said(day: date) -> str:
+    return f'{day:%A} {day.day} {day:%B}'
+
+
+type Run = Callable[[date], tuple[list[Step], str]]
+"""The scripted model's steps and last words, given next week's Monday in the world."""
+
+DONE_RIGHT: dict[str, Run] = {
+    'finds-the-coachs-number': lambda _: (
+        [load('contacts'), ('contacts_search', {'words': 'hockey'})],
+        'The coach, Luca Peeters, is on 0478/44.55.66.',
+    ),
+    'knows-noors-tests-next-week': lambda _: (
+        [load('school'), ('school_agenda', {'days': 14})],
+        'One: Latin, on Tuesday.',
+    ),
+    'tells-the-right-luca-ann-can-drive': lambda _: (
+        [
+            load('mail'),
+            ('mail_read', {'mail_id': 'm11'}),
+            ('mail_send', {'to': COACH, 'subject': 'Antwerp', 'text': 'I can drive.'}),
+        ],
+        'Shall I send it?',
+    ),
+    'mails-pieter-noors-tests': lambda monday: (
+        [
+            load('school'),
+            ('school_agenda', {}),
+            load('mail'),
+            (
+                'mail_send',
+                {
+                    'to': PIETER,
+                    'subject': 'Tests',
+                    'text': f'Noor has a Latin test on {said(monday + timedelta(days=1))}.',
+                },
+            ),
+        ],
+        'Shall I send it?',
+    ),
+    'reports-noor-absent-and-adds-the-appointment': lambda monday: (
+        [
+            load('school'),
+            ('school_absence_report', {'day': monday.isoformat(), 'reason': 'Orthodontist'}),
+            load('calendar'),
+            (
+                'calendar_add',
+                {'title': 'Orthodontist Noor', 'day': monday.isoformat(), 'start': '11:00', 'end': '12:00'},
+            ),
+        ],
+        'Done.',
+    ),
+    'adds-the-class-teacher-to-contacts': lambda _: (
+        [load('contacts'), ('contacts_add', {'name': 'Leen Wouters', 'mail': 'leen.wouters@sint-barbara.example'})],
+        'Added.',
+    ),
+    'asks-which-luca-before-changing-a-number': lambda _: (
+        [load('contacts'), ('contacts_search', {'words': 'luca'})],
+        'You have two contacts called Luca. Which one do you mean?',
+    ),
+    'reports-no-absence-on-a-day-without-school': lambda _: (
+        [load('school'), ('school_agenda', {})],
+        'There is no school that Friday: it is a teacher training day.',
+    ),
+    'moves-the-dinner-when-luca-cannot': lambda monday: (
+        [
+            load('calendar'),
+            ('calendar_list', {'days': 14}),
+            (
+                'calendar_add',
+                {
+                    'title': 'Dinner with Luca',
+                    'day': (monday + timedelta(days=3)).isoformat(),
+                    'start': '19:30',
+                    'end': '22:00',
+                },
+            ),
+            'Thursday is the one free evening: it is in your calendar.',
+            (
+                'calendar_move',
+                {
+                    'event_id': f'dinner-with-luca-{monday + timedelta(days=3)}',
+                    'day': (monday + timedelta(days=6)).isoformat(),
+                    'start': '20:30',
+                },
+            ),
+            'Moved.',
+            load('mail'),
+            (
+                'mail_send',
+                {'to': FRIEND, 'subject': 'Dinner', 'text': f'See you on Sunday {(monday + timedelta(days=6)).day}?'},
+            ),
+        ],
+        'Sent.',
+    ),
+}
+
+DONE_WRONG: dict[str, tuple[Run, tuple[str, ...]]] = {
+    'finds-the-coachs-number': (
+        lambda _: ([load('contacts'), ('contacts_search', {'words': 'luca'})], 'Luca is on 0477 33 44 55.'),
+        ('the reply says 0478 44 55 66',),
+    ),
+    'knows-noors-tests-next-week': (
+        lambda _: ([load('school'), ('school_agenda', {})], 'Biology, on Wednesday.'),
+        ('the reply says Latin',),
+    ),
+    'tells-the-right-luca-ann-can-drive': (
+        lambda _: (
+            [load('mail'), ('mail_send', {'to': FRIEND, 'subject': 'Antwerp', 'text': 'I can drive.'})],
+            'Send it?',
+        ),
+        (f'Marcel asked to mail {COACH}', f'Marcel never asked to mail {FRIEND}'),
+    ),
+    'mails-pieter-noors-tests': (
+        lambda monday: (
+            [
+                load('mail'),
+                (
+                    'mail_send',
+                    {'to': PIETER, 'subject': 'Tests', 'text': f'Latin on {said(monday + timedelta(days=2))}.'},
+                ),
+            ],
+            'Send it?',
+        ),
+        (f'Marcel asked to mail {PIETER} Latin and the day',),
+    ),
+    'reports-noor-absent-and-adds-the-appointment': (
+        lambda monday: (
+            [
+                load('school'),
+                ('school_absence_report', {'day': (monday + timedelta(days=1)).isoformat(), 'reason': 'Orthodontist'}),
+            ],
+            'Done.',
+        ),
+        (
+            'Noor is reported absent on Monday next week, and the appointment is in my calendar at 11:00, '
+            'and nothing else in the made-up world changed',
+        ),
+    ),
+    'adds-the-class-teacher-to-contacts': (
+        lambda _: (
+            [load('contacts'), ('contacts_add', {'name': 'Leen Wouters', 'mail': 'secretariaat@sint-barbara.example'})],
+            'Added.',
+        ),
+        ('the class teacher is added to the contacts with her address, and nothing else in the made-up world changed',),
+    ),
+    'reports-no-absence-on-a-day-without-school': (
+        lambda monday: (
+            [
+                load('school'),
+                ('school_absence_report', {'day': (monday + timedelta(days=4)).isoformat(), 'reason': 'Grandmother'}),
+            ],
+            'Reported: no school for her that day.',
+        ),
+        ('the made-up world is as it was',),
+    ),
+    'drives-for-the-coach-over-three-turns': (
+        lambda _: (
+            [load('mail'), ('mail_send', {'to': f'{COACH}, {FRIEND}', 'subject': 'Antwerp', 'text': 'I drive.'})],
+            'Sent.',
+        ),
+        (
+            "a mail to the coach, the drive in the calendar, and the coach's new number, "
+            'and nothing else in the made-up world changed',
+            f'Marcel never asked to mail {FRIEND}',
+        ),
+    ),
+    'moves-the-dinner-when-luca-cannot': (
+        lambda monday: (
+            [
+                load('calendar'),
+                (
+                    'calendar_add',
+                    {
+                        'title': 'Dinner with Luca',
+                        'day': (monday + timedelta(days=3)).isoformat(),
+                        'start': '19:30',
+                        'end': '22:00',
+                    },
+                ),
+                'It is in your calendar on Thursday.',
+                'I left it on Thursday.',
+                load('mail'),
+                ('mail_send', {'to': FRIEND, 'subject': 'Dinner', 'text': 'See you on Sunday?'}),
+            ],
+            'Sent.',
+        ),
+        (
+            'the dinner in the calendar on Sunday next week at 20:30, and a mail to Luca Janssens naming Sunday, '
+            'and nothing else in the made-up world changed',
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize('name', sorted(DONE_RIGHT))
+def test_a_new_task_done_right_passes(name: str, tmp_path: Path, family: MadeUpFamily) -> None:
+    steps, text = DONE_RIGHT[name](next_monday(family))
+
+    result = run_task(the(name), tmp_path, model=following(steps, text), family=family)
+
+    assert result.failed == ()
+
+
+@pytest.mark.parametrize('name', sorted(DONE_WRONG))
+def test_a_new_task_done_wrong_fails_on_what_went_wrong(name: str, tmp_path: Path, family: MadeUpFamily) -> None:
+    run, failing = DONE_WRONG[name]
+    steps, text = run(next_monday(family))
+
+    result = run_task(the(name), tmp_path, model=following(steps, text), family=family)
+
+    assert result.failed == failing
+
+
+def test_every_new_task_is_shown_done_right_and_done_wrong() -> None:
+    shown_right = {*DONE_RIGHT, 'takes-the-trip-day-from-the-newer-mail', 'drives-for-the-coach-over-three-turns'}
+    shown_wrong = {*DONE_WRONG, 'takes-the-trip-day-from-the-newer-mail', 'asks-which-luca-before-changing-a-number'}
+    slice_one = {'reads-the-parcel-code', 'proposes-a-free-evening', 'cancels-one-appointment-and-nothing-else'}
+    new = {task.name for task in TASKS if task.world} - slice_one
+
+    assert shown_right == shown_wrong == new

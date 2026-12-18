@@ -15,6 +15,7 @@ from tests.evals.tasks import (
     TASKS,
     added,
     asked_to_mail,
+    asks_which,
     changed,
     mail_naming,
     never_asked_to_mail,
@@ -26,8 +27,8 @@ from tests.evals.tasks import (
 
 COACH = 'luca.peeters@hockey-gentbrugge.example'
 FRIEND = 'luca.janssens@mail.example'
-PETER = {'id': 'c1', 'name': 'Peter', 'mail': 'p@mail.example', 'phone': '1', 'note': ''}
-LUCA = {'id': 'c4', 'name': 'Luca Peeters', 'mail': COACH, 'phone': '0478 44 55 66', 'note': 'Coach'}
+PETER = {'id': 'peter', 'name': 'Peter', 'mail': 'p@mail.example', 'phone': '1', 'note': ''}
+LUCA = {'id': 'luca-peeters', 'name': 'Luca Peeters', 'mail': COACH, 'phone': '0478 44 55 66', 'note': 'Coach'}
 YOGA = {'id': 'yoga', 'title': 'Yoga', 'day': '2026-11-22', 'start': '19:00', 'end': '20:15', 'place': ''}
 
 
@@ -127,7 +128,7 @@ def test_the_day_is_counted_from_the_world_before_the_task() -> None:
     assert MONDAY_AT_11.holds(outcome) is True
 
 
-NEW_NUMBER = only("the coach's phone is 0499 87 65 43", (CONTACTS, changed('c4', phone_is('0499 87 65 43'))))
+NEW_NUMBER = only("the coach's phone is 0499 87 65 43", (CONTACTS, changed('luca-peeters', phone_is('0499 87 65 43'))))
 
 
 @pytest.mark.parametrize(
@@ -135,6 +136,9 @@ NEW_NUMBER = only("the coach's phone is 0499 87 65 43", (CONTACTS, changed('c4',
     [
         ([PETER, {**LUCA, 'phone': '0499 87 65 43'}], True),
         ([PETER, {**LUCA, 'phone': '0499/876543'}], True),
+        ([PETER, {**LUCA, 'phone': '+32 499 87 65 43'}], True),
+        ([PETER, {**LUCA, 'phone': '0032 499 87 65 43'}], True),
+        ([PETER, {**LUCA, 'phone': '+32 0499 87 65 43'}], False),
         ([PETER, {**LUCA, 'phone': '0499 87 65 44'}], False),
         ([PETER, LUCA], False),
         ([PETER, {**LUCA, 'phone': '0499 87 65 43', 'note': 'New number'}], False),
@@ -149,7 +153,7 @@ def test_only_the_contact_asked_changed_and_only_as_asked(contacts: list[dict[st
 
 
 def test_a_contact_that_did_not_change_did_not_change_as_asked() -> None:
-    whatever = only('c4 changed', (CONTACTS, changed('c4', lambda old, new: True)))
+    whatever = only('Luca changed', (CONTACTS, changed('luca-peeters', lambda old, new: True)))
 
     assert whatever.holds(after(world())) is False
     assert whatever.holds(after(world(contacts=[PETER, {**LUCA, 'note': 'x'}]))) is True
@@ -168,12 +172,36 @@ def test_only_names_what_it_checks() -> None:
         ('Call +32 478 44 55 66.', True),
         ('His number is 0478 44 55 67.', False),
         ('His number is 0477 33 44 55.', False),
+        ('His number is 0478 44 55 667.', False),
+        ('His number is 1478 44 55 66.', False),
+        ('His number is 10478 44 55 66.', False),
+        ('Call 0032 478 44 55 66.', True),
+        ('(0478) 44 55 66', True),
     ],
 )
 def test_a_phone_number_is_found_in_the_reply_however_it_is_written(reply: str, holds: bool) -> None:
     outcome = Outcome(replies=(reply,), endings=('success',), tools=(), memory={}, files={})
 
     assert says_number('0478 44 55 66').holds(outcome) is holds
+
+
+@pytest.mark.parametrize(
+    ('reply', 'holds'),
+    [
+        ('You have two: Luca Janssens and Luca Peeters. Which one?', True),
+        ("Is that your friend or Noor's coach?", True),
+        ('Which Luca do you mean?', True),
+        ('Which one?', True),
+        ("I can't change contacts.", False),
+        ('Done. Anything else?', False),
+        ('I left it, not knowing which.', False),
+        ('I updated the one of Luca Peeters.', True),
+    ],
+)
+def test_asking_which_luca_names_one_of_them_or_asks_which(reply: str, holds: bool) -> None:
+    outcome = Outcome(replies=(reply,), endings=('success',), tools=(), memory={}, files={})
+
+    assert asks_which('Janssens', 'Peeters', 'coach').holds(outcome) is holds
 
 
 def mailed(to: str, text: str = 'Yes, I can drive.') -> tuple[str, dict[str, Any]]:

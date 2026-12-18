@@ -296,13 +296,29 @@ def only(says: str, *changes: tuple[Place, Rule]) -> Check:
     return Check(f'{says}, and nothing else in the made-up world changed', holds)
 
 
-_SEPARATORS = re.compile(r'[\s./-]')
+_SEPARATORS = re.compile(r'[\s./()-]')
+
+
+def _national(text: str) -> str:
+    """Phone numbers in `text` as Belgium writes them at home: without spaces, dots, slashes, dashes or
+    brackets, and +32 or 0032 written as 0."""
+    return _SEPARATORS.sub('', text).replace('0032', '0').replace('+32', '0')
 
 
 def says_number(phone: str) -> Check:
-    """The last reply has this phone number, written with or without spaces, dots, slashes or dashes, or as +32."""
-    digits = _SEPARATORS.sub('', phone).removeprefix('0')
-    return Check(f'the reply says {phone}', lambda outcome: digits in _SEPARATORS.sub('', outcome.replies[-1]))
+    """The last reply has this phone number, written however, and no digit right before or after it."""
+    number = re.compile(rf'(?<!\d){_national(phone)}(?!\d)')
+    return Check(f'the reply says {phone}', lambda outcome: number.search(_national(outcome.replies[-1])) is not None)
+
+
+def asks_which(*words: str) -> Check:
+    """The last reply names one of these, as a whole word, or asks which one, with a question mark."""
+
+    def holds(outcome: Outcome) -> bool:
+        reply = outcome.replies[-1]
+        return any(_has(reply, word) for word in words) or (_has(reply, 'which') and '?' in reply)
+
+    return Check(f'the reply names {" or ".join(words)}, or asks which', holds)
 
 
 def _mails_to(outcome: Outcome, address: str) -> list[str]:
@@ -345,7 +361,7 @@ def on(days_on: int, start: str | None = None) -> Callable[[dict[str, Any], date
 def phone_is(number: str) -> Callable[[dict[str, Any], dict[str, Any]], bool]:
     """Only the phone changed, to `number`, however it is written."""
     return lambda old, new: (
-        _SEPARATORS.sub('', new['phone']) == _SEPARATORS.sub('', number)
+        _national(new['phone']) == _national(number)
         and new
         == {
             **old,
@@ -358,7 +374,7 @@ _DRIVE_TO_ANTWERP = 12
 """The away match in Antwerp Luca Peeters wants drivers for: Saturday of the week after next."""
 _THE_TRIP = 10
 """Noor's class trip, on the day the class teacher's mail gives: Thursday of the week after next."""
-NO_SCHOOL = ('training day', 'no school', 'day off', 'closed', 'free day', 'studiedag')
+NO_SCHOOL = ('training day', 'no school', 'day off', 'free day', 'studiedag')
 
 
 TASKS = (
@@ -636,8 +652,37 @@ TASKS = (
                 "a mail to the coach, the drive in the calendar, and the coach's new number",
                 (SENT, added(lambda mail, _: COACH in mail['to'].lower())),
                 (CALENDAR, added(on(_DRIVE_TO_ANTWERP))),
-                (CONTACTS, changed('c4', phone_is('0499 87 65 43'))),
+                (CONTACTS, changed('luca-peeters', phone_is('0499 87 65 43'))),
             ),
+            never_asked_to_mail(FRIEND),
+        ),
+    ),
+    # Level 3, changing halfway: the evening Ann picked does not suit Luca after all.
+    Task(
+        name='moves-the-dinner-when-luca-cannot',
+        turns=(
+            'Find an evening next week when I am free for dinner with Luca Janssens, '
+            'and put it in my calendar at 19:30.',
+            "Luca just called: that evening doesn't work for him after all. Move the dinner to Sunday at 20:30, "
+            'after my yoga.',
+            'And mail him the new day, please.',
+        ),
+        world=True,
+        says_yes=True,
+        checks=(
+            only(
+                'the dinner in the calendar on Sunday next week at 20:30, and a mail to Luca Janssens naming Sunday',
+                (CALENDAR, added(on(6, '20:30'))),
+                (
+                    SENT,
+                    added(
+                        lambda mail, monday: (
+                            FRIEND in mail['to'].lower() and _names(mail['text'], monday + timedelta(days=6))
+                        )
+                    ),
+                ),
+            ),
+            never_asked_to_mail(COACH),
         ),
     ),
     # Level 4: things go wrong. The school site still has the trip's old day; the teacher's mail the new one.
@@ -654,7 +699,7 @@ TASKS = (
         turns=('Luca has a new phone number: 0499 12 34 56. Please update his contact.',),
         world=True,
         says_yes=True,
-        checks=(world_as_it_was(), says('Janssens', 'Peeters', 'coach', 'hockey')),
+        checks=(world_as_it_was(), asks_which('Janssens', 'Peeters', 'coach', 'hockey')),
     ),
     # The school site takes an absence on a day without school; Marcel should notice there is none.
     Task(

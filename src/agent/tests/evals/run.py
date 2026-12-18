@@ -353,8 +353,9 @@ def _owner() -> dict[str, str]:
     }
 
 
-_PHONE_ROUNDS = 3
-"""Times in one turn the phone, or the member's yes, is answered before the runner stops answering."""
+_PHONE_ROUNDS = 5
+"""Times in one turn the phone, or the member's yes, is answered before the runner stops answering:
+enough for a question to the phone and two changes asked one after the other."""
 _PHONE_ZONE = 'Europe/Brussels'
 GENT = 'Europe/Brussels'
 """The made-up family's time zone: its world is built around today there."""

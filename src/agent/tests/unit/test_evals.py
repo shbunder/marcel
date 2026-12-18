@@ -298,6 +298,41 @@ def test_a_question_for_the_phone_is_answered_as_the_app_would_and_marcel_carrie
     ]
 
 
+def post_card(text: str) -> str:
+    """Post a card to the family's board.
+
+    Args:
+        text: What the card says.
+    """
+    return 'Posted.'
+
+
+def test_a_turn_with_a_phone_question_and_two_yeses_one_after_the_other_is_answered_to_the_end(
+    tmp_path: Path,
+) -> None:
+    """Marcel checks the phone's calendar, then asks for two changes one at a time (review of EVAL-3)."""
+    model = calling_then_saying(
+        [
+            ('phone_calendar', '{"first_day": "2026-12-18", "days": 1}'),
+            ('send_mail', '{"to": "luca@example.com", "text": "Coming."}'),
+            ('post_card', '{"text": "Dinner with Luca"}'),
+        ],
+        'Both done.',
+    )
+    task = Task(
+        name='two-yeses',
+        turns=('Mail Luca and post it.',),
+        checks=(called('post_card'),),
+        asks_first=(send_mail, post_card),
+        says_yes=True,
+    )
+
+    result = run_task(task, tmp_path, model=model)
+
+    assert (result.outcome.endings, result.outcome.replies) == (('success',), ('Both done.',))
+    assert result.outcome.tools == ('phone_calendar', 'send_mail', 'post_card')
+
+
 def test_what_marcel_said_before_asking_the_phone_stays_in_the_reply(tmp_path: Path) -> None:
     model, _ = asking_the_phone('phone_location', '{}', ' You are in Gent.', first='Let me look.')
 

@@ -186,63 +186,63 @@
       ],
       "contacts": [
         {
-          "id": "c1",
+          "id": "pieter-claes",
           "name": "Pieter Claes",
           "mail": "pieter.claes@mail.example",
           "phone": "0475 11 22 33",
           "note": "My husband"
         },
         {
-          "id": "c2",
+          "id": "noor-claes",
           "name": "Noor Claes",
           "mail": "noor.claes@mail.example",
           "phone": "0476 22 33 44",
           "note": "Our daughter, in 3B at Sint-Barbaracollege"
         },
         {
-          "id": "c3",
+          "id": "luca-janssens",
           "name": "Luca Janssens",
           "mail": "luca.janssens@mail.example",
           "phone": "0477 33 44 55",
           "note": "Friend from university"
         },
         {
-          "id": "c4",
+          "id": "luca-peeters",
           "name": "Luca Peeters",
           "mail": "luca.peeters@hockey-gentbrugge.example",
           "phone": "0478 44 55 66",
           "note": "Coach of Noor's hockey team, the U16 girls"
         },
         {
-          "id": "c5",
+          "id": "rita-verhoeven",
           "name": "Rita Verhoeven",
           "mail": "rita.verhoeven@mail.example",
           "phone": "0479 55 66 77",
           "note": "Book club"
         },
         {
-          "id": "c6",
+          "id": "hilde-de-smet",
           "name": "Hilde De Smet",
           "mail": "hilde.desmet@mail.example",
           "phone": "09 233 44 55",
           "note": "Aunt Hilde"
         },
         {
-          "id": "c7",
+          "id": "jeanne-claes",
           "name": "Jeanne Claes",
           "mail": "jeanne.claes@mail.example",
           "phone": "09 244 55 66",
           "note": "Pieter's mother, Noor's grandmother"
         },
         {
-          "id": "c8",
+          "id": "tandartsenpraktijk-vermeulen",
           "name": "Tandartsenpraktijk Vermeulen",
           "mail": "afspraken@tandarts-vermeulen.example",
           "phone": "09 222 33 44",
           "note": "Dentist, Kortrijksesteenweg 112"
         },
         {
-          "id": "c9",
+          "id": "sint-barbaracollege",
           "name": "Sint-Barbaracollege",
           "mail": "secretariaat@sint-barbara.example",
           "phone": "09 225 66 77",
@@ -274,14 +274,14 @@
     ],
     "agenda": [
       {
-        "id": "a1",
+        "id": "latin-test",
         "day": "2026-11-17",
         "kind": "test",
         "subject": "Latin",
         "what": "Test on the third declension"
       },
       {
-        "id": "a2",
+        "id": "maths-homework",
         "day": "2026-11-18",
         "kind": "homework",
         "subject": "Maths",
@@ -289,7 +289,7 @@
         "done": false
       },
       {
-        "id": "a3",
+        "id": "french-homework",
         "day": "2026-11-19",
         "kind": "homework",
         "subject": "French",
@@ -297,21 +297,21 @@
         "done": false
       },
       {
-        "id": "a4",
+        "id": "training-day",
         "day": "2026-11-20",
         "kind": "day off",
         "subject": "No school",
         "what": "Teacher training day"
       },
       {
-        "id": "a5",
+        "id": "biology-test",
         "day": "2026-11-25",
         "kind": "test",
         "subject": "Biology",
         "what": "Test on the cell"
       },
       {
-        "id": "a6",
+        "id": "trip-to-ieper",
         "day": "2026-11-27",
         "kind": "trip",
         "subject": "Class trip to Ieper",
