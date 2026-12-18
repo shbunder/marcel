@@ -143,6 +143,8 @@ public struct BackendTransport: ChatTransport {
                 messages.append(["id": UUID().uuidString, "role": "tool", "toolCallId": question.id,
                                  "content": answer.json])
             }
+            // Nobody listens any more: the phone may be another member's by now, and so its token (MAR-117).
+            try Task.checkCancellation()
             reply.carryingOn()
         }
     }

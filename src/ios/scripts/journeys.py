@@ -1,10 +1,10 @@
-"""The twelve fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The thirteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all twelve
+    python3 src/ios/scripts/journeys.py                  all thirteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -37,6 +37,8 @@ SIMULATOR = "Marcel Journeys"
 """The simulator the journeys use when MARCEL_SIMULATOR names none."""
 HOST = "127.0.0.1"
 LINK_PREFIX = "Pair the app with: "
+HELD = "held"
+"""The file in the stand-in backend's folder that holds its answers back."""
 BACKEND_START = 120.0
 """Seconds the stand-in backend may take to print its link. The first start in a fresh copy compiles a lot."""
 OUT_OF_REACH = 60.0
@@ -50,6 +52,10 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 """Ctrl-C and a plain kill."""
 COMMAND_A, BACKSPACE = ("227", "4"), "42"
 """The keys that select everything in a field and delete it."""
+
+
+NOTHING = hands.Element("", "", "", 0, 0, 0.0, 0.0)
+"""What a look gives when what it waits for is that something is not there."""
 
 
 class Failed(Exception):
@@ -187,6 +193,14 @@ class Backend:
         """A job's note arrives in the conversation, without the app."""
         run_or_fail(["uv", "run", "--directory", AGENT, "python", "-m", "tests.support.stand_in_backend",
                      "--folder", self.folder, "--add-note", words])
+
+    def hold_answers(self, after: int) -> None:
+        """From here on an answer stops after this many pieces (0: before the first), until `let_answers_go`."""
+        with open(os.path.join(self.folder, HELD), "w") as held:
+            held.write(str(after))
+
+    def let_answers_go(self) -> None:
+        os.remove(os.path.join(self.folder, HELD))
 
     def stop(self) -> None:
         if getattr(self, "gate", None) is not None:
@@ -371,6 +385,22 @@ class Tester:
         if hands.says(elements, words) is not None:
             raise Failed(f'"{words}" is on screen and should not be.\n{self.on_screen()}')
 
+    def gone(self, words: str, timeout: float = 10.0) -> None:
+        """Waits until the words are no longer on screen."""
+        there = self.look_for(lambda elements: None if hands.says(elements, words) else NOTHING, timeout)
+        if there is None:
+            raise Failed(f'"{words}" is still on screen after {timeout:g} s.\n{self.on_screen()}')
+
+    def see_once_above(self, words: str, below: str) -> None:
+        """Fails unless one element says `words`, and it stands above the one that says `below`."""
+        elements, _ = self.phone.screen()
+        found = [element for element in elements if element.says(words)]
+        if len(found) != 1:
+            raise Failed(f'"{words}" is on screen {len(found)} times and should be once.\n{self.on_screen()}')
+        under = hands.says(elements, below)
+        if under is None or under.y <= found[0].y:
+            raise Failed(f'"{words}" does not stand above "{below}".\n{self.on_screen()}')
+
     def out_of_sight(self, words: str) -> None:
         """Fails when the words are in sight: below the avatar at the top and above the bottom of the screen."""
         elements, _ = self.phone.screen()
@@ -416,7 +446,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The twelve journeys --------------------------------------------------------------------------------------------
+# --- The thirteen journeys -------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -513,6 +543,9 @@ def out_of_reach(t: Tester) -> None:
     t.see("That didn't work. Your message is kept on this phone, so you can try again.", timeout=OUT_OF_REACH)
     t.see("Marcel, out of reach")
     t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.see("You said: Are you there")
+    t.see("That didn't work.")
     t.tap("Try again")
     t.see("Heard 1. Last: Are you there")
     t.not_see("That didn't work")
@@ -663,6 +696,42 @@ def opened_out_of_reach(t: Tester) -> None:
     t.not_see("That didn't work")
 
 
+def left_during_an_answer(t: Tester) -> None:
+    question, answer = "You said: Think about Saturday", "Heard 2."
+
+    def waits_for_its_answer() -> None:
+        t.see("Marcel, answering")
+        t.gone("That didn't work")
+        t.see(question)
+        t.see_once_above(question, "Message to Marcel")
+
+    t.paired()
+    assert t.backend is not None
+    t.send("Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.backend.hold_answers(after=0)
+    t.send("Think about Saturday")
+    t.see("Marcel, answering")
+    t.go_home()
+    t.tap_the_icon()
+    waits_for_its_answer()
+    t.restart()
+    waits_for_its_answer()
+    t.not_see(answer)
+    t.backend.hold_answers(after=1)
+    t.see(answer)
+    t.see_once_above(question, answer)
+    t.go_home()
+    t.tap_the_icon()
+    waits_for_its_answer()
+    t.see(answer)
+    t.see_once_above(question, answer)
+    t.backend.let_answers_go()
+    t.see("Heard 2. Last: Think about Saturday")
+    t.gone("answering")
+    t.see_once_above(question, answer)
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
@@ -690,8 +759,8 @@ JOURNEYS = [
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
         'The home server goes out of reach; say "Are you there"; it comes back; tap "Try again"',
-        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", then "Heard 1. Last: Are '
-        'you there"', out_of_reach,
+        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", which goes away by itself while '
+        'the message stays, then "Heard 1. Last: Are you there"', out_of_reach,
     ),
     Journey(
         "kept-after-restart", "A message not sent survives closing the app", "Paired, in the conversation",
@@ -733,6 +802,12 @@ JOURNEYS = [
         'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
         '"out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then '
         '"Heard 2. Last: Are you back"', opened_out_of_reach,
+    ),
+    Journey(
+        "left-during-an-answer", "Leaving the app during an answer and coming back", "Paired, in the conversation",
+        'Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open '
+        "the app; half the answer comes; to the home screen and back; the rest comes",
+        '"answering" and the message, once, every time; then the message above its answer', left_during_an_answer,
     ),
 ]
 
@@ -824,7 +899,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all twelve when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all thirteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

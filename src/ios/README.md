@@ -20,7 +20,7 @@ Config/             the app's Info.plist additions (the app icon)
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the twelve fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the thirteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -40,7 +40,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The twelve fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The thirteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios check` | `app`, `test-scripts`, then `test` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
@@ -192,7 +192,9 @@ All of it is in `MarcelCore`, with URLSession only.
   does not undo it.
 - **When that load fails**, the app tries again by itself: after 1, 2, 4, 8 and 15 seconds, then every 15 seconds.
   Only while it is in front; coming back from the background loads at once and starts the waits over. It also loads
-  after the next message Marcel answered, so the earlier conversation is never left out. What is on screen stays,
+  after the next message Marcel answered, so the earlier conversation is never left out. It tries at the same pace after
+  a message that found the home server out of reach, so "out of reach" goes away by itself; the message waits for "Try
+  again". What is on screen stays,
   with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. A phone the
   backend no longer knows (401) is not tried again. No copy of the conversation is kept on the phone, so an app opened
   while the home server is out of reach shows an empty conversation until a try works.
@@ -216,9 +218,13 @@ All of it is in `MarcelCore`, with URLSession only.
   (`GET /conversation?limit=200`), and sends only when none is there and Marcel is not answering. Each try gets a new id:
   the backend takes an id it already holds for a message to answer again, and cuts everything said after it.
 - **A reply still being written** when the app starts or comes back (the backend says `"running": true`) is
-  followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete. So is the reply
-  Marcel was busy with when a new message was refused. Going to the background lets go of it, as of any other reply,
+  followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete. The backend adds the
+  question to the conversation only then, so until then the app shows its own kept copy above the reply. For a question
+  sent from another phone it shows the one the reply's first event carries (`input` of `RUN_STARTED`). The reply Marcel
+  was busy with when a new message was refused is followed the same way. Going to the background lets go of it, as of any other reply,
   and coming back loads it.
+- **After disconnecting**, an answer that was still under way changes nothing: not the next member's assistant, not
+  their messages. Nothing more is asked or sent for the member before.
 - **A long silence.** While a tool runs, the backend sends `: still working` every 15 seconds, which the app skips.
   After 45 seconds without any line, the app treats the connection as dropped.
 - **Connections.** `GET /connections`, `POST /connections/<id>/sign-in` with `{"values": {...}}` (every field shown,
@@ -252,14 +258,14 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 534 tests in five packages:
+`make -C src/ios test` runs 557 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
-| MarcelCore | 174 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
-| MarcelChat | 225 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
+| MarcelCore | 178 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
+| MarcelChat | 244 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
 | MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
@@ -269,7 +275,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: twelve fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: thirteen fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

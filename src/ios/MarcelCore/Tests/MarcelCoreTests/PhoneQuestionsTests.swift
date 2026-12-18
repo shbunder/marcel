@@ -77,3 +77,21 @@ final class FakePhone: PhoneAnswering, @unchecked Sendable {
         return answer
     }
 }
+
+/// A phone that takes as long to answer as the test says, also when nobody waits for it any more.
+final class SlowPhone: PhoneAnswering, @unchecked Sendable {
+    private let (asked, ask) = AsyncStream<Void>.makeStream()
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func isAsked() async { for await _ in asked { return } }
+    func answers() { lock.withLock { waiting }?.resume() }
+
+    func answer(_ question: Reply.Step) async -> PhoneAnswer {
+        await withCheckedContinuation { one in
+            lock.withLock { waiting = one }
+            ask.yield()
+        }
+        return .unknown
+    }
+}

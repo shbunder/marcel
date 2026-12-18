@@ -153,6 +153,30 @@ class Seeing(Steps):
         with self.assertRaises(journeys.Failed):
             tester.not_see("Paste the link")
 
+    def test_waits_until_the_words_are_gone(self):
+        _, tester = self.phone_and_tester(screen(text("out of reach")), screen(text("out of reach")), screen())
+        tester.gone("out of reach")
+        self.assertEqual(tester.phone.screen()[0], [])
+
+    def test_fails_when_the_words_stay(self):
+        _, tester = self.phone_and_tester(screen(text("out of reach")))
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.gone("out of reach", timeout=1)
+        self.assertIn('"out of reach" is still on screen after 1 s', str(failed.exception))
+
+    def test_once_above_fails_for_twice_never_under_or_without_the_other(self):
+        asked, again, answer = text("Think", y=300), text("Think", y=500), text("Heard 2.", y=400)
+        _, tester = self.phone_and_tester(screen(asked, answer))
+        tester.see_once_above("Think", "Heard 2.")
+        for shown, why in (
+            ((asked, answer, again), "2 times"), ((answer,), "0 times"), ((again, answer), "not stand above"),
+            ((asked,), "not stand above"),
+        ):
+            _, tester = self.phone_and_tester(screen(*shown))
+            with self.assertRaises(journeys.Failed) as failed:
+                tester.see_once_above("Think", "Heard 2.")
+            self.assertIn(why, str(failed.exception))
+
     def test_scrolls_up_until_the_words_are_below_the_avatar(self):
         behind_the_avatar = screen(text("You said: Note number 1", y=100))
         in_sight = screen(text("You said: Note number 1", y=300))
@@ -601,10 +625,21 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
-class TheTwelve(unittest.TestCase):
-    def test_are_twelve_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 12)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 12)
+class HoldingAnswersBack(unittest.TestCase):
+    def test_writes_how_many_pieces_may_come_in_the_backends_folder_until_they_may_go_on(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            backend.hold_answers(after=1)
+            with open(os.path.join(backend.folder, "held")) as held:
+                self.assertEqual(held.read(), "1")
+            backend.let_answers_go()
+            self.assertEqual(os.listdir(backend.folder), [])
+
+
+class TheThirteen(unittest.TestCase):
+    def test_are_thirteen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 13)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 13)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

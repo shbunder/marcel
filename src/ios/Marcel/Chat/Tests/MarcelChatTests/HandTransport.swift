@@ -74,7 +74,13 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     /// Messages the backend has further back than what `conversation()` gives.
     var furtherBack: Set<String> = []
 
-    func has(_ ids: [String]) async throws -> Set<String> { furtherBack.intersection(ids) }
+    /// Happens after messages were looked up and before the answer arrives.
+    var whileLookingUp: (@Sendable () async -> Void)?
+
+    func has(_ ids: [String]) async throws -> Set<String> {
+        await whileLookingUp?()
+        return furtherBack.intersection(ids)
+    }
 
     func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
         let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()

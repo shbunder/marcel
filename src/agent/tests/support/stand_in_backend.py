@@ -10,6 +10,12 @@ It listens on 127.0.0.1 only, the one plain-http address the app accepts.
 
 The second adds a job's note to Tess's conversation, as when a job ran while the app was in the background (MAR-67).
 
+Its answers can be held back, to see the app while Marcel is still answering (MAR-103): while a file called `held` is
+in its folder, an answer stops after as many pieces as the file says. 0: nothing of it comes, 1: only "Heard 1.".
+It goes on when the number goes up or the file is gone.
+
+    echo 0 > <its folder>/held
+
 Prints the pairing link, then serves until stopped. It refuses a folder that already holds a family, so it never
 runs on a real family's data.
 """
@@ -18,15 +24,15 @@ import argparse
 import asyncio
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.messages import ModelRequest, ModelSource
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelSource
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
@@ -41,6 +47,31 @@ from tests.support.app_driver import MAIN_MODEL, ScriptedModel
 HOST = '127.0.0.1'
 PORT = 7466
 MODEL = 'test'
+HELD = 'held'
+"""The file that holds an answer back. What is in it: how many pieces of the answer may come."""
+
+
+class HeldBack(ScriptedModel):
+    """The scripted model, whose answers wait while a file says so."""
+
+    def __init__(self, file: Path) -> None:
+        super().__init__()
+        self._file = file
+
+    async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        said = 0
+        async for piece in super().reply(messages, info):
+            while self._held_after(said):
+                await asyncio.sleep(0.05)
+            yield piece
+            said += 1
+
+    def _held_after(self, said: int) -> bool:
+        try:
+            # Empty for a moment while it is being written: held until it says how many.
+            return said >= int(self._file.read_text() or 0)
+        except FileNotFoundError:
+            return False
 
 
 def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
@@ -61,7 +92,7 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
         public_url=address,
     )
     backend = assemble(settings)
-    model = ScriptedModel()
+    model = HeldBack(folder / HELD)
     backend.agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
 

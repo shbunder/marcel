@@ -285,6 +285,25 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertFalse(all.dropLast().contains { $0.outcome != nil }, "the member sees one turn, not two")
     }
 
+    /// The phone can take long to answer, and its sign-in can be the next member's by then (MAR-117).
+    func testAnAnswerOfThePhoneIsNotSentOnceNobodyListensAnyMore() async throws {
+        let phone = SlowPhone()
+        transport = BackendTransport(address: address, tokens: tokens, session: server.session,
+                                     retryDelays: [.zero], phone: phone)
+        answerTurns(with: "phone-question.sse")
+        let stream = transport.send("Where am I?")
+        let listening = Task { for try await _ in stream {} }
+        await phone.isAsked()
+
+        listening.cancel()
+        _ = try? await listening.value
+        try tokens.save("the-next-members-token")
+        phone.answers()
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(server.requests.count, 1, "only the member's own message")
+    }
+
     func testWithoutAPhoneThatAnswersTheTurnEndsWithTheQuestion() async throws {
         answerTurns(with: "phone-question.sse")
 

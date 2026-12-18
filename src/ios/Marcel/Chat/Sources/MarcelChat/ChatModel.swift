@@ -7,7 +7,8 @@ import Observation
 ///
 /// - The conversation comes from the backend (`reload`), on start and when the app comes back (`cameBack`). What it loads
 ///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in. A load that fails
-///   is tried again while the app is in front, and after the next reply (MAR-102).
+///   is tried again while the app is in front, and after the next reply (MAR-102). So it is after a message that found
+///   the home server out of reach (MAR-116).
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
 ///   is arriving you can type the next message, but not send it.
 /// - A message Marcel did not answer leaves the conversation and is kept on the phone (`unsent`), with the reason,
@@ -270,9 +271,10 @@ public final class ChatModel {
             status = .here
             missedALoad = true
         } catch {
-            let away = (error as? TransportError) == .unreachable
-            keep(message.id, reply: replyId, reason: sentence(error),
-                 status: away ? .outOfReach : .problem)
+            let outOfReach = (error as? TransportError) == .unreachable
+            keep(message.id, reply: replyId, reason: sentence(error), status: outOfReach ? .outOfReach : .problem)
+            // So that "out of reach" goes away by itself (MAR-116). A load that was missed comes right after this turn.
+            if outOfReach, !missedALoad { tryAgainLater() }
         }
         answering = false
         current = nil
@@ -379,9 +381,12 @@ public final class ChatModel {
     }
 
     /// Puts a message being answered in the conversation, unless it is there.
-    private func showAsked(_ message: UnsentMessage) {
-        guard !messages.contains(where: { $0.id == message.id }) else { return }
-        messages.append(ChatMessage(id: message.id, author: .member, text: message.text))
+    private func showAsked(_ message: UnsentMessage) { showAsked(message.id, message.text) }
+
+    private func showAsked(_ id: String, _ text: String) {
+        guard !messages.contains(where: { $0.id == id }) else { return }
+        // With a time: without one, the day line of its answer would come between the two.
+        messages.append(ChatMessage(id: id, author: .member, text: text, time: now()))
     }
 
     /// When the backend is still busy with an earlier message: show that turn until it is over.
@@ -391,6 +396,8 @@ public final class ChatModel {
         do {
             for try await case .reply(let reply) in transport.follow() {
                 asked = asked ?? recognise(reply.runId)
+                // Sent from another phone: the turn says itself what it answers (MAR-103).
+                if asked == nil, let question = reply.asked { showAsked(question.id, question.text) }
                 show(reply, as: id, started: now())
             }
             shown(current)
@@ -411,6 +418,8 @@ public final class ChatModel {
 
     /// The member's assistant as it is now, from a load or because the member just changed it.
     public func take(_ assistant: Assistant) {
+        // A change saved meanwhile is not the assistant of whoever paired after this member (MAR-117).
+        guard !disconnected else { return }
         timesHeard += 1
         self.assistant = assistant
         remember(assistant)
@@ -434,8 +443,10 @@ public final class ChatModel {
         let (load, turnsBefore, heardBefore) = (loadsStarted, turnsStarted, timesHeard)
         do {
             let loaded = try await transport.conversation()
+            // Disconnected meanwhile: what follows would ask with the next member's token (MAR-117).
+            guard !disconnected else { return }
             let arrived = await arrived(with: loaded)
-            guard !answering else { return }
+            guard !disconnected, !answering else { return }
             // A newer load answers, or answered, for this one.
             guard load == loadsStarted else { return }
             // A whole turn went by meanwhile, which this answer may not have.
@@ -473,13 +484,14 @@ public final class ChatModel {
         }
     }
 
-    /// Loads again after a while, at the pace a broken reply is tried again, and then keeps to the longest wait. Not in
-    /// the background: coming back loads anyway.
+    /// After a load or a message that failed: loads again after a while, at the pace a broken reply is tried again, and
+    /// then keeps to the longest wait. Not in the background: coming back loads anyway.
     private func tryAgainLater() {
         guard !away, !disconnected else { return }
         let waits = BackendTransport.retryDelays
         let wait = waits[min(failedLoads, waits.count - 1)]
         failedLoads += 1
+        nextTry?.cancel()
         nextTry = Task { [weak self, pause] in
             try? await pause(wait)
             guard !Task.isCancelled else { return }
