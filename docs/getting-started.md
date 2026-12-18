@@ -201,9 +201,12 @@ calls go to the group's own address as well.
 
 Marcel keeps answering when a service is down. A service that takes more than five seconds to open a
 session, or opens it and then takes more than five seconds to list its tools, counts as down too, so a
-message can take that much longer while one hangs. A tool call itself may take longer. If the service was already down when marcel-agent
-started, the AI sees the line "Not answering right now" for it, and marcel-agent tries again at every
-message. If the AI loads a group or calls a tool while the service is down, it is told that the service
+message can take that much longer while one hangs. So does one that answers with an error when asked for
+its tools. A tool call itself may take longer. A gateway that refuses the member's token is not down: the
+message then fails with an error.
+
+If a kit service was already down when marcel-agent started, the AI sees the line "Not answering right
+now" for it, and marcel-agent tries again at every message. If the AI loads a group or calls a tool while the service is down, it is told that the service
 is not answering, that nothing was done, and to try again later.
 
 ## Where the code is

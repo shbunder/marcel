@@ -216,7 +216,7 @@ def test_a_gateway_that_hangs_on_its_list_leaves_the_kit_service_answering_and_t
                 'or used right now. Tell the person if they ask for something it does.'
             ) in SHOWN[0][0]
     # It did open its session: what hung is the list.
-    assert 'tools/list' in service.asked
+    assert 'server/discover' in service.asked
 
 
 @ERAS
@@ -241,4 +241,4 @@ def test_a_kit_service_that_hangs_on_its_list_leaves_the_gateway_answering_and_t
             assert reply_text(reply) == 'Said: {"id": "owner", "name": "the owner"}'
             assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
             assert f'- {SERVICE}: Not answering right now. Load it to try again.' in SHOWN[0][0].splitlines()
-    assert 'tools/list' in service.asked
+    assert 'server/discover' in service.asked

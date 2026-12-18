@@ -80,6 +80,8 @@ _WRITER_KEYS = ('marcel/asks', 'marcel/button', 'marcel/mayStand')
 _AUTHORIZATION = 'Authorization'  # pragma: no mutate
 # The same for the connection screens' body, sent as JSON. KIT-4b.
 _JSON = {'Content-Type': 'application/json'}  # pragma: no mutate
+_TOKEN_REFUSED = frozenset({401, 403})
+"""The HTTP statuses a service refuses a caller with."""
 # A group id as the kit allows it. Anything else is left out: it names a capability and an address.
 _GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
 _PART = re.compile(r'\[([^\[\]]*)\]')
@@ -219,7 +221,7 @@ def connections_toolset(
         url,
         kits=kits,
         id='connections',
-        auth=members_token,
+        auth=lambda ctx: MembersToken(members_token(ctx)),
         tool_error_behavior='failed',
         init_timeout=answers_within,
         lists_within=lists_within,
@@ -229,7 +231,8 @@ def connections_toolset(
 
 class _Gateway(_ConnectionService):
     """A gateway such as the first Harry, as one turn uses it. One that cannot be reached, or does not
-    give its list of tools, leaves the turn going without its tools, and the AI is told so."""
+    give its list of tools in time or answers it with an error, leaves the turn going without its tools,
+    and the AI is told so. One that refuses the member's token still ends the turn."""
 
     def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
         super().__init__(url, **settings)
@@ -268,7 +271,9 @@ class _Gateway(_ConnectionService):
             return {}
         try:
             tools = await super().get_tools(ctx)
-        except TimeoutError as error:
+        except (TimeoutError, MCPError) as error:
+            if self._refused():
+                raise
             _log.warning(
                 'The gateway at %s opened a session but did not give its list of tools', self._url, exc_info=error
             )
@@ -281,6 +286,11 @@ class _Gateway(_ConnectionService):
         for name in tools.keys() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
         return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
+
+    def _refused(self) -> bool:
+        """Whether the gateway refused the member's token. To the library that is an error like any other."""
+        auth = self.client.transport.auth
+        return isinstance(auth, MembersToken) and auth.refused
 
 
 def _not_reached(error: BaseException) -> bool:
@@ -330,6 +340,20 @@ def _tell_clash(told: set[str], what: str, name: str, *, kept: str, left_out: st
 def members_token(ctx: RunContext[MemberDeps]) -> str:
     """How each turn tells a gateway who is calling: in the request's header, never through the model."""
     return ctx.deps.connections_token
+
+
+class MembersToken(httpx2.Auth):
+    """Puts the member's own token on every request to a gateway, and remembers whether it was refused."""
+
+    def __init__(self, token: str) -> None:
+        self._token = token
+        self.refused = False
+
+    def auth_flow(self, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
+        request.headers[_AUTHORIZATION] = f'Bearer {self._token}'
+        response = yield request
+        if response.status_code in _TOKEN_REFUSED:
+            self.refused = True
 
 
 class SignedNote(httpx2.Auth):
@@ -420,9 +444,10 @@ class _Group(_ConnectionService):
     ) -> Any:
         self._ask_first(tool_args, ctx, tool)
         try:
+            # Opened on its own, so the time for the list does not cut short a service that opens slowly.
+            await self._ensure_session()
             # The MCP library needs the list once per session, to check an answer, and would ask for it after
             # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
-            # The first call also opens the session, within the same limit.
             await self.list_tools()
             return await super().call_tool(name, tool_args, ctx, tool)
         except (RuntimeError, httpx2.HTTPError, TimeoutError, MCPError) as error:
