@@ -63,6 +63,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
             return history.count > 1 ? history.removeFirst() : history[0]
         }
         await whileLoading?()
+        // As a real request: one asked by a cancelled task fails.
+        try Task.checkCancellation()
         return try answer.get()
     }
 
@@ -85,6 +87,10 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
         let updates = lock.withLock { followings += 1; return followed }
         return AsyncThrowingStream { continuation in
+            continuation.onTermination = { [weak self] ending in
+                guard case .cancelled = ending, let self else { return }
+                lock.withLock { stoppedListening = true }
+            }
             for update in updates { continuation.yield(update) }
             if !followingHangs { continuation.finish() }
         }

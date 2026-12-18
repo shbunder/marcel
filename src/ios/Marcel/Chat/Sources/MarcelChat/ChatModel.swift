@@ -221,9 +221,15 @@ public final class ChatModel {
             signedOut = true
         } catch TransportError.busy {
             keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.busy), status: .problem)
-            await followTheRunningTurn()
-            answering = false
-            await reload()
+            // Not in the background: a reply followed there counts as watched, and is not announced (PUSH-1).
+            if !away {
+                // Following only reads a turn the backend already has.
+                backendHasIt = true
+                await followTheRunningTurn()
+            }
+            noLongerListening(status: .problem)
+            // Loaded after this turn, or on return when the app is in the background.
+            missedALoad = true
         } catch {
             let away = (error as? TransportError) == .unreachable
             keep(text, asked: asked, reply: replyId, reason: sentence(error),
@@ -234,10 +240,10 @@ public final class ChatModel {
     }
 
     /// The app stopped listening. When the turn goes on at the backend, its reply is loaded on return.
-    private func noLongerListening() {
+    private func noLongerListening(status: Status = .here) {
         answering = false
         current = nil
-        status = .here
+        self.status = status
         // Shown as arriving no more: what arrives next is loaded on return.
         for at in messages.indices { messages[at].isArriving = false }
     }

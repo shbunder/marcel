@@ -696,6 +696,78 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(transport.conversationLoads, 1)
     }
 
+    // MARK: Going away while an earlier reply is followed after "busy" (MAR-69)
+
+    private let earlier = [ChatMessage(id: "msg-0", author: .member, text: "Count slowly"),
+                           ChatMessage(id: "01.0", author: .marcel, text: "One, two.")]
+
+    /// Sends "Hi" while the backend is still writing "One, two." for another phone, and follows that reply half-way.
+    private func sendWhileBusy() async -> Task<Void, Never>? {
+        var half = Reply()
+        half.apply(.runStarted(runId: "run-earlier"))
+        half.apply(.text(messageId: "e", delta: "One,"))
+        transport.latestTurnIs([.reply(half)])
+        transport.followingHangs = true
+        let turn = await send("Hi")
+        transport.breakOff(TransportError.busy)
+        await until("the earlier reply is followed") { texts() == ["One,"] }
+        return turn
+    }
+
+    func testGoingAwayWhileAnEarlierReplyIsFollowedAfterBusyLetsGoOfItAndShowsItOnReturn() async {
+        let turn = await sendWhileBusy()
+
+        model.wentAway()
+        await until("the connection to the backend is closed") { transport.letGo }
+        // Waiting for a turn that is still listened to would never end.
+        guard transport.letGo else { return }
+        await turn?.value
+
+        XCTAssertEqual(transport.conversationLoads, 0, "not in the background")
+        XCTAssertEqual(transport.seen, [], "not shown to its end, so the backend announces it")
+        XCTAssertEqual(model.messages.map(\.isArriving), [false])
+        XCTAssertEqual(model.status, .problem, "the message was not sent")
+        XCTAssertTrue(model.canRetry)
+
+        transport.conversationIs(earlier)
+        await model.cameBack()
+
+        XCTAssertEqual(model.messages, earlier, "the reply once, as the backend finished it")
+        XCTAssertEqual(transport.conversationLoads, 1)
+        XCTAssertEqual(model.unsent.map(\.text), ["Hi"])
+    }
+
+    func testComingStraightBackFromAReplyFollowedAfterBusyLoadsIt() async {
+        // iOS can stop the app between letting go of the reply and tidying up after it.
+        _ = await sendWhileBusy()
+        transport.conversationIs(earlier)
+
+        model.wentAway()
+        let back = Task { await model.cameBack() }
+        await until("the finished reply shows") { model.messages == earlier }
+        guard model.messages == earlier else { return }
+        await back.value
+
+        XCTAssertEqual(transport.conversationLoads, 1)
+        XCTAssertTrue(model.canRetry)
+    }
+
+    func testABusyAnswerThatComesInTheBackgroundDoesNotFollowTheEarlierReplyThere() async {
+        let turn = await send("Hi")
+        model.wentAway()
+
+        transport.breakOff(TransportError.busy)
+        await turn?.value
+
+        XCTAssertEqual(transport.follows, 0, "followed in the background, it counts as watched")
+        XCTAssertEqual(transport.conversationLoads, 0)
+        XCTAssertEqual(model.unsent.map(\.text), ["Hi"])
+
+        transport.conversationIs(earlier)
+        await model.cameBack()
+        XCTAssertEqual(model.messages, earlier)
+    }
+
     /// Holds the answer of the next load until the test lets it through.
     private func slowLoad() -> () -> Void {
         let (gate, hold) = AsyncStream<Void>.makeStream()

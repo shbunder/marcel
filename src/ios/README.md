@@ -201,7 +201,9 @@ All of it is in `MarcelCore`, with URLSession only.
   the backend's own sentence, "Try again" and "Dismiss". At the daily spending limit (code `daily_limit`) the
   backend's sentence shows instead, without "Try again". It survives a restart. Disconnecting the phone forgets it.
 - **A reply still being written** when the app starts or comes back (the backend says `"running": true`) is
-  followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete.
+  followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete. So is the reply
+  Marcel was busy with when a new message was refused. Going to the background lets go of it, as of any other reply,
+  and coming back loads it.
 - **A long silence.** While a tool runs, the backend sends `: still working` every 15 seconds, which the app skips.
   After 45 seconds without any line, the app treats the connection as dropped.
 - **Connections.** `GET /connections`, `POST /connections/<id>/sign-in` with `{"values": {...}}` (every field shown,
@@ -242,7 +244,7 @@ accepted only for a backend on the same machine.
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
 | MarcelCore | 162 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
-| MarcelChat | 172 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
+| MarcelChat | 181 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
 | MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
