@@ -235,5 +235,7 @@ On 2026-12-17, yes to all five: pushing without asking; GitHub checks only for c
 builder's own copy; one story per builder with four at most; at most $50 a week for the intelligence tests.
 Then two additions: the home server takes part, with a test deployment for live tests; and building is
 kept apart from testing, in the loop above.
-On 2026-12-18: the page moves to the home server, at an address such as board.marcel-bot.com, once the home
-server is the workshop (FACTORY-2), so sessions everywhere can post to it and read it.
+On 2026-12-18: the page moves to the home server once the home server is the workshop (FACTORY-2), so
+sessions everywhere can post to it and read it. Everything of the factory that needs an address, the page
+and the test Marcel included, goes on a domain of its own; the domains of the live Marcel and Harry carry
+only those two. The repository does not name either domain: it is public.
