@@ -17,8 +17,8 @@ import pytest
 import uvicorn
 from mcp import MCPError
 from mcp.server import MCPServer
-from pydantic_ai import Agent, RunContext
-from pydantic_ai.mcp import MCPToolset
+from pydantic_ai import Agent, ApprovalRequired, RunContext
+from pydantic_ai.mcp import MCPToolset, ServerCapabilities
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -38,6 +38,7 @@ from marcel_agent.connections import (
     Declaration,
     Group,
     KitService,
+    MembersToken,
     SignedNote,
     connections_toolset,
     declared,
@@ -87,6 +88,20 @@ def _tool(*, read_only: bool | None = None, meta: dict[str, Any] | None = None) 
 
 def test_a_gateway_is_called_with_the_members_own_token() -> None:
     assert members_token(_ctx('ben-gateway')) == 'ben-gateway'
+
+
+def test_a_members_token_goes_with_each_request_and_is_remembered_as_refused_only_once_it_is() -> None:
+    token = MembersToken('ben-gateway')
+
+    def answered(status: int) -> bool:
+        flow = token.auth_flow(httpx2.Request('POST', NOBODY))
+        assert next(flow).headers['Authorization'] == 'Bearer ben-gateway'
+        with pytest.raises(StopIteration):
+            flow.send(httpx2.Response(status))
+        return token.refused
+
+    assert token.refused is False
+    assert [answered(status) for status in (200, 500, 401, 200)] == [False, False, True, True]
 
 
 def test_a_note_names_the_member_their_role_and_the_service(tmp_path: Path) -> None:
@@ -839,6 +854,24 @@ def _with_weather(url: str, key: Path, *, lists_within: float) -> KitService:
         [_kit_tool(name, 'weather', starts_loaded=True) for name in ('weather_forecast', 'weather_slowly')],
     )
     return kit
+
+
+def test_a_gateway_that_describes_itself_as_a_kit_service_asks_with_its_question_filled_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    described = property(lambda _: ServerCapabilities(experimental=[KIT]))
+    monkeypatch.setattr(MCPToolset, 'capabilities', described)
+    definition = _tool(meta={**READER, 'marcel/asks': 'Add "{line}"?', 'marcel/button': 'Add'})
+
+    async def called() -> None:
+        ctx = RunContext(deps=_ctx().deps, model=TestModel(), usage=RunUsage())
+        gateway = _the_gateway_in(await connections_toolset(NOBODY).for_run(ctx))
+        tool = gateway.tool_for_tool_def(definition, ctx=ctx)
+        await gateway.call_tool(definition.name, {'line': 'milk'}, ctx, tool)
+
+    with pytest.raises(ApprovalRequired) as asked:
+        asyncio.run(called())
+    assert asked.value.metadata == {'question': 'Add "milk"?', 'button': 'Add'}
 
 
 def test_a_service_is_given_five_seconds_to_list_its_tools_unless_told_otherwise(tmp_path: Path) -> None:
