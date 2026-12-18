@@ -325,6 +325,13 @@ class Tester:
         if hands.says(elements, words) is not None:
             raise Failed(f'"{words}" is on screen and should not be.\n{self.on_screen()}')
 
+    def out_of_sight(self, words: str) -> None:
+        """Fails when the words are in sight: below the avatar at the top and above the bottom of the screen."""
+        elements, _ = self.phone.screen()
+        found = hands.says(elements, words)
+        if found is not None and TOP < found.y < BOTTOM:
+            raise Failed(f'"{words}" is in sight and should not be yet.\n{self.on_screen()}')
+
     def scroll_up_to(self, words: str, tries: int = 12) -> None:
         """Scrolls towards older messages until the words are in sight, below the avatar at the top."""
         for _ in range(tries):
@@ -351,6 +358,8 @@ class Tester:
 
 
 TOP = 160
+BOTTOM = 874
+"""The height of the simulator's screen (an iPhone 17), in points."""
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
@@ -501,17 +510,22 @@ def disconnect(t: Tester) -> None:
 
 FIND_OLD = 10
 """Messages sent before looking for the first: more than one screen holds."""
+FIRST_NOTE = "The very first note"
+"""The first of them, in words no later one contains."""
 
 
 def find_old(t: Tester) -> None:
     t.paired()
-    for number in range(1, FIND_OLD + 1):
+    t.send(FIRST_NOTE)
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    for number in range(2, FIND_OLD + 1):
         t.send(f"Note number {number}")
         t.see(f"Heard {number}. Last: Note number {number}")
     t.restart()
     t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
-    t.scroll_up_to("You said: Note number 1")
-    t.see("Heard 1. Last: Note number 1")
+    t.out_of_sight(f"You said: {FIRST_NOTE}")
+    t.scroll_up_to(f"You said: {FIRST_NOTE}")
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
 
 
 JOURNEYS = [
@@ -564,8 +578,8 @@ JOURNEYS = [
     ),
     Journey(
         "find-old", "Scrolling back to an old message", "Paired, in the conversation",
-        f"Say {FIND_OLD} notes, close and open the app, scroll up",
-        '"You said: Note number 1" and its answer come into sight', find_old,
+        f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more, close and open the app, scroll up',
+        f'"{FIRST_NOTE}" is out of sight, then it and its answer come into sight', find_old,
     ),
 ]
 

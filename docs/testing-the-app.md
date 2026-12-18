@@ -105,7 +105,7 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All ten take about six minutes.
+journey failed. All ten take about seven minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -133,7 +133,7 @@ journey failed. All ten take about six minutes.
 | 7 | rename-in-settings | In the conversation | Avatar, Settings, Name: Pip, Save, Back; close and open the app; say something | "Name, Pip", "Message Pip…" before and after, then an answer |
 | 8 | connections | In the conversation | Avatar, Connections, Back | "No connections yet. The person who runs Marcel at home adds them." (the stand-in has none) |
 | 9 | disconnect | In the conversation | Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app | The backend's address under This phone, then the welcome screen, also after opening again |
-| 10 | find-old | In the conversation | Say 10 notes, close and open the app, scroll up | "You said: Note number 1" and its answer come into sight |
+| 10 | find-old | In the conversation | Say "The very first note" and 9 more, close and open the app, scroll up | The first note is out of sight, then it and its answer come into sight |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.

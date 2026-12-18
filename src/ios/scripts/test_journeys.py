@@ -151,6 +151,15 @@ class Seeing(Steps):
         self.assertEqual(len(swipes), 2)
         self.assertLess(int(swipes[0][swipes[0].index("--start-y") + 1]), int(swipes[0][swipes[0].index("--end-y") + 1]))
 
+    def test_out_of_sight_fails_only_for_words_between_the_avatar_and_the_bottom(self):
+        for y, in_sight in ((100, False), (300, True), (900, False)):
+            _, tester = self.phone_and_tester(screen(text("The very first note", y=y)))
+            if in_sight:
+                with self.assertRaises(journeys.Failed):
+                    tester.out_of_sight("The very first note")
+            else:
+                tester.out_of_sight("The very first note")
+
     def test_scrolling_gives_up(self):
         _, tester = self.phone_and_tester(screen())
         with self.assertRaises(journeys.Failed):
