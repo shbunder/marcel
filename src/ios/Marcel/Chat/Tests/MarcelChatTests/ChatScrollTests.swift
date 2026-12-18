@@ -100,6 +100,42 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1, "the end of the reply moves nothing either")
     }
 
+    /// The whole answer then comes in below the screen.
+    func testScrolledUpBeforeTheFirstWordsTheConversationStaysPut() async throws {
+        try await open()
+        model.draft = "Tell me"
+        model.send()
+        await settle()
+        transport.start()
+        await scroll(to: feed.contentOffset.y - 300)
+        let reading = feed.contentOffset.y
+        await sayMore()
+        transport.finish()
+        await settle()
+        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
+        XCTAssertGreaterThan(below, 600, "the answer is there, further down")
+    }
+
+    /// A question and its answer come in below the screen: asked on another phone, or sent just before leaving the app.
+    func testComingBackToAnAnswerBeingWrittenLeavesAReaderInPlace() async throws {
+        try await open()
+        await scroll(to: feed.contentOffset.y - 300)
+        let reading = feed.contentOffset.y
+        model.wentAway()
+        transport.conversationIs(old + [ChatMessage(id: "asked", author: .member, text: "Tell me")], running: true)
+        transport.followingIsByHand = true
+        let back = Task { await model.cameBack() }
+        await settle()
+        await sayMore()
+        XCTAssertTrue(model.messages.last?.isArriving == true)
+        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
+        transport.conversationIs(model.messages)
+        transport.finish()
+        await back.value
+        await settle()
+        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
+    }
+
     func testBackAtTheBottomNewWordsAreFollowedAgain() async throws {
         try await open()
         await sendAndHearALongAnswer()
@@ -135,6 +171,32 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(feed.contentOffset.y, 200, accuracy: 1)
     }
 
+    func testScrolledUpOnlyALittleStaysPutToo() async throws {
+        try await open()
+        await sendAndHearALongAnswer()
+        await scroll(to: feed.contentOffset.y + below - FeedMetrics.inset - 10)
+        let reading = feed.contentOffset.y
+        await sayMore()
+        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
+    }
+
+    /// The room the keyboard takes, without the keyboard itself, which the test runner cannot show.
+    func testTheKeyboardOpeningKeepsTheNewestInViewAndAReaderInPlace() async throws {
+        try await open()
+        await sendAndHearALongAnswer()
+        window.rootViewController?.additionalSafeAreaInsets.bottom = 300
+        await settle()
+        await sayMore()
+        assertAtTheEnd("typing while the answer arrives")
+        window.rootViewController?.additionalSafeAreaInsets.bottom = 0
+        await settle()
+        await scroll(to: 300)
+        window.rootViewController?.additionalSafeAreaInsets.bottom = 300
+        await settle()
+        await sayMore()
+        XCTAssertEqual(feed.contentOffset.y, 300, accuracy: 1)
+    }
+
     func testANoteFoundOnComingBackLeavesTheMemberWhereTheyWereReading() async throws {
         try await open()
         await scroll(to: feed.contentOffset.y - 300)
@@ -159,10 +221,15 @@ final class ChatScrollTests: XCTestCase {
 
     /// Following as a finger moves the conversation, which a test cannot do to the real screen.
     private let end = Following.Place(top: 1000, below: 0, shown: 600)
+    private var atTheEnd: Following {
+        var following = Following()
+        following.moved(from: Following.Place(top: 0, below: 1000, shown: 600), to: end)
+        return following
+    }
     private let up = Following.Place(top: 700, below: 300, shown: 600)
 
     func testNothingMovesUnderTheFingerAndWhatWasMissedShowsOnLettingGoAtTheBottom() {
-        var following = Following()
+        var following = atTheEnd
         XCTAssertFalse(following.scrolling(true))
         XCTAssertFalse(following.shouldShowNews(), "the finger is on it")
         XCTAssertTrue(following.scrolling(false), "let go at the bottom: go to what arrived")
@@ -172,7 +239,7 @@ final class ChatScrollTests: XCTestCase {
     }
 
     func testLettingGoFurtherUpStaysThere() {
-        var following = Following()
+        var following = atTheEnd
         _ = following.scrolling(true)
         following.moved(from: end, to: up)
         XCTAssertFalse(following.shouldShowNews())
@@ -181,7 +248,7 @@ final class ChatScrollTests: XCTestCase {
     }
 
     func testGrowingOrTheKeyboardOpeningIsNotScrollingUp() {
-        var following = Following()
+        var following = atTheEnd
         following.moved(from: end, to: Following.Place(top: 1000, below: 300, shown: 600))
         XCTAssertTrue(following.shouldShowNews())
         following.moved(from: end, to: Following.Place(top: 990, below: 300, shown: 600))
@@ -191,15 +258,45 @@ final class ChatScrollTests: XCTestCase {
     }
 
     func testScrolledUpByFingerWhileTheAnswerGrowsStopsFollowing() {
-        var following = Following()
+        var following = atTheEnd
         _ = following.scrolling(true)
         following.moved(from: end, to: Following.Place(top: 950, below: 300, shown: 600))
         _ = following.scrolling(false)
         XCTAssertFalse(following.shouldShowNews())
     }
 
+    func testAFingerRestingAtTheBottomKeepsFollowing() {
+        var following = atTheEnd
+        following.moved(from: up, to: end)
+        _ = following.scrolling(true)
+        following.moved(from: end, to: Following.Place(top: 1000, below: 300, shown: 600))
+        XCTAssertFalse(following.shouldShowNews())
+        XCTAssertTrue(following.scrolling(false), "let go: go to what arrived")
+    }
+
+    func testBouncingBackFromPastTheBottomIsNotScrollingUp() {
+        var following = atTheEnd
+        _ = following.scrolling(true)
+        following.moved(from: end, to: Following.Place(top: 1050, below: -50, shown: 600))
+        // A line arrives, and the bounce goes on to where the end was.
+        following.moved(from: Following.Place(top: 1050, below: -50, shown: 600),
+                        to: Following.Place(top: 1030, below: 30, shown: 600))
+        following.moved(from: Following.Place(top: 1030, below: 30, shown: 600),
+                        to: Following.Place(top: 1000, below: 60, shown: 600))
+        XCTAssertFalse(following.shouldShowNews())
+        XCTAssertTrue(following.scrolling(false))
+    }
+
+    func testOnlyTheMembersFingerCountsAsScrolling() {
+        for phase in [ScrollPhase.tracking, .interacting, .decelerating] {
+            XCTAssertTrue(Following.isByTheMember(phase), "\(phase)")
+        }
+        XCTAssertFalse(Following.isByTheMember(.idle))
+        XCTAssertFalse(Following.isByTheMember(.animating))
+    }
+
     func testOnlyTheSpaceUnderTheLastMessageCountsAsTheBottom() {
-        var following = Following()
+        var following = atTheEnd
         following.moved(from: end, to: Following.Place(top: 1000 - FeedMetrics.inset, below: FeedMetrics.inset,
                                                        shown: 600))
         XCTAssertTrue(following.shouldShowNews())
@@ -211,7 +308,7 @@ final class ChatScrollTests: XCTestCase {
     }
 
     func testSendingFollowsAgain() {
-        var following = Following()
+        var following = atTheEnd
         _ = following.scrolling(true)
         following.moved(from: end, to: up)
         following.sent()

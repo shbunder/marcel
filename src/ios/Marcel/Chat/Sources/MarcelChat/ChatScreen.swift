@@ -103,7 +103,8 @@ public struct ChatScreen: View {
                     }
                     ForEach(model.unsent) { message in
                         UnsentRow(message: message, look: look, canRetry: model.canRetry,
-                                  retry: { if model.tryAgain(message.id) != nil { following.sent() } }, dismiss: { model.dismiss(message.id) })
+                                  retry: { if model.tryAgain(message.id) != nil { following.sent() } },
+                                  dismiss: { model.dismiss(message.id) })
                     }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
@@ -115,7 +116,7 @@ public struct ChatScreen: View {
                 following.moved(from: old, to: new)
             }
             .onScrollPhaseChange { _, phase in
-                if following.scrolling(phase.isScrolling && phase != .animating) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                if following.scrolling(Following.isByTheMember(phase)) { proxy.scrollTo(Self.end, anchor: .bottom) }
             }
             // A new message, or a reply that grew: keep the newest words in view for a member at the bottom. No
             // animation: the words arriving are the motion. A load that brings nothing new moves nothing.

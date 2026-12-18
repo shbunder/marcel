@@ -35,17 +35,25 @@ struct Following: Equatable {
         }
     }
 
+    /// Whether this is the member's finger, or the conversation rolling on after it. Not a move the app or iOS makes.
+    static func isByTheMember(_ phase: ScrollPhase) -> Bool { phase.isScrolling && phase != .animating }
+
     private var follows = true
     /// The member's finger is on the conversation, or it is still rolling on.
     private var isMoving = false
     private var missedSome = false
+    /// How far down the bottom was when last there.
+    private var bottom: CGFloat?
 
     /// The conversation moved or grew. Growing puts its end below the screen, and SwiftUI may shift it a little as it
-    /// does: only the member going up stops following, with a finger, the status bar or VoiceOver.
+    /// does: only the member going up stops following, with a finger, the status bar or VoiceOver. Up is above where the
+    /// bottom last was: iOS bounces back to it from below.
     mutating func moved(from old: Place, to new: Place) {
         if new.isTheEnd {
             follows = true
-        } else if new.top < old.top, isMoving || new.isScrolled(from: old) {
+            bottom = new.top + new.below
+        } else if let bottom, new.top < min(old.top, bottom - FeedMetrics.inset - 1),
+                  isMoving || new.isScrolled(from: old) {
             follows = false
         }
     }
