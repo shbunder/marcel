@@ -216,6 +216,7 @@ def assemble(
             side_chat_model=settings.side_chat_model,
             jobs=jobs,
             backups=backups,
+            tasks_told=data / TASKS_TOLD,
         ),
         family=family,
         notes=notes,
@@ -228,6 +229,9 @@ def assemble(
 
 BACKUPS_TOLD = 'backups-told.json'
 """Which backups the owner was last told had stopped (OPS-8), so a restart does not tell them again."""
+
+TASKS_TOLD = 'tasks-told.json'
+"""What the owner was last told of the connection services' background tasks (KIT-13b), and what still has to be."""
 
 OLD_NOTES = 'memory.sqlite'
 """Where memory was kept before MEM-1."""

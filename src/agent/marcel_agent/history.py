@@ -11,6 +11,7 @@ from pydantic_ai.ui.ag_ui import AGUIAdapter
 from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.jobs import JOB_LINE, Outcome
 from marcel_agent.side_chats import SideChatNotePart, note_in
+from marcel_agent.task_watch import TaskNotePart, task_note_in
 
 
 class SoFar(TypedDict):
@@ -37,6 +38,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
             shown = [_the_note(f'{entry.id}.0', note)]
         elif (job := job_note_in(entry.message)) is not None:
             shown = [_the_job(f'{entry.id}.0', job)]
+        elif (task := task_note_in(entry.message)) is not None:
+            shown = [_the_task(f'{entry.id}.0', task)]
         else:
             shown = [*_without_summaries(AGUIAdapter.dump_messages([entry.message])), *_job_lines(entry.message)]
         for position, message in enumerate(shown):
@@ -99,3 +102,14 @@ def _the_job(message_id: str, note: JobNotePart) -> ActivityMessage:
 def _the_note(message_id: str, note: SideChatNotePart) -> ActivityMessage:
     content = {'side_chat_id': note.side_chat_id, 'title': note.title, 'text': note.content}
     return ActivityMessage(id=message_id, activity_type='side_chat_note', content=content)
+
+
+def _the_task(message_id: str, note: TaskNotePart) -> ActivityMessage:
+    content = {
+        'service': note.service,
+        'task': note.task,
+        'member': note.member,
+        'working': note.working,
+        'text': note.content,
+    }
+    return ActivityMessage(id=message_id, activity_type='task_note', content=content)

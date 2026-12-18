@@ -173,6 +173,12 @@ class AppDriver:
         assert portal is not None
         portal.call(self.server.state.jobs.run_due)
 
+    def look_at_the_tasks(self) -> None:
+        """What the server does every five minutes: read how the connection services' background tasks went."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(self.server.state.tasks.look)
+
     def apple_forgets(self, address: str) -> None:
         """Apple no longer knows this phone's address, as when the app was deleted."""
         self.apple.gone.add(address)
@@ -411,6 +417,9 @@ def start_marcel(
             run_jobs_every=run_jobs_every,
             # A reply the test does not say was shown is announced after this long, not the server's ten seconds.
             seen_within=0.5,
+            # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
+            tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
+            look_at_tasks_every=None,
         ),
         family=family,
         notes=notes,
@@ -418,6 +427,7 @@ def start_marcel(
         push=Push(PushAddresses(Path(tempfile.mkdtemp()) / 'push.json'), apple),
         services=[make(notes) for make in ([] if kit is None else [kit]) + list(kits)],
     )
+    app.state.tasks.clock = clock
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
     # turn that outlives its request is still there for the next request. It also starts and
     # stops the app the way the server does.

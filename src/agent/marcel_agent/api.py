@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, TypedDict
 
 from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
@@ -35,6 +36,7 @@ from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
+from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
 
 _bearer = HTTPBearer(auto_error=False)
@@ -79,7 +81,9 @@ class Answering:
     `side_chat_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
     `run_jobs_every` seconds while the server runs; None: not on their own. `backups`: looks at the
     nightly backups from the start and every hour after, and tells the owner of one that stopped
-    (OPS-8); None: nobody looks.
+    (OPS-8); None: nobody looks. `tasks_told`: the file that keeps what the owner was told of the connection
+    services' background tasks (KIT-13b), looked at from the start and every `look_at_tasks_every` seconds
+    after; None, for either: not on its own.
     """
 
     agent: MarcelAgent
@@ -88,6 +92,8 @@ class Answering:
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
     backups: BackupWatch | None = field(default=None, kw_only=True)
+    tasks_told: Path | None = field(default=None, kw_only=True)
+    look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
 
@@ -117,21 +123,37 @@ def create_app(
         push=push,
         max_seconds=answering.max_seconds_per_turn,
     )
+    tasks = None
+    if answering.tasks_told is not None:
+        tasks = TaskWatch(
+            services=services,
+            told=answering.tasks_told,
+            family=family,
+            conversations=conversations,
+            turns=main_turns,
+            push=push,
+        )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         for service in services:
             await service.refresh()
-        async with running_every(runs, answering.run_jobs_every), watching(answering.backups):
+        async with (
+            running_every(runs, answering.run_jobs_every),
+            watching(answering.backups),
+            watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
+        ):
             yield
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
-    # Reachable from outside, so a test can wait for a turn the app no longer follows, or run due jobs.
+    # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
+    # look at the connection services' tasks.
     app.state.turns = main_turns
     app.state.jobs = runs
+    app.state.tasks = tasks
     app.include_router(_conversation(answering, family, conversations, main_turns, push))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))

@@ -251,6 +251,9 @@ def bank_transactions(folder: Folder) -> Transactions:
   `TaskFailed('the bank did not answer')` (from `marcel_kit`); any other error shows only its kind,
   such as `ConnectionError`, because its message could hold a secret. The full error is in the
   service's log. `/health` answers anyone: never put a secret in `TaskFailed`'s words.
+- Marcel reads `/health` every 5 minutes. When a task's last 3 runs failed, or it has not worked for 24
+  hours while a run failed or got stuck, the owner's phone is told once, with the task's and the
+  service's name only. The error goes into the owner's conversation. Told once more when it works again.
 - In tests, tasks run only on a clock you give: `running(service, keep=keep, clock=StandInClock(...))`
   from `marcel_kit.testing`. `await clock.advance(timedelta(hours=1))` moves it on.
 
@@ -365,6 +368,5 @@ Older versions of the command wrote the tokens themselves into the line. Those l
 - Ready-made connections such as weather, calendars and mail (story KIT-6). For now you write each
   connection yourself.
 - Asking a parent to approve a child's connection.
-- Being told when a background task keeps failing (story KIT-13b). For now, look at `/health`.
 - Changing a connection's lists from the Marcel app. The service takes the requests and
   marcel-agent passes them on, but the app has no screen for them yet (story KIT-12c).

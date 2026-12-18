@@ -68,6 +68,7 @@ one member's data and nothing else.
 | Jobs | `members/<id>/jobs.json` | JSON | **Keep.** The job tools check every job before it is kept (at most 20, a valid time and repeat), a boundary worth a narrow tool |
 | Member files | `members/<id>/inbox/`, `work/`, `outputs/` | Ordinary files | **Keep** |
 | Phone addresses for notifications | `push.json` | JSON | **Keep.** Machine state nobody reads; small, written whole |
+| What the owner was told of the connections' background tasks | `tasks-told.json` | JSON | **Keep.** Machine state nobody reads; an error is in it only until it is in the owner's conversation |
 | Keys | `caller-key.pem`, `apple-push-key.p8` | Key files | **Keep.** Mode 600, outside the member folders, never reachable by a tool |
 | The memory library's record of recent writes | `members/.memory-operations.json` | JSON | **Keep.** The library's own; file names and checksums, no note text |
 | Daily spending | `spending.sqlite` at the top (BE-4) | SQLite | **Keep.** The household's accounting against the limits, not a member's content, so at the top (rule 1). A database by rule 3: the model library counts every member's daily and per-turn windows through one store, and a reply's counts must change together in one safe step. Nobody reads it as text |

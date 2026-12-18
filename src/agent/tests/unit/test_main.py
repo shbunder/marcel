@@ -27,10 +27,12 @@ from pydantic_ai_harness.memory import SqliteMemoryStore
 
 from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
+from marcel_agent.connections import KitService
 from marcel_agent.conversations import MODELS_COPY
 from marcel_agent.family import FamilyFile, hash_token
 from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
+from marcel_agent.notes import Notes
 from marcel_agent.push import ApplePush, PushAddress, PushAddresses
 from tests.support.app_driver import events_in, impatient, reply_text, turn_body
 
@@ -759,3 +761,31 @@ def test_the_server_looks_at_the_nightly_backups_on_its_own_from_the_start(
 
     assert json.loads(told.read_text()) == both
     assert 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages
+
+
+def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_start(data_dir: Path) -> None:
+    row = {
+        'connector': 'bank',
+        'task': 'bank_fetch',
+        'member': None,
+        'lastSuccess': None,
+        'lastError': {'at': '2026-12-13T09:00:00+00:00', 'error': 'the bank did not answer'},
+        'failedInARow': 3,
+        'lastSkipped': None,
+    }
+    health = httpx2.MockTransport(lambda _: httpx2.Response(200, json={'status': 'ok', 'tasks': [row]}))
+    # Nothing listens at this address, so its tools are left out; its /health is the stand-in's.
+    kit = KitService('http://127.0.0.1:1/mcp', service='harry', notes=Notes.in_folder(data_dir), transport=health)
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[], services=[kit])
+
+    with TestClient(backend.app) as client:
+        so_far: list[dict[str, object]] = []
+        for _ in range(100):
+            so_far = client.get('/conversation', headers=ANN).json()['messages']
+            if so_far:
+                break
+            time.sleep(0.05)
+
+    [note] = so_far
+    assert note['activityType'] == 'task_note'
+    assert (data_dir / 'tasks-told.json').exists()
