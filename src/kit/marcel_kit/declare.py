@@ -31,7 +31,7 @@ from marcel_kit import rules
 from marcel_kit.caller import Caller, Door
 from marcel_kit.clock import Clock, Every
 from marcel_kit.kept import Folder, Keep
-from marcel_kit.signins import Entries, Form, OAuth, SignIn, run_check
+from marcel_kit.signins import Entries, Form, OAuth, SignIn, run_declared
 
 F = typing.TypeVar('F', bound=Callable[..., Any])
 
@@ -349,7 +349,7 @@ class Connector:
             return
         # A check's types are read only when there is a client to hand it: some callables have none to read.
         takes_client = self.client_type is not None and self.client_type in typing.get_type_hints(form.check).values()
-        await run_check(form.check, await self.open(sign_in) if takes_client else sign_in)
+        await run_declared(form.check, await self.open(sign_in) if takes_client else sign_in)
 
 
 def _every(when: str) -> tuple[Every | None, list[str]]:

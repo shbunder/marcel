@@ -779,7 +779,7 @@ class Where(TypedDict):
     token: str
 
 
-def films_service(check: Any = None) -> Service:
+def films_service(check: Any = None, switched_off: Any = None) -> Service:
     films = Connector(
         'films',
         'Films on the family server',
@@ -790,6 +790,7 @@ def films_service(check: Any = None) -> Service:
                 Field('token', 'Token', 'Your own token', secret=True),
             ],
             check=check,
+            switched_off=switched_off,
         ),
     )
 
@@ -903,6 +904,54 @@ async def test_another_members_call_is_answered_while_a_plain_check_is_still_wai
     assert [(answer.status_code, answer.json()) for answer in refused] == [
         (422, {'refused': 'the server did not know that token'})
     ]
+
+
+async def test_another_members_call_is_answered_while_a_plain_switched_off_is_still_waiting(keep: Keep) -> None:
+    started, answered = threading.Event(), threading.Event()
+    in_time: list[bool] = []
+    answers: list[httpx2.Response] = []
+
+    def switched_off(caller: Caller, forget: bool) -> None:
+        """Telling the outside waits: it goes on once Ann has an answer, or after five seconds."""
+        started.set()
+        in_time.append(answered.wait(5))
+
+    family = films_service(switched_off=switched_off)
+    await sign_in(family, keep, 'ann-token', {'server': 'nuc.home', 'token': 'anns'}, connection='films')
+    await sign_in(family, keep, 'ben-token', {'token': 'bens'}, connection='films')
+
+    async def ben_switches_off() -> None:
+        answers.append(await post(family, keep, 'ben-token', '/connections/films/switch-off', {}))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(ben_switches_off)
+        assert await anyio.to_thread.run_sync(started.wait, 5)
+        anns = await call(family, keep, ANN, 'films_where')
+        answered.set()
+
+    assert anns.structured_content == {'server': 'nuc.home', 'token': 'anns'}
+    assert in_time == [True], "the other member's call waited for switched_off"
+    assert [(answer.status_code, answer.json()['connection']['state']) for answer in answers] == [(200, 'off')]
+
+
+async def test_the_sign_ins_are_gone_before_a_plain_switched_off_is_called_and_stay_gone_when_it_fails(
+    keep: Keep,
+) -> None:
+    left: list[dict[str, Any]] = []
+
+    def switched_off(caller: Caller, forget: bool) -> None:
+        left.extend([keep.entry(caller.member, 'films'), keep.entry(None, 'films')])
+        raise RuntimeError('the outside did not answer')
+
+    family = films_service(switched_off=switched_off)
+    await sign_in(family, keep, 'ann-token', {'server': 'nuc.home', 'token': 'anns'}, connection='films')
+
+    async with web(family, keep) as client:
+        with pytest.raises(RuntimeError, match='the outside did not answer'):
+            await client.post('/connections/films/switch-off', json={}, headers=bearer('ann-token'))
+
+    assert left == [{}, {}]
+    assert (keep.entry('ann', 'films'), keep.entry(None, 'films')) == ({}, {})
 
 
 async def test_an_async_tool_whose_sign_in_stopped_marks_it_stopped(keep: Keep) -> None:
