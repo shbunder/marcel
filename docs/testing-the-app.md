@@ -82,6 +82,63 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
+## The ten fixed journeys
+
+Ten journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+landing that changes the app. One command runs them all, on a Mac with Xcode and AXe:
+
+```sh
+make -C src/ios journeys
+```
+
+It builds the app, then plays each journey and says for each whether it passed:
+
+```
+PASS   1 first-answer         From a fresh install to a first answer (17 s)
+FAIL   5 out-of-reach         A message the home server never got can be sent again (52 s)
+      "Heard 1. Last: Are you there" is not on screen after 10 s.
+      On screen:
+      …
+      Picture: src/ios/.build/journeys/05-out-of-reach.png
+…
+9 of 10 journeys passed.
+```
+
+A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
+journey failed. All ten take about seven minutes.
+
+- **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
+  and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
+  family's live Marcel, and no real model is used.
+- **Its own simulator.** "Marcel Journeys", made on first use, unless `MARCEL_SIMULATOR` names another. It refuses
+  "Marcel Dev". It shuts the simulator down at the end (`--keep` leaves it running).
+- **Out of reach on purpose.** Between the app and the backend sits a small relay. Closed, nothing answers on its port,
+  as when the home server is unreachable. The backend keeps its data, so the message can be sent once it opens again.
+- **iOS asking about notifications** gets "Don't Allow" whenever it comes. No journey is about notifications.
+
+| Command | What it does |
+|---|---|
+| `make -C src/ios journeys JOURNEYS="comes-back 9"` | Only these, by name or number |
+| `python3 src/ios/scripts/journeys.py --list` | Where each starts, what it does and what must be on screen |
+| `python3 src/ios/scripts/journeys.py --no-build` | Uses the app as it was last built |
+
+| # | Journey | Starts | Does | Must be on screen |
+|---|---|---|---|---|
+| 1 | first-answer | The app never installed | Paste the link, "Create your Marcel" as offered, say "Hello from the tester" | "Heard 1. Last: Hello from the tester" |
+| 2 | refused-links | The app never installed | Paste a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "That is not a Marcel pairing link." |
+| 3 | your-own-marcel | Just paired | Take one of the three other animals, name it Juno, choose Playful, open Settings | "Message Juno…" in the field; Settings shows that animal, Juno and Playful |
+| 4 | comes-back | In the conversation | Say "Remember this", close and open the app, say "And this" | Both earlier lines, then "Heard 2. Last: And this" |
+| 5 | out-of-reach | In the conversation | The home server goes out of reach; say "Are you there"; it comes back; tap "Try again" | "That didn't work. Your message is kept on this phone…" and "out of reach", then "Heard 1. Last: Are you there" |
+| 6 | kept-after-restart | In the conversation | The home server goes out of reach; say "Do not lose me"; close and open the app | The message, "That didn't work…" and "Try again" |
+| 7 | rename-in-settings | In the conversation | Avatar, Settings, Name: Pip, Save, Back; close and open the app; say something | "Name, Pip", "Message Pip…" before and after, then an answer |
+| 8 | connections | In the conversation | Avatar, Connections, Back | "No connections yet. The person who runs Marcel at home adds them." (the stand-in has none) |
+| 9 | disconnect | In the conversation | Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app | The backend's address under This phone, then the welcome screen, also after opening again |
+| 10 | find-old | In the conversation | Say "The very first note" and 9 more, close and open the app, scroll up | The first note is out of sight, then it and its answer come into sight |
+
+"In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
+"Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
+The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the runner without a simulator.
+
 ## Why AXe
 
 - **AXe** works step by step from the command line, reads the screen as VoiceOver does, and needs nothing added to
@@ -99,5 +156,5 @@ A pairing link works once. For another run from a fresh install, start the stand
 - The stand-in model never uses a tool, so the app is never asked where the phone is or for the calendar. The
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
-- `src/ios/scripts/test_hands.py` tests `hands.py` without a simulator. `make -C src/ios check` runs it
-  (`make -C src/ios test-scripts` on its own).
+- `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a
+  simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own).

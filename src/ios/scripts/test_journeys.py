@@ -1,0 +1,371 @@
+"""Tests for journeys.py, without a simulator or a backend: the screens come from the stand-in phone of test_hands.py,
+and the backend is a stand-in too. The gate is tested with real sockets on this machine. Run with
+`make -C src/ios test-scripts`."""
+
+from __future__ import annotations
+
+import io
+import os
+import socket
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+import hands
+import journeys
+from test_hands import ALERT, UDID, WELCOME, OwnSimulator, Phone, node
+
+
+def screen(*children):
+    return [node("Application", "Marcel", children=list(children))]
+
+
+def button(label, x=201, y=400):
+    return node("Button", label, frame=(x - 50, y - 20, 100, 40))
+
+
+def text(label, y=400):
+    return node("StaticText", label, frame=(20, y - 10, 362, 20))
+
+
+def taps(phone):
+    return [command[2:6] for command in phone.actions() if command[:2] == ["axe", "tap"]]
+
+
+class FakeGate:
+    def __init__(self):
+        self.port = 50123
+        self.is_open = True
+
+    def open(self):
+        self.is_open = True
+
+    def close(self):
+        self.is_open = False
+
+
+class FakeBackend:
+    def __init__(self):
+        self.gate = FakeGate()
+        self.pairing_link = "http://127.0.0.1:50123/pair#code"
+        self.stopped = False
+
+    def stop(self):
+        self.stopped = True
+
+
+class Steps(OwnSimulator):
+    def setUp(self):
+        super().setUp()
+        os.environ["SIM"] = UDID
+
+    def phone_and_tester(self, *screens):
+        phone = Phone(*screens)
+        self.backend = FakeBackend()
+        return phone, journeys.Tester(hands.Phone(phone.run, phone.sleep), lambda: self.backend)
+
+
+class Tapping(Steps):
+    def test_waits_until_what_it_taps_stands_still(self):
+        sliding = [screen(button("Settings", y=y)) for y in (800, 600, 500, 500)]
+        phone, tester = self.phone_and_tester(*sliding)
+        tester.tap("Settings")
+        self.assertEqual(taps(phone), [["-x", "201", "-y", "500"]])
+
+    def test_fails_with_the_screen_when_it_never_comes(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.tap("Connect", timeout=1)
+        self.assertIn('Nothing to tap called "Connect"', str(failed.exception))
+        self.assertIn('Button "Paste the link"', str(failed.exception))
+        self.assertEqual(taps(phone), [])
+
+    def test_says_no_to_notifications_and_goes_on(self):
+        phone, tester = self.phone_and_tester(ALERT, WELCOME)
+        tester.tap("Paste the link")
+        self.assertEqual(taps(phone), [["-x", "120", "-y", "522"], ["-x", "201", "-y", "426"]])
+
+    def test_the_first_that_starts_with_some_words_and_tells_the_rest(self):
+        others = screen(button("Take the gold duck", x=100), button("Take the green axolotl", x=300))
+        phone, tester = self.phone_and_tester(others)
+        self.assertEqual(tester.tap_first("Take the "), "gold duck")
+        self.assertEqual(taps(phone), [["-x", "100", "-y", "400"]])
+
+    def test_the_avatar_is_the_button_with_the_name_not_the_app_around_it(self):
+        chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Disconnect this phone"))
+        phone, tester = self.phone_and_tester(chat)
+        tester.open_sheet()
+        self.assertEqual(taps(phone), [["-x", "201", "-y", "110"]])
+
+
+class Unreadable(Phone):
+    """A phone whose screen cannot be read the first time, as when AXe looks while the app is still opening."""
+
+    def __init__(self, *screens):
+        super().__init__(*screens)
+        self.unread = 1
+
+    def run(self, command):
+        if command[:2] == ["axe", "describe-ui"] and self.unread:
+            self.unread -= 1
+            raise journeys.Failed("axe describe-ui failed: Error: No translation object returned for simulator.")
+        return super().run(command)
+
+
+class Seeing(Steps):
+    def test_a_screen_that_cannot_be_read_yet_is_looked_at_again(self):
+        phone = Unreadable(screen(text("Heard 1. Last: Hello")))
+        tester = journeys.Tester(hands.Phone(phone.run, phone.sleep), FakeBackend)
+        self.assertEqual(tester.see("Heard 1.").label, "Heard 1. Last: Hello")
+
+    def test_a_screen_that_never_can_be_read_fails_with_why(self):
+        phone = Unreadable(WELCOME)
+        phone.unread = 1000
+        tester = journeys.Tester(hands.Phone(phone.run, phone.sleep), FakeBackend)
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see("Heard 1.", timeout=1)
+        self.assertIn("No translation object", str(failed.exception))
+
+    def test_waits_for_the_words(self):
+        _, tester = self.phone_and_tester(WELCOME, screen(text("Heard 1. Last: Hello")))
+        self.assertEqual(tester.see("Heard 1.").label, "Heard 1. Last: Hello")
+
+    def test_fails_when_they_never_come(self):
+        _, tester = self.phone_and_tester(WELCOME)
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see("Heard 1.", timeout=1)
+        self.assertIn('"Heard 1." is not on screen after 1 s', str(failed.exception))
+
+    def test_not_seeing_fails_when_the_words_are_there(self):
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.not_see("Message to")
+        with self.assertRaises(journeys.Failed):
+            tester.not_see("Paste the link")
+
+    def test_scrolls_up_until_the_words_are_below_the_avatar(self):
+        behind_the_avatar = screen(text("You said: Note number 1", y=100))
+        in_sight = screen(text("You said: Note number 1", y=300))
+        phone, tester = self.phone_and_tester(screen(), behind_the_avatar, in_sight)
+        tester.scroll_up_to("You said: Note number 1")
+        swipes = [command for command in phone.actions() if command[:2] == ["axe", "swipe"]]
+        self.assertEqual(len(swipes), 2)
+        self.assertLess(int(swipes[0][swipes[0].index("--start-y") + 1]), int(swipes[0][swipes[0].index("--end-y") + 1]))
+
+    def test_out_of_sight_fails_only_for_words_between_the_avatar_and_the_bottom(self):
+        for y, in_sight in ((100, False), (300, True), (900, False)):
+            _, tester = self.phone_and_tester(screen(text("The very first note", y=y)))
+            if in_sight:
+                with self.assertRaises(journeys.Failed):
+                    tester.out_of_sight("The very first note")
+            else:
+                tester.out_of_sight("The very first note")
+
+    def test_scrolling_gives_up(self):
+        _, tester = self.phone_and_tester(screen())
+        with self.assertRaises(journeys.Failed):
+            tester.scroll_up_to("Note number 1", tries=3)
+
+
+class TheApp(Steps):
+    def test_a_fresh_install_removes_it_first_and_starts_it_unlocked(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.fresh_install("-MarcelPairingLink", "http://x/pair#c")
+        self.assertEqual(
+            phone.actions(),
+            [
+                ["xcrun", "simctl", "uninstall", UDID, hands.BUNDLE_ID],
+                ["xcrun", "simctl", "install", UDID, hands.APP],
+                ["xcrun", "simctl", "launch", UDID, hands.BUNDLE_ID, "-MarcelNoLock", "-MarcelPairingLink",
+                 "http://x/pair#c"],
+            ],
+        )
+
+    def test_a_restart_keeps_it_installed(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.restart()
+        self.assertEqual(
+            phone.actions(),
+            [["xcrun", "simctl", "launch", "--terminate-running-process", UDID, hands.BUNDLE_ID, "-MarcelNoLock"]],
+        )
+
+    def test_out_of_reach_closes_the_gate_and_back_opens_it(self):
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.start_backend()
+        tester.out_of_reach()
+        self.assertFalse(self.backend.gate.is_open)
+        tester.back_in_reach()
+        self.assertTrue(self.backend.gate.is_open)
+
+
+class TheGate(unittest.TestCase):
+    def setUp(self):
+        self.backend = socket.create_server((journeys.HOST, 0))
+        threading.Thread(target=self.echo, daemon=True).start()
+        self.gate = journeys.Gate(self.backend.getsockname()[1])
+        self.addCleanup(self.gate.close)
+        self.addCleanup(self.backend.close)
+
+    def echo(self):
+        while True:
+            try:
+                connection, _ = self.backend.accept()
+            except OSError:
+                return
+            threading.Thread(target=journeys.pump, args=(connection, connection), daemon=True).start()
+
+    def say(self, words):
+        with socket.create_connection((journeys.HOST, self.gate.port), timeout=5) as app:
+            app.sendall(words)
+            return app.recv(100)
+
+    def test_open_passes_everything_on_both_ways(self):
+        self.gate.open()
+        self.assertEqual(self.say(b"hello"), b"hello")
+
+    def test_closed_nothing_answers(self):
+        self.gate.open()
+        self.gate.close()
+        with self.assertRaises(ConnectionRefusedError):
+            self.say(b"hello")
+
+    def test_closing_cuts_a_connection_that_is_open(self):
+        self.gate.open()
+        app = socket.create_connection((journeys.HOST, self.gate.port), timeout=5)
+        self.addCleanup(app.close)
+        app.sendall(b"one")
+        self.assertEqual(app.recv(100), b"one")
+        self.gate.close()
+        self.assertEqual(app.recv(100), b"")
+
+    def test_opens_again_on_the_same_port(self):
+        self.gate.open()
+        port = self.gate.port
+        self.gate.close()
+        self.gate.open()
+        self.assertEqual(self.gate.port, port)
+        self.assertEqual(self.say(b"again"), b"again")
+
+    def test_the_pairing_link_goes_through_the_gate(self):
+        self.assertEqual(
+            journeys.through("http://127.0.0.1:7466/pair#abc:def", 50123), "http://127.0.0.1:50123/pair#abc:def"
+        )
+
+
+def passing(tester):
+    tester.start_backend()
+
+
+def failing(tester):
+    tester.start_backend()
+    raise journeys.Failed('"Heard 1." is not on screen after 10 s.')
+
+
+def journey(name, play):
+    return journeys.Journey(name, f"The {name} journey", "anywhere", "something", "something", play)
+
+
+class Running(OwnSimulator):
+    def setUp(self):
+        super().setUp()
+        self.pictures = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".test-pictures")
+        self.saved_journeys = journeys.JOURNEYS
+        self.backends = []
+        self.addCleanup(setattr, journeys, "JOURNEYS", self.saved_journeys)
+
+    def new_backend(self):
+        self.backends.append(FakeBackend())
+        return self.backends[-1]
+
+    def journeys_on(self, phone, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = journeys.main([*argv, "--pictures", self.pictures], run=phone.run, new_backend=self.new_backend)
+        return out.getvalue(), err.getvalue(), code
+
+    def tearDown(self):
+        if os.path.isdir(self.pictures):
+            for name in os.listdir(self.pictures):
+                os.remove(os.path.join(self.pictures, name))
+            os.rmdir(self.pictures)
+        super().tearDown()
+
+    def test_says_for_each_whether_it_passed_with_a_picture_where_it_failed(self):
+        journeys.JOURNEYS = [journey("good", passing), journey("bad", failing)]
+        phone = Phone(WELCOME)
+        out, _, code = self.journeys_on(phone)
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"PASS   1 good +The good journey")
+        self.assertRegex(out, r"FAIL   2 bad +The bad journey")
+        self.assertIn('"Heard 1." is not on screen', out)
+        picture = os.path.join(self.pictures, "02-bad.png")
+        self.assertIn(f"Picture: {picture}", out)
+        self.assertIn(["xcrun", "simctl", "io", UDID, "screenshot", picture], phone.commands)
+        self.assertEqual(sum("screenshot" in command for command in phone.commands), 1)
+        self.assertIn("1 of 2 journeys passed.", out)
+
+    def test_all_passing_is_a_success(self):
+        journeys.JOURNEYS = [journey("good", passing)]
+        out, _, code = self.journeys_on(Phone(WELCOME))
+        self.assertEqual(code, 0)
+        self.assertIn("1 of 1 journeys passed.", out)
+
+    def test_every_backend_is_stopped_whether_it_passed_or_not(self):
+        journeys.JOURNEYS = [journey("good", passing), journey("bad", failing)]
+        self.journeys_on(Phone(WELCOME))
+        self.assertEqual([backend.stopped for backend in self.backends], [True, True])
+
+    def test_builds_the_app_first_and_shuts_the_simulator_down_at_the_end(self):
+        journeys.JOURNEYS = [journey("good", passing)]
+        phone = Phone(WELCOME)
+        self.journeys_on(phone)
+        self.assertEqual(phone.actions()[0][:4], ["make", "--no-print-directory", "-C", hands.IOS])
+        self.assertEqual(phone.actions()[-1], ["xcrun", "simctl", "shutdown", UDID])
+
+    def test_picks_journeys_by_name_or_number(self):
+        journeys.JOURNEYS = [journey("one", passing), journey("two", passing), journey("three", passing)]
+        out, _, _ = self.journeys_on(Phone(WELCOME), "one", "3")
+        self.assertIn("one", out)
+        self.assertNotIn("two", out)
+        self.assertIn("three", out)
+
+    def test_refuses_a_name_it_does_not_know(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.journeys_on(Phone(WELCOME), "nonsense")
+        self.assertIn("nonsense", str(stopped.exception))
+
+    def test_never_uses_the_everyday_simulator(self):
+        os.environ["MARCEL_SIMULATOR"] = hands.EVERYDAY
+        journeys.JOURNEYS = [journey("good", passing)]
+        phone = Phone(WELCOME)
+        _, err, code = self.journeys_on(phone)
+        self.assertEqual(code, 1)
+        self.assertIn("simulator of its own", err)
+        self.assertEqual(phone.actions(), [])
+
+    def test_uses_a_simulator_of_its_own_when_none_is_named(self):
+        os.environ.pop("MARCEL_SIMULATOR")
+        self.addCleanup(os.environ.pop, "MARCEL_SIMULATOR", None)
+        journeys.JOURNEYS = [journey("good", passing)]
+        self.journeys_on(Phone(WELCOME))
+        self.assertEqual(os.environ["MARCEL_SIMULATOR"], "Marcel Journeys")
+
+
+class TheTen(unittest.TestCase):
+    def test_are_ten_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 10)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 10)
+        for journey in journeys.JOURNEYS:
+            self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
+
+    def test_the_first_is_the_one_from_a_fresh_install_to_a_first_answer(self):
+        self.assertEqual(journeys.JOURNEYS[0].name, "first-answer")
+
+    def test_the_list_says_where_each_starts_what_it_does_and_what_must_be_on_screen(self):
+        listed = journeys.listing()
+        for journey in journeys.JOURNEYS:
+            self.assertIn(journey.name, listed)
+            self.assertIn(journey.must_see, listed)
+
+
+if __name__ == "__main__":
+    unittest.main()

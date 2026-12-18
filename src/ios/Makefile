@@ -32,7 +32,7 @@ path_MarcelWelcome := Marcel/Welcome
 # The packages whose tests compare pictures with the PNGs in their `__Snapshots__` folder.
 SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome
 
-.PHONY: check app run run-demo screenshot reset test test-scripts boot stop clean $(addprefix test-,$(PACKAGES)) \
+.PHONY: check app run run-demo screenshot reset test test-scripts journeys boot stop clean $(addprefix test-,$(PACKAGES)) \
   $(addprefix record-,$(SNAPSHOT_PACKAGES))
 
 check: app test-scripts test
@@ -98,10 +98,17 @@ $(addprefix test-,$(PACKAGES)): test-%: $(RUNNER) boot
 
 test: $(addprefix test-,$(PACKAGES))
 
-# The tests of the scripts in scripts/ (hands.py, which taps and reads the app in the simulator). No simulator needed.
+# The tests of the scripts in scripts/ (hands.py, which taps and reads the app in the simulator, and journeys.py).
+# No simulator needed.
 test-scripts:
 	@echo "== scripts"
-	@cd scripts && python3 -m unittest --quiet test_hands
+	@cd scripts && python3 -m unittest --quiet test_hands test_journeys
+
+# The ten fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
+# ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See
+# docs/testing-the-app.md.
+journeys:
+	@python3 scripts/journeys.py $(JOURNEYS)
 
 # Re-record a package's reference pictures after a deliberate change to how something looks, then check them again.
 # The recording run fails by design. Look at the new PNGs before committing them.
