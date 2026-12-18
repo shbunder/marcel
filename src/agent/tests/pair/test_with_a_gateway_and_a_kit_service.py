@@ -22,10 +22,10 @@ from marcel_agent.family import hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE
 from tests.pair.test_with_a_gateway import CONN_TOKEN, gateway
-from tests.pair.test_with_a_kit_service import CATALOGUE, _free_port, kit_service, marcels_key
+from tests.pair.test_with_a_kit_service import CATALOGUE, kit_service, marcels_key, nobody
 from tests.support.app_driver import events_in, reply_text, turn_body
 
-__all__ = ['gateway', 'kit_service', 'marcels_key']  # Fixtures, used by name.
+__all__ = ['gateway', 'kit_service', 'marcels_key', 'nobody']  # Fixtures, used by name.
 
 SERVICE = 'example-family'
 
@@ -126,9 +126,8 @@ def test_a_tool_the_kit_service_and_the_gateway_both_have_is_the_kit_services(ma
 
 
 def test_a_gateway_that_is_down_leaves_the_kit_service_answering_and_the_model_is_told(
-    kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    nobody: str, kit_service: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    nobody = f'http://127.0.0.1:{_free_port()}/mcp'
     for marcel in _marcel(nobody, kit_service, marcels_key, tmp_path, monkeypatch):
         reply = _ask(marcel, 'Is Up here?')
 

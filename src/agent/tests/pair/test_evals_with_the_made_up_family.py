@@ -6,12 +6,17 @@ before each task and reads it afterwards, so a task is judged on what is true in
 """
 
 import json
+import socket
+import subprocess
+import threading
 import time
 from collections.abc import AsyncIterator, Callable, Generator, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from pydantic_ai.messages import (
@@ -270,6 +275,45 @@ def test_a_service_that_stops_at_once_is_said_to_have_stopped_without_waiting(
 
     assert str(stopped.value) == 'the made-up family stopped while starting'
     assert time.monotonic() - began < 10
+
+
+def test_a_server_that_wants_the_port_meanwhile_does_not_get_it_and_is_never_talked_to(tmp_path: Path) -> None:
+    """As on a busy computer, where another session's service starts between choosing the port and using it (MAR-43)."""
+    heard: list[str] = []
+    refused: list[int] = []
+
+    class AnotherSession(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            heard.append(self.path)
+            self.send_response(200 if self.path == '/health' else 404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            self.do_GET()
+
+    class OnABusyComputer(MadeUpFamily):
+        def _start(self) -> subprocess.Popen[bytes]:
+            port = urlsplit(self.address).port or 0
+            try:
+                another = HTTPServer(('127.0.0.1', port), AnotherSession)
+            except OSError:
+                refused.append(port)
+            else:
+                threading.Thread(target=another.serve_forever, daemon=True).start()
+            return super()._start()
+
+    family = OnABusyComputer(tmp_path)
+    try:
+        world = family.reset()
+    finally:
+        family.stop()
+
+    assert set(world['members']) == {'ann'}
+    assert heard == []
+    assert refused == [urlsplit(family.address).port]
+    # Stopped, it lets go of the port: whoever calls is refused, not left waiting.
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(('127.0.0.1', refused[0]), timeout=1)
 
 
 # --- Contacts and Noor's school (EVAL-3) --------------------------------------------------------
