@@ -10,6 +10,9 @@ each call, from the calling member's sign-in, and hands it to any tool that asks
 type. Not every method of a client becomes a tool: a tool is one of the few things a member
 would ask for.
 
+A connector may also have its own tasks, which run in the background on the kit's clock
+(`@connector.every('30m')`). They are not tools: the AI never sees them.
+
 A broken declaration is an error the moment it is written (when the module is imported), so a
 tool that changes something can never slip through without its question.
 """
@@ -26,7 +29,8 @@ from starlette.applications import Starlette
 
 from marcel_kit import rules
 from marcel_kit.caller import Caller, Door
-from marcel_kit.kept import Keep
+from marcel_kit.clock import Clock, Every
+from marcel_kit.kept import Folder, Keep
 from marcel_kit.signins import Entries, Form, OAuth, SignIn
 
 F = typing.TypeVar('F', bound=Callable[..., Any])
@@ -65,6 +69,8 @@ class Declared:
     """The parameter the tool is handed the caller's sign-in in, if it takes one."""
     client: str | None = None
     """The parameter the tool is handed its connector's client in, if it takes one."""
+    folder: str | None = None
+    """The parameter the tool is handed its connector's data folder in, if it takes one."""
 
     @property
     def name(self) -> str:
@@ -73,6 +79,20 @@ class Declared:
     @property
     def description(self) -> str:
         return inspect.getdoc(self.function) or ''
+
+
+@dataclass(frozen=True)
+class Task:
+    """One of a connector's own tasks, as declared: what runs, and how often. Never a tool."""
+
+    function: Callable[..., Any]
+    every: Every
+    hidden: dict[str, str | None]
+    """The parameters the task is handed things in, by what they are: caller, sign_in, client, folder."""
+
+    @property
+    def name(self) -> str:
+        return self.function.__name__
 
 
 class Connector:
@@ -126,6 +146,57 @@ class Connector:
         self.main = main
         self.opt_in = opt_in
         self.tools: list[Declared] = []
+        self.tasks: list[Task] = []
+
+    @property
+    def per_member(self) -> bool:
+        """Whether each member connects it themselves: it has a sign-in or lists. Its data and tasks are theirs."""
+        return self.sign_in is not None or bool(self.lists)
+
+    def every(self, when: str) -> Callable[[F], F]:
+        """A task of the connector's own, run in the background on the kit's clock: `'30m'`, `'2h'`, `'daily 03:00'`.
+
+        A daily task runs at that time on the family's clock (the setting MARCEL_KIT_TIMEZONE). A
+        task takes only what the kit hands it, by type, as a tool does: its `Folder`, the client,
+        and on a connector a member connects (a sign-in or lists) the `Caller` and their `SignIn`.
+        There, it runs once for each connected member; elsewhere once for the family. It runs
+        first when the service starts (for a member, soon after they connect), then on its clock.
+        """
+
+        def declare(function: F) -> F:
+            name = function.__name__
+            every, wrong = _every(when)
+            hidden = self._hidden(function)
+            _refuse(
+                f'{self.id}.{name}',
+                rules.tool_name_problems(name, self.id, what='task')
+                + wrong
+                + self._task_problems(name, function, hidden),
+            )
+            # Only tells the type checker what refusing a wrong `when` already made sure of. KIT-13.
+            self.tasks.append(
+                Task(function=function, every=typing.cast(Every, every), hidden=hidden)
+            )  # pragma: no mutate
+            return function
+
+        return declare
+
+    def _task_problems(self, name: str, function: Callable[..., Any], hidden: dict[str, str | None]) -> list[str]:
+        """What the kit cannot hand the task, and a name used twice."""
+        problems = [
+            'a task takes only what the kit hands it (Caller, SignIn, Folder, its client), '
+            f'and {parameter} is none of these'
+            for parameter in inspect.signature(function).parameters
+            if parameter not in hidden.values()
+        ]
+        if not self.per_member and (hidden['caller'] or hidden['sign_in']):
+            problems.append(
+                f'connector {self.id!r} has no sign-in and no list, so its task runs once for the family '
+                'and is handed no Caller and no SignIn'
+            )
+        if any(task.name == name for task in self.tasks):
+            problems.append(f'connector {self.id!r} already has a task named {name!r}')
+        return problems
 
     @overload
     def tool(
@@ -235,19 +306,28 @@ class Connector:
                 caller=hidden['caller'],
                 sign_in=hidden['sign_in'],
                 client=hidden['client'],
+                folder=hidden['folder'],
                 **declared,
             )
         )
 
     def _hidden(self, function: Callable[..., Any]) -> dict[str, str | None]:
-        """The parameters the kit fills in, by their type: the caller, their sign-in, the client. The AI sees none."""
+        """The parameters the kit fills in, by their type: the caller, their sign-in, the client, the data folder.
+
+        The AI sees none of them.
+        """
         hints = typing.get_type_hints(function)
         names = inspect.signature(function).parameters
 
         def typed(kind: type | None) -> str | None:
             return next((name for name in names if kind is not None and hints.get(name) is kind), None)
 
-        return {'caller': typed(Caller), 'sign_in': typed(SignIn), 'client': typed(self.client_type)}
+        return {
+            'caller': typed(Caller),
+            'sign_in': typed(SignIn),
+            'client': typed(self.client_type),
+            'folder': typed(Folder),
+        }
 
     async def open(self, sign_in: SignIn) -> Any:
         """The client, built for one call from the member's sign-in and lists. May raise SignInRefused.
@@ -273,6 +353,14 @@ class Connector:
         checked = form.check(await self.open(sign_in) if takes_client else sign_in)
         if inspect.isawaitable(checked):
             await checked
+
+
+def _every(when: str) -> tuple[Every | None, list[str]]:
+    """How often a task runs, or what is wrong with how it says so."""
+    try:
+        return Every.parse(when), []
+    except ValueError as wrong:
+        return None, [str(wrong)]
 
 
 def _client(client: Callable[..., Any] | None, *, takes_sign_in: bool) -> tuple[type | None, list[str]]:
@@ -405,26 +493,34 @@ class Service:
             + _clients_not_built(self.connectors),
         )
 
-    def app(self, door: Door | None = None, keep: Keep | None = None) -> Starlette:
+    def app(self, door: Door | None = None, keep: Keep | None = None, clock: Clock | None = None) -> Starlette:
         """The service as one web app: /mcp, /mcp/<connector>, /connections and /health. Hand it to uvicorn.
 
         `door` decides who may call it. Left out, it is set from the service's environment
         (see caller.py), and without settings no one gets in. `keep` is where the members'
-        sign-ins and lists are kept. Left out, it is set from the environment too (see kept.py),
-        and a service with a form sign-in or a list does not start without those settings.
+        sign-ins, lists and the connectors' data are kept. Left out, it is set from the environment
+        too (see kept.py), and a service with a form sign-in, a list, a task or a tool that keeps
+        data does not start without those settings. `clock` is what the connectors' tasks run on.
+        Left out, it is the family's clock (see clock.py).
         """
         from marcel_kit.app import build_app
         from marcel_kit.caller import door as door_from_environment
+        from marcel_kit.clock import family_clock
         from marcel_kit.kept import keep as keep_from_environment
 
         if keep is None and any(_keeps(connector) for connector in self.connectors):
             keep = keep_from_environment()
-        return build_app(self, door or door_from_environment(self.name), keep)
+        return build_app(self, door or door_from_environment(self.name), keep, clock or family_clock())
 
 
 def _keeps(connector: Connector) -> bool:
-    """Whether the service keeps something for this connector: form sign-ins, or the entries of its lists."""
-    return isinstance(connector.sign_in, Form) or bool(connector.lists)
+    """Whether the service keeps something for this connector: form sign-ins, its lists' entries, or data."""
+    return (
+        isinstance(connector.sign_in, Form)
+        or bool(connector.lists)
+        or bool(connector.tasks)
+        or any(tool.folder for tool in connector.tools)
+    )
 
 
 def serve(name: str, *connectors: Connector, kit: int) -> Service:

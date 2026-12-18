@@ -69,11 +69,12 @@ def summary_problems(summary: object) -> list[str]:
     return problems
 
 
-def tool_name_problems(name: str, connector_id: str) -> list[str]:
+def tool_name_problems(name: str, connector_id: str, what: str = 'tool') -> list[str]:
+    """A tool's name, or a task's (`what`), starts with its connector's id."""
     verb = name.removeprefix(f'{connector_id}_')
     if verb != name and VERB.fullmatch(verb):
         return []
-    return [f'tool name {name!r} must be {connector_id}_<verb>: lowercase letters, digits and _']
+    return [f'{what} name {name!r} must be {connector_id}_<verb>: lowercase letters, digits and _']
 
 
 def asks_problems(asks: object, arguments: set[str]) -> list[str]:

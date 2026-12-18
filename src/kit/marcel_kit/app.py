@@ -14,9 +14,11 @@ Each address is its own FastMCP server over streamable HTTP, so a client that ad
 """
 
 import contextlib
+import typing
 from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
+import anyio
 import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
@@ -28,36 +30,56 @@ from starlette.routing import Route
 from marcel_kit import screens
 from marcel_kit.answers import checked
 from marcel_kit.caller import Door
+from marcel_kit.clock import Clock
 from marcel_kit.declare import Connector, Declared, Service
 from marcel_kit.kept import Keep
+from marcel_kit.tasks import Background
 
 DESCRIPTION = 'marcel/kit'
 
 
-def build_app(service: Service, door: Door, keep: Keep | None = None) -> Starlette:
-    """Every MCP address and the connection screens check their caller at the same door. /health answers anyone."""
+def build_app(service: Service, door: Door, keep: Keep | None = None, clock: Clock | None = None) -> Starlette:
+    """Every MCP address and the connection screens check their caller at the same door. /health answers anyone.
+
+    The connectors' tasks run on `clock` while the app is up. Without a clock, none runs.
+    """
     served = {'/mcp': service.connectors, **{f'/mcp/{connector.id}': [connector] for connector in service.connectors}}
     addresses = {
         path: _server(service, connectors, door, keep).http_app(path=path) for path, connectors in served.items()
     }
+
+    background = _background(service, keep, clock)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncGenerator[None]:
         async with contextlib.AsyncExitStack() as stack:
             for address in addresses.values():
                 await stack.enter_async_context(address.router.lifespan_context(address))
-            yield
+            async with anyio.create_task_group() as group:
+                if background is not None:
+                    group.start_soon(background.run)
+                yield
+                group.cancel_scope.cancel()
+
+    async def health(_: Request) -> JSONResponse:
+        """{"status": "ok"}, and with tasks running, a row per task and member (see tasks.py)."""
+        tasks = {} if background is None else {'tasks': background.health()}
+        return JSONResponse({'status': 'ok', **tasks})
 
     routes = [
-        Route('/health', _health),
+        Route('/health', health),
         *screens.routes(service, door, keep),
         *(Route(path, address) for path, address in addresses.items()),
     ]
     return Starlette(routes=routes, lifespan=lifespan)
 
 
-async def _health(_: Request) -> JSONResponse:
-    return JSONResponse({'status': 'ok'})
+def _background(service: Service, keep: Keep | None, clock: Clock | None) -> Background | None:
+    """The connectors' tasks, if there are any and a clock to run them on."""
+    if clock is None or not any(connector.tasks for connector in service.connectors):
+        return None
+    # Only tells the type checker what Service.app already made sure of: a service with tasks has a keep. KIT-13.
+    return Background(service, typing.cast(Keep, keep), clock)  # pragma: no mutate
 
 
 def _server(service: Service, connectors: Sequence[Connector], door: Door, keep: Keep | None) -> FastMCP:

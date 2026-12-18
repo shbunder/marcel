@@ -14,15 +14,20 @@ The helpers call the service through its door, as the family's owner unless told
 the service is given a personal token for that caller, and the client sends it. Sign-ins are
 kept in a fresh folder that is removed afterwards, unless a `Keep` is given, so a test can sign
 in on the connection screens and call a tool with the same sign-ins.
+
+The connectors' own tasks run only on a clock the test gives, such as a `StandInClock`, which
+moves only when the test moves it. Without one, no task runs: a check never reaches the outside.
 """
 
 import contextlib
 import tempfile
 from collections import Counter
 from collections.abc import AsyncGenerator, Generator
+from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import anyio
+import anyio.lowlevel
 import httpx2
 import mcp.types as mt
 from cryptography.fernet import Fernet
@@ -31,8 +36,9 @@ from fastmcp.client.transports import StreamableHttpTransport
 from starlette.applications import Starlette
 
 from marcel_kit import rules
-from marcel_kit.app import DESCRIPTION
+from marcel_kit.app import DESCRIPTION, build_app
 from marcel_kit.caller import Caller, Door
+from marcel_kit.clock import Clock
 from marcel_kit.declare import Service
 from marcel_kit.kept import Keep
 
@@ -61,25 +67,88 @@ def check(service: Servable) -> None:
         raise ServiceCheckError("The service breaks the kit's rules:\n" + '\n'.join(f'- {p}' for p in problems))
 
 
+class StandInClock:
+    """A clock for tests: it starts at `start`, in the family's time zone, and moves only by `advance`."""
+
+    def __init__(self, start: datetime) -> None:
+        if start.tzinfo is None:
+            raise ValueError(
+                "a stand-in clock starts at a time in the family's time zone, such as tzinfo=ZoneInfo(...)"
+            )
+        self.zone = start.tzinfo
+        self._now = start
+        self._sleeping: list[tuple[datetime, anyio.Event]] = []
+
+    def now(self) -> datetime:
+        return self._now
+
+    async def sleep(self, seconds: float) -> None:
+        woken = (self._now + timedelta(seconds=seconds), anyio.Event())
+        self._sleeping.append(woken)
+        try:
+            await woken[1].wait()
+        finally:
+            if woken in self._sleeping:
+                self._sleeping.remove(woken)
+
+    async def advance(self, by: timedelta = timedelta()) -> None:
+        """Move the time on by `by`, waking each sleeper in turn when its time comes, as the real clock would.
+
+        Returns once everything that was due has run as far as it can.
+        """
+        until = self._now + by
+        while True:
+            await _settled()
+            due = [wake for wake, _ in self._sleeping if wake <= until]
+            if not due:
+                break
+            self._now = max(self._now, min(due))
+            for woken in [woken for woken in self._sleeping if woken[0] <= self._now]:
+                self._sleeping.remove(woken)
+                woken[1].set()
+        self._now = until
+        await _settled()
+
+
+async def _settled() -> None:
+    """Every task has run as far as it can. A few turns first: anyio's own wait pauses a tenth of a second
+    each time it finds a task still going, and most tasks go no further than a few turns."""
+    for _ in range(_TURNS):
+        await anyio.lowlevel.checkpoint()
+    await anyio.wait_all_tasks_blocked()
+
+
+_TURNS = 20
+
+
 @contextlib.asynccontextmanager
 async def connect(
-    service: Servable, path: str = '/mcp', mode: Mode = 'auto', *, caller: Caller = OWNER, keep: Keep | None = None
+    service: Servable,
+    path: str = '/mcp',
+    mode: Mode = 'auto',
+    *,
+    caller: Caller = OWNER,
+    keep: Keep | None = None,
+    clock: Clock | None = None,
 ) -> AsyncGenerator[Client]:
     """A real MCP client on one address of the service, running in-process, calling as `caller`.
-    `mode='legacy'` speaks the older handshake, as Claude's apps do today."""
+    `mode='legacy'` speaks the older handshake, as Claude's apps do today.
+    The connectors' tasks run on `clock`, if given.
+    """
     with _keeping(keep) as kept:
-        app = _app(service, caller, kept)
+        app = _app(service, caller, kept, clock)
         async with app.router.lifespan_context(app), client_on(app, path, token=_TOKEN, mode=mode) as client:
             yield client
 
 
 @contextlib.asynccontextmanager
 async def running(
-    service: Servable, *, caller: Caller = OWNER, keep: Keep | None = None
+    service: Servable, *, caller: Caller = OWNER, keep: Keep | None = None, clock: Clock | None = None
 ) -> AsyncGenerator[httpx2.AsyncClient]:
-    """A plain web client on the service, running in-process, sending `caller`'s token: for /connections."""
+    """A plain web client on the service, running in-process, sending `caller`'s token: for /connections and /health.
+    The connectors' tasks run on `clock`, if given."""
     with _keeping(keep) as kept:
-        app = _app(service, caller, kept)
+        app = _app(service, caller, kept, clock)
         async with app.router.lifespan_context(app), _web(app, headers={'Authorization': f'Bearer {_TOKEN}'}) as web:
             yield web
 
@@ -101,7 +170,7 @@ def _keeping(keep: Keep | None) -> Generator[Keep]:
         yield Keep(folder, Fernet.generate_key())
 
 
-def _app(service: Servable, caller: Caller, keep: Keep) -> Starlette:
+def _app(service: Servable, caller: Caller, keep: Keep, clock: Clock | None = None) -> Starlette:
     if isinstance(service, Service):
         door = Door(
             # The test door lets in only its personal token and never reads the service's name, so
@@ -109,7 +178,7 @@ def _app(service: Servable, caller: Caller, keep: Keep) -> Starlette:
             service.name,  # pragma: no mutate
             personal_tokens={_TOKEN: caller},
         )
-        return service.app(door=door, keep=keep)
+        return build_app(service, door, keep, clock)
     return service.app()
 
 
@@ -257,6 +326,6 @@ async def _address_problems(app: Starlette, group: dict[str, Any], tools: list[d
 async def _health_problems(app: Starlette) -> list[str]:
     async with _web(app) as web:
         answer = await web.get('/health')
-    if answer.status_code == 200 and answer.json() == {'status': 'ok'}:
+    if answer.status_code == 200 and answer.json().get('status') == 'ok':
         return []
     return ['/health must answer {"status": "ok"}']

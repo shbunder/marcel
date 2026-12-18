@@ -100,11 +100,11 @@ type = "layers"
 layers = [
     "marcel_kit.testing | marcel_kit.tokens",
     "marcel_kit.app",
-    "marcel_kit.answers | marcel_kit.screens",
+    "marcel_kit.answers | marcel_kit.screens | marcel_kit.tasks",
     "marcel_kit.connections",
     "marcel_kit.declare",
     "marcel_kit.signins | marcel_kit.kept",
-    "marcel_kit.caller | marcel_kit.rules",
+    "marcel_kit.caller | marcel_kit.rules | marcel_kit.clock",
 ]
 # Service.app() is the one handle a family gives uvicorn. It imports the web app only when it is
 # called, inside the method, so declaring tools never loads the web app.

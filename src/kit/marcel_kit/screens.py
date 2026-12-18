@@ -44,6 +44,7 @@ from marcel_kit.connections import (
     fields_for,
     key_changed,
     look,
+    meet,
     remove_entry,
     rename_entry,
     sign_in,
@@ -103,25 +104,27 @@ def routes(service: Service, door: Door, keep: Keep | None) -> list[Route]:
 
     entries = '/connections/{id}/lists/{list}/entries'
     return [
-        Route('/connections', _answered(listing, door)),  # GET, as for every route not told otherwise
-        Route('/connections/{id}/sign-in', _answered(signing_in, door), methods=POST),
-        Route('/connections/{id}/switch-off', _answered(switching_off, door), methods=POST),
-        Route(entries, _answered(adding, door), methods=POST),
-        Route(entries + '/{entry}/rename', _answered(renaming, door), methods=POST),
-        Route(entries + '/{entry}/remove', _answered(removing, door), methods=POST),
+        Route('/connections', _answered(listing, door, keep)),  # GET, as for every route not told otherwise
+        Route('/connections/{id}/sign-in', _answered(signing_in, door, keep), methods=POST),
+        Route('/connections/{id}/switch-off', _answered(switching_off, door, keep), methods=POST),
+        Route(entries, _answered(adding, door, keep), methods=POST),
+        Route(entries + '/{entry}/rename', _answered(renaming, door, keep), methods=POST),
+        Route(entries + '/{entry}/remove', _answered(removing, door, keep), methods=POST),
     ]
 
 
-def _answered(handle: Handler, door: Door) -> Callable[[Request], Awaitable[JSONResponse]]:
-    """Let in only a caller the door accepts, and turn every outcome into a JSON answer."""
+def _answered(handle: Handler, door: Door, keep: Keep | None) -> Callable[[Request], Awaitable[JSONResponse]]:
+    """Let in only a caller the door accepts, write down that the service met them, and answer in JSON."""
 
     async def endpoint(request: Request) -> JSONResponse:
         tokens = [found[1] for header in request.headers.getlist(AUTHORIZATION) if (found := BEARER.fullmatch(header))]
         access = await door.verify_token(tokens[0]) if tokens else None
         if access is None:
             return JSONResponse({'error': WHO}, status_code=401)
+        caller = Caller(access.claims['sub'], access.claims['role'])
         try:
-            return JSONResponse(await handle(request, Caller(access.claims['sub'], access.claims['role'])))
+            meet(caller, keep)
+            return JSONResponse(await handle(request, caller))
         except NotAccepted as no:
             return JSONResponse({'error': str(no)}, status_code=no.status)
         except SignInRefused as refused:

@@ -1,0 +1,701 @@
+"""KIT-13: a connector's own background tasks, on the kit's clock.
+
+Technical background work belongs to the connector, with the clock in the kit (owner, 2026-12-17):
+a connector declares a task with `@connector.every('30m')` or `every('daily 03:00')`, on the
+family's clock. It never shows in Marcel's job list, and the AI never sees it. A task is handed
+what a tool is handed; on a connector a member connects to, it runs once for each connected
+member. What it fetches it keeps in the service's data folder (`Folder`), the member's own where
+the data is theirs, and the connector's tools read it from there.
+
+Every test runs on a stand-in clock: time moves only when the test moves it.
+"""
+
+import hashlib
+import logging
+import threading
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, TypedDict
+from zoneinfo import ZoneInfo
+
+import anyio
+import httpx2
+import pytest
+from cryptography.fernet import Fernet
+
+from marcel_kit import Caller, Connector, DeclarationError, Field, Folder, Form, Keep, Service, SignIn, SignInRefused
+from marcel_kit import serve as serve_
+from marcel_kit.clock import TIME_ZONE, family_clock
+from marcel_kit.testing import StandInClock, connect, running
+
+pytestmark = pytest.mark.anyio
+
+ZONE = ZoneInfo('Europe/Brussels')
+START = datetime(2026, 12, 18, 10, 0, tzinfo=ZONE)
+ANN, BEN = Caller('ann', 'owner'), Caller('ben', 'member')
+RUNS: list[tuple[str, str | None]] = []
+"""Every run of a task, by task and member (None: the family), in the order they ran."""
+OUTSIDE: dict[str, Any] = {}
+"""The pretend outside world: whether the news site and the bank are down, which passwords the bank refuses."""
+
+
+# A family connector: the news, fetched every half hour and kept for the whole family.
+
+news = Connector('news', 'The headlines of the day', for_='everyone')
+
+
+class Headlines(TypedDict):
+    fetched: int
+
+
+@news.every('30m')
+async def news_refresh(folder: Folder) -> None:
+    """Fetch the headlines, and keep how many times they were fetched."""
+    RUNS.append(('news_refresh', None))
+    if OUTSIDE['news_down']:
+        raise ConnectionError('news.example did not answer')
+    folder.write('headlines.json', {'fetched': (folder.read('headlines.json') or {'fetched': 0})['fetched'] + 1})
+
+
+@news.tool(read_only=True, summary='I read the headlines', open_world=False)
+def news_headlines(folder: Folder) -> Headlines:
+    """The headlines, as last fetched."""
+    return folder.read('headlines.json') or {'fetched': 0}
+
+
+# A member's connector: the bank, which lets a connector reach back only a little, so the task
+# keeps a longer history and asks the bank only for what is newer. Once a night, on the family's clock.
+
+
+@dataclass
+class Bank:
+    username: str
+    password: str
+
+    @classmethod
+    def from_sign_in(cls, sign_in: SignIn) -> 'Bank':
+        return cls(sign_in['username'], sign_in['password'])
+
+    def newer_than(self, seen: int) -> list[int]:
+        if self.password in OUTSIDE['refused']:
+            raise SignInRefused('the bank no longer accepts that password')
+        if OUTSIDE['bank_down']:
+            raise ConnectionError(f'bank.example turned away {self.username} with password {self.password}\nat noon')
+        return [seen + 1]
+
+
+bank = Connector(
+    'bank',
+    'Your bank account: what came in and went out',
+    for_='adults',
+    sign_in=Form(
+        fields=[
+            Field('username', 'Username', 'The name you use at the bank'),
+            Field('password', 'Password', 'An app password made for Marcel', secret=True),
+        ]
+    ),
+    client=Bank.from_sign_in,
+)
+
+
+class Transactions(TypedDict):
+    transactions: list[int]
+
+
+@bank.every('daily 03:00')
+async def bank_fetch(bank: Bank, caller: Caller, folder: Folder) -> None:
+    """Ask the bank for what is newer than what is kept, and keep it."""
+    RUNS.append(('bank_fetch', caller.member))
+    kept = folder.read('transactions.json') or []
+    folder.write('transactions.json', kept + bank.newer_than(len(kept)))
+
+
+@bank.tool(read_only=True, summary='I look at your transactions', open_world=False)
+def bank_transactions(folder: Folder) -> Transactions:
+    """The member's transactions, as kept."""
+    return {'transactions': folder.read('transactions.json') or []}
+
+
+SERVICE = serve_('example-family', news, bank, kit=1)
+
+
+@pytest.fixture(autouse=True)
+def nothing_ran_yet() -> None:
+    RUNS.clear()
+    OUTSIDE.update(news_down=False, bank_down=False, refused=set())
+
+
+@pytest.fixture
+def keep(tmp_path: Path) -> Keep:
+    return Keep(tmp_path / 'data', Fernet.generate_key())
+
+
+@pytest.fixture
+def clock() -> StandInClock:
+    return StandInClock(START)
+
+
+def runs_of(task: str, member: str | None = None) -> int:
+    return RUNS.count((task, member))
+
+
+@asynccontextmanager
+async def up(keep: Keep, clock: StandInClock, service: Service = SERVICE) -> AsyncGenerator[httpx2.AsyncClient]:
+    """The service up on the stand-in clock, its tasks running, with everything due at the start done."""
+    async with running(service, keep=keep, clock=clock) as web:
+        await clock.advance()
+        yield web
+
+
+async def sign_in(keep: Keep, caller: Caller, password: str = 'app-password-1') -> None:
+    """The member signs in to the bank in the app. No clock is given, so no task runs meanwhile."""
+    async with running(SERVICE, caller=caller, keep=keep) as web:
+        answer = await web.post(
+            '/connections/bank/sign-in', json={'values': {'username': f'{caller.member}-at-bank', 'password': password}}
+        )
+    assert answer.status_code == 200, answer.text
+
+
+async def looks(keep: Keep, caller: Caller) -> dict[str, Any]:
+    """The member opens the app's connection screens: the bank, as they are shown it."""
+    async with running(SERVICE, caller=caller, keep=keep) as web:
+        answer = await web.get('/connections')
+    return next(shown for shown in answer.json()['connections'] if shown['id'] == 'bank')
+
+
+async def call(keep: Keep, caller: Caller, tool: str) -> Any:
+    async with connect(SERVICE, caller=caller, keep=keep) as client:
+        answer = await client.call_tool(tool, {}, raise_on_error=False)
+    return str(answer.content) if answer.is_error else answer.structured_content
+
+
+async def health(web: httpx2.AsyncClient) -> list[dict[str, Any]]:
+    answer = await web.get('/health')
+    assert answer.status_code == 200
+    assert answer.json()['status'] == 'ok'
+    return answer.json()['tasks']
+
+
+def row(rows: list[dict[str, Any]], task: str, member: str | None = None) -> dict[str, Any]:
+    [found] = [shown for shown in rows if (shown['task'], shown['member']) == (task, member)]
+    return found
+
+
+def at(moment: datetime) -> str:
+    return moment.isoformat()
+
+
+# A task for the whole family.
+
+
+async def test_a_family_task_runs_at_the_start_and_then_on_its_clock(keep: Keep, clock: StandInClock) -> None:
+    async with up(keep, clock):
+        assert runs_of('news_refresh') == 1
+        await clock.advance(timedelta(minutes=29))
+        assert runs_of('news_refresh') == 1
+        await clock.advance(timedelta(minutes=1))
+        assert runs_of('news_refresh') == 2
+        await clock.advance(timedelta(hours=1))
+        assert runs_of('news_refresh') == 4
+
+
+async def test_a_tool_reads_what_the_task_kept(keep: Keep, clock: StandInClock) -> None:
+    async with up(keep, clock):
+        await clock.advance(timedelta(minutes=30))
+
+    assert await call(keep, BEN, 'news_headlines') == {'fetched': 2}
+    assert await call(keep, ANN, 'news_headlines') == {'fetched': 2}
+
+
+async def test_without_a_clock_no_task_runs(keep: Keep) -> None:
+    async with running(SERVICE, keep=keep) as web:
+        answer = await web.get('/health')
+
+    assert RUNS == []
+    assert answer.json() == {'status': 'ok'}
+
+
+async def test_a_task_never_shows_as_a_tool(keep: Keep, clock: StandInClock) -> None:
+    async with connect(SERVICE, keep=keep, clock=clock) as client:
+        names = sorted(tool.name for tool in await client.list_tools())
+
+    assert names == ['bank_transactions', 'news_headlines']
+
+
+# A task for each member who connected.
+
+
+async def test_a_member_task_runs_for_each_connected_member_and_keeps_their_data_apart(
+    keep: Keep, clock: StandInClock
+) -> None:
+    await sign_in(keep, ANN)
+    await looks(keep, BEN)  # ben uses the service, but has not connected his bank
+
+    async with up(keep, clock):
+        assert (runs_of('bank_fetch', 'ann'), runs_of('bank_fetch', 'ben')) == (1, 0)
+        await sign_in(keep, BEN)
+        await clock.advance(timedelta(minutes=1))
+        assert (runs_of('bank_fetch', 'ann'), runs_of('bank_fetch', 'ben')) == (1, 1)
+        await clock.advance(timedelta(minutes=1))
+        assert (runs_of('bank_fetch', 'ann'), runs_of('bank_fetch', 'ben')) == (1, 1)
+
+    assert await call(keep, ANN, 'bank_transactions') == {'transactions': [1]}
+    assert await call(keep, BEN, 'bank_transactions') == {'transactions': [1]}
+
+
+async def test_a_member_task_is_handed_the_members_own_client_and_caller(keep: Keep, clock: StandInClock) -> None:
+    handed: list[tuple[str, str, str]] = []
+    bank_seen = Connector(
+        'seen', 'What a task is handed', for_='everyone', sign_in=bank.sign_in, client=Bank.from_sign_in
+    )
+
+    @bank_seen.every('1h')
+    def seen_who(bank: Bank, caller: Caller, sign_in: SignIn) -> None:
+        """A plain task: it runs in a worker thread."""
+        handed.append((bank.username, f'{caller.member}/{caller.role}', sign_in['password']))
+        finished.set()
+
+    finished = threading.Event()
+    service = serve_('example-family', bank_seen, kit=1)
+    async with running(service, caller=BEN, keep=keep) as web:
+        await web.post('/connections/seen/sign-in', json={'values': {'username': 'b', 'password': 'pw-ben'}})
+
+    async with up(keep, clock, service) as web:
+        await anyio.to_thread.run_sync(finished.wait)
+        await settled(clock, lambda: row(health_now, 'seen_who', 'ben')['lastSuccess'] is not None, web)
+
+    assert handed == [('b', 'ben/member', 'pw-ben')]
+
+
+health_now: list[dict[str, Any]] = []
+
+
+async def settled(clock: StandInClock, done: Callable[[], bool], web: httpx2.AsyncClient) -> None:
+    """Wait for a run in a worker thread to be written down: the thread's end reaches the service soon after."""
+    for _ in range(1000):
+        await clock.advance()
+        health_now[:] = await health(web)
+        if done():
+            return
+    raise AssertionError('the run was never written down')
+
+
+async def test_a_member_task_runs_once_a_day_at_its_hour_on_the_familys_clock(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN)
+
+    async with up(keep, clock):
+        assert runs_of('bank_fetch', 'ann') == 1
+        await clock.advance(datetime(2026, 12, 19, 2, 59, tzinfo=ZONE) - START)
+        assert runs_of('bank_fetch', 'ann') == 1
+        await clock.advance(timedelta(minutes=1))
+        assert runs_of('bank_fetch', 'ann') == 2
+
+    assert await call(keep, ANN, 'bank_transactions') == {'transactions': [1, 2]}
+
+
+async def test_a_member_who_switches_off_loses_the_kept_data_and_the_task_stops(
+    keep: Keep, clock: StandInClock
+) -> None:
+    await sign_in(keep, ANN)
+    async with up(keep, clock):
+        pass
+    async with running(SERVICE, caller=ANN, keep=keep) as web:
+        await web.post('/connections/bank/switch-off', json={})
+    await sign_in(keep, ANN)
+
+    assert await call(keep, ANN, 'bank_transactions') == {'transactions': []}
+
+
+async def test_a_member_who_switched_off_is_no_longer_run_nor_shown(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN)
+    async with up(keep, clock) as web:
+        assert [shown['member'] for shown in await health(web)] == [None, 'ann']
+        async with running(SERVICE, caller=ANN, keep=keep) as app:
+            await app.post('/connections/bank/switch-off', json={})
+        await clock.advance(timedelta(days=1))
+
+        assert runs_of('bank_fetch', 'ann') == 1
+        assert [shown['member'] for shown in await health(web)] == [None]
+
+
+# One run at a time.
+
+
+async def test_a_run_still_going_when_the_next_is_due_is_skipped_and_noted(
+    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    gate = anyio.Event()
+    slow = Connector('slow', 'A task that takes long', for_='everyone')
+
+    @slow.every('30m')
+    async def slow_crawl() -> None:
+        """Waits for the test to let it finish."""
+        RUNS.append(('slow_crawl', None))
+        await gate.wait()
+
+    async with up(keep, clock, serve_('example-family', slow, kit=1)) as web:
+        await clock.advance(timedelta(minutes=30))
+        shown = row(await health(web), 'slow_crawl')
+        assert (runs_of('slow_crawl'), shown['lastRun'], shown['lastSkipped'], shown['lastSuccess']) == (
+            1,
+            at(START),
+            at(START + timedelta(minutes=30)),
+            None,
+        )
+        gate.set()
+        await clock.advance()
+        assert row(await health(web), 'slow_crawl')['lastSuccess'] == at(START + timedelta(minutes=30))
+        await clock.advance(timedelta(minutes=29))
+        assert runs_of('slow_crawl') == 1
+        await clock.advance(timedelta(minutes=1))
+        assert runs_of('slow_crawl') == 2
+
+    assert 'slow_crawl was still running at 2026-12-18T10:30:00+01:00, so that run was skipped' in caplog.text
+
+
+# A run missed while the service was down.
+
+
+async def test_a_run_missed_while_the_service_was_down_runs_once_at_the_start(keep: Keep) -> None:
+    await sign_in(keep, ANN)
+    async with up(keep, StandInClock(START)):
+        pass
+
+    later = StandInClock(datetime(2026, 12, 21, 5, 0, tzinfo=ZONE))
+    async with up(keep, later):
+        assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (2, 2)
+        await later.advance(timedelta(minutes=29))
+        assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (2, 2)
+        await later.advance(timedelta(minutes=1))
+        assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (3, 2)
+
+
+async def test_a_run_not_yet_due_does_not_run_at_the_start(keep: Keep) -> None:
+    await sign_in(keep, ANN)
+    async with up(keep, StandInClock(START)):
+        pass
+
+    later = StandInClock(START + timedelta(minutes=20))
+    async with up(keep, later):
+        assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (1, 1)
+        await later.advance(timedelta(minutes=10))
+        assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (2, 1)
+
+
+# What /health shows.
+
+
+async def test_health_after_a_success(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN)
+
+    async with up(keep, clock) as web:
+        rows = await health(web)
+
+    assert rows == [
+        {
+            'connector': 'news',
+            'task': 'news_refresh',
+            'every': '30m',
+            'member': None,
+            'lastRun': '2026-12-18T10:00:00+01:00',
+            'lastSuccess': '2026-12-18T10:00:00+01:00',
+            'lastError': None,
+            'failedInARow': 0,
+            'lastSkipped': None,
+        },
+        {
+            'connector': 'bank',
+            'task': 'bank_fetch',
+            'every': 'daily 03:00',
+            'member': 'ann',
+            'lastRun': '2026-12-18T10:00:00+01:00',
+            'lastSuccess': '2026-12-18T10:00:00+01:00',
+            'lastError': None,
+            'failedInARow': 0,
+            'lastSkipped': None,
+        },
+    ]
+
+
+async def test_health_after_a_failure_says_what_went_wrong_in_words_and_never_a_secret(
+    keep: Keep, clock: StandInClock
+) -> None:
+    await sign_in(keep, ANN, password='hunter2-secret')
+    async with up(keep, clock):
+        pass
+    OUTSIDE['bank_down'] = True
+
+    async with up(keep, clock) as web:
+        await clock.advance(datetime(2026, 12, 19, 3, 0, tzinfo=ZONE) - START)
+        shown = row(await health(web), 'bank_fetch', 'ann')
+
+    assert shown == {
+        'connector': 'bank',
+        'task': 'bank_fetch',
+        'every': 'daily 03:00',
+        'member': 'ann',
+        'lastRun': '2026-12-19T03:00:00+01:00',
+        'lastSuccess': '2026-12-18T10:00:00+01:00',
+        'lastError': {
+            'at': '2026-12-19T03:00:00+01:00',
+            'error': 'ConnectionError: bank.example turned away ••• with password ••• at noon',
+        },
+        'failedInARow': 1,
+        'lastSkipped': None,
+    }
+
+
+async def test_health_counts_the_failed_runs_in_a_row_until_one_succeeds(keep: Keep, clock: StandInClock) -> None:
+    OUTSIDE['news_down'] = True
+
+    async with up(keep, clock) as web:
+        await clock.advance(timedelta(minutes=30))
+        failed = row(await health(web), 'news_refresh')
+        OUTSIDE['news_down'] = False
+        await clock.advance(timedelta(minutes=30))
+        worked = row(await health(web), 'news_refresh')
+
+    assert (failed['failedInARow'], failed['lastSuccess'], failed['lastError']) == (
+        2,
+        None,
+        {'at': at(START + timedelta(minutes=30)), 'error': 'ConnectionError: news.example did not answer'},
+    )
+    assert (worked['failedInARow'], worked['lastSuccess'], worked['lastError']) == (
+        0,
+        at(START + timedelta(hours=1)),
+        failed['lastError'],
+    )
+
+
+async def test_health_keeps_what_it_showed_across_a_restart(keep: Keep, clock: StandInClock) -> None:
+    async with up(keep, clock) as web:
+        before = await health(web)
+
+    async with up(keep, StandInClock(START + timedelta(minutes=5))) as web:
+        assert await health(web) == before
+
+
+async def test_an_error_without_words_is_named_by_its_kind(keep: Keep, clock: StandInClock) -> None:
+    broken = Connector('broken', 'A task that breaks', for_='everyone')
+
+    @broken.every('1h')
+    async def broken_run() -> None:
+        """Fails without saying why."""
+        raise RuntimeError
+
+    async with up(keep, clock, serve_('example-family', broken, kit=1)) as web:
+        assert row(await health(web), 'broken_run')['lastError'] == {'at': at(START), 'error': 'RuntimeError'}
+
+
+async def test_the_bank_refusing_the_sign_in_stops_the_members_connection(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN, password='old-password')
+    OUTSIDE['refused'] = {'old-password'}
+
+    async with up(keep, clock) as web:
+        shown = row(await health(web), 'bank_fetch', 'ann')
+        await clock.advance(timedelta(days=1))
+
+    assert shown['lastError'] == {'at': at(START), 'error': 'the bank no longer accepts that password'}
+    assert runs_of('bank_fetch', 'ann') == 1
+    seen = await looks(keep, ANN)
+    assert (seen['state'], seen['stopped']['reason']) == ('stopped', 'the bank no longer accepts that password')
+
+
+async def test_a_task_that_refuses_a_sign_in_its_connector_does_not_have_is_an_error(
+    keep: Keep, clock: StandInClock
+) -> None:
+    odd = Connector('odd', 'A task that says a sign-in was refused', for_='everyone')
+
+    @odd.every('1h')
+    async def odd_run() -> None:
+        """There is no sign-in to refuse."""
+        raise SignInRefused('refused')
+
+    async with up(keep, clock, serve_('example-family', odd, kit=1)) as web:
+        assert row(await health(web), 'odd_run')['lastError'] == {'at': at(START), 'error': 'refused'}
+
+
+async def test_a_changed_key_stops_the_member_tasks_and_says_so_on_the_server_alone(
+    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    await sign_in(keep, ANN)
+    other = Keep(keep.data, Fernet.generate_key())
+
+    with caplog.at_level(logging.ERROR, logger='marcel_kit'):
+        async with up(other, clock):
+            pass
+
+    assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (1, 0)
+    assert hashlib.sha256(b'ann').hexdigest() in caplog.text
+
+
+# The data folder.
+
+
+def test_a_folder_keeps_json_under_a_plain_name(tmp_path: Path) -> None:
+    folder = Folder(tmp_path / 'news')
+
+    assert folder.read('headlines.json') is None
+    folder.write('headlines.json', {'fetched': 1})
+    folder.write('headlines.json', {'fetched': 2})
+
+    assert folder.read('headlines.json') == {'fetched': 2}
+    assert sorted(path.name for path in folder.path.iterdir()) == ['headlines.json']
+
+
+@pytest.mark.parametrize('name', ['../escape.json', 'sub/file.json', '.hidden', '', 'a\x00b'])
+def test_a_folder_refuses_a_name_that_is_not_a_plain_file_name(tmp_path: Path, name: str) -> None:
+    folder = Folder(tmp_path / 'news')
+
+    with pytest.raises(ValueError, match='a plain file name'):
+        folder.write(name, {})
+    with pytest.raises(ValueError, match='a plain file name'):
+        folder.read(name)
+
+
+async def test_a_members_folder_is_theirs_alone_on_the_server(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN)
+    async with up(keep, clock):
+        pass
+
+    [member] = (keep.data / 'connectors' / 'bank').iterdir()
+    assert member.name == hashlib.sha256(b'ann').hexdigest()
+    assert member.stat().st_mode & 0o777 == 0o700
+    assert [file.stat().st_mode & 0o777 for file in member.iterdir()] == [0o600]
+
+
+# Declaring a task.
+
+
+def refusal(declare: Callable[[], Any]) -> str:
+    with pytest.raises(DeclarationError) as refused:
+        declare()
+    return str(refused.value)
+
+
+@pytest.mark.parametrize('every', ['30', '0m', '30s', '1d', 'daily 3:00', 'daily 24:00', 'daily 03:60', 'weekly', ''])
+def test_a_task_on_a_clock_the_kit_does_not_know_is_refused(every: str) -> None:
+    connector = Connector('news', 'The news', for_='everyone')
+
+    def news_refresh() -> None:
+        """Fetch."""
+
+    assert refusal(lambda: connector.every(every)(news_refresh)) == (
+        f"news.news_refresh: every={every!r} must be minutes or hours such as '30m' or '2h', "
+        "or a time of day on the family's clock such as 'daily 03:00'"
+    )
+
+
+@pytest.mark.parametrize('every', ['1m', '30m', '2h', 'daily 00:00', 'daily 23:59'])
+def test_a_task_on_a_clock_the_kit_knows_is_declared(every: str) -> None:
+    connector = Connector('news', 'The news', for_='everyone')
+
+    @connector.every(every)
+    def news_refresh() -> None:
+        """Fetch."""
+
+    [task] = connector.tasks
+    assert (task.name, task.every.text) == ('news_refresh', every)
+
+
+def test_a_task_takes_only_what_the_kit_hands_it() -> None:
+    connector = Connector('news', 'The news', for_='everyone')
+
+    def news_refresh(topic: str, folder: Folder) -> None:
+        """Fetch."""
+
+    assert refusal(lambda: connector.every('1h')(news_refresh)) == (
+        'news.news_refresh: a task takes only what the kit hands it (Caller, SignIn, Folder, its client), '
+        'and topic is none of these'
+    )
+
+
+def test_a_family_task_has_no_caller_and_no_sign_in() -> None:
+    connector = Connector('news', 'The news', for_='everyone')
+
+    def news_refresh(caller: Caller, sign_in: SignIn) -> None:
+        """Fetch."""
+
+    assert refusal(lambda: connector.every('1h')(news_refresh)) == (
+        "news.news_refresh: connector 'news' has no sign-in and no list, so its task runs once for the family "
+        'and is handed no Caller and no SignIn'
+    )
+
+
+def test_a_task_is_named_after_its_connector_and_once() -> None:
+    connector = Connector('news', 'The news', for_='everyone')
+
+    def refresh() -> None:
+        """Fetch."""
+
+    def news_refresh() -> None:
+        """Fetch."""
+
+    assert refusal(lambda: connector.every('1h')(refresh)) == (
+        "news.refresh: task name 'refresh' must be news_<verb>: lowercase letters, digits and _"
+    )
+    connector.every('1h')(news_refresh)
+    assert refusal(lambda: connector.every('2h')(news_refresh)) == (
+        "news.news_refresh: connector 'news' already has a task named 'news_refresh'"
+    )
+
+
+async def test_the_ai_is_never_asked_for_a_tools_folder(keep: Keep, clock: StandInClock) -> None:
+    async with connect(SERVICE, keep=keep) as client:
+        [tool] = [tool for tool in await client.list_tools() if tool.name == 'news_headlines']
+
+    assert tool.input_schema.get('properties', {}) == {}
+
+
+# The family's clock, as the service's settings say.
+
+
+def test_the_familys_clock_is_in_the_familys_time_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(TIME_ZONE, 'Europe/Brussels')
+
+    assert family_clock().now().tzinfo == ZoneInfo('Europe/Brussels')
+
+
+def test_the_familys_clock_is_utc_when_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(TIME_ZONE, raising=False)
+
+    assert family_clock().now().utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize('zone', ['Mars/Olympus', '', '../etc'])
+def test_a_time_zone_the_kit_does_not_know_stops_the_start(monkeypatch: pytest.MonkeyPatch, zone: str) -> None:
+    monkeypatch.setenv(TIME_ZONE, zone)
+
+    with pytest.raises(ValueError, match='MARCEL_KIT_TIMEZONE must be a time zone name such as Europe/Brussels'):
+        family_clock()
+
+
+async def test_the_familys_clock_sleeps_for_real() -> None:
+    with anyio.fail_after(1):
+        await family_clock().sleep(0)
+
+
+def test_a_stand_in_clock_starts_in_the_familys_time_zone() -> None:
+    with pytest.raises(ValueError, match="a stand-in clock starts at a time in the family's time zone"):
+        StandInClock(datetime(2026, 12, 18, 10, 0))
+
+
+def test_a_service_with_a_task_keeps_data_so_it_needs_its_data_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv('MARCEL_KIT_DATA', raising=False)
+
+    with pytest.raises(ValueError, match='MARCEL_KIT_DATA'):
+        serve_('example-family', news, kit=1).app()
+
+
+def test_a_service_with_a_task_starts_on_the_familys_clock_from_its_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv('MARCEL_KIT_DATA', str(tmp_path))
+    monkeypatch.setenv('MARCEL_KIT_SECRET_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv(TIME_ZONE, 'Mars/Olympus')
+
+    with pytest.raises(ValueError, match=TIME_ZONE):
+        serve_('example-family', news, kit=1).app()

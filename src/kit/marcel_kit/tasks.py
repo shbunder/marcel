@@ -1,0 +1,270 @@
+"""A connector's own tasks, run in the background while the service is up, on the kit's clock.
+
+Once a minute the kit looks at every task. A task for the family (on a connector with no sign-in
+and no list) runs once; a member's task runs once for each member whose connection is on, among
+the members the service has met. A task is due when it never ran, or when its clock says so
+after its last run. So a run missed while the service was down runs once at the start, however
+many were missed, and a member who just connected gets their first run within a minute.
+
+One run at a time per task and member: a run still going when the next is due is not started.
+That is noted, in /health and in the server's log, and the next one is due on the clock as usual.
+
+What happened is kept in the data folder (`tasks.json`) and shown in /health, a row per task and
+member: the last run, the last success, the last error in words, how many runs in a row failed
+and the last run skipped. An error is told by its kind and message, with every value the member
+gave in a sign-in or a list taken out, and on one line: /health answers anyone.
+
+A member's task that raises `SignInRefused` marks the member's sign-in as stopped, as a tool does:
+it does not run for them again until they sign in again.
+"""
+
+import functools
+import inspect
+import json
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+import anyio
+from anyio.abc import TaskGroup
+
+from marcel_kit.caller import Caller
+from marcel_kit.clock import Clock
+from marcel_kit.connections import Look, folder, key_changed, look, stop
+from marcel_kit.declare import Connector, Service, Task
+from marcel_kit.kept import Keep, KeyChangedError, write_whole
+from marcel_kit.signins import Form, SignIn, SignInRefused
+
+_log = logging.getLogger('marcel_kit')
+
+TICK = 60
+"""How often, in seconds on the kit's clock, the kit looks for tasks that are due."""
+HIDDEN = '•••'
+"""What a value the member gave is replaced by in an error."""
+MAX_ERROR = 300
+CONNECTED = ('on', 'stopped')
+"""A member's row stays in /health while their connection is on, or stopped by the outside."""
+
+
+@dataclass
+class Row:
+    """What happened to one task for one member (or the family)."""
+
+    handled: datetime | None = None
+    """When it was last due and run, or skipped: the clock counts from here."""
+    last_run: datetime | None = None
+    last_success: datetime | None = None
+    last_error: dict[str, str] | None = None
+    failed_in_a_row: int = 0
+    last_skipped: datetime | None = None
+
+    def shown(self) -> dict[str, Any]:
+        return {
+            'lastRun': _when(self.last_run),
+            'lastSuccess': _when(self.last_success),
+            'lastError': self.last_error,
+            'failedInARow': self.failed_in_a_row,
+            'lastSkipped': _when(self.last_skipped),
+        }
+
+
+@dataclass
+class Background:
+    """The service's tasks, and what happened to each. Runs on `clock` until the service stops."""
+
+    service: Service
+    keep: Keep
+    clock: Clock
+    rows: dict[tuple[str, str, str | None], Row] = field(default_factory=dict)
+    running: set[tuple[str, str, str | None]] = field(default_factory=set)
+    written: bytes = b''
+    """What tasks.json holds, as last written by this service."""
+
+    def __post_init__(self) -> None:
+        self.rows = self._load()
+
+    @property
+    def tasks(self) -> list[tuple[Connector, Task]]:
+        return [(connector, task) for connector in self.service.connectors for task in connector.tasks]
+
+    async def run(self) -> None:
+        async with anyio.create_task_group() as group:
+            while True:
+                self.tick(group)
+                await self.clock.sleep(TICK)
+
+    def tick(self, group: TaskGroup) -> None:
+        """Start every run that is due now, and note the ones still going."""
+        now = self.clock.now()
+        members = self._members()
+        for connector, task in self.tasks:
+            targets = self._targets(connector, task, members)
+            for caller, seen in targets:
+                self._consider(group, connector, task, caller, seen, now)
+        self._save()
+
+    def health(self) -> list[dict[str, Any]]:
+        """A row per task and member, in the order the tasks are declared, the members by id."""
+        return [
+            {
+                'connector': connector.id,
+                'task': task.name,
+                'every': task.every.text,
+                'member': member,
+                **row.shown(),
+            }
+            for connector, task in self.tasks
+            for (connector_id, name, member), row in sorted(self.rows.items(), key=lambda item: item[0][2] or '')
+            if (connector_id, name) == (connector.id, task.name)
+        ]
+
+    def _members(self) -> list[Caller] | None:
+        """The members the service has met, or None when the family's key cannot open their files."""
+        try:
+            return self.keep.met()
+        except KeyChangedError as error:
+            key_changed(error)
+            return None
+
+    def _targets(
+        self, connector: Connector, task: Task, members: list[Caller] | None
+    ) -> list[tuple[Caller | None, Look | None]]:
+        """Whom the task runs for: the family, or each member whose connection is on. Rows of the others go."""
+        if not connector.per_member:
+            return [(None, None)]
+        if members is None:
+            return []
+        seen = {member: look(connector, member, self.keep) for member in members}
+        self._forget_all_but(
+            connector, task, {member.member for member, looked in seen.items() if looked.state in CONNECTED}
+        )
+        return [(member, looked) for member, looked in seen.items() if looked.state == 'on']
+
+    def _forget_all_but(self, connector: Connector, task: Task, members: set[str]) -> None:
+        """Take out the rows of members whose connection is neither on nor stopped: they switched it off."""
+        for key in [key for key in self.rows if key[:2] == (connector.id, task.name) and key[2] not in members]:
+            del self.rows[key]
+
+    def _consider(
+        self,
+        group: TaskGroup,
+        connector: Connector,
+        task: Task,
+        caller: Caller | None,
+        seen: Look | None,
+        now: datetime,
+    ) -> None:
+        key = (connector.id, task.name, None if caller is None else caller.member)
+        row = self.rows.setdefault(key, Row())
+        if row.handled is not None and task.every.next_after(row.handled, self.clock.zone) > now:
+            return
+        row.handled = now
+        if key in self.running:
+            row.last_skipped = now
+            _log.warning('%s was still running at %s, so that run was skipped', _who(task, caller), now.isoformat())
+            return
+        row.last_run = now
+        self.running.add(key)
+        group.start_soon(self._run, connector, task, caller, seen, key)
+
+    async def _run(
+        self,
+        connector: Connector,
+        task: Task,
+        caller: Caller | None,
+        seen: Look | None,
+        key: tuple[str, str, str | None],
+    ) -> None:
+        sign_in = seen.sign_in if seen is not None else SignIn({})
+        row = self.rows[key]
+        try:
+            await _call(task, await self._hand(connector, task, caller, sign_in))
+        except SignInRefused as refused:
+            if caller is not None and isinstance(connector.sign_in, Form):
+                stop(connector, caller, self.keep, str(refused))
+            self._failed(row, _words(str(refused), sign_in))
+        except Exception as error:
+            _log.exception('%s failed', _who(task, caller))
+            self._failed(
+                row, _words(f'{type(error).__name__}: {error}' if str(error) else type(error).__name__, sign_in)
+            )
+        else:
+            row.last_success, row.failed_in_a_row = self.clock.now(), 0
+        finally:
+            self.running.discard(key)
+            self._save()
+
+    async def _hand(self, connector: Connector, task: Task, caller: Caller | None, sign_in: SignIn) -> dict[str, Any]:
+        """What the task is handed, by parameter: as for a tool, the client built for this run alone."""
+        hidden = task.hidden
+        handed: dict[str | None, Any] = {hidden['caller']: caller, hidden['sign_in']: sign_in}
+        if hidden['folder'] is not None:
+            handed[hidden['folder']] = folder(connector, caller, self.keep)
+        if hidden['client'] is not None:
+            handed[hidden['client']] = await connector.open(sign_in)
+        return {name: value for name, value in handed.items() if name is not None}
+
+    def _failed(self, row: Row, words: str) -> None:
+        row.last_error = {'at': self.clock.now().isoformat(), 'error': words}
+        row.failed_in_a_row += 1
+
+    def _load(self) -> dict[tuple[str, str, str | None], Row]:
+        """What happened before the service last stopped, for the tasks it still has."""
+        path = self.keep.data / 'tasks.json'
+        declared = {(connector.id, task.name) for connector, task in self.tasks}
+        written = json.loads(path.read_bytes()) if path.exists() else []
+        return {
+            (kept['connector'], kept['task'], kept['member']): Row(
+                handled=self._moment(kept['handled']),
+                last_run=self._moment(kept['lastRun']),
+                last_success=self._moment(kept['lastSuccess']),
+                last_error=kept['lastError'],
+                failed_in_a_row=kept['failedInARow'],
+                last_skipped=self._moment(kept['lastSkipped']),
+            )
+            for kept in written
+            if (kept['connector'], kept['task']) in declared
+        }
+
+    def _save(self) -> None:
+        """Write down what happened, when anything did: most minutes, nothing is due."""
+        written = json.dumps(
+            [
+                {'connector': connector, 'task': task, 'member': member, 'handled': _when(row.handled), **row.shown()}
+                for (connector, task, member), row in self.rows.items()
+            ]
+        ).encode()
+        if written != self.written:
+            write_whole(self.keep.data / 'tasks.json', written)
+            self.written = written
+
+    def _moment(self, written: str | None) -> datetime | None:
+        return None if written is None else datetime.fromisoformat(written).astimezone(self.clock.zone)
+
+
+async def _call(task: Task, handed: dict[str, Any]) -> None:
+    """A plain (not async) task runs in a worker thread, so it holds up neither the tools nor the other tasks.
+
+    When the service stops, a plain task still going is left to finish on its own.
+    """
+    if inspect.iscoroutinefunction(task.function):
+        await task.function(**handed)
+    else:
+        await anyio.to_thread.run_sync(functools.partial(task.function, **handed), abandon_on_cancel=True)
+
+
+def _words(said: str, sign_in: SignIn) -> str:
+    """An error on one line, short, with every value the member gave taken out: the longest first."""
+    given = [*sign_in.values.values(), *(entry.value for entries in sign_in.lists.values() for entry in entries)]
+    for value in sorted({value for value in given if value}, key=len, reverse=True):
+        said = said.replace(value, HIDDEN)
+    return ' '.join(said.split())[:MAX_ERROR]
+
+
+def _who(task: Task, caller: Caller | None) -> str:
+    return task.name if caller is None else f'{task.name} for {caller.member}'
+
+
+def _when(moment: datetime | None) -> str | None:
+    return None if moment is None else moment.isoformat()
