@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic_ai import ApprovalRequired, RunContext
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -355,12 +356,13 @@ def start_marcel(
     kits: Sequence[Callable[[Notes], KitService]] = (),
     run_jobs_every: float | None = None,
     window: int | None = None,
+    connections: Sequence[AbstractCapability[MemberDeps]] = (),
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
     given the notes marcel-agent signs with. Left out, the family has none. `kits`: several, in order.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
-    known; left out, none is known."""
+    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -388,6 +390,7 @@ def start_marcel(
         settings,
         memory_store=InMemoryMemoryStore(),
         toolsets=[tools],
+        connections=connections,
         kept=Kept(jobs=jobs, conversations=conversations),
     )
     model = ScriptedModel()
