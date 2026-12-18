@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -135,7 +136,21 @@ def hands_on(phone, *argv):
     return out.getvalue(), err.getvalue(), code
 
 
-class TheSimulator(unittest.TestCase):
+class OwnSimulator(unittest.TestCase):
+    """Every test runs as a session with a simulator of its own, whatever the shell running the tests has set."""
+
+    def setUp(self):
+        self.saved = {name: os.environ.pop(name, None) for name in ("SIM", "MARCEL_SIMULATOR")}
+        os.environ["MARCEL_SIMULATOR"] = "Marcel App Test"
+
+    def tearDown(self):
+        for name, value in self.saved.items():
+            os.environ.pop(name, None)
+            if value is not None:
+                os.environ[name] = value
+
+
+class TheSimulator(OwnSimulator):
     def test_is_found_the_way_the_makefile_finds_it(self):
         phone = Phone(WELCOME)
         hands_on(phone, "tap", "Paste the link")
@@ -145,23 +160,78 @@ class TheSimulator(unittest.TestCase):
 
     def test_named_by_sim_is_used_as_it_is(self):
         phone = Phone(WELCOME)
-        hands.os.environ["SIM"] = "ANOTHER-UDID"
-        try:
-            hands_on(phone, "type", "hi")
-        finally:
-            del hands.os.environ["SIM"]
+        os.environ["SIM"] = "ANOTHER-UDID"
+        hands_on(phone, "type", "hi")
         self.assertEqual(phone.commands, [["axe", "type", "hi", "--udid", "ANOTHER-UDID"]])
 
+    def test_is_looked_up_once_per_command(self):
+        phone = Phone(WELCOME, WELCOME, PASTE)
+        hands_on(phone, "tap", "Connect")
+        lookups = [command for command in phone.commands if command[-1] == "--show-sdk-version"]
+        self.assertEqual(len(lookups), 1)
 
-class Screen(unittest.TestCase):
+    def test_must_be_one_of_its_own(self):
+        del os.environ["MARCEL_SIMULATOR"]
+        phone = Phone(WELCOME)
+        _, err, code = hands_on(phone, "screen")
+        self.assertEqual(code, 1)
+        self.assertEqual(phone.commands, [])
+        self.assertEqual(err, NOT_OWN)
+
+    def test_is_never_the_everyday_one_that_may_be_paired_with_the_live_marcel(self):
+        os.environ["MARCEL_SIMULATOR"] = "Marcel Dev"
+        phone = Phone(WELCOME)
+        _, err, code = hands_on(phone, "tap", "Connect")
+        self.assertEqual(code, 1)
+        self.assertEqual(phone.commands, [])
+        self.assertEqual(err, NOT_OWN)
+
+
+NOT_OWN = (
+    'hands.py needs a simulator of its own, not "Marcel Dev", which may be paired with the live Marcel. '
+    'Set one, for example: export MARCEL_SIMULATOR="Marcel App Test"\n'
+)
+
+
+class RunningACommand(unittest.TestCase):
+    def test_gives_back_what_it_printed(self):
+        self.assertEqual(hands.run_for_real(["echo", "hi"]), "hi\n")
+
+    def test_that_fails_stops_with_its_own_message_and_code(self):
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            hands.run_for_real(["sh", "-c", "echo no such simulator >&2; exit 3"])
+        self.assertEqual((stop.exception.code, err.getvalue()), (3, "no such simulator\n"))
+
+    def test_uses_the_xcode_the_makefile_uses_unless_told(self):
+        saved = os.environ.pop("DEVELOPER_DIR", None)
+        try:
+            self.assertEqual(hands.run_for_real(["sh", "-c", "echo $DEVELOPER_DIR"]), hands.DEVELOPER_DIR + "\n")
+            os.environ["DEVELOPER_DIR"] = "/another/Xcode"
+            self.assertEqual(hands.run_for_real(["sh", "-c", "echo $DEVELOPER_DIR"]), "/another/Xcode\n")
+        finally:
+            os.environ.pop("DEVELOPER_DIR", None)
+            if saved is not None:
+                os.environ["DEVELOPER_DIR"] = saved
+
+
+class Screen(OwnSimulator):
     def test_lists_what_a_person_sees_with_where_to_tap_it(self):
         out, _, code = hands_on(Phone(WELCOME), "screen")
         self.assertEqual(code, 0)
         self.assertEqual(
             out,
-            'Application "Marcel" (201, 437)\n'
             'Heading "Welcome to Marcel" (201, 215)\n'
             'Button "Paste the link" (201, 426)\n',
+        )
+
+    def test_shows_a_question_of_ios_as_it_is_with_no_blank_lines(self):
+        out, _, _ = hands_on(Phone(ALERT), "screen")
+        self.assertEqual(
+            out,
+            'Sheet "“Marcel” Would Like to Send You Notifications" (201, 430)\n'
+            'Button "Don’t Allow" (120, 522)\n'
+            'Button "Allow" (281, 522)\n',
         )
 
     def test_shows_a_field_without_a_label_by_what_is_in_it(self):
@@ -176,19 +246,47 @@ class Screen(unittest.TestCase):
         out, _, _ = hands_on(Phone(CHAT_WITH_KEYBOARD), "screen")
         self.assertEqual(
             out,
-            'Application "Marcel" (201, 437)\n'
             'StaticText "Hello from the tester" (295, 293)\n'
             'TextField "Message to Marcel" = "Message Marcel…" (175, 509)\n'
             'Button "Send" (366, 509)\n'
             "(the keyboard is up)\n",
         )
 
+    def test_knows_the_keyboard_by_its_shift_key_when_there_are_no_suggestions(self):
+        chat, keyboard = CHAT_WITH_KEYBOARD[0]["children"]
+        keys = node("Group", frame=(0, 583, 402, 291), children=keyboard["children"][2:4])
+        without_suggestions = [node("Application", "Marcel", children=[chat, keys])]
+        out, _, _ = hands_on(Phone(without_suggestions), "screen")
+        self.assertNotIn('"q"', out)
+        self.assertTrue(out.endswith('Button "Send" (366, 509)\n(the keyboard is up)\n'))
+
+    def test_knows_the_keyboard_by_its_globe_key_alone(self):
+        keyboard = CHAT_WITH_KEYBOARD[0]["children"][1]["children"]
+        globe_only = [node("Application", "Marcel", children=[CHAT_WITH_KEYBOARD[0]["children"][0], keyboard[4]])]
+        out, _, _ = hands_on(Phone(globe_only), "screen")
+        self.assertTrue(out.endswith('Button "Send" (366, 509)\n(the keyboard is up)\n'))
+
+    def test_leaves_out_scroll_bars_both_ways(self):
+        bars = [
+            node(
+                "Application",
+                "Marcel",
+                children=[
+                    node("Slider", "Horizontal scroll bar, 1 page", "0%", frame=(37, 807, 285, 11)),
+                    node("Slider", "Vertical scroll bar, 2 pages", "0%", frame=(369, 0, 30, 874)),
+                    node("Button", "Send", frame=(344, 487, 44, 44)),
+                ],
+            )
+        ]
+        out, _, _ = hands_on(Phone(bars), "screen")
+        self.assertEqual(out, 'Button "Send" (366, 509)\n')
+
     def test_as_json_is_what_axe_printed(self):
         out, _, _ = hands_on(Phone(WELCOME), "screen", "--json")
         self.assertEqual(json.loads(out), WELCOME)
 
 
-class Tap(unittest.TestCase):
+class Tap(OwnSimulator):
     def test_taps_the_middle_of_the_element_with_that_label(self):
         phone = Phone(WELCOME)
         out, _, code = hands_on(phone, "tap", "Paste the link")
@@ -216,6 +314,27 @@ class Tap(unittest.TestCase):
         hands_on(phone, "tap", "Paste")
         self.assertEqual(phone.actions(), [["axe", "tap", "-x", "201", "-y", "426", "--udid", UDID]])
 
+    def test_takes_a_straight_apostrophe_for_a_left_curly_one(self):
+        quoted = [node("Application", "Marcel", children=[node("Button", "‘Hi’", frame=(0, 0, 100, 40))])]
+        phone = Phone(quoted)
+        hands_on(phone, "tap", "'Hi'")
+        self.assertEqual(phone.actions(), [["axe", "tap", "-x", "50", "-y", "20", "--udid", UDID]])
+
+    def test_does_not_guess_between_two_labels_that_contain_the_words(self):
+        phone = Phone(ALERT)
+        _, err, code = hands_on(phone, "tap", "Al", "--timeout", "0")
+        self.assertEqual(code, 1)
+        self.assertEqual(phone.actions(), [])
+        self.assertEqual(
+            err.split("\n")[0], '"Al" is in more than one thing on screen. Give the whole label. On screen now:'
+        )
+
+    def test_never_taps_the_app_as_a_whole(self):
+        phone = Phone(PASTE)
+        _, _, code = hands_on(phone, "tap", "Marcel", "--timeout", "0")
+        self.assertEqual(code, 1)
+        self.assertEqual(phone.actions(), [])
+
     def test_waits_for_the_element_to_appear(self):
         phone = Phone(WELCOME, WELCOME, PASTE)
         _, _, code = hands_on(phone, "tap", "Connect")
@@ -232,7 +351,6 @@ class Tap(unittest.TestCase):
         self.assertEqual(
             err,
             'Nothing called "Connect" on screen after 3 s. On screen now:\n'
-            'Application "Marcel" (201, 437)\n'
             'Heading "Welcome to Marcel" (201, 215)\n'
             'Button "Paste the link" (201, 426)\n',
         )
@@ -249,7 +367,7 @@ class Tap(unittest.TestCase):
         self.assertEqual(phone.actions(), [])
 
 
-class Wait(unittest.TestCase):
+class Wait(OwnSimulator):
     def test_returns_once_the_words_are_on_screen(self):
         phone = Phone(WELCOME, PASTE)
         out, _, code = hands_on(phone, "wait", "Connect")
@@ -261,6 +379,10 @@ class Wait(unittest.TestCase):
         _, _, code = hands_on(phone, "wait", "from the")
         self.assertEqual(code, 0)
 
+    def test_takes_the_first_of_several_that_contain_the_words(self):
+        out, _, code = hands_on(Phone(ALERT), "wait", "Al")
+        self.assertEqual((out, code), ('Button "Don’t Allow" (120, 522)\n', 0))
+
     def test_fails_when_they_never_come(self):
         phone = Phone(WELCOME)
         _, err, code = hands_on(phone, "wait", "Heard 1.", "--timeout", "2")
@@ -268,7 +390,7 @@ class Wait(unittest.TestCase):
         self.assertTrue(err.startswith('Nothing called "Heard 1." on screen after 2 s.'))
 
 
-class Actions(unittest.TestCase):
+class Actions(OwnSimulator):
     def test_type_sends_the_text_to_the_field_that_has_focus(self):
         phone = Phone(WELCOME)
         hands_on(phone, "type", "Hello Marcel")
@@ -298,7 +420,7 @@ class Actions(unittest.TestCase):
         self.assertEqual(phone.actions(), [["xcrun", "simctl", "shutdown", UDID]])
 
 
-class Launch(unittest.TestCase):
+class Launch(OwnSimulator):
     def test_builds_boots_installs_and_starts_the_app_with_its_arguments(self):
         phone = Phone(WELCOME)
         hands_on(phone, "launch", "--", "-MarcelNoLock", "-MarcelSay", "Hi")

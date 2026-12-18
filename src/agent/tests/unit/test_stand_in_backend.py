@@ -1,12 +1,13 @@
 """The marcel-agent the app is tried against on the laptop (APP-TEST-1): the real backend, the scripted model."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.app_driver import reply_text, turn_body
+from tests.support.app_driver import events_in, reply_text, turn_body
 from tests.support.stand_in_backend import main, start
 
 
@@ -37,12 +38,50 @@ def test_a_new_start_makes_a_new_family_in_an_empty_folder(tmp_path: Path) -> No
         start(tmp_path, port=7466)
 
 
+def test_no_model_named_in_the_shell_is_ever_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shell that loaded the family's settings names real models; the stand-in backend uses none of them, side chats
+    included."""
+    for setting in ('MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'):
+        monkeypatch.setenv(setting, 'anthropic:claude-opus-5-5')
+    monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        side_chat = client.post('/side-chats', headers=headers).json()['id']
+        on_the_side = client.post(f'/side-chats/{side_chat}/agent', json=turn_body('Hi'), headers=headers)
+        main_turn = client.post('/agent', json=turn_body('Hello'), headers=headers)
+    assert events_in(on_the_side.text)[-1]['type'] == 'RUN_FINISHED'
+    assert reply_text(main_turn.text) == 'Heard 1. Last: Hello'
+
+
+Served = list[tuple[object, str, int]]
+
+
+def serve_into(served: Served) -> Callable[..., None]:
+    return lambda app, host, port: served.append((app, host, port))
+
+
 def test_main_prints_the_link_and_serves_on_this_machine_only(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    served: list[tuple[object, str, int]] = []
-    main(['--port', '7499', '--folder', str(tmp_path)], serve=lambda app, host, port: served.append((app, host, port)))
+    served: Served = []
+    main(['--port', '7499', '--folder', str(tmp_path)], serve=serve_into(served))
     [(_, host, port)] = served
     assert (host, port) == ('127.0.0.1', 7499)
     out = capsys.readouterr().out
-    assert out.startswith('Pair the app with: http://127.0.0.1:7499/pair#')
+    link = out.split('\n')[0].removeprefix('Pair the app with: ')
+    assert link.startswith('http://127.0.0.1:7499/pair#')
+    assert out == f'Pair the app with: {link}\nIts data is in {tmp_path}\n'
+    assert (tmp_path / 'family.json').exists()
+
+
+def test_main_serves_on_7466_in_a_new_folder_unless_told(capsys: pytest.CaptureFixture[str]) -> None:
+    served: Served = []
+    main([], serve=serve_into(served))
+    [(_, _, port)] = served
+    assert port == 7466
+    folder = Path(capsys.readouterr().out.split('Its data is in ')[1].strip())
+    assert folder.name.startswith('marcel-stand-in-')
+    [member] = json.loads((folder / 'family.json').read_text())
+    assert member['name'] == 'Tess'

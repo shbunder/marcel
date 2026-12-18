@@ -40,7 +40,10 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
     settings = Settings(
         data_dir=folder,
         backup_dir=folder / 'backups',
+        # Each model named here, so that none named in the shell is used. Side chats, which the app does not have,
+        # get the model library's own stand-in: it costs nothing, but it uses every tool, so it says nothing useful.
         model='test',
+        side_chat_model='test',
         fallback_model='none',
         public_url=address,
     )

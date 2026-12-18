@@ -1,8 +1,9 @@
 """Hands for a session: start the Marcel app in the simulator, read the screen, tap, type, scroll, take pictures.
 
 Everything here goes through AXe (`brew install cameroncooke/axe/axe`), which reads the screen the way VoiceOver
-does and taps and types like a finger, and through `xcrun simctl`. It works on the simulator the Makefile uses:
-"Marcel Dev", or the one named in MARCEL_SIMULATOR (or SIM, a simulator's id). See docs/testing-the-app.md.
+does and taps and types like a finger, and through `xcrun simctl`. It needs a simulator of its own, named in
+MARCEL_SIMULATOR (made on first use) or given by its id in SIM; never "Marcel Dev", the one `make run` uses, which may
+be paired with the live Marcel. See docs/testing-the-app.md.
 
     python3 src/ios/scripts/hands.py launch [--fresh] [-- <app arguments>]   build, install and start the app
     python3 src/ios/scripts/hands.py screen [--json]       what is on screen, one element a line, with where it is
@@ -30,6 +31,12 @@ IOS = os.path.dirname(SCRIPTS)
 APP = os.path.join(IOS, ".build", "xcode", "Debug-iphonesimulator", "Marcel.app")
 BUNDLE_ID = "com.shbunder.marcel"
 DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
+EVERYDAY = "Marcel Dev"
+"""The simulator `make run` uses. It may be paired with the live Marcel, so hands.py never uses it."""
+NOT_OWN = (
+    f'hands.py needs a simulator of its own, not "{EVERYDAY}", which may be paired with the live Marcel. '
+    'Set one, for example: export MARCEL_SIMULATOR="Marcel App Test"\n'
+)
 LOOK_EVERY = 0.5
 """Seconds between two looks at the screen while waiting for something."""
 
@@ -50,6 +57,9 @@ class Element:
     x: int
     y: int
     top: float
+    block: float
+    """Where the part of the screen it is in starts: the top of its outermost container that does not start at the
+    top of the screen. For a key, that is the top of the keyboard."""
 
     def __str__(self) -> str:
         line = self.kind
@@ -78,25 +88,28 @@ def flatten(tree: list) -> list[Element]:
     """Every element that says something, in the order a VoiceOver user would meet it."""
     found: list[Element] = []
 
-    def visit(node: dict) -> None:
+    def visit(node: dict, block: Optional[float]) -> None:
         label = (node.get("AXLabel") or "").strip()
         value = (node.get("AXValue") or "").strip()
         frame = node["frame"]
-        if (label or value) and not label.startswith(SCROLL_BARS):
+        if block is None and frame["y"] > 0:
+            block = frame["y"]
+        # The app as a whole is labelled "Marcel" too: never something to tap or wait for.
+        if (label or value) and node["type"] != "Application" and not label.startswith(SCROLL_BARS):
             x = int(frame["x"] + frame["width"] / 2)
             y = int(frame["y"] + frame["height"] / 2)
-            found.append(Element(node["type"], label, value, x, y, frame["y"]))
+            found.append(Element(node["type"], label, value, x, y, frame["y"], frame["y"] if block is None else block))
         for child in node.get("children") or []:
-            visit(child)
+            visit(child, block)
 
     for root in tree:
-        visit(root)
+        visit(root, None)
     return found
 
 
 def visible(elements: list[Element]) -> tuple[list[Element], bool]:
     """The elements above the keyboard, and whether the keyboard is up."""
-    marks = [element.top for element in elements if element.label in KEYBOARD_MARKS]
+    marks = [element.block for element in elements if element.label in KEYBOARD_MARKS]
     if not marks:
         return elements, False
     keyboard = min(marks)
@@ -162,7 +175,10 @@ def describe(elements: list[Element], keyboard: bool) -> str:
 
 def not_found(phone: Phone, words: str, timeout: float) -> int:
     elements, keyboard = phone.screen()
-    sys.stderr.write(f'Nothing called "{words}" on screen after {timeout:g} s. On screen now:\n')
+    if len([element for element in elements if element.says(words)]) > 1:
+        sys.stderr.write(f'"{words}" is in more than one thing on screen. Give the whole label. On screen now:\n')
+    else:
+        sys.stderr.write(f'Nothing called "{words}" on screen after {timeout:g} s. On screen now:\n')
     sys.stderr.write(describe(elements, keyboard))
     return 1
 
@@ -199,6 +215,9 @@ def main(argv: list[str], run: Optional[Run] = None, sleep: Callable[[float], No
     commands.add_parser("screenshot").add_argument("path")
     commands.add_parser("stop")
     args = parser.parse_args(argv)
+    if not os.environ.get("SIM") and os.environ.get("MARCEL_SIMULATOR", EVERYDAY) == EVERYDAY:
+        sys.stderr.write(NOT_OWN)
+        return 1
     phone = Phone(run or run_for_real, sleep)
 
     if args.command == "launch":
