@@ -32,10 +32,10 @@ path_MarcelWelcome := Marcel/Welcome
 # The packages whose tests compare pictures with the PNGs in their `__Snapshots__` folder.
 SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome
 
-.PHONY: check app run run-demo screenshot reset test boot stop clean $(addprefix test-,$(PACKAGES)) \
+.PHONY: check app run run-demo screenshot reset test test-scripts boot stop clean $(addprefix test-,$(PACKAGES)) \
   $(addprefix record-,$(SNAPSHOT_PACKAGES))
 
-check: app test
+check: app test-scripts test
 
 # The app and its packages, for the simulator. SWIFT_ENABLE_EXPLICIT_MODULES=NO: a target build otherwise fails to
 # order the package modules ("unable to resolve module dependency"). COMPILER_INDEX_STORE_ENABLE=NO: with Xcode 27 the
@@ -97,6 +97,11 @@ $(addprefix test-,$(PACKAGES)): test-%: $(RUNNER) boot
 	  xcrun simctl spawn $(SIM) $(RUNNER) $$bundle $(TESTS)
 
 test: $(addprefix test-,$(PACKAGES))
+
+# The tests of the scripts in scripts/ (hands.py, which taps and reads the app in the simulator). No simulator needed.
+test-scripts:
+	@echo "== scripts"
+	@cd scripts && python3 -m unittest --quiet test_hands
 
 # Re-record a package's reference pictures after a deliberate change to how something looks, then check them again.
 # The recording run fails by design. Look at the new PNGs before committing them.
