@@ -217,7 +217,7 @@ class _Landing:
             base = self._newest_main()
             fits = self._merge(base, branches)
             clashed = tuple(branch for branch in branches if branch not in fits)
-            needed = plan(self.tree, self._changed(base, 'HEAD'))
+            needed = plan(self.tree, self._changed(f'{base}..HEAD'))
             if needed.checks and not self.check(self.tree, needed.checks):
                 return Report(failed=tuple(fits), clashed=clashed)
             if self._push(base):

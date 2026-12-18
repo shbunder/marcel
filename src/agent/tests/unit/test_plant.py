@@ -141,8 +141,8 @@ def mutmut(package: Path, monkeypatch: pytest.MonkeyPatch) -> StandIn:
             write(package / f'kept/{file}.meta', kept)
         write(
             package / 'bin/mutmut',
-            '#!/bin/sh\necho "$@" >> asked\n'
-            'if [ "$1" = results ]; then cat "results$(grep -c ^run asked)"; '
+            '#!/bin/sh\necho "$(basename "$0") $@" >> asked\n'
+            'if [ "$1" = results ]; then cat "results$(grep -c "^mutmut run" asked)"; '
             f'exit {results_code}; fi\nmkdir -p mutants\ncp -R kept/ mutants/\n',
         )
         (package / 'bin/mutmut').chmod(0o755)
@@ -166,10 +166,10 @@ def test_only_the_named_files_are_done_and_counted(
     )
 
     assert main(['app/a.py', 'app/__init__.py']) == 0
-    assert (package / 'asked').read_text() == 'run app.a.x* app.x*\nresults --all true\n'
+    assert (package / 'asked').read_text() == 'mutmut run app.a.x* app.x*\nmutmut results --all true\n'
     assert not (package / 'mutants/app/old.py.meta').exists()
     assert capsys.readouterr().out == (
-        'Planting bugs only in: app/a.py, app/__init__.py\nMutation testing: 3 of 3 planted bugs caught or exempt.\n'
+        'Mutation testing, only in app/a.py, app/__init__.py:\n3 of 3 planted bugs caught or exempt.\n'
     )
 
 
@@ -181,7 +181,7 @@ def test_any_other_outcome_fails_and_is_named(
 
     assert main(['app/a.py']) == 1
     assert capsys.readouterr().out.splitlines()[1:] == [
-        'Mutation testing: 1 of 2 planted bugs caught or exempt.',
+        '1 of 2 planted bugs caught or exempt.',
         f'  {TWO}: {outcome}',
     ]
 
@@ -193,10 +193,10 @@ def test_a_suspicious_one_is_run_once_more(package: Path, mutmut: StandIn, secon
 
     assert main(['app/a.py']) == code
     assert (package / 'asked').read_text().splitlines() == [
-        'run app.a.x*',
-        'results --all true',
-        'run app.a.x_one__mutmut_1',
-        'results --all true',
+        'mutmut run app.a.x*',
+        'mutmut results --all true',
+        'mutmut run app.a.x_one__mutmut_1',
+        'mutmut results --all true',
     ]
 
 
@@ -205,7 +205,7 @@ def test_a_file_the_tool_never_came_to_fails(mutmut: StandIn, capsys: pytest.Cap
 
     assert main(['app/a.py', 'app/b.py']) == 1
     assert capsys.readouterr().out.splitlines()[1:] == [
-        'Mutation testing: 1 of 1 planted bugs caught or exempt.',
+        '1 of 1 planted bugs caught or exempt.',
         '  app/b.py: the planting did not get to this file',
     ]
 
@@ -237,12 +237,12 @@ def test_it_wants_to_know_which_files(mutmut: StandIn) -> None:
     ('file', 'code', 'says'),
     [
         # The surviving bug in weak.py is not seen when only good.py changed, and fails it when weak.py did.
-        ('app/good.py', 0, 'Mutation testing: 2 of 2 planted bugs caught or exempt.'),
-        ('app/weak.py', 1, 'Mutation testing: 0 of 2 planted bugs caught or exempt.'),
+        ('app/good.py', 0, '2 of 2 planted bugs caught or exempt.'),
+        ('app/weak.py', 1, '0 of 2 planted bugs caught or exempt.'),
         # A method, and a function of the package itself, have names of another shape.
-        ('app/box.py', 1, 'Mutation testing: 0 of 2 planted bugs caught or exempt.'),
-        ('app/__init__.py', 1, 'Mutation testing: 0 of 2 planted bugs caught or exempt.'),
-        ('app/names.py', 0, 'Mutation testing: 0 of 0 planted bugs caught or exempt.'),
+        ('app/box.py', 1, '0 of 2 planted bugs caught or exempt.'),
+        ('app/__init__.py', 1, '0 of 2 planted bugs caught or exempt.'),
+        ('app/names.py', 0, '0 of 0 planted bugs caught or exempt.'),
     ],
 )
 def test_with_the_real_tool(package: Path, capsys: pytest.CaptureFixture[str], file: str, code: int, says: str) -> None:

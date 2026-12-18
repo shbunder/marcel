@@ -21,7 +21,10 @@ from pathlib import Path, PurePosixPath
 _ACCEPTED = ('killed', 'skipped')
 # What does the planting, for both packages.
 _PLANTING = ('src/agent/factory/plant.py', 'src/agent/factory/mutation_gate.py', 'src/agent/factory/land.py')
-_SETTINGS = ('pyproject.toml', 'uv.lock', 'Makefile')
+_PROJECT = 'pyproject.toml'
+_SETTINGS = (_PROJECT, 'uv.lock', 'Makefile')
+# The tool's own folder: the code with the bugs in it, and what came of them.
+_KEPT = Path('mutants')
 _PLAIN = re.compile(r'[A-Za-z0-9_/]+\.py')
 
 
@@ -37,7 +40,7 @@ def _is_for_every_file(package: str, path: str) -> bool:
 
 def _product_files(folder: Path) -> list[str]:
     """Every file the full run plants bugs in."""
-    settings = tomllib.loads((folder / 'pyproject.toml').read_text())
+    settings = tomllib.loads((folder / _PROJECT).read_text())
     sources = settings['tool']['mutmut']['source_paths']
     return sorted(file.relative_to(folder).as_posix() for source in sources for file in (folder / source).rglob('*.py'))
 
@@ -81,7 +84,7 @@ def _pattern(file: str) -> str:
 def _planted(file: str) -> list[str] | None:
     """The tool's own list of the bugs it planted in this file. None: it did not get there, or the list is cut off."""
     try:
-        return list(json.loads(Path('mutants', f'{file}.meta').read_text())['exit_code_by_key'])
+        return list(json.loads((_KEPT / f'{file}.meta').read_text())['exit_code_by_key'])
     except (FileNotFoundError, json.JSONDecodeError):
         return None
 
@@ -89,8 +92,7 @@ def _planted(file: str) -> list[str] | None:
 def _outcomes() -> dict[str, str]:
     """What happened to each planted bug."""
     results = subprocess.run(['mutmut', 'results', '--all', 'true'], stdout=subprocess.PIPE, text=True).stdout
-    lines = [line.strip().partition(': ') for line in results.splitlines()]
-    return {name: outcome for name, _, outcome in lines}
+    return dict(re.findall(r'(\S+): (.+)', results))
 
 
 def _plant(files: Sequence[str]) -> dict[str, str]:
@@ -116,14 +118,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('files', nargs='+')
     files = parser.parse_args(argv).files
-    print(f'Planting bugs only in: {", ".join(files)}', flush=True)  # noqa: T201
-    shutil.rmtree('mutants', ignore_errors=True)
+    shutil.rmtree(_KEPT, ignore_errors=True)
 
     outcomes = _plant(files)
     planted = {file: _planted(file) for file in files}
     bugs = [bug for found in planted.values() for bug in found or ()]
     problems = _uncaught(bugs, outcomes)
-    print(f'Mutation testing: {len(bugs) - len(problems)} of {len(bugs)} planted bugs caught or exempt.')  # noqa: T201
+    print(f'Mutation testing, only in {", ".join(files)}:')  # noqa: T201
+    print(f'{len(bugs) - len(problems)} of {len(bugs)} planted bugs caught or exempt.')  # noqa: T201
     problems += [f'{file}: the planting did not get to this file' for file in files if planted[file] is None]
     for problem in problems:
         print(f'  {problem}')  # noqa: T201
