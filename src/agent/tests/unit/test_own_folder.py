@@ -27,8 +27,15 @@ def test_a_run_leaves_nothing_behind(tmp_path: Path, spread: list[str]) -> None:
     assert list(temporary.iterdir()) == []
 
 
-def test_a_run_that_is_killed_halfway_leaves_nothing_behind(tmp_path: Path) -> None:
-    temporary, done = _run(tmp_path, 'os.kill(os.getpid(), signal.SIGKILL)')
+@pytest.mark.parametrize(
+    ('main_process', 'spread'),
+    [('os.getpid()', []), ('os.getppid()', ['-n', '1'])],
+    ids=['in one process', 'spread over processes'],
+)
+def test_a_run_that_is_killed_halfway_leaves_nothing_behind(
+    tmp_path: Path, main_process: str, spread: list[str]
+) -> None:
+    temporary, done = _run(tmp_path, f'os.kill({main_process}, signal.SIGKILL)', *spread)
     assert done.returncode == -signal.SIGKILL, done.stdout
     _wait_until_empty(temporary)
 
@@ -50,18 +57,26 @@ def test_the_stand_in_backend_takes_its_folder_with_it_however_it_is_stopped(
         cwd=AGENT,
         env={**os.environ, 'TMPDIR': str(tmp_path)},
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
         text=True,
+        start_new_session=True,
     )
     try:
         assert backend.stdout is not None
-        backend.stdout.readline()
-        folder = Path(backend.stdout.readline().removeprefix('Its data is in ').strip())
+        said = ''
+        while 'Uvicorn running' not in said:  # from here on it listens to signals
+            line = backend.stdout.readline()
+            assert line, said
+            said += line
+        folder = Path(said.split('Its data is in ')[1].split('\n')[0])
         assert folder.parent == tmp_path
         assert (folder / 'family.json').exists()
-    finally:
-        backend.send_signal(how)
+        # As Ctrl-C does: to the backend and to every program of its group.
+        os.killpg(backend.pid, how)
         backend.communicate(timeout=20)
+    finally:
+        backend.kill()
+        backend.communicate()
     _wait_until_empty(tmp_path)
 
 
