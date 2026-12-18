@@ -406,7 +406,10 @@ def refused_links(t: Tester) -> None:
     t.clear()
     t.type("http://192.168.1.20:7466/pair#abc")
     t.tap("Connect")
-    t.see("That is not a Marcel pairing link.")
+    t.see(
+        "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that "
+        "starts with https://."
+    )
     t.not_see("Message to")
 
 
@@ -537,8 +540,8 @@ JOURNEYS = [
     Journey(
         "refused-links", "A link that does not work is explained", "The app never installed",
         "Paste a link with a made-up code, then a plain-http link to another machine",
-        '"This link no longer works. Ask for a new one." with the link still in the field, then "That is not a '
-        'Marcel pairing link."', refused_links,
+        '"This link no longer works. Ask for a new one." with the link still in the field, then "This link '
+        'starts with http://, which is not safe. …"', refused_links,
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
