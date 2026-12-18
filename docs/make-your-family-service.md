@@ -48,7 +48,7 @@ version (a git tag):
 marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.4.0" }
 ```
 
-To upgrade the kit, change the tag, run `uv lock` and run the tests. What each version asks of you is
+To upgrade the kit, change the tag, run `uv lock` and run the tests. What this version asks of you is
 under [Moving up to kit-0.4.0](#moving-up-to-kit-040).
 
 Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
@@ -370,7 +370,8 @@ What is new:
 - A plain (not async) `check` of a form or a list no longer holds up other members' calls while it
   waits. It now runs in a worker thread.
 
-What to do, for a service on an older kit:
+What to do, for a service on version 0.2.0 or 0.3.0 of the kit (one on 0.1.0 must first be rewritten with
+`Connector` and `serve`, as in steps 3 and 4 of this guide):
 
 1. Change the tag in `pyproject.toml`, run `uv lock` and run the tests.
 2. If a plain `check` uses something that may only be used from one thread, such as an open SQLite
