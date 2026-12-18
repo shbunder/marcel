@@ -16,17 +16,16 @@ A list holds the member's own entries: no one else sees or changes them. A new e
 the list's check accepts it.
 """
 
-import inspect
 import logging
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import cast
 
 from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector
 from marcel_kit.kept import Folder, Keep, KeyChangedError
-from marcel_kit.signins import Entries, Entry, Field, Form, SignIn, run_check
+from marcel_kit.signins import Entries, Entry, Field, Form, SignIn, run_declared
 
 _log = logging.getLogger('marcel_kit')
 
@@ -202,7 +201,7 @@ async def switch_off(connector: Connector, caller: Caller, keep: Keep | None, fo
     if caller.role == 'owner':
         kept.remove(None, connector.id)
     if isinstance(form, Form) and form.switched_off is not None:
-        await _done(form.switched_off(caller, forget))
+        await run_declared(form.switched_off, caller, forget)
 
 
 MAX_NAME = 60
@@ -224,7 +223,7 @@ async def add_entry(
     _not_named(listed, kept.entries(caller.member, connector.id, listed.id), name, but=None)
     entry = Entry(secrets.token_hex(6), name, value)
     if listed.check is not None:
-        await run_check(listed.check, entry)
+        await run_declared(listed.check, entry)
     # The check may wait on the outside, while other requests change the list: read it again.
     entries = kept.entries(caller.member, connector.id, listed.id)
     _not_named(listed, entries, name, but=None)
@@ -287,9 +286,3 @@ def _kept(keep: Keep | None) -> Keep:
     """The keep, for a connector with a form: a service with a form sign-in does not start without one (Service.app)."""
     # Only tells the type checker what Service.app already made sure of; it does nothing when run. KIT-4.
     return cast(Keep, keep)  # pragma: no mutate
-
-
-async def _done(result: Any) -> None:
-    """A declared function may be plain or async: wait for it if it is async."""
-    if inspect.isawaitable(result):
-        await result
