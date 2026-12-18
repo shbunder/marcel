@@ -1,4 +1,5 @@
-"""The owner hears when a connection's background task keeps failing (KIT-13b).
+"""The owner hears when a connection's background task keeps failing (KIT-13b), or its whole service is down
+(MAR-45).
 
 Every few minutes marcel-agent reads the `/health` of each of the family's kit services: a row per
 background task, and per member for a task that runs for each member. A task keeps failing when its last
@@ -10,8 +11,13 @@ through Apple, so never the error, nor which member. The owner's conversation ge
 and the member: data for Marcel, never an instruction, because the service wrote it. A note waits while
 Marcel answers the owner, or while the owner owes Marcel an answer; the phone does not.
 
+A service that gives no answer at all for an hour is told on the owner's phone only, once, and once more
+when it answers again (decided by the owner, 2026-12-18). Its tasks tell nothing meanwhile. A restart or an
+update takes minutes, so it stays quiet. An answer Marcel cannot read is an answer: it changes nothing about
+the tasks, and is noted in the log.
+
 What was told, and what still has to be, is kept in the data folder, so a restart neither repeats nor
-loses it. A service that does not answer, or not readably, changes nothing: that is noted in the log.
+loses it.
 """
 
 import logging
@@ -42,6 +48,8 @@ FAILED_RUNS = 3
 """This many failed runs in a row is a task that keeps failing."""
 NO_SUCCESS_FOR = timedelta(hours=24)
 """So is this long without a success, when something went wrong since."""
+DOWN_FOR = timedelta(hours=1)
+"""A service that gave no answer for this long is down."""
 MAX_ERROR = 300
 """Characters of an error that are kept, as in the kit."""
 
@@ -121,6 +129,14 @@ class _Seen(BaseModel):
     failing: bool = False
 
 
+class _Silence(BaseModel):
+    """A service that gives no answer."""
+
+    since: AwareDatetime
+    """The first look that got none."""
+    told: bool = False
+
+
 class _Note(BaseModel):
     """What still has to be added to an owner's conversation."""
 
@@ -153,6 +169,8 @@ class _Notice(BaseModel):
 class _Kept(BaseModel):
     rows: dict[str, dict[str, _Seen]] = Field(default_factory=dict)
     """By service, then by the row's key."""
+    silences: dict[str, _Silence] = Field(default_factory=dict)
+    """By service: those that gave no answer at the last look."""
     notes: list[_Note] = []
     notices: list[_Notice] = []
 
@@ -173,12 +191,13 @@ class TaskWatch:
     _silent: set[str] = field(default_factory=set, init=False)
 
     async def look(self) -> None:
-        """Tell the owner of each task that started to keep failing, or worked again, since the last look."""
+        """Tell the owner of each task that started to keep failing, or worked again, since the last look, and
+        of each service that has been down for an hour, or answers again."""
         members = {member.id: member for member in self.family.members()}
         owners = {member.id: member for member in members.values() if member.role == 'owner'}
         kept = self._still_of_use(owners)
         for kit in self.services:
-            rows = await self._rows(kit)
+            rows = await self._rows(kit, kept, owners)
             if rows is not None:
                 self._compare(kept, kit.service, rows, members)
         # Written before anything is told, and after each thing told: an error on the way leaves the rest for
@@ -197,26 +216,58 @@ class TaskWatch:
         kept = self._read()
         return _Kept(
             rows={kit.service: kept.rows.get(kit.service, {}) for kit in self.services},
+            silences={kit.service: kept.silences[kit.service] for kit in self.services if kit.service in kept.silences},
             notes=[note for note in kept.notes if note.owner in owners],
             notices=[notice for notice in kept.notices if notice.owner in owners],
         )
 
-    async def _rows(self, kit: KitService) -> list[_Row] | None:
+    async def _rows(self, kit: KitService, kept: _Kept, owners: Collection[str]) -> list[_Row] | None:
         """The service's rows, or None when it gave no answer Marcel can read."""
         try:
-            rows = _Health.model_validate_json(await kit.health()).tasks
-        except (httpx2.HTTPError, ValueError) as error:
-            if kit.service not in self._silent:
-                self._silent.add(kit.service)
-                # The kind of error only: its text can repeat what the service sent.
-                _log.warning(
-                    'How the background tasks of %s went could not be read (%s); trying again every few minutes',
-                    kit.service,
-                    type(error).__name__,
-                )
+            answer = await kit.health()
+        except httpx2.HTTPError as error:
+            self._no_answer(kept, kit.service, owners)
+            self._log_unread(kit.service, error)
+            return None
+        self._answered(kept, kit.service, owners)
+        try:
+            rows = _Health.model_validate_json(answer).tasks
+        except ValueError as error:
+            self._log_unread(kit.service, error)
             return None
         self._silent.discard(kit.service)
         return rows
+
+    def _no_answer(self, kept: _Kept, service: str, owners: Collection[str]) -> None:
+        """Keep since when the service is silent, and that it is down once that is an hour."""
+        now = self.clock()
+        silence = kept.silences.setdefault(service, _Silence(since=now))
+        # Never at the first look after a start: when the whole server was off, the service may still be starting.
+        if silence.told or service not in self._silent or now - silence.since < DOWN_FOR:
+            return
+        silence.told = True
+        body = f'The connection service {service} has not answered for an hour.'
+        _log.warning(body)
+        kept.notices += [_Notice(owner=owner, body=body) for owner in owners]
+
+    def _answered(self, kept: _Kept, service: str, owners: Collection[str]) -> None:
+        """Forget that the service was silent: a next silence counts its own hour."""
+        silence = kept.silences.pop(service, None)
+        if silence is None or not silence.told:
+            return
+        body = f'The connection service {service} answers again.'
+        _log.info(body)
+        kept.notices += [_Notice(owner=owner, body=body) for owner in owners]
+
+    def _log_unread(self, service: str, error: Exception) -> None:
+        if service not in self._silent:
+            self._silent.add(service)
+            # The kind of error only: its text can repeat what the service sent.
+            _log.warning(
+                'How the background tasks of %s went could not be read (%s); trying again every few minutes',
+                service,
+                type(error).__name__,
+            )
 
     def _compare(self, kept: _Kept, service: str, rows: list[_Row], members: dict[str, Member]) -> None:
         """Keep how each row is doing now, and what there is to tell about those that changed."""

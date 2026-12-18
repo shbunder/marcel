@@ -162,7 +162,7 @@ Contents:
 | `memory.sqlite.copied` | Each member's notes as they were kept before 2026-12-15, in `memory.sqlite`. At the first start after the update its notes are copied into each member's `memory/` folder and the file is renamed, so the copy is done once and a note forgotten later does not come back. Not used after that, and not in the nightly backup (it takes `*.sqlite`). It also still holds notes members later asked Marcel to forget: delete it once you have checked the members' `memory/` folders |
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
-| `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, and what still waits to be told, so a restart neither repeats nor loses it |
+| `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, which services have stopped answering and since when, and what still waits to be told, so a restart neither repeats nor loses it |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
@@ -415,7 +415,7 @@ was left out. This means you don't have to change any setting here each time a c
 new Harry.
 
 If one service is down, Marcel keeps answering with the tools of the others and says which service is
-not responding.
+not responding. If it is a kit service and stays down for an hour, the owner is told (next section).
 
 The app lists the connections of all kit services that respond and shows which service each belongs to.
 The older Harry has no connection screens, so its connections are not in the list.
@@ -423,6 +423,27 @@ The older Harry has no connection screens, so its connections are not in the lis
 When the move is done, point the two older settings at the new Harry
 (`MARCEL_CONNECTIONS_URL` its address, `MARCEL_CONNECTIONS_SERVICE=harry`) and remove
 `MARCEL_CONNECTIONS`.
+
+### What the owner is told when something stays broken
+
+marcel-agent reads the `/health` page of each kit service when it starts and every 5 minutes after. Only
+the owner is told, on their phone, if [notifications](#notifications) are set up. There is nothing to set.
+
+| When | The notification |
+|---|---|
+| A service has not answered for an hour | "The connection service harry has not answered for an hour." |
+| It answers again after that | "The connection service harry answers again." |
+| A background task's last 3 runs failed, or it has not worked for 24 hours while a run failed or got stuck | "The background task bank_fetch of harry keeps failing." |
+| It works again after that | "The background task bank_fetch of harry works again." |
+
+- Each is told once, also when marcel-agent restarts in between.
+- Restarting or updating a service takes minutes, so nothing is told. Any answer in between starts the
+  hour again. An error page (such as a 502) does not count as an answer.
+- While a service is down, its background tasks tell nothing.
+- The notification never holds the error or the service's address, because it passes through Apple. A task's
+  error is added to the owner's conversation. For a service that is down, look at its container:
+  `docker compose ps` and `docker compose logs`, in that service's own folder.
+- An older service without a name (one that uses each member's own token) is not watched.
 
 ## Updating
 

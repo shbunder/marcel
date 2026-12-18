@@ -4,6 +4,9 @@ Decided by the owner, 2026-12-18: only the owner is told. marcel-agent reads eac
 `/health`, here a stand-in's. A task with no success for three runs in a row, or for a day, is told on
 the owner's phone once, in a fixed text without the error (it passes through Apple). The error is added
 to the owner's conversation, as information.
+
+MAR-45: a service that does not answer at all for an hour is told too, on the owner's phone only, and once
+more when it answers again (decided by the owner, 2026-12-18).
 """
 
 import json
@@ -33,6 +36,8 @@ WORKS = 'The background task bank_fetch of harry works again.'
 FAILS_FOR_A_MEMBER = 'The background task mail_sync of harry keeps failing for a member.'
 WORKS_FOR_A_MEMBER = 'The background task mail_sync of harry works again for a member.'
 NO_ANSWER = 'the bank did not answer'
+DOWN = 'The connection service harry has not answered for an hour.'
+UP = 'The connection service harry answers again.'
 
 
 class Harry:
@@ -121,10 +126,14 @@ def watch(marcel: AppDriver) -> TaskWatch:
     return marcel.server.state.tasks
 
 
+def restart(marcel: AppDriver) -> None:
+    """marcel-agent starts again: only what it kept in its file is left."""
+    marcel.server.state.tasks = replace(watch(marcel))
+
+
 def look_after_a_restart(marcel: AppDriver) -> None:
-    portal = marcel.client.portal
-    assert portal is not None
-    portal.call(replace(watch(marcel)).look)
+    restart(marcel)
+    marcel.look_at_the_tasks()
 
 
 # When it is told.
@@ -439,6 +448,245 @@ def test_a_service_taken_away_is_forgotten(marcel: AppDriver, harry: Harry) -> N
     marcel.look_at_the_tasks()
 
     assert told(marcel) == [FAILS, FAILS]
+
+
+# A whole service that stays down (MAR-45).
+
+
+def stays_so(marcel: AppDriver, *, minutes: int) -> None:
+    """Time passes with a look every five minutes, as the server does. The clock is the test's."""
+    for _ in range(0, minutes, 5):
+        marcel.clock.passes(minutes=5)
+        marcel.look_at_the_tasks()
+
+
+def goes_down(marcel: AppDriver, harry: Harry) -> None:
+    """The service stops, and the first look finds it silent."""
+    harry.instead = httpx2.ConnectError('nobody at http://harry:7430')
+    marcel.look_at_the_tasks()
+
+
+def test_a_service_silent_for_an_hour_is_told_to_the_owners_phone_once_and_once_when_it_is_back(
+    marcel: AppDriver, harry: Harry
+) -> None:
+    marcel.family.change('ben', role='parent')
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=55)
+    assert told(marcel) == []
+
+    stays_so(marcel, minutes=5)
+    assert told(marcel) == [DOWN]
+    stays_so(marcel, minutes=24 * 60)
+    assert told(marcel) == [DOWN]
+
+    harry.instead = None
+    stays_so(marcel, minutes=120)
+
+    assert told(marcel) == [DOWN, UP]
+    # The notice says all there is to say: nothing is added to anyone's conversation.
+    assert (notes(marcel), notes(marcel, 'ben')) == ([], [])
+
+
+def test_a_service_that_goes_down_again_is_told_after_another_hour(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+    harry.instead = None
+    stays_so(marcel, minutes=5)
+
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=55)
+    assert told(marcel) == [DOWN, UP]
+    stays_so(marcel, minutes=5)
+
+    assert told(marcel) == [DOWN, UP, DOWN]
+
+
+@pytest.mark.parametrize(
+    'answer',
+    [
+        httpx2.Response(200, json={'status': 'ok', 'tasks': []}),
+        # It is there, though Marcel cannot read how its tasks went.
+        httpx2.Response(200, content=b'not JSON'),
+    ],
+)
+def test_a_short_answer_in_between_starts_the_hour_again(
+    marcel: AppDriver, harry: Harry, answer: httpx2.Response
+) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=55)
+    harry.instead = answer
+    stays_so(marcel, minutes=5)
+
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=55)
+    assert told(marcel) == []
+    stays_so(marcel, minutes=5)
+
+    assert told(marcel) == [DOWN]
+
+
+def test_a_service_that_answers_unreadably_for_hours_is_not_down(marcel: AppDriver, harry: Harry) -> None:
+    harry.instead = httpx2.Response(200, content=b'not JSON')
+
+    stays_so(marcel, minutes=180)
+
+    assert told(marcel) == []
+
+
+@pytest.mark.parametrize('instead', [httpx2.Response(502), httpx2.ReadTimeout('timed out')])
+def test_a_service_that_answers_only_with_an_error_or_hangs_is_down(
+    marcel: AppDriver, harry: Harry, instead: httpx2.Response | Exception
+) -> None:
+    harry.instead = instead
+
+    stays_so(marcel, minutes=65)
+
+    assert told(marcel) == [DOWN]
+
+
+def test_a_restart_of_marcel_neither_repeats_the_notice_nor_loses_the_one_that_it_is_back(
+    marcel: AppDriver, harry: Harry
+) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+
+    restart(marcel)
+    stays_so(marcel, minutes=120)
+    assert told(marcel) == [DOWN]
+
+    harry.instead = None
+    restart(marcel)
+    stays_so(marcel, minutes=10)
+    assert told(marcel) == [DOWN, UP]
+
+
+def test_the_hour_goes_on_over_a_restart_of_marcel(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=30)
+    restart(marcel)
+    stays_so(marcel, minutes=25)
+    assert told(marcel) == []
+
+    stays_so(marcel, minutes=5)
+
+    assert told(marcel) == [DOWN]
+
+
+def test_after_a_night_off_the_service_gets_until_the_second_look_to_start(marcel: AppDriver, harry: Harry) -> None:
+    # The whole server was off: Marcel starts first, and the service a moment later.
+    goes_down(marcel, harry)
+    marcel.clock.passes(hours=8)
+    restart(marcel)
+    marcel.look_at_the_tasks()
+    assert told(marcel) == []
+
+    harry.instead = None
+    stays_so(marcel, minutes=5)
+    assert told(marcel) == []
+
+
+def test_while_the_service_is_down_its_tasks_tell_nothing(marcel: AppDriver, harry: Harry) -> None:
+    # A day without a success, and a run that failed: told as failing, were the service there to say so.
+    harry.rows = [row(failed=1, success=marcel.clock.now)]
+    marcel.look_at_the_tasks()
+    goes_down(marcel, harry)
+
+    stays_so(marcel, minutes=25 * 60)
+
+    assert told(marcel) == [DOWN]
+    assert notes(marcel) == []
+
+
+def test_one_service_down_is_told_beside_one_that_answers(harry: Harry) -> None:
+    home = Harry('home')
+    with start_marcel(kits=[harry.service, home.service]) as marcel:
+        give_phones(marcel)
+        goes_down(marcel, home)
+        stays_so(marcel, minutes=60)
+
+        assert told(marcel) == ['The connection service home has not answered for an hour.']
+
+
+def test_a_service_back_with_an_answer_marcel_cannot_read_is_back(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+
+    harry.instead = httpx2.Response(200, content=b'not JSON')
+    marcel.look_at_the_tasks()
+
+    assert told(marcel) == [DOWN, UP]
+
+
+def test_each_of_two_owners_is_told_that_a_service_is_down_and_back(marcel: AppDriver, harry: Harry) -> None:
+    marcel.family.change('ben', role='owner')
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+    harry.instead = None
+    marcel.look_at_the_tasks()
+
+    assert [(to.address[0], body) for to, _, body in marcel.pushed] == [
+        ('a', DOWN),
+        ('b', DOWN),
+        ('a', UP),
+        ('b', UP),
+    ]
+
+
+def test_two_services_down_at_once_are_both_told_each_way(harry: Harry) -> None:
+    home = Harry('home')
+    with start_marcel(kits=[harry.service, home.service]) as marcel:
+        give_phones(marcel)
+        harry.instead = home.instead = httpx2.ConnectError('nobody there')
+        stays_so(marcel, minutes=65)
+        assert told(marcel) == [DOWN, 'The connection service home has not answered for an hour.']
+
+        harry.instead = home.instead = None
+        marcel.look_at_the_tasks()
+
+        assert told(marcel)[2:] == [UP, 'The connection service home answers again.']
+
+
+def test_a_service_taken_away_while_it_was_down_starts_anew(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+    services, watch(marcel).services = watch(marcel).services, ()
+    marcel.look_at_the_tasks()
+
+    watch(marcel).services = services
+    harry.instead = None
+    marcel.look_at_the_tasks()
+
+    assert told(marcel) == [DOWN]
+
+
+def test_the_log_says_what_the_phone_was_told_and_never_the_address(
+    marcel: AppDriver, harry: Harry, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger='marcel_agent'):
+        goes_down(marcel, harry)
+        stays_so(marcel, minutes=65)
+        harry.instead = None
+        marcel.look_at_the_tasks()
+
+    cannot = 'How the background tasks of harry went could not be read (ConnectError); trying again every few minutes'
+    assert [(line.levelname, line.getMessage()) for line in caplog.records] == [
+        ('WARNING', cannot),
+        ('WARNING', DOWN),
+        ('INFO', UP),
+    ]
+    assert '7430' not in str(marcel.pushed)
+
+
+def test_what_an_earlier_marcel_kept_is_still_read(marcel: AppDriver, harry: Harry) -> None:
+    harry.rows = [row(failed=3)]
+    marcel.look_at_the_tasks()
+    kept = json.loads(watch(marcel).told.read_text())
+    del kept['silences']
+    watch(marcel).told.write_text(json.dumps(kept))
+
+    marcel.look_at_the_tasks()
+
+    assert told(marcel) == [FAILS]
 
 
 # The note in the conversation, and the phone.
