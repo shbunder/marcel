@@ -17,7 +17,10 @@ value the member gave in a sign-in or a list is taken out, and it is one line of
 characters. Any other error shows only its kind, such as "ConnectionError": its message may hold
 anything, a link with a token in it included. The server's log has it whole.
 
-A run cut off because the service stops counts as not run: it runs again at the start.
+A run cut off because the service stops counts as not run: it runs again at the start. So does one
+cut off by a hard stop (the service killed, out of memory, the power gone), but only once: the task
+itself may be what brings the service down. If the made-up run is cut off by a hard stop too, it
+counts as failed and waits for its next time.
 
 A member's task that raises `SignInRefused` marks the member's sign-in as stopped, as a tool does:
 it does not run for them again until they sign in again.
@@ -49,6 +52,9 @@ HIDDEN = '•••'
 """What a value the member gave is replaced by in an error."""
 MAX_ERROR = 300
 TASKS_FILE = 'tasks.json'
+OLDER = {'going': False, 'cutOff': False}
+"""What a row lacks in a file an older kit wrote: it did not know of hard stops."""
+CUT_OFF_TWICE = 'the service was cut off during this run, twice in a row'
 IN_THE_LOG = "(the details are in the service's log)"
 CONNECTED = ('on', 'stopped')
 """A member's row stays in /health while their connection is on, or stopped by the outside."""
@@ -67,6 +73,8 @@ class Row:
     last_skipped: datetime | None = None
     before: tuple[datetime | None, datetime | None] = (None, None)
     """`handled` and `last_run` before the run going now: put back if it is cut off, so it runs again at the start."""
+    cut_off: bool = False
+    """The last run was cut off by a hard stop, and the run that makes up for it is not over yet."""
 
     def shown(self) -> dict[str, Any]:
         return {
@@ -210,7 +218,7 @@ class Background:
             _log.exception('%s failed', _who(task, caller))
             self._failed(row, f'{type(error).__name__} {IN_THE_LOG}')
         else:
-            row.last_success, row.failed_in_a_row = self.clock.now(), 0
+            row.last_success, row.failed_in_a_row, row.cut_off = self.clock.now(), 0, False
         finally:
             self.running.discard(key)
             self._save()
@@ -227,7 +235,7 @@ class Background:
 
     def _failed(self, row: Row, words: str) -> None:
         row.last_error = {'at': self.clock.now().isoformat(), 'error': words}
-        row.failed_in_a_row += 1
+        row.failed_in_a_row, row.cut_off = row.failed_in_a_row + 1, False
 
     def _load(self) -> dict[tuple[str, str, str | None], Row]:
         """What happened before the service last stopped, for the tasks it still has."""
@@ -235,24 +243,45 @@ class Background:
         declared = {(connector.id, task.name) for connector, task in self.tasks}
         written = json.loads(path.read_bytes()) if path.exists() else []
         return {
-            (kept['connector'], kept['task'], kept['member']): Row(
-                handled=self._moment(kept['handled']),
-                last_run=self._moment(kept['lastRun']),
-                last_success=self._moment(kept['lastSuccess']),
-                last_error=kept['lastError'],
-                failed_in_a_row=kept['failedInARow'],
-                last_skipped=self._moment(kept['lastSkipped']),
-            )
+            (kept['connector'], kept['task'], kept['member']): self._row(OLDER | kept)
             for kept in written
             if (kept['connector'], kept['task']) in declared
         }
+
+    def _row(self, kept: dict[str, Any]) -> Row:
+        """A row as written down. A run still going in it was cut off by a hard stop: made up for once, then failed."""
+        row = Row(
+            handled=self._moment(kept['handled']),
+            last_run=self._moment(kept['lastRun']),
+            last_success=self._moment(kept['lastSuccess']),
+            last_error=kept['lastError'],
+            failed_in_a_row=kept['failedInARow'],
+            last_skipped=self._moment(kept['lastSkipped']),
+            cut_off=kept['cutOff'],
+        )
+        if not kept['going']:
+            return row
+        if row.cut_off:
+            _log.warning('%s was cut off twice in a row, so it waits for its next time', kept['task'])
+            self._failed(row, CUT_OFF_TWICE)
+        else:
+            row.handled, row.cut_off = None, True
+        return row
 
     def _save(self) -> None:
         """Write down what happened, when anything did: most minutes, nothing is due."""
         written = json.dumps(
             [
-                {'connector': connector, 'task': task, 'member': member, 'handled': _when(row.handled), **row.shown()}
-                for (connector, task, member), row in self.rows.items()
+                {
+                    'connector': key[0],
+                    'task': key[1],
+                    'member': key[2],
+                    'handled': _when(row.handled),
+                    'going': key in self.running,
+                    'cutOff': row.cut_off,
+                    **row.shown(),
+                }
+                for key, row in self.rows.items()
             ]
         ).encode()
         if written == self.written:

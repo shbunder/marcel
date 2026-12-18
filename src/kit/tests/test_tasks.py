@@ -528,6 +528,199 @@ async def test_a_run_not_yet_due_does_not_run_at_the_start(keep: Keep) -> None:
         assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann')) == (2, 1)
 
 
+# A run cut off by a hard stop: the service killed, out of memory, or the power gone.
+
+
+def crawler(ends: list[str]) -> Service:
+    """A service with one nightly task. Each run ends as the next of `ends` says; with none left, it goes on and on."""
+    slow = Connector('slow', 'A task that takes long', for_='everyone')
+
+    @slow.every('daily 03:00')
+    async def slow_crawl() -> None:
+        """Goes on until the service stops, unless told how to end."""
+        RUNS.append(('slow_crawl', None))
+        end = ends.pop(0) if ends else 'goes on'
+        if end == 'fails':
+            raise TaskFailed('the site is down')
+        if end == 'goes on':
+            await anyio.sleep_forever()
+
+    return serve_('example-family', slow, kit=1)
+
+
+async def killed(keep: Keep, start: datetime, service: Service) -> list[dict[str, Any]]:
+    """The service started at `start` and killed while its task runs: what it wrote down until then is what is left.
+
+    Gives what /health showed just before. A service in a test can only be stopped normally, so
+    what the normal stop writes is undone.
+    """
+    async with up(keep, StandInClock(start), service) as web:
+        shown = await health(web)
+        left = (keep.data / 'tasks.json').read_bytes()
+    (keep.data / 'tasks.json').write_bytes(left)
+    return shown
+
+
+async def test_a_run_cut_off_by_a_hard_stop_is_made_up_once_at_the_start(keep: Keep) -> None:
+    ends: list[str] = []
+    service = crawler(ends)
+    await killed(keep, START, service)
+    ends.append('works')
+
+    clock = StandInClock(START + timedelta(minutes=5))
+    async with up(keep, clock, service) as web:
+        shown = row(await health(web), 'slow_crawl')
+        await clock.advance(timedelta(minutes=2))
+        assert runs_of('slow_crawl') == 2
+    async with up(keep, clock, service):
+        assert runs_of('slow_crawl') == 2
+
+    assert shown == {
+        'connector': 'slow',
+        'task': 'slow_crawl',
+        'every': 'daily 03:00',
+        'member': None,
+        'lastRun': at(START + timedelta(minutes=5)),
+        'lastSuccess': at(START + timedelta(minutes=5)),
+        'lastError': None,
+        'failedInARow': 0,
+        'lastSkipped': None,
+    }
+
+
+async def test_a_made_up_run_cut_off_by_a_hard_stop_too_failed_and_waits_for_its_next_time(
+    keep: Keep, caplog: pytest.LogCaptureFixture
+) -> None:
+    service = crawler([])
+    await killed(keep, START, service)
+    made_up = row(await killed(keep, START + timedelta(minutes=5), service), 'slow_crawl')
+    assert (runs_of('slow_crawl'), made_up['failedInARow'], made_up['lastError']) == (2, 0, None)
+
+    clock = StandInClock(START + timedelta(minutes=10))
+    async with up(keep, clock, service) as web:
+        shown = row(await health(web), 'slow_crawl')
+        await clock.advance(datetime(2026, 12, 19, 2, 59, tzinfo=ZONE) - clock.now())
+        assert runs_of('slow_crawl') == 2
+        await clock.advance(timedelta(minutes=1))
+        assert runs_of('slow_crawl') == 3
+
+    assert (shown['lastRun'], shown['lastSuccess'], shown['failedInARow'], shown['lastError']) == (
+        at(START + timedelta(minutes=5)),
+        None,
+        1,
+        {'at': at(START + timedelta(minutes=10)), 'error': 'the service was cut off during this run, twice in a row'},
+    )
+    assert caplog.messages.count('slow_crawl was cut off twice in a row, so it waits for its next time') == 1
+
+
+async def test_a_failure_by_hard_stops_is_still_shown_and_not_counted_again_at_the_next_start(keep: Keep) -> None:
+    service = crawler([])
+    await killed(keep, START, service)
+    await killed(keep, START + timedelta(minutes=5), service)
+
+    async with up(keep, StandInClock(START + timedelta(minutes=10)), service) as web:
+        before = await health(web)
+    async with up(keep, StandInClock(START + timedelta(minutes=15)), service) as web:
+        after = await health(web)
+
+    assert (runs_of('slow_crawl'), after) == (2, before)
+
+
+@pytest.mark.parametrize('end', ['works', 'fails', 'is cut off too'])
+async def test_once_a_made_up_run_is_over_a_later_run_cut_off_is_made_up_again(keep: Keep, end: str) -> None:
+    ends: list[str] = []
+    service = crawler(ends)
+    await killed(keep, START, service)
+    if end == 'is cut off too':
+        await killed(keep, START + timedelta(minutes=5), service)
+    else:
+        ends.append(end)
+        async with up(keep, StandInClock(START + timedelta(minutes=5)), service):
+            pass
+    assert runs_of('slow_crawl') == 2
+
+    night = datetime(2026, 12, 19, 3, 0, tzinfo=ZONE)
+    await killed(keep, night, service)
+    assert runs_of('slow_crawl') == 3
+    async with up(keep, StandInClock(night + timedelta(minutes=5)), service):
+        assert runs_of('slow_crawl') == 4
+
+
+async def test_a_made_up_run_cut_off_by_a_normal_stop_runs_again_and_is_still_the_only_one(keep: Keep) -> None:
+    service = crawler([])
+    await killed(keep, START, service)
+    async with up(keep, StandInClock(START + timedelta(minutes=5)), service):
+        assert runs_of('slow_crawl') == 2
+
+    await killed(keep, START + timedelta(minutes=10), service)
+    assert runs_of('slow_crawl') == 3
+    async with up(keep, StandInClock(START + timedelta(minutes=15)), service) as web:
+        shown = row(await health(web), 'slow_crawl')
+
+    assert (runs_of('slow_crawl'), shown['failedInARow']) == (3, 1)
+
+
+async def test_a_run_cut_off_by_a_normal_stop_does_not_use_up_the_one_made_up_run(keep: Keep) -> None:
+    service = crawler([])
+    async with up(keep, StandInClock(START), service):
+        pass
+    await killed(keep, START + timedelta(minutes=5), service)
+    async with up(keep, StandInClock(START + timedelta(minutes=10)), service) as web:
+        shown = row(await health(web), 'slow_crawl')
+
+    assert (runs_of('slow_crawl'), shown['failedInARow']) == (3, 0)
+
+
+async def test_only_the_run_that_was_going_is_made_up_not_those_of_other_tasks_and_members(keep: Keep) -> None:
+    slow = Connector('slow', 'A site that is slow for ben', for_='everyone', sign_in=bank.sign_in)
+
+    @slow.every('daily 03:00')
+    async def slow_crawl(caller: Caller) -> None:
+        """Done at once for ann; for ben it goes on until the service stops."""
+        RUNS.append(('slow_crawl', caller.member))
+        if caller == BEN:
+            await anyio.sleep_forever()
+
+    service = serve_('example-family', news, slow, kit=1)
+    for member in (ANN, BEN):
+        async with running(service, caller=member, keep=keep) as web:
+            await web.post('/connections/slow/sign-in', json={'values': {'username': 'a', 'password': 'pw'}})
+    await killed(keep, START, service)
+    assert sorted(RUNS, key=str) == [('news_refresh', None), ('slow_crawl', 'ann'), ('slow_crawl', 'ben')]
+    RUNS.clear()
+
+    async with up(keep, StandInClock(START + timedelta(minutes=5)), service):
+        assert RUNS == [('slow_crawl', 'ben')]
+
+
+async def test_what_an_older_kit_wrote_down_still_reads(keep: Keep) -> None:
+    keep.data.mkdir()
+    (keep.data / 'tasks.json').write_text(
+        '[{"connector": "slow", "task": "slow_crawl", "member": null, "handled": "2026-12-18T10:00:00+01:00",'
+        ' "lastRun": "2026-12-18T10:00:00+01:00", "lastSuccess": "2026-12-17T03:00:00+01:00",'
+        ' "lastError": {"at": "2026-12-18T10:00:00+01:00", "error": "the site is down"}, "failedInARow": 1,'
+        ' "lastSkipped": null}]'
+    )
+
+    service = crawler([])
+    async with up(keep, StandInClock(START + timedelta(minutes=5)), service) as web:
+        shown = row(await health(web), 'slow_crawl')
+
+    assert RUNS == []
+    assert (shown['lastRun'], shown['lastSuccess'], shown['failedInARow'], shown['lastError']) == (
+        at(START),
+        '2026-12-17T03:00:00+01:00',
+        1,
+        {'at': at(START), 'error': 'the site is down'},
+    )
+
+    # The first run cut off after that is made up for, as any other.
+    night = datetime(2026, 12, 19, 3, 0, tzinfo=ZONE)
+    await killed(keep, night, service)
+    async with up(keep, StandInClock(night + timedelta(minutes=5)), service):
+        assert runs_of('slow_crawl') == 2
+
+
 # What /health shows.
 
 

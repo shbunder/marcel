@@ -124,8 +124,11 @@ The service and its container are both called `marcel-agent`. It listens on port
 so it can only be reached from the server itself. Put your tunnel or reverse proxy in front of it
 and don't open the port to the internet directly.
 
-`GET /health` returns `{"status":"ok"}`. The only other address that works without an app token is
-`/pair`, which needs an unused pairing code.
+Four addresses answer without an app token. `GET /health` needs nothing and returns
+`{"status":"ok"}`. `GET /pair` needs nothing and shows anyone the same plain page, which says to paste
+the pairing link in the app. `POST /pair` needs an unused pairing code that has not expired, and
+returns an app token. `GET /.well-known/jwks.json` needs nothing and returns the public key that
+connection services check Marcel's notes with. Every other address needs an app token.
 
 ## The data folder
 

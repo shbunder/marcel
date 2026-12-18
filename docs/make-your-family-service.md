@@ -20,7 +20,7 @@ The [kit's README](../src/kit/README.md) is the full reference.
 ## 1. Copy the template
 
 ```sh
-git clone --depth 1 --branch kit-0.3.0 https://github.com/shbunder/marcel /tmp/marcel
+git clone --depth 1 --branch kit-0.4.0 https://github.com/shbunder/marcel /tmp/marcel
 mkdir our-family && cp -R /tmp/marcel/src/kit/template/. our-family/
 cd our-family
 git init
@@ -45,10 +45,11 @@ version (a git tag):
 
 ```toml
 [tool.uv.sources]
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.3.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.4.0" }
 ```
 
-To upgrade the kit, change the tag, run `uv lock` and run the tests.
+To upgrade the kit, change the tag, run `uv lock` and run the tests. What this version asks of you is
+under [Moving up to kit-0.4.0](#moving-up-to-kit-040).
 
 Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
 marcel-agent calls it by that name.
@@ -355,6 +356,37 @@ laptop is lost, remove that member's tokens and make a new one.
 Older versions of the command wrote the tokens themselves into the line. Those lines still work, and
 `python -m marcel_kit.tokens hash` converts one to hashes. Nobody can get in with a hash, but
 `.env.local` also contains the family's key, so keep the file secret.
+
+## Moving up to kit-0.4.0
+
+What is new:
+
+- A connector can do its own work in the background, on a clock, with `@connector.every('30m')` (see
+  [Work in the background](#work-in-the-background)).
+- A tool or a task can keep data between calls, in a `Folder`.
+- `/health` shows how each background task went. Without tasks it answers as before.
+- A background task cut off by a crash or a power cut is made up once at the next start. If that run is
+  cut off by a crash too, it counts as failed and waits for its next time.
+- A plain (not async) `check` of a form or a list no longer holds up other members' calls while it
+  waits. It now runs in a worker thread.
+
+What to do, for a service on version 0.2.0 or 0.3.0 of the kit (one on 0.1.0 must first be rewritten with
+`Connector` and `serve`, as in steps 3 and 4 of this guide):
+
+1. Change the tag in `pyproject.toml`, run `uv lock` and run the tests.
+2. If a plain `check` uses something that may only be used from one thread, such as an open SQLite
+   connection, open it inside the check.
+3. Start the service again with `docker compose up -d --build`. The members' sign-ins and lists stay.
+
+Only if you add a background task or a `Folder`:
+
+- The service needs `MARCEL_KIT_SECRET_KEY` and `MARCEL_KIT_DATA`, even when no connector has a sign-in.
+  Without them it does not start.
+- For a `daily` task, add `MARCEL_KIT_TIMEZONE` to `settings.env`, such as `Europe/Brussels`. Left out,
+  it is UTC.
+- A member who connected before you moved up gets their background tasks after their next call to one
+  of the service's tools, or after opening the connections in the app. Until then the service does not
+  know whose sign-in it holds.
 
 ## What is not built yet
 
