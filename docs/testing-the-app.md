@@ -42,6 +42,11 @@ listens on `127.0.0.1:7466` (`--port` to change it), and prints the link that pa
 Pair the app with: http://127.0.0.1:7466/pair#<code>
 ```
 
+Copy the whole link, `http://` included. If you opened it in Safari in the simulator, copy it with Share, then Copy
+(Share is under the "More" button, the three dots). Safari's address bar leaves out `http://`, also in what you copy
+from it, and the app then refuses the link with "That is not a Marcel pairing link." A family's real link starts with
+`https://`, which Safari keeps. `hands.py` cannot read the Share sheet: take a screenshot to find Copy on it.
+
 Never pair the app with the live Marcel or use the owner's link or token for testing.
 
 **3. Drive the app** with `hands.py`:
@@ -85,11 +90,31 @@ A pairing link works once. For another run from a fresh install, start the stand
 ## The ten fixed journeys
 
 Ten journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
-landing that changes the app. One command runs them all, on a Mac with Xcode and AXe:
+landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
 make -C src/ios journeys
 ```
+
+Before you run it:
+
+- **Install three things:** Xcode, AXe ("Once: install AXe" above) and `uv`, the tool that runs the backend's Python
+  (`brew install uv`). In a fresh copy of the code, `uv` first downloads the backend's libraries by itself, so the
+  first journey needs the internet and takes longer.
+- **Skip the steps under "Each time".** The journeys choose their own simulator and start their own backends. If you
+  did step 1 in this terminal, run `unset MARCEL_SIMULATOR` first, or they run in "Marcel App Test".
+- **"Marcel Dev" may stay on.** The journeys do not touch it, and they pass next to it. Any other simulator that is on
+  may belong to another session: do not shut it down, but wait until that session is done, because the laptop is short
+  on memory.
+- **Never two runs in one simulator.** Every copy of the code uses "Marcel Journeys", so two sessions that run the
+  journeys at once get in each other's way. Tried: started together, the second stopped with "Unable to boot device in
+  current state: Booted". Started a little later, the first failed because the app would not open, then shut the
+  simulator down, and the second failed too, after three minutes. Wait for the other run to end. If you cannot wait, give yours a simulator of
+  its own, made on first use:
+
+  ```sh
+  MARCEL_SIMULATOR="Marcel MAR-57" make -C src/ios journeys
+  ```
 
 It builds the app, then plays each journey and says for each whether it passed:
 
@@ -125,7 +150,7 @@ journey failed. All ten take about seven minutes.
 | # | Journey | Starts | Does | Must be on screen |
 |---|---|---|---|---|
 | 1 | first-answer | The app never installed | Paste the link, "Create your Marcel" as offered, say "Hello from the tester" | "Heard 1. Last: Hello from the tester" |
-| 2 | refused-links | The app never installed | Paste a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "That is not a Marcel pairing link." |
+| 2 | refused-links | The app never installed | Paste a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that starts with https://." |
 | 3 | your-own-marcel | Just paired | Take one of the three other animals, name it Juno, choose Playful, open Settings | "Message Juno…" in the field; Settings shows that animal, Juno and Playful |
 | 4 | comes-back | In the conversation | Say "Remember this", close and open the app, say "And this" | Both earlier lines, then "Heard 2. Last: And this" |
 | 5 | out-of-reach | In the conversation | The home server goes out of reach; say "Are you there"; it comes back; tap "Try again" | "That didn't work. Your message is kept on this phone…" and "out of reach", then "Heard 1. Last: Are you there" |
