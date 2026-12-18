@@ -212,7 +212,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         if not self.client.is_connected():
             raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
-        caller.refused = False
+        refusals = caller.refusals
         try:
             # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
             # connection service offers yet, so no test can tell it from None. KIT-1b.
@@ -221,13 +221,8 @@ class _ConnectionService(MCPToolset[MemberDeps]):
             if not _by_the_service(error):
                 raise
             _log.warning('The call of %s went wrong at the %s', name, self._who, exc_info=error)
-            answered = _answered_with(error)
-            if answered is not None and answered.code == mcp_types.INVALID_PARAMS:
-                # The service says that the call itself was not right, so it did nothing. The library never gives this
-                # code by itself. Of any other error, such as a status 500, nobody can say whether the tool had worked.
-                raise
-            # Another call at the same moment can be the one that was refused, so this too is said not to be known.
-            reported = CALLER_REFUSED if caller.refused else _for_the_ai(answered)
+            # Not even an error the service itself answers with says for sure that the tool had done nothing.
+            reported = CALLER_REFUSED if caller.refusals > refusals else _reported(error)
             raise ToolFailed(not_known_whether_done(self._who, reported)) from error
 
     def _caller(self) -> '_Caller':
@@ -334,9 +329,11 @@ _SAID_OF_THE_SERVICE = (
     'Reached auto-pagination limit',
     'has an output schema but did not return structured content',
     'Invalid structured content returned by tool',
+    'Invalid schema for tool',
 )
 """More such faults, which the library raises as a plain RuntimeError: only its words tell them from others. The last
-two are of a tool that answered, and so may have done its work, but not with what it promised."""
+three are of a tool that answered, and so may have done its work, but not with what it promised, or promised
+something that cannot be read."""
 
 
 def _by_the_service(error: BaseException | None) -> bool:
@@ -349,17 +346,12 @@ def _by_the_service(error: BaseException | None) -> bool:
     return False
 
 
-def _answered_with(error: BaseException | None) -> MCPError | None:
-    """The error the service answered a call with, or the library put in the place of its answer, if there is one."""
+def _reported(error: BaseException | None) -> str | None:
+    """What was reported of a call that went wrong, if it can help the AI: the error the service answered with, or
+    the library put in the place of its answer. What the library says of an answer it cannot read is for developers."""
     while error is not None and not isinstance(error, MCPError):
         error = error.__cause__
-    return error
-
-
-def _for_the_ai(answered: MCPError | None) -> str | None:
-    """What was reported of a call that went wrong. What the library says of an answer it cannot read is left out:
-    it is for developers."""
-    return None if answered is None or answered.code == mcp_types.PARSE_ERROR else answered.message
+    return None if error is None or error.code == mcp_types.PARSE_ERROR else error.message
 
 
 CALLER_REFUSED = 'the service refused the sign-in it was called with'
@@ -421,10 +413,14 @@ def members_token(ctx: RunContext[MemberDeps]) -> str:
 
 
 class _Caller(httpx2.Auth):
-    """Says with every request who is calling, and remembers whether the service refused them. To the library
+    """Says with every request who is calling, and counts how often the service refused them. To the library
     that is an error like any other."""
 
-    refused = False
+    refusals = 0
+
+    @property
+    def refused(self) -> bool:
+        return self.refusals > 0
 
     def _bearer(self) -> str:
         raise NotImplementedError
@@ -433,7 +429,7 @@ class _Caller(httpx2.Auth):
         request.headers[_AUTHORIZATION] = f'Bearer {self._bearer()}'
         response = yield request
         if response.status_code in _TOKEN_REFUSED:
-            self.refused = True
+            self.refusals += 1
 
 
 class MembersToken(_Caller):

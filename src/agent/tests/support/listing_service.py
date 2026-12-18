@@ -48,6 +48,7 @@ type Way = Literal[
     'wrong content',
     'bad schema',
     'refuses',
+    'says no',
 ]
 """What a step does. `closes`, `resets`: the connection ends without an answer, as when the service crashes, or
 is cut off. `breaks halfway`, `breaks a stream`: it ends in the middle of an answer. `no json`, `a page`,
@@ -55,7 +56,8 @@ is cut off. `breaks halfway`, `breaks a stream`: it ends in the middle of an ans
 `unknown version`: the session is opened in a version of MCP that nobody knows. `no end`: the older era's list, where
 every page says there is another. `no content`, `wrong content`: the answer to a tool call without the part the
 tool promised, or with another kind of value in it. `bad schema`: a list whose tool promises something that cannot
-be read. `refuses`: the error that says the call itself was not right, so it was not taken up."""
+be read. `refuses`: the error that says the call itself was not right. `says no`: the tool's own answer that it
+could not do what was asked."""
 
 
 class ListingService:
@@ -206,8 +208,14 @@ _WHOLE: dict[str, tuple[bytes, bytes]] = {
     ),
     'bad schema': (
         b'application/json',
-        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"tools": [{"name": "weather_forecast", "inputSchema": '
-        b'{"type": "object"}, "annotations": {"readOnlyHint": true}, "outputSchema": {"type": 5}}]}}',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"resultType": "complete", "ttlMs": 0, "cacheScope": "private", '
+        b'"tools": [{"name": "weather_forecast", "inputSchema": {"type": "object"}, "annotations": '
+        b'{"readOnlyHint": true}, "outputSchema": {"type": "object", "properties": {"result": {"type": 5}}}}]}}',
+    ),
+    'says no': (
+        b'application/json',
+        b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"resultType": "complete", "isError": true, '
+        b'"content": [{"type": "text", "text": "No such city"}]}}',
     ),
     'refuses': (
         b'application/json',
