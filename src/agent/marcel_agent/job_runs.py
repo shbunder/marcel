@@ -84,6 +84,9 @@ class JobNotePart(
     """What a job answered, at the end of the member's conversation."""
 
     instruction: str
+    # Which run it tells of, so the app is not shown it a second time while it is also still on the job list
+    # (JOB-2b). Never sent to the model. None on a note kept before JOB-2b.
+    run: str | None = None
 
 
 def job_note_in(message: ModelMessage) -> JobNotePart | None:
@@ -202,7 +205,11 @@ class JobRuns:
         holds. Not while a turn of theirs runs, and never between a question of Marcel's and their answer: then
         it is left for the next round."""
         done = {
-            told.id: (told.instruction, told.text) for told in self.jobs.outcomes(member_id) if told.text is not None
+            told.id: JobNotePart(
+                content=told.text, source=ModelSource('job'), instruction=told.instruction, run=told.id
+            )
+            for told in self.jobs.outcomes(member_id)
+            if told.text is not None
         }
         if not done or self.turns.running(member_id):
             return
@@ -212,7 +219,7 @@ class JobRuns:
         if added:
             self.jobs.forget(member_id, list(done))
 
-    async def _add(self, member_id: str, done: list[tuple[str, str]]) -> bool:
+    async def _add(self, member_id: str, done: list[JobNotePart]) -> bool:
         # Stored under the member's id and scope only, so the scope here cannot change what is
         # read. Kept as a second lock. JOB-1.
         store = self.conversations.for_the_model(member_id)
@@ -220,8 +227,7 @@ class JobRuns:
         if main is not None and main.deferred_tool_requests is not None:
             return False
         main = main or Conversation(conversation_id=member_id)
-        for instruction, text in done:
-            note = JobNotePart(content=text, source=ModelSource('job'), instruction=instruction)
+        for note in done:
             main.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))
         await store.save(main, scope=member_id)
         return True

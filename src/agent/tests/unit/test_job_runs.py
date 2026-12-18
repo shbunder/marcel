@@ -266,7 +266,7 @@ def test_the_server_runs_due_jobs_on_its_own() -> None:
         marcel.jobs.add('ann', BINS, NOW, 'once')
         deadline = time.monotonic() + 3
         # A job is moved on before it runs, so its note is what shows it ran.
-        # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
+        # Until the round has ended, the note is kept and also still on the job list.
         # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
         while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -331,7 +331,7 @@ def test_the_server_carries_on_after_a_round_of_jobs_fails(
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)
         monkeypatch.setattr(marcel.jobs, 'members', members)
-        # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
+        # Until the round has ended, the note is kept and also still on the job list.
         # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
         while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -532,7 +532,7 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
         while not caplog.records and time.monotonic() < deadline:
             time.sleep(0.01)
         monkeypatch.undo()
-        # Until the round has ended, the note is kept and also still waiting to be: shown twice for a moment.
+        # Until the round has ended, the note is kept and also still on the job list.
         # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
         while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -699,3 +699,83 @@ def test_an_unreadable_job_file_leaves_the_conversation_as_it_is(marcel: AppDriv
     (marcel.jobs.members_dir / 'ann' / 'jobs.json').write_text('not a job list')
 
     assert [message['role'] for message in so_far(marcel)] == ['user', 'assistant']
+
+
+# JOB-2b: a note on its way from the job list into the conversation is shown once.
+
+
+@BOTH_STORES
+def test_a_note_already_kept_but_not_yet_off_the_job_list_is_shown_once(
+    settings: Settings | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with start_marcel(settings) as marcel:
+        store = marcel.conversations.of('ann')
+        write = store.write_record
+        in_both_places: list[tuple[int, int]] = []
+        shown_meanwhile: list[list[dict[str, Any]]] = []
+
+        def the_app_loads() -> None:
+            in_both_places.append((len(stored_notes(marcel)), len(marcel.jobs.outcomes('ann'))))
+            shown_meanwhile.append(so_far(marcel))
+
+        async def the_app_loads_once_written(record: Any, **kwargs: Any) -> None:
+            await write(record, **kwargs)
+            # On a thread of its own, as the app is elsewhere: the round of jobs goes on once it is answered.
+            await anyio.to_thread.run_sync(the_app_loads)
+
+        # Two in one round: each is known by its own run.
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        marcel.jobs.add('ann', 'Feed the cat.', NOW, 'once')
+        monkeypatch.setattr(store, 'write_record', the_app_loads_once_written)
+        marcel.run_due_jobs()
+        shown_after = so_far(marcel)
+
+    # Another provider's save writes twice, the model's copy second: the app loads after each.
+    writes = 1 if settings is None else 2
+    assert in_both_places == [(2, 2)] * writes
+    assert [message['content']['instruction'] for message in shown_after] == [BINS, 'Feed the cat.']
+    # The same notes by the same ids, so nothing moves in the app at its next refresh.
+    assert shown_meanwhile == [shown_after] * writes
+
+
+@BOTH_STORES
+def test_a_note_that_joins_the_conversation_while_the_app_loads_it_is_shown_once(
+    settings: Settings | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with start_marcel(settings) as marcel:
+        run = marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
+        assert run is not None
+        marcel.jobs.finish('ann', run, 'Bins tonight.')
+        store = marcel.conversations.of('ann')
+        load = store.load_entries
+
+        async def note_joins_just_after(*args: Any, **kwargs: Any) -> Any:
+            entries = await load(*args, **kwargs)
+            await marcel.server.state.jobs.run_due()
+            return entries
+
+        monkeypatch.setattr(store, 'load_entries', note_joins_just_after)
+        shown = job_notes(marcel)
+        in_one_place = (stored_notes(marcel), marcel.jobs.outcomes('ann'))
+
+    assert in_one_place == (['Bins tonight.'], [])
+    assert shown == [{'instruction': BINS, 'text': 'Bins tonight.'}]
+
+
+def test_a_note_that_must_wait_is_shown_beside_an_earlier_note_of_the_same_job(marcel: AppDriver) -> None:
+    marcel.jobs.add('ann', BINS, NOW, 'daily')
+    marcel.run_due_jobs()
+    marcel.clock.passes(days=1)
+    marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.run_due_jobs()
+
+    # Yesterday's is in the conversation, today's waits: told apart by run, not by their words.
+    assert len(stored_notes(marcel)) == 1
+    assert [note['instruction'] for note in job_notes(marcel)] == [BINS, BINS]
+
+
+def test_a_job_still_running_is_not_shown_as_a_note(marcel: AppDriver) -> None:
+    marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
+
+    assert job_notes(marcel) == []

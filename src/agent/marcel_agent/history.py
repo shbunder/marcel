@@ -52,16 +52,18 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
     return {'messages': messages, 'times': times, 'running': running}
 
 
-def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome]) -> SoFar:
+def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome], entries: Sequence[ConversationEntry]) -> SoFar:
     """What jobs did that is not in the conversation yet, because a turn ran or a question is open (JOB-2),
     shown at its end so the member sees it at once. The app is shown it; the model is not sent it until it
-    is in the conversation."""
+    is in the conversation. One that `entries`, the stored messages, already hold is left out: it is stored
+    just before it is taken off the job list (JOB-2b)."""
+    stored = {note.run for entry in entries if (note := job_note_in(entry.message)) is not None}
     shown = [
         ActivityMessage(
             id=told.id, activity_type='job_note', content={'instruction': told.instruction, 'text': told.text}
         ).model_dump(by_alias=True)
         for told in waiting
-        if told.text is not None
+        if told.text is not None and told.id not in stored
     ]
     return {**so_far, 'messages': [*so_far['messages'], *shown]}
 
