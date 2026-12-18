@@ -897,3 +897,158 @@ def test_after_a_stop_while_the_note_was_being_kept_the_next_start_has_it_once(
         marcel.say('ann', 'Thanks')
         _, sent = marcel.model.sent[-1]
         assert str(sent).count('</job_note>') == 1
+
+
+# MAR-73: the phone is told once, also when a file cannot be written, or the server stops, before or after it.
+
+
+def told_to(marcel: AppDriver) -> list[str]:
+    return [body for _, _, body in marcel.pushed]
+
+
+@BOTH_STORES
+def test_the_phone_is_told_once_when_the_note_could_not_be_taken_off_the_job_list(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with start_marcel(settings) as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        stop_before_the_note_is_off_the_job_list(marcel, monkeypatch)
+
+        marcel.run_due_jobs()
+        marcel.run_due_jobs()
+
+        assert told_to(marcel) == [JOB_DONE]
+        assert len(stored_notes(marcel)) == 1
+
+
+def test_the_phone_is_told_once_when_the_note_could_not_be_kept(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(record: Any, **kwargs: Any) -> None:
+        raise OSError('the disk is full')
+
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    marcel.model.break_next_reply()
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.conversations.of('ann'), 'write_record', broken)
+        with pytest.raises(OSError, match='the disk is full'):
+            marcel.run_due_jobs()
+
+    marcel.run_due_jobs()
+    marcel.run_due_jobs()
+
+    # In the words of what happened then, not of the round that tells it.
+    assert told_to(marcel) == [JOB_FAILED]
+
+
+def test_the_phone_is_told_once_after_a_restart_before_the_job_list_was_written(
+    monkeypatch: pytest.MonkeyPatch, one_folder: None
+) -> None:
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        stop_before_the_note_is_off_the_job_list(marcel, monkeypatch)
+        before = told_to(marcel)
+
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.run_due_jobs()
+        marcel.run_due_jobs()
+
+        assert (before, told_to(marcel)) == ([], [JOB_DONE])
+
+
+def test_the_phone_is_told_after_a_restart_between_the_job_list_and_the_phone(
+    monkeypatch: pytest.MonkeyPatch, one_folder: None
+) -> None:
+    async def stopped(member: Any, *, body: str) -> None:
+        raise OSError('stopped before the phone was told')
+
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        with monkeypatch.context() as patched:
+            patched.setattr(marcel.server.state.jobs.push, 'answered', stopped)
+            with pytest.raises(OSError, match='stopped before the phone was told'):
+                marcel.run_due_jobs()
+        # Nothing is left but the phone: no job, and no note to add.
+        assert (marcel.jobs.of('ann'), marcel.jobs.outcomes('ann')) == ([], [])
+
+    with start_marcel() as marcel:
+        phone(marcel)
+        marcel.run_due_jobs()
+        marcel.run_due_jobs()
+
+        assert told_to(marcel) == [JOB_DONE]
+        assert len(stored_notes(marcel)) == 1
+
+
+def test_a_phone_that_was_told_is_not_told_again_while_that_cannot_be_written_down(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(member_id: str, runs: list[str]) -> None:
+        raise OSError('the disk is full')
+
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.jobs, 'phone_told', full)
+        for _ in range(2):
+            with pytest.raises(OSError, match='the disk is full'):
+                marcel.run_due_jobs()
+        # A later job is told of all the same, in its own words: the first one's are not said again.
+        marcel.jobs.add('ann', 'Feed the cat.', NOW, 'once')
+        marcel.model.break_next_reply()
+        with pytest.raises(OSError, match='the disk is full'):
+            marcel.run_due_jobs()
+    marcel.run_due_jobs()
+
+    assert told_to(marcel) == [JOB_DONE, JOB_FAILED]
+    assert marcel.jobs.phone_waits('ann') == {}
+
+
+def test_only_fixed_words_reach_the_phone_whatever_the_job_file_says(marcel: AppDriver) -> None:
+    phone(marcel)
+    run = marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
+    assert run is not None
+    # As an earlier Marcel with other words may have left it.
+    marcel.jobs.finish('ann', run, 'Bins tonight.', phone='Words of an earlier Marcel.')
+
+    marcel.run_due_jobs()
+
+    assert told_to(marcel) == [JOB_DONE]
+
+
+def test_a_phone_that_could_not_be_told_is_told_in_the_next_round(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(member: Any, *, body: str) -> None:
+        raise OSError('the push addresses cannot be read')
+
+    phone(marcel)
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+    with monkeypatch.context() as patched:
+        patched.setattr(marcel.server.state.jobs.push, 'answered', broken)
+        with pytest.raises(OSError, match='the push addresses cannot be read'):
+            marcel.run_due_jobs()
+
+    # Without a restart: it does not take the phone for told.
+    marcel.run_due_jobs()
+    marcel.run_due_jobs()
+
+    assert told_to(marcel) == [JOB_DONE]
+
+
+def test_of_several_runs_the_phone_was_not_told_of_the_most_pressing_is_said(marcel: AppDriver) -> None:
+    phone(marcel)
+    for says in (JOB_DONE, JOB_FAILED, NEEDS_YOU):
+        run = marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
+        assert run is not None
+        marcel.jobs.finish('ann', run, 'What it did.', phone=says)
+
+    marcel.run_due_jobs()
+
+    assert told_to(marcel) == [NEEDS_YOU]
+    assert marcel.jobs.phone_waits('ann') == {}

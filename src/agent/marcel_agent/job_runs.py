@@ -15,6 +15,10 @@ because it may repeat what the job read. A job is moved on before it runs: a job
 run again at once, and a restart in the middle does not run it twice, but a one-time job stopped by
 a restart is lost.
 
+What the phone is to be told is kept in the job file with what the job did, until it was told: a file
+that cannot be written, or a restart, puts it off and does not lose it. Only a stop between telling the
+phone and writing that down tells it twice: twice is better than never (MAR-73).
+
 Jobs run inside marcel-agent's one process, never beside it: the memory store has one writer.
 """
 
@@ -35,7 +39,7 @@ from pydantic_ai.usage import UsageLimits
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
-from marcel_agent.jobs import Job, Jobs, Outcome, UnreadableJobsError
+from marcel_agent.jobs import Job, Jobs, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
 
@@ -107,6 +111,9 @@ class JobRuns:
     """The time limit of one job's run, as of a member's turn."""
 
     _working: dict[str, asyncio.Task[None]] = field(default_factory=dict, init=False)
+    _phone_told: set[str] = field(default_factory=set, init=False)
+    """Runs the phone was told of, until the job file says so too: while it cannot be written, they are not
+    told again every round (MAR-73)."""
 
     async def run_due(self) -> None:
         """Runs every due job, and adds what jobs did to the conversations that are free, and waits until done."""
@@ -140,11 +147,12 @@ class JobRuns:
             if member is None or member_id in self._working:
                 continue
             try:
-                due, outcomes = self.jobs.due_of(member_id), self.jobs.outcomes(member_id)
+                due = self.jobs.due_of(member_id)
+                to_tell = self.jobs.outcomes(member_id) or self.jobs.phone_waits(member_id)
             except UnreadableJobsError as error:
                 _log.error('%s; they are skipped', error)
                 continue
-            if due or outcomes:
+            if due or to_tell:
                 task = asyncio.create_task(self._all_of(member, due))
                 self._working[member_id] = task
                 task.add_done_callback(functools.partial(self._done, member_id))
@@ -158,30 +166,39 @@ class JobRuns:
 
     async def _all_of(self, member: Member, due: list[Job]) -> None:
         # Started, but not finished, before this member's jobs were taken up here: a restart cut it off.
-        bodies = [self._cut_off(member.id, told) for told in self.jobs.outcomes(member.id) if told.text is None]
+        for told in self.jobs.outcomes(member.id):
+            if told.text is None:
+                cut_off = _CUT_OFF.format(instruction=told.instruction)
+                self.jobs.finish(member.id, told.id, cut_off, phone=JOB_FAILED)
         for job in due:
-            if (body := await self._do(member, job)) is not None:
-                bodies.append(body)
+            await self._do(member, job)
         # The note first, so it is there when the member looks; then the phone, once for the round.
         await self._tell(member.id)
-        if bodies:
-            await self.push.answered(member, body=min(bodies, key=_PRESSING.index))
+        await self._tell_the_phone(member)
 
-    def _cut_off(self, member_id: str, told: Outcome) -> str:
-        self.jobs.finish(member_id, told.id, _CUT_OFF.format(instruction=told.instruction))
-        return JOB_FAILED
-
-    async def _do(self, member: Member, job: Job) -> str | None:
-        """Runs the job, and says what the phone is to be told. None if it was cancelled meanwhile."""
+    async def _do(self, member: Member, job: Job) -> None:
+        """Runs the job, unless it was cancelled meanwhile, and keeps what it did and what the phone is to be told."""
         run = self.jobs.start(member.id, job)
         if run is None:
-            return None
+            return
         if self.jobs.now() - job.at > LATEST:
             text, body = _MISSED.format(due=_said(job.at), instruction=job.instruction), JOB_FAILED
         else:
             text, body = await self._run(member, job)
-        self.jobs.finish(member.id, run, text)
-        return body
+        self.jobs.finish(member.id, run, text, phone=body)
+
+    async def _tell_the_phone(self, member: Member) -> None:
+        """One notification for every run it was not told of yet, also those of a round that was broken off."""
+        waits = self.jobs.phone_waits(member.id)
+        if not waits:
+            return
+        says = {body for run, body in waits.items() if run not in self._phone_told}
+        if says:
+            # The fixed words only, never what the file says: an earlier Marcel may have had other words.
+            await self.push.answered(member, body=next((body for body in _PRESSING if body in says), JOB_DONE))
+            self._phone_told.update(waits)
+        self.jobs.phone_told(member.id, list(waits))
+        self._phone_told.difference_update(waits)
 
     async def _run(self, member: Member, job: Job) -> tuple[str, str]:
         """What the job answered, and what the member's phone is told."""
