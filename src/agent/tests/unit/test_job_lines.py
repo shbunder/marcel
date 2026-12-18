@@ -117,7 +117,8 @@ def failing_after(*calls: Call, hangs: bool = False) -> FunctionModel:
             return
         yield 'Almost done'
         if hangs:
-            await asyncio.sleep(30)
+            # Not a sleep: `let_the_server_wait` would end that too.
+            await asyncio.Event().wait()
         raise RuntimeError('the model went away')
 
     return FunctionModel(stream_function=reply)
@@ -143,14 +144,28 @@ def test_a_turn_that_fails_after_cancelling_a_job_puts_it_back_as_it_was(marcel:
 
 @pytest.mark.parametrize('first', ['add', 'cancel'])
 def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> None:
-    with start_marcel(Settings(max_seconds_per_turn=1)) as marcel:
+    # The test says when the ten minutes are over, and only once the job has been changed, so the computer's
+    # speed decides nothing.
+    ten_minutes = 600
+    with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
+        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
+        marcel.patience.seconds = 60
         kept = marcel.jobs.add('ann', 'Check the parcel.', datetime(2026, 12, 16, 9, 30), 'once')
         change = schedule() if first == 'add' else ('cancel_job', {'job_id': kept.id})
 
-        events = asked(marcel, model=failing_after(change, hangs=True))
+        with marcel.agent.override(model=failing_after(change, hangs=True)):
+            first_words = marcel.say_and_lose_the_connection('ann', 'Please', marcel_finishes=False)
+        assert first_words == 'Almost done'
+        # There is something to take back.
+        changed = ['Check the parcel.', BINS] if first == 'add' else []
+        assert [job.instruction for job in marcel.jobs.of('ann')] == changed
 
-        assert events[-1]['code'] == 'took_too_long'
+        marcel.let_the_server_wait(ten_minutes)
+        stuck = marcel.get_turn(token='ann-app-token')
+
+        assert events_in(stuck.text)[-1]['code'] == 'took_too_long'
         assert marcel.jobs.of('ann') == [kept]
+        assert lines_kept(marcel) == []
 
 
 def test_another_tools_line_for_the_app_is_not_taken_for_a_job_line() -> None:

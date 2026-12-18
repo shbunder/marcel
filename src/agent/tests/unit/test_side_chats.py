@@ -275,13 +275,22 @@ def test_side_chats_need_a_valid_token(marcel: AppDriver) -> None:
 # Turns: one at a time, replayed, limited in time
 
 
+def say_on_the_side_and_hang_up(marcel: AppDriver, side_chat: str, text: str) -> str:
+    """Send Ann's message in a side chat and hang up as soon as Marcel's first words arrive. Returns those words.
+    Marcel stays mid-sentence until `let_marcel_finish()`."""
+    marcel.model.hold()
+    arrived = ''
+    with marcel.client.stream('POST', f'/side-chats/{side_chat}/agent', json=turn_body(text), headers=ANN) as response:
+        for piece in response.iter_text():
+            arrived += piece
+            if 'TEXT_MESSAGE_CONTENT' in arrived:
+                break
+    return reply_text(arrived)
+
+
 def test_a_second_message_in_a_side_chat_is_refused_while_it_is_still_answering(marcel: AppDriver) -> None:
     side = marcel.start_side_chat('ann')
-    marcel.model.hold()
-    with marcel.client.stream('POST', f'/side-chats/{side}/agent', json=turn_body('First'), headers=ANN) as response:
-        for piece in response.iter_text():
-            if 'TEXT_MESSAGE_CONTENT' in piece:
-                break
+    say_on_the_side_and_hang_up(marcel, side, 'First')
 
     refused = marcel.post_side_turn(side, 'Second', token='ann-app-token')
     still_reading = marcel.client.get(f'/side-chats/{side}', headers=ANN).json()
@@ -315,14 +324,23 @@ def test_a_side_chat_turn_is_replayed_exactly_and_separately_from_the_main_one(m
 
 
 def test_a_side_chat_turn_that_takes_too_long_is_ended() -> None:
-    with start_marcel(Settings(max_seconds_per_turn=1)) as marcel:
+    # The test says when the ten minutes are over, and only once Marcel's first words are out, so the computer's
+    # speed decides nothing. Less than the standard limit, so a turn that kept to that one fails.
+    ten_minutes = 600
+    with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
+        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
+        marcel.patience.seconds = 60
         side = marcel.start_side_chat('ann')
-        marcel.model.hold()
+        assert say_on_the_side_and_hang_up(marcel, side, 'This one never finishes') == 'Heard 1. '
+        assert not marcel.model.stopped_mid_reply
 
-        stuck = marcel.post_side_turn(side, 'This one never finishes', token='ann-app-token')
+        marcel.let_the_server_wait(ten_minutes)
+        stuck = marcel.client.get(f'/side-chats/{side}/agent', headers=ANN)
 
+        assert reply_text(stuck.text) == 'Heard 1. '
         told = events_in(stuck.text)[-1]
         assert told['code'] == 'took_too_long'
+        assert marcel.model.stopped_mid_reply
         assert marcel.say_on_the_side('ann', side, 'Again') == 'Heard 1. Last: Again'
 
 
