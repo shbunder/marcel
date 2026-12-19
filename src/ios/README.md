@@ -115,6 +115,12 @@ new link to connect again"). The rows that open something have a chevron. Discon
 token and the address and goes back to the welcome screen. The app
 also goes back there by itself when the backend no longer knows the phone's token.
 
+**Large text.** When the phone is set to one of iOS's five largest text sizes ("Larger Accessibility Sizes"), rows in the sheet
+and in Connections put their sign and chevron above the words, so the words get the full width. What stands side by side
+on a connection's page goes one above the other, and its buttons come after the text instead of standing still at the
+foot. The sheet scrolls when it is taller than the screen. Signs in a round button grow until the circle is full. At
+ordinary sizes nothing of this shows.
+
 **Where the phone is (LOC-1).** Marcel can ask the phone where it is, when a question needs it ("the weather
 here"). The turn ends with that question; the app asks iOS (the first time, iOS asks the member's permission), and
 sends the answer as the next turn, so the member sees one reply. The answer is the town, the position to about a
@@ -237,15 +243,15 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 457 tests in five packages:
+`make -C src/ios test` runs 489 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
-| PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
+| PixelKit | 50 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
 | MarcelCore | 162 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
-| MarcelChat | 187 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
-| MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
+| MarcelChat | 190 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); the sheet and a connection's page at every text size; what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
+| MarcelWelcome | 21 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, the "No camera here" note at every text size, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
 version, iOS 26.4.1. On another version those tests stop and say so. After a deliberate change to how something

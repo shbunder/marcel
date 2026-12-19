@@ -96,7 +96,7 @@ final class SignInFormTests: XCTestCase {
 
         await form.send()
 
-        XCTAssertEqual(form.warning, .init(bold: "the vault did not accept that.",
+        XCTAssertEqual(form.warning, .init(bold: "The vault did not accept that.",
                                            text: "Check what you filled in and try again."))
         XCTAssertEqual(form.values, ["username": "ben", "password": ""])
         XCTAssertTrue(form.isOutlined(Sample.password))

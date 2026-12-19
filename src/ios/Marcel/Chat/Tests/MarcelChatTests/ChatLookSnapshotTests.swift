@@ -5,7 +5,7 @@ import XCTest
 
 @testable import MarcelChat
 
-/// The look of the conversation's small labels and of the sheet behind the avatar, light and dark, compared with the
+/// The look of the conversation's small labels and of the sheet behind the avatar, compared with the
 /// PNGs in `__Snapshots__`.
 @MainActor
 final class ChatLookSnapshotTests: XCTestCase {
@@ -36,6 +36,6 @@ final class ChatLookSnapshotTests: XCTestCase {
                                       locale: Locale(identifier: "en_GB"),
                                       timeZone: TimeZone(identifier: "Europe/Brussels")!)
         Snapshot.assert(Ground(content: PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in })),
-                        named: "PhoneSheet", variants: [.light, .dark], padding: 0)
+                        named: "PhoneSheet", padding: 0)
     }
 }

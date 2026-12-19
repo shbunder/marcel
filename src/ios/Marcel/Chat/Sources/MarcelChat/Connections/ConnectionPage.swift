@@ -128,6 +128,11 @@ public struct ConnectionPage: Equatable, Sendable {
         return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
     }
 
+    /// Words from a service standing on their own: a capital first, a full stop last.
+    static func wholeSentence(_ text: String) -> String {
+        sentence(text.prefix(1).uppercased() + text.dropFirst())
+    }
+
     /// A sentence ending in a full stop, without adding a second one.
     static func sentence(_ text: String) -> String {
         guard let last = text.last else { return text }

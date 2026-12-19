@@ -1,0 +1,77 @@
+import MarcelCore
+import PixelKit
+import SwiftUI
+import UIKit
+import XCTest
+
+@testable import MarcelChat
+
+/// Large text (MAR-99): what does not fit scrolls, and nothing is squeezed or covered. Measured on the real screens in a
+/// window, because the pictures draw a view as tall as it likes and so never show what a short sheet does to it.
+@MainActor
+final class LargeTextTests: XCTestCase {
+    private var window: UIWindow?
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+    }
+
+    /// Shows `view` in a window of this height and returns its scroll view, or nil when it has none.
+    private func scrollView(of view: some View, height: CGFloat) -> UIScrollView? {
+        window?.isHidden = true
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: height))
+        let host = UIHostingController(rootView: view)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        func find(_ view: UIView) -> UIScrollView? {
+            (view as? UIScrollView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return find(host.view)
+    }
+
+    /// How tall `view` is when nothing limits it.
+    private func wanted(_ view: some View) -> CGFloat {
+        UIHostingController(rootView: view)
+            .sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
+    }
+
+    private let phone = PairedBackend(address: URL(string: "https://marcel.example")!)
+
+    func testTheSheetGivesEveryRowItsFullHeightAndScrollsAtEveryTextSize() throws {
+        // Half an iPhone 17's screen: what the sheet gets before it is measured.
+        let half: CGFloat = 400
+        for size in DynamicTypeSize.allCases {
+            let sheet = PhoneSheet(name: "Juno", phone: phone, disconnect: {}).dynamicTypeSize(size)
+            let content = PhoneSheetContent(name: "Juno", rows: PhoneSheetRow.rows(phone: phone, connectionsLine: nil),
+                                            close: {}, tap: { _ in }).dynamicTypeSize(size)
+            let scroll = try XCTUnwrap(scrollView(of: sheet, height: half), "\(size): the sheet cannot scroll")
+            XCTAssertEqual(scroll.contentSize.height, wanted(content), accuracy: 1, "\(size): the rows are squeezed")
+        }
+    }
+
+    private func page(_ connection: Connection, _ size: DynamicTypeSize) async throws -> UIScrollView {
+        let client = HandConnections()
+        client.listIs([connection])
+        let model = ConnectionsModel(client: client)
+        await model.load()
+        let screen = ConnectionDetailScreen(model: model, id: connection.id, back: {}, openForm: {}).dynamicTypeSize(size)
+        return try XCTUnwrap(scrollView(of: screen, height: 800))
+    }
+
+    /// At an ordinary size the buttons stand still at the foot of the page. Large ones would cover most of it, so they
+    /// scroll along, under the text.
+    func testOnAConnectionsPageLargeButtonsScrollAlongInsteadOfCoveringTheText() async throws {
+        for connection in [Sample.vault, Sample.make("vault", .on)] {
+            let ordinary = try await page(connection, .large)
+            XCTAssertGreaterThan(ordinary.adjustedContentInset.bottom, 52, "\(connection.state)")
+            for size in DynamicTypeSize.allCases where size.isAccessibilitySize {
+                let large = try await page(connection, size)
+                XCTAssertLessThan(large.adjustedContentInset.bottom, 40, "\(connection.state), \(size)")
+            }
+        }
+    }
+}

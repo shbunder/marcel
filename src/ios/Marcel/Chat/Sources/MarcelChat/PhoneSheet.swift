@@ -43,7 +43,7 @@ struct PhoneSheetRow: Identifiable, Equatable {
 }
 
 /// Behind the avatar (wireframe A): the avatar and the assistant's name with a close button, then one card of rows.
-/// Only as tall as what is in it.
+/// Only as tall as what is in it; what does not fit the screen scrolls.
 struct PhoneSheet: View {
     var name: String
     var phone: PairedBackend?
@@ -58,23 +58,26 @@ struct PhoneSheet: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        PhoneSheetContent(name: name, rows: PhoneSheetRow.rows(phone: phone, connectionsLine: connections?.sheetLine),
-                          close: close) { row in
-            switch row {
-            case .connections: openConnections()
-            case .settings: openSettings()
-            case .disconnect: confirming = true
-            case .thisPhone: break
+        // In a scroll view the content gets the height it asks for, also while the sheet is still half the screen.
+        ScrollView {
+            PhoneSheetContent(name: name, rows: PhoneSheetRow.rows(phone: phone, connectionsLine: connections?.sheetLine),
+                              close: close) { row in
+                switch row {
+                case .connections: openConnections()
+                case .settings: openSettings()
+                case .disconnect: confirming = true
+                case .thisPhone: break
+                }
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
         }
+        .scrollBounceBehavior(.basedOnSize)
         .task { await connections?.load() }
         .confirmationDialog("Disconnect this phone?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive, action: disconnect)
         } message: {
             Text("To connect it again you need a new link from the person who runs Marcel at home.")
         }
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
-        .frame(maxHeight: .infinity, alignment: .top)
         .background(Neutral.background(scheme).color.ignoresSafeArea())
         // As tall as the content once it is measured; half the screen for the moment before.
         .presentationDetents(height.map { [.height($0)] } ?? [.medium])
@@ -114,6 +117,7 @@ struct PhoneSheetContent: View {
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.footnote.weight(.bold))
+                        .staysInItsCircle()
                         .foregroundStyle(Neutral.quiet(scheme).color)
                         .frame(width: 30, height: 30)
                         .background(ConnectionColors.surface(scheme).color, in: Circle())
@@ -154,12 +158,9 @@ struct SheetRowView: View {
     }
 
     private var content: some View {
-        HStack(spacing: 12) {
-            Image(systemName: row.sign)
-                .font(.title3)
-                .foregroundStyle(Neutral.text(scheme).color)
-                .frame(width: 32)
-                .accessibilityHidden(true)
+        SignedRow(chevron: row.opens) {
+            RowSign(name: row.sign)
+        } words: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
                     .font(.body.weight(.semibold))
@@ -169,13 +170,6 @@ struct SheetRowView: View {
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-            }
-            Spacer(minLength: 0)
-            if row.opens {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Neutral.quiet(scheme).color)
-                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 16)

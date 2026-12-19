@@ -336,6 +336,8 @@ public struct ChatComposerField<Accessory: View>: View {
             Button(action: send) {
                 Image(systemName: "arrow.up")
                     .font(.body.weight(.bold))
+                    // It grows with the text until the circle is full.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .foregroundStyle(sendInk(palette).color)
                     .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
                     .background(sendFill(palette).color, in: Circle())
