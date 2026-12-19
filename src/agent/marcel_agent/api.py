@@ -431,8 +431,11 @@ def _conversation(
         # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
         # both, never in neither (JOB-2b).
         waiting = _waiting(answering.jobs, member)
+        # Also before it: of a turn that ends meanwhile the app then hears "still answering", never "not there, and not
+        # answering", after which it would send the message again (MAR-98).
+        running = turns.running(member.id)
         entries = await conversations.of(member.id).load_entries(member.id, scope=member.id, limit=limit) or []
-        so_far = history.for_the_app(entries, running=turns.running(member.id))
+        so_far = history.for_the_app(entries, running=running)
         so_far = history.with_waiting_jobs(so_far, waiting, entries)
         # Read again on every load, so the app shows a change made by the owner or on another phone.
         return {**so_far, 'assistant': _assistant(member)}
