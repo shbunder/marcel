@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.test import TestModel
@@ -216,3 +217,27 @@ def test_the_line_that_announces_a_rename_is_not_shown_to_the_member(marcel: App
         ('user', 'Renamed'),
         ('assistant', 'Heard 2. Last: Renamed'),
     ]
+
+
+def test_a_turn_that_ends_while_the_conversation_is_read_is_not_taken_for_one_that_never_was(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Told "not there, and not answering", the app would send the message again (MAR-98)."""
+    marcel.say_and_lose_the_connection('ann', 'Buy milk', marcel_finishes=False)
+    store = marcel.conversations.of('ann')
+    read = store.load_entries
+
+    async def read_just_before_the_end(
+        conversation_id: str, *, limit: int | None = None, scope: str | None = None
+    ) -> list[ConversationEntry] | None:
+        entries = await read(conversation_id, limit=limit, scope=scope)
+        marcel.model.release()
+        turn = marcel.server.state.turns.latest('ann')
+        await turn.ended()
+        return entries
+
+    monkeypatch.setattr(store, 'load_entries', read_just_before_the_end)
+
+    given = marcel.client.get('/conversation', headers=ANN).json()
+
+    assert (given['messages'], given['running']) == ([], True)

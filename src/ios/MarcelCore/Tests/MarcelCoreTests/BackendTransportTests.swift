@@ -118,6 +118,93 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(Set(ids).count, 2)
     }
 
+    func testAMessageAndItsTurnGoUnderTheIdItWasGiven() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.send("One", id: "the-id", earlier: []))
+
+        XCTAssertEqual(server.requests.map(\.path), ["/agent"], "a new message is not looked up first")
+        XCTAssertEqual(server.requests.first?.json?["runId"] as? String, "the-id")
+        let messages = server.requests.first?.json?["messages"] as? [[String: Any]]
+        XCTAssertEqual(messages?.first?["id"] as? String, "the-id")
+    }
+
+    // MARK: A message sent before (MAR-98)
+
+    private func conversation(holding id: String, running: Bool = false) -> StubServer.Answer {
+        .status(200, #"{"messages": [{"id": "\#(id)", "role": "user", "content": "Hi"}], "times": {}, "running": \#(running)}"#)
+    }
+
+    private func posts() -> Int { server.requests.filter { $0.method == "POST" }.count }
+
+    func testAMessageTheBackendHasIsNotSentAgain() async {
+        server.on("GET /conversation", conversation(holding: "try-1"))
+
+        let error = await failure(of: transport.send("Hi", id: "try-3", earlier: ["try-1", "try-2"]))
+
+        XCTAssertEqual(error as? TransportError, .alreadyArrived)
+        XCTAssertEqual(posts(), 0)
+        XCTAssertEqual(server.requests.first?.query, "limit=200", "as far back as the backend gives")
+    }
+
+    func testWhichOfTheseMessagesTheBackendHasIsLookedUpAsFarBackAsItGives() async throws {
+        server.on("GET /conversation", conversation(holding: "try-1"))
+
+        let there = try await transport.has(["try-1", "try-2"])
+
+        XCTAssertEqual(there, ["try-1"])
+        XCTAssertEqual(server.requests.first?.query, "limit=200")
+    }
+
+    func testAMessageTheBackendDoesNotHaveIsSentUnderItsNewId() async throws {
+        server.on("GET /conversation", conversation(holding: "another"))
+        answerTurns(with: "plain-reply.sse")
+
+        let last = replies(try await updates(transport.send("Hi", id: "try-2", earlier: ["try-1"]))).last
+
+        XCTAssertEqual(last?.outcome, .finished)
+        XCTAssertEqual(server.requests.map { "\($0.method) \($0.path)" }, ["GET /conversation", "POST /agent"])
+        XCTAssertEqual(server.requests.last?.json?["runId"] as? String, "try-2")
+    }
+
+    func testWhileMarcelIsAnsweringAnEarlierTryMayBeWhatItAnswersSoNothingIsSent() async {
+        server.on("GET /conversation", conversation(holding: "another", running: true))
+
+        let error = await failure(of: transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(error as? TransportError, .busy)
+        XCTAssertEqual(posts(), 0)
+    }
+
+    func testTheBackendIsAskedAgainWhileItIsOutOfReachAndThenTheMessageIsSent() async throws {
+        server.on("GET /conversation", .offline, .offline, conversation(holding: "another"))
+        answerTurns(with: "plain-reply.sse")
+
+        let all = try await updates(transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(all.filter { $0 == .reconnecting }.count, 2)
+        XCTAssertEqual(posts(), 1)
+    }
+
+    func testLookingAMessageUpOnAPhoneTheBackendNoLongerKnowsIsSignedOutAtOnce() async {
+        server.on("GET /conversation", .status(401))
+
+        let error = await failure(of: transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(error as? TransportError, .signedOut)
+        XCTAssertEqual(server.requests.count, 1)
+    }
+
+    func testWhenNobodyCanTellWhetherItArrivedItIsNotSent() async {
+        server.on("GET /conversation", .offline)
+
+        let error = await failure(of: transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(error as? TransportError, .unreachable)
+        XCTAssertEqual(server.requests.count, 4, "at once, and once per delay")
+        XCTAssertEqual(posts(), 0)
+    }
+
     func testTheReplyGrowsUpdateByUpdateAndEndsFinished() async throws {
         answerTurns(with: "plain-reply.sse")
 

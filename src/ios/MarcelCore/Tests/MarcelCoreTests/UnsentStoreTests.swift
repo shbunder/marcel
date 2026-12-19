@@ -42,6 +42,13 @@ final class UnsentStoreTests: XCTestCase {
         XCTAssertEqual(store.load(), [UnsentMessage(id: "2", text: "b", reason: "r", code: nil)])
     }
 
+    func testTheIdsOfEarlierTriesAreKept() {
+        let store = UserDefaultsUnsentStore(defaults: defaults)
+        store.save([UnsentMessage(id: "3", text: "a", reason: "r", earlier: ["1", "2"])])
+        XCTAssertEqual(store.load().map(\.ids), [["1", "2", "3"]])
+        XCTAssertEqual(UnsentMessage(id: "1", text: "a", reason: "r").ids, ["1"])
+    }
+
     func testOnlyADailyLimitCannotBeTriedAgain() {
         XCTAssertFalse(UnsentMessage(text: "a", reason: "r", code: "daily_limit").canTryAgain)
         XCTAssertTrue(UnsentMessage(text: "a", reason: "r", code: "failed").canTryAgain)
