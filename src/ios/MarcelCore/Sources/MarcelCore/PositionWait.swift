@@ -7,7 +7,8 @@ import Foundation
 /// - iOS's "Allow Marcel to use your location?" is on screen: up to two minutes from when it came up, so the member
 ///   may take their time. Allowing it in time gives the place.
 /// - Once that question is closed: 10 seconds more for the place.
-/// - Never past 130 seconds from the start, whatever iOS does.
+/// - The place never comes later than 130 seconds from the start, whatever iOS does. The town's name may take
+///   3 seconds more (PhoneLocator), so the whole answer may take about 133 seconds.
 ///
 /// Thread-safe: iOS reports on its own threads, and the answer is read from another one.
 public final class PositionWait<Fix: Sendable>: @unchecked Sendable {
@@ -30,7 +31,7 @@ public final class PositionWait<Fix: Sendable>: @unchecked Sendable {
     public static var patience: Duration { .seconds(10) }
     /// Time to wait while iOS's question is on screen.
     public static var questionLimit: Duration { .seconds(120) }
-    /// The most any wait lasts, from its start.
+    /// The latest the place can come, from the start of the wait. Not the whole answer: the town's name adds up to 3 s.
     public static var hardLimit: Duration { .seconds(130) }
 
     private let lock = NSLock()

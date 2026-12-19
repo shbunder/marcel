@@ -256,6 +256,22 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertEqual(rows.last?.text, "Let me look.\n\nMarcel was waiting for an answer from your phone.")
     }
 
+    /// MAR-121 review: a real approval that is open is what the member must answer, so its sentence alone shows,
+    /// even when the same reply also holds an unanswered question for the phone.
+    func testAnOpenApprovalShowsItsSentenceAloneNotThePhoneSentence() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Mail the plumber and is it dry?"},
+            {"id": "b", "role": "assistant", "content": "Let me look.", "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "send_mail", "arguments": "{}"}},
+                {"id": "t2", "type": "function", "function": {"name": "phone_location", "arguments": "{}"}}]}
+        ], "times": {}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.last?.text, "Let me look.\n\n" + Reply.approvalsComeLater)
+    }
+
     func testAStepThatWaitsForTheMembersYesDoesNotWaitForThePhone() throws {
         XCTAssertNil(try waiting(tool: "send_mail"))
     }

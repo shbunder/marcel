@@ -150,12 +150,12 @@ private struct ReplySoFar {
     }
 
     func row(assistant: String) -> ChatMessage {
-        // A tool call nobody answered either waits for the phone (MAR-120), or for the member's say-so.
+        // A tool call nobody answered waits for the member's say-so, or else for the phone (MAR-120). An open
+        // approval is what the member must answer, so its sentence alone shows (MAR-121 review).
         var shown = paragraphs
         if waiting.values.contains(where: { !PhoneAnswer.tools.contains($0) }) {
             shown.append(Reply.approvalsComeLater(assistant: assistant))
-        }
-        if waiting.values.contains(where: PhoneAnswer.tools.contains) {
+        } else if waiting.values.contains(where: PhoneAnswer.tools.contains) {
             shown.append(Reply.waitingForThePhone)
         }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
