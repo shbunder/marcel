@@ -79,6 +79,14 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(below, -1, "\(when): not past the end", line: line)
     }
 
+    /// Like `assertAtTheEnd`, but first lets the list come to rest. A reload that changes the length of the conversation
+    /// moves the end for a moment (MAR-131: up to about 0.3 s), so the place is read once it has settled, up to 3 seconds.
+    /// The limit is the same, and a place that never settles still fails.
+    private func settledAtTheEnd(_ when: String, line: UInt = #line) async {
+        for _ in 1...20 where !(below <= FeedMetrics.inset + 1 && below >= -1) { await settle() }
+        assertAtTheEnd(when, line: line)
+    }
+
     func testOpeningShowsTheNewest() async throws {
         try await open()
         assertAtTheEnd("just opened")
@@ -254,10 +262,10 @@ final class ChatScrollTests: XCTestCase {
             await sendAndHearALongAnswer()
             transport.fail("Something went wrong.")
             await settle()
-            assertAtTheEnd("the message failed")
+            await settledAtTheEnd("the message failed")
             model.dismiss(try XCTUnwrap(model.unsent.last).id)
             await settle()
-            assertAtTheEnd("dismissed")
+            await settledAtTheEnd("dismissed")
         }
         for count in [4, 12, 1, 0, 12, 2] {
             transport.conversationIs(Array(old.suffix(count)))
@@ -266,7 +274,7 @@ final class ChatScrollTests: XCTestCase {
             // Older messages already shown stay above the newest ones (MAR-107), so the newest ones are checked, not the count.
             XCTAssertEqual(model.messages.suffix(count).map(\.id), old.suffix(count).map(\.id))
             XCTAssertEqual(model.messages.map(\.id), old.suffix(model.messages.count).map(\.id))
-            assertAtTheEnd("\(count) messages")
+            await settledAtTheEnd("\(count) messages")
         }
     }
 
