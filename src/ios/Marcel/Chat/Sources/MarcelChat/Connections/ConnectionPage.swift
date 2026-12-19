@@ -128,9 +128,11 @@ public struct ConnectionPage: Equatable, Sendable {
         return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
     }
 
-    /// Words from a service standing on their own: a capital first, a full stop last.
+    /// Words from a service standing on their own: a capital first, a full stop last. A first word with a capital further
+    /// on is a name ("iCloud") and keeps its spelling.
     static func wholeSentence(_ text: String) -> String {
-        sentence(text.prefix(1).uppercased() + text.dropFirst())
+        let isName = text.prefix { !$0.isWhitespace }.contains(where: \.isUppercase)
+        return sentence(isName ? text : text.prefix(1).uppercased() + text.dropFirst())
     }
 
     /// A sentence ending in a full stop, without adding a second one.

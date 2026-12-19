@@ -79,8 +79,12 @@ struct PhoneSheet: View {
             Text("To connect it again you need a new link from the person who runs Marcel at home.")
         }
         .background(Neutral.background(scheme).color.ignoresSafeArea())
-        // As tall as the content once it is measured; half the screen for the moment before.
-        .presentationDetents(height.map { [.height($0)] } ?? [.medium])
+        .presentationDetents(Self.detents(height: height))
+    }
+
+    /// As tall as the content once it is measured; half the screen for the moment before.
+    nonisolated static func detents(height: CGFloat?) -> Set<PresentationDetent> {
+        height.map { [.height($0)] } ?? [.medium]
     }
 
     /// The backend's address as a person reads it: no scheme for https, the port when there is one.

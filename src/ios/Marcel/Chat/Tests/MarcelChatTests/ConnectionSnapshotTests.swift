@@ -59,7 +59,7 @@ final class ConnectionSnapshotTests: XCTestCase {
             Snapshot.assert(screen(VStack(spacing: 24) {
                 ConnectionDetailContent(page: page)
                 ConnectionButtons(page: page) { _ in }
-            }), named: name, variants: [.light, .largestText], padding: 0)
+            }), named: name, variants: [.light, .largestOrdinaryText, .firstLargeText, .largestText], padding: 0)
         }
     }
 

@@ -12,12 +12,20 @@ import XCTest
 /// `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, look at the new PNGs, and commit them.
 /// A missing reference is recorded and fails the test, so a new snapshot is never silently accepted.
 enum Snapshot {
-    /// The three looks every component is checked in.
+    /// The three looks every component is checked in, and the two text sizes between which rows change their layout.
     enum Variant: String, CaseIterable {
         case light, dark, largestText = "ax5"
+        case largestOrdinaryText = "xxxl", firstLargeText = "ax1"
+
+        static let allCases: [Variant] = [.light, .dark, .largestText]
 
         var scheme: ColorScheme { self == .dark ? .dark : .light }
-        var dynamicType: DynamicTypeSize { self == .largestText ? .accessibility5 : .large }
+        var dynamicType: DynamicTypeSize { switch self {
+        case .light, .dark: .large
+        case .largestOrdinaryText: .xxxLarge
+        case .firstLargeText: .accessibility1
+        case .largestText: .accessibility5
+        } }
     }
 
     static let width: CGFloat = 390

@@ -45,32 +45,57 @@ final class LargeTextTests: XCTestCase {
         // Half an iPhone 17's screen: what the sheet gets before it is measured.
         let half: CGFloat = 400
         for size in DynamicTypeSize.allCases {
-            let sheet = PhoneSheet(name: "Juno", phone: phone, disconnect: {}).dynamicTypeSize(size)
-            let content = PhoneSheetContent(name: "Juno", rows: PhoneSheetRow.rows(phone: phone, connectionsLine: nil),
-                                            close: {}, tap: { _ in }).dynamicTypeSize(size)
+            let connections = ConnectionsModel(client: HandConnections())
+            let sheet = PhoneSheet(name: "Juno", phone: phone, connections: connections, disconnect: {})
+                .dynamicTypeSize(size)
+            let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: connections.sheetLine)
+            XCTAssertEqual(rows.count, 4)
+            let content = PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in }).dynamicTypeSize(size)
             let scroll = try XCTUnwrap(scrollView(of: sheet, height: half), "\(size): the sheet cannot scroll")
             XCTAssertEqual(scroll.contentSize.height, wanted(content), accuracy: 1, "\(size): the rows are squeezed")
+            XCTAssertTrue(scroll.isScrollEnabled, "\(size)")
         }
     }
 
-    private func page(_ connection: Connection, _ size: DynamicTypeSize) async throws -> UIScrollView {
+    func testTheSheetIsAsTallAsItsContentOnceMeasured() {
+        XCTAssertEqual(PhoneSheet.detents(height: 312), [.height(312)])
+        XCTAssertEqual(PhoneSheet.detents(height: nil), [.medium])
+    }
+
+    func testEveryRowThatOpensSomethingDoesSoAtTheLargestText() {
+        var tapped: [PhoneSheetRow.ID] = []
+        let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: "Your sign-ins")
+        let found = VoiceOverTree.elements(of: PhoneSheetContent(name: "Juno", rows: rows, close: {}) { tapped.append($0) }
+            .dynamicTypeSize(.accessibility5))
+        for title in ["Connections", "Settings", "Disconnect this phone"] {
+            XCTAssertEqual(found.first { $0.isButton && $0.label.hasPrefix(title) }?.activate(), true, title)
+        }
+        XCTAssertEqual(tapped, [.connections, .settings, .disconnect])
+    }
+
+    private func page(_ connection: Connection, _ size: DynamicTypeSize) async throws -> (UIScrollView, ConnectionPage) {
         let client = HandConnections()
         client.listIs([connection])
         let model = ConnectionsModel(client: client)
         await model.load()
         let screen = ConnectionDetailScreen(model: model, id: connection.id, back: {}, openForm: {}).dynamicTypeSize(size)
-        return try XCTUnwrap(scrollView(of: screen, height: 800))
+        return (try XCTUnwrap(scrollView(of: screen, height: 800)), try XCTUnwrap(model.page(connection.id)))
     }
 
     /// At an ordinary size the buttons stand still at the foot of the page. Large ones would cover most of it, so they
     /// scroll along, under the text.
     func testOnAConnectionsPageLargeButtonsScrollAlongInsteadOfCoveringTheText() async throws {
         for connection in [Sample.vault, Sample.make("vault", .on)] {
-            let ordinary = try await page(connection, .large)
+            let (ordinary, _) = try await page(connection, .large)
             XCTAssertGreaterThan(ordinary.adjustedContentInset.bottom, 52, "\(connection.state)")
             for size in DynamicTypeSize.allCases where size.isAccessibilitySize {
-                let large = try await page(connection, size)
+                let (large, shown) = try await page(connection, size)
                 XCTAssertLessThan(large.adjustedContentInset.bottom, 40, "\(connection.state), \(size)")
+                let text = wanted(ConnectionDetailContent(page: shown).padding(ConnectionMetrics.inset).dynamicTypeSize(size))
+                let buttons = wanted(ConnectionButtons(page: shown) { _ in }.padding(ConnectionMetrics.inset)
+                    .dynamicTypeSize(size))
+                XCTAssertGreaterThanOrEqual(large.contentSize.height + 1, text + buttons,
+                                            "\(connection.state), \(size): the buttons are not on the page")
             }
         }
     }

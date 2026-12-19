@@ -55,6 +55,7 @@ struct SignedRow<Sign: View, Words: View>: View {
                 }
                 words.frame(maxWidth: .infinity, alignment: .leading)
             }
+            .fixedSize(horizontal: false, vertical: true)
         } else {
             HStack(spacing: 12) {
                 sign
@@ -100,6 +101,8 @@ struct PairRow<First: View, Second: View>: View {
                 first
                 second
             }
+            // Large text takes more lines, never an ellipsis.
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(alignment: alignment, spacing: 12) {

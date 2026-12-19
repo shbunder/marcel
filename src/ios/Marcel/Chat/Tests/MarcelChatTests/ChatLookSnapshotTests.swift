@@ -36,6 +36,7 @@ final class ChatLookSnapshotTests: XCTestCase {
                                       locale: Locale(identifier: "en_GB"),
                                       timeZone: TimeZone(identifier: "Europe/Brussels")!)
         Snapshot.assert(Ground(content: PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in })),
-                        named: "PhoneSheet", padding: 0)
+                        named: "PhoneSheet", variants: Snapshot.Variant.allCases + [.largestOrdinaryText, .firstLargeText],
+                        padding: 0)
     }
 }
