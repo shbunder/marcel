@@ -99,4 +99,49 @@ final class LargeTextTests: XCTestCase {
             }
         }
     }
+
+    /// Scrolls the step down, moves on, and checks the next step opens at its top (MAR-105): the position of the step
+    /// before must not carry over.
+    func testEachStepOfCreatingOpensAtItsTopAtEveryTextSize() async throws {
+        for size in DynamicTypeSize.allCases {
+            let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+            let create = CreateMarcel(model: model)
+            let screen = CreateMarcelScreen(create: create) {}.dynamicTypeSize(size)
+            _ = try XCTUnwrap(scrollView(of: screen, height: 400), "\(size): no scroll view")
+            // The scroll view on screen now: a step may replace it, so it is looked up again each time.
+            func onScreen() throws -> UIScrollView {
+                func find(_ view: UIView) -> UIScrollView? {
+                    (view as? UIScrollView) ?? view.subviews.lazy.compactMap(find).first
+                }
+                let root = try XCTUnwrap(window?.rootViewController?.view)
+                return try XCTUnwrap(find(root), "\(size): no scroll view")
+            }
+            func scrollToBottom() throws {
+                let scroll = try onScreen()
+                scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height), animated: false)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            }
+            func settle() {
+                window?.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            }
+
+            try scrollToBottom()
+            await create.next()
+            settle()
+            XCTAssertEqual(create.part, .name, "\(size)")
+            var scroll = try onScreen()
+            XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1,
+                           "\(size): step 2 opened scrolled down")
+
+            try scrollToBottom()
+            model.name = "Juno"
+            await create.next()
+            settle()
+            XCTAssertEqual(create.part, .tone, "\(size)")
+            scroll = try onScreen()
+            XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1,
+                           "\(size): step 3 opened scrolled down")
+        }
+    }
 }
