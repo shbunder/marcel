@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, NotRequired, TypedDict
 
-from made_up_family.bank import AccountBalance, Bank, Payee, Transaction, the_bank
+from made_up_family.bank import AccountBalance, Bank, Payee, PreparedPayment, Transaction, the_bank
 from made_up_family.home import FrontDoor, Heating, Home, HomeStatus, Light, the_home
 from made_up_family.refused import RefusedError
 
@@ -226,6 +226,11 @@ class World:
 
     def bank_transactions(self, member: str, account_id: str) -> list[Transaction]:
         return self._bank.transactions_of(member, account_id)
+
+    def bank_prepare_payment(
+        self, member: str, from_account: str, payee_id: str, amount: str, reference: str
+    ) -> PreparedPayment:
+        return self._bank.prepare(member, from_account, payee_id, amount, reference)
 
     def bank_payees(self) -> list[Payee]:
         return list(self._bank.payees)

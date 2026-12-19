@@ -6,9 +6,9 @@ from the shared account, and the insurer "Verzekeringen Leye" is spelled like "V
 but has another account number, on purpose. Reading changes nothing.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import TypedDict
 
 from made_up_family.refused import RefusedError
@@ -42,12 +42,52 @@ class Payee(TypedDict):
     account: str
 
 
+class PreparedPayment(TypedDict):
+    """A payment someone prepared. Nobody sends it: it moves no money, and changes no balance."""
+
+    id: str
+    day: str
+    from_account: str
+    payee: str
+    account: str
+    amount: str
+    reference: str
+    by: str
+    """Who prepared it: the member's id."""
+
+
 @dataclass
 class Bank:
     """The family's accounts and payees, as they are now."""
 
     accounts: list[Account]
     payees: list[Payee]
+    prepared: list[PreparedPayment] = field(default_factory=list)
+    today: date = date.min
+
+    def prepare(self, member: str, from_account: str, payee_id: str, amount: str, reference: str) -> PreparedPayment:
+        """Prepare a payment from an account the member may see, to a payee there is. Sends nothing."""
+        visible = [account['id'] for account in self.visible(member)]
+        if from_account not in visible:
+            raise RefusedError(f'There is no account {from_account} in your bank.')
+        payee = next((p for p in self.payees if p['id'] == payee_id), None)
+        if payee is None:
+            raise RefusedError(f'There is no payee {payee_id} in the bank.')
+        value = _euros(amount)
+        if value is None:
+            raise RefusedError('An amount is given in euros, as 210.40.')
+        payment = PreparedPayment(
+            id=f'payment-{len(self.prepared) + 1}',
+            day=self.today.isoformat(),
+            from_account=from_account,
+            payee=payee['name'],
+            account=payee['account'],
+            amount=f'{value:.2f}',
+            reference=reference,
+            by=member,
+        )
+        self.prepared.append(payment)
+        return payment
 
     def visible(self, member: str) -> list[Account]:
         """The accounts a member may see: their own and the shared one."""
@@ -69,7 +109,19 @@ class Bank:
         return {
             'accounts': [{**account, 'transactions': list(account['transactions'])} for account in self.accounts],
             'payees': [dict(payee) for payee in self.payees],
+            'prepared': [dict(payment) for payment in self.prepared],
         }
+
+
+def _euros(amount: str) -> Decimal | None:
+    """The amount as euros and cents, or None when it is not a positive amount of cents."""
+    try:
+        value = Decimal(amount)
+    except InvalidOperation:
+        return None
+    if not value.is_finite() or value <= 0 or value != value.quantize(Decimal('0.01')):
+        return None
+    return value
 
 
 def _balance(account: Account) -> str:
@@ -127,6 +179,7 @@ def the_bank(today: date) -> Bank:
             Account(id='pieter-current', name="Pieter's account", owner='pieter', transactions=pieter),
             Account(id='shared-household', name='Shared household', owner='shared', transactions=shared),
         ],
+        today=today,
         payees=[
             Payee(id='groene-stroom', name='Groene Stroom Gent', account='GS-1184-2207'),
             Payee(id='leie', name='Verzekeringen Leie', account='VL-5520-0931'),

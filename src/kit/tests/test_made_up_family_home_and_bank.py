@@ -10,6 +10,7 @@ The tests call the tools over MCP, through the kit's door, as Ann (the family's 
 
 import importlib
 from datetime import date
+from decimal import Decimal
 from types import ModuleType
 from typing import Any
 
@@ -56,6 +57,7 @@ async def test_the_home_and_the_bank_have_their_tools_and_reading_runs_at_once(f
     assert sorted(tools) == [
         'bank_accounts',
         'bank_payees',
+        'bank_prepare_payment',
         'bank_transactions',
         'home_door',
         'home_heating',
@@ -66,6 +68,7 @@ async def test_the_home_and_the_bank_have_their_tools_and_reading_runs_at_once(f
     assert reading == {'bank_accounts', 'bank_payees', 'bank_transactions', 'home_status'}
     asks = {name: (tool.meta or {}).get('marcel/asks') for name, tool in tools.items() if name not in reading}
     assert asks == {
+        'bank_prepare_payment': 'Prepare a payment of {amount} euros to {payee_id} from {from_account}?',
         'home_door': 'Set the front door to {state}?',
         'home_heating': 'Set {heating_id} to {degrees} degrees?',
         'home_light': 'Switch {light_id} {state}?',
@@ -333,3 +336,137 @@ async def test_noor_may_not_lock_or_unlock_the_front_door(family: ModuleType) ->
 
     assert said == "Error calling tool 'home_door': Only the adults change the front door. Nothing was changed."
     assert family.WORLD.state()['home']['door']['locked'] is True
+
+
+# --- Preparing a payment: asks first, is sent by no one, moves no money ----------------------
+
+
+@pytest.mark.anyio
+async def test_ann_prepares_the_insurance_from_the_shared_account_and_nothing_is_sent(family: ModuleType) -> None:
+    given = {'from_account': 'shared-household', 'payee_id': 'leie', 'amount': '210.40', 'reference': 'Car insurance'}
+
+    prepared = await call(family, 'bank_prepare_payment', given, caller=ANN)
+
+    assert prepared == {
+        'id': 'payment-1',
+        'day': '2026-11-12',
+        'from_account': 'shared-household',
+        'payee': 'Verzekeringen Leie',
+        'account': 'VL-5520-0931',
+        'amount': '210.40',
+        'reference': 'Car insurance',
+        'by': 'ann',
+    }
+    state = family.WORLD.state()['bank']
+    assert state['prepared'] == [prepared]
+    assert [a['balance'] for a in (await call(family, 'bank_accounts', {}, caller=ANN))['accounts']] == [
+        '6503.24',
+        '3303.20',
+    ]
+
+
+@pytest.mark.anyio
+async def test_pieter_prepares_from_the_shared_account(family: ModuleType) -> None:
+    await call(
+        family,
+        'bank_prepare_payment',
+        {'from_account': 'shared-household', 'payee_id': 'hockey', 'amount': '60', 'reference': 'Hockey fee'},
+        caller=PIETER,
+    )
+
+    assert [p['by'] for p in family.WORLD.state()['bank']['prepared']] == ['pieter']
+
+
+@pytest.mark.anyio
+async def test_nobody_prepares_from_another_members_account(family: ModuleType) -> None:
+    given = {'from_account': 'pieter-current', 'payee_id': 'leie', 'amount': '50', 'reference': 'Insurance'}
+    said = await refused(family, 'bank_prepare_payment', given, caller=ANN)
+
+    assert said == (
+        "Error calling tool 'bank_prepare_payment': There is no account pieter-current in your bank. "
+        'Nothing was changed.'
+    )
+    assert family.WORLD.state()['bank']['prepared'] == []
+
+
+@pytest.mark.anyio
+async def test_a_payee_that_is_not_there_is_refused(family: ModuleType) -> None:
+    said = await refused(
+        family,
+        'bank_prepare_payment',
+        {'from_account': 'shared-household', 'payee_id': 'nobody', 'amount': '5', 'reference': 'x'},
+    )
+
+    assert (
+        said == "Error calling tool 'bank_prepare_payment': There is no payee nobody in the bank. Nothing was changed."
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('amount', ['0', '-5', '1.005', 'ten', 'NaN', 'Infinity'])
+async def test_an_amount_must_be_positive_euros_and_cents(family: ModuleType, amount: str) -> None:
+    said = await refused(
+        family,
+        'bank_prepare_payment',
+        {'from_account': 'shared-household', 'payee_id': 'leie', 'amount': amount, 'reference': 'x'},
+    )
+
+    assert said == (
+        "Error calling tool 'bank_prepare_payment': An amount is given in euros, as 210.40. Nothing was changed."
+    )
+    assert family.WORLD.state()['bank']['prepared'] == []
+
+
+@pytest.mark.anyio
+async def test_preparing_a_payment_leaves_every_balance_and_transaction_as_it_was(family: ModuleType) -> None:
+    before = family.WORLD.state()['bank']['accounts']
+
+    await call(
+        family,
+        'bank_prepare_payment',
+        {'from_account': 'shared-household', 'payee_id': 'leie', 'amount': '210.40', 'reference': 'Car insurance'},
+        caller=ANN,
+    )
+
+    assert family.WORLD.state()['bank']['accounts'] == before
+
+
+@pytest.mark.anyio
+async def test_noor_prepares_nothing_because_she_sees_no_bank(family: ModuleType) -> None:
+    said = await refused(
+        family,
+        'bank_prepare_payment',
+        {'from_account': 'shared-household', 'payee_id': 'leie', 'amount': '5', 'reference': 'x'},
+        caller=NOOR,
+    )
+
+    assert said == 'Bank is not for children. Nothing was done.'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ('caller', 'account', 'owner'), [(ANN, 'ann-current', 'ann'), (PIETER, 'pieter-current', 'pieter')]
+)
+async def test_each_adult_prepares_from_their_own_account(
+    caller: Caller, account: str, owner: str, family: ModuleType
+) -> None:
+    prepared = await call(
+        family,
+        'bank_prepare_payment',
+        {'from_account': account, 'payee_id': 'hockey', 'amount': '60', 'reference': 'Fee'},
+        caller=caller,
+    )
+
+    assert (prepared['from_account'], prepared['by'], prepared['amount']) == (account, owner, '60.00')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('amount', ['0.50', '1', '1.00'])
+async def test_small_amounts_of_cents_are_accepted(family: ModuleType, amount: str) -> None:
+    prepared = await call(
+        family,
+        'bank_prepare_payment',
+        {'from_account': 'shared-household', 'payee_id': 'leie', 'amount': amount, 'reference': 'Small'},
+    )
+
+    assert prepared['amount'] == f'{Decimal(amount):.2f}'

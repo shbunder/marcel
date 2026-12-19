@@ -28,7 +28,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from made_up_family.bank import AccountBalance, Payee, Transaction
+from made_up_family.bank import AccountBalance, Payee, PreparedPayment, Transaction
 from made_up_family.home import FrontDoor, Heating, HomeStatus, Light
 from made_up_family.world import (
     Absence,
@@ -444,7 +444,8 @@ def shopping_remove(item_id: str) -> Purchase:
 
 
 # The home and the bank (EVAL-3d). Noor reads the home and may switch any light; only the adults change
-# the heating and the front door, and she sees no bank. Every change asks the member first.
+# the heating and the front door, and she sees no bank. Every change asks the member first; a payment is
+# only prepared, never sent.
 home = Connector(
     'home',
     'The home: its lights, the heating, the front door lock and the sensors. Change a light, the heating or the lock',
@@ -531,6 +532,24 @@ def bank_accounts(caller: Caller) -> Accounts:
 def bank_transactions(account_id: str, caller: Caller) -> Transactions:
     """The transactions of an account the member may see, by its id from bank_accounts, newest first."""
     return {'transactions': WORLD.bank_transactions(caller.member, account_id)}
+
+
+@bank.tool(
+    read_only=False,
+    summary='I prepare a payment from one of your accounts; nobody sends it',
+    ask='Prepare a payment of {amount} euros to {payee_id} from {from_account}?',
+    button='Prepare it',
+    destructive=False,
+    open_world=False,
+)
+def bank_prepare_payment(
+    from_account: str, payee_id: str, amount: str, reference: str, caller: Caller
+) -> PreparedPayment:
+    """Prepare a payment from your own account or the shared one, to a payee by its id from bank_payees.
+
+    `amount` in euros, as 210.40; `reference` says what it is for. Nobody sends it and no money moves.
+    """
+    return _unchanged(lambda: WORLD.bank_prepare_payment(caller.member, from_account, payee_id, amount, reference))
 
 
 @bank.tool(read_only=True, summary='I look at the payees the family pays', open_world=False)
