@@ -33,6 +33,9 @@ Each is worth adding when a real failure shows the need. A gate nobody understan
 
 ## What follows
 - `make check` is the fast gate (about 20 seconds). `make check-all` adds mutation testing.
+- Since 2026-12-18 (owner, MAR-79) a landing plants bugs only in the files the group changed, because
+  planting in every file held up all other work for over an hour. The full run on every file is each
+  night. The bar is unchanged. Given up: a test weakened for an unchanged file is noticed the next morning.
 - A hook runs the fast gate whenever an agent wants to finish with changed code.
 - Hooks can be bypassed; CI runs the same commands and is the real gate. Not yet so in practice
   (2026-12-16): `main` is not protected on GitHub, so a failing check stops nothing (GATE-2,

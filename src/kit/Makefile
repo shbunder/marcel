@@ -7,7 +7,7 @@ FACTORY := ../agent/factory
 # Four at a time: several sessions share one computer, and a check of one must leave room for the others.
 TESTS_AT_ONCE ?= 4
 
-.PHONY: install fmt lint types test crap arch check mutation check-all run-example
+.PHONY: install fmt lint types test crap arch check mutation mutation-changed check-all run-example
 
 install:  ## Install the pinned libraries
 	uv sync
@@ -45,6 +45,9 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 	  if [ -n "$$again" ]; then echo "Suspicious, run once more: $$again"; uv run mutmut run $$again; fi
 	uv run mutmut export-cicd-stats
 	uv run python $(FACTORY)/mutation_gate.py mutants/mutmut-cicd-stats.json
+
+mutation-changed:  ## The same, only in the files named, as a landing does: make mutation-changed PLANT_IN="a.py b.py"
+	uv run python $(FACTORY)/plant.py $(PLANT_IN)
 
 check-all: check mutation  ## Everything. Run before calling a story done.
 	@echo "check-all: every kit gate passed"
