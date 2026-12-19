@@ -239,6 +239,29 @@ final class ChatScrollTests: XCTestCase {
         }
     }
 
+    /// MAR-101's review: a failed message dismissed while the member is only a little way up left blank space under the
+    /// conversation, because the old height was put back although the conversation had become shorter.
+    func testDismissingAFailedMessageWhileScrolledUpALittleKeepsTheEndInView() async throws {
+        let texts = ["Short.", String(repeating: "A long message of several lines. ", count: 20)]
+        for text in texts {
+            for up in [60, 120] as [CGFloat] {
+                try await open()
+                model.draft = text
+                model.send()
+                transport.start()
+                await sayMore()
+                transport.fail("Something went wrong.")
+                await settle()
+                XCTAssertEqual(model.unsent.count, 1, "the message failed")
+                await scroll(to: feed.contentOffset.y - up)
+                model.dismiss(try XCTUnwrap(model.unsent.last).id)
+                await settle()
+                XCTAssertGreaterThanOrEqual(below, -1,
+                    "\(text.count) characters, \(up) points up, dismissed: not past the end")
+            }
+        }
+    }
+
     /// A tap on the status bar or VoiceOver moves the conversation without a finger, over rows whose length is a guess.
     func testJumpingUpOverUnseenLongAnswersIsNotUndone() async throws {
         for screens in 1...6 {

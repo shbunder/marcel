@@ -128,7 +128,8 @@ public struct ChatScreen: View {
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
                 if abs(new.covered - old.covered) >= 1 {
-                    if !following.isFollowingNow { hold.stay(at: old.top) }
+                    // Never past the end: a conversation that became shorter (a dismissed message) keeps its end in view.
+                    if !following.isFollowingNow { hold.stay(at: min(old.top, new.top + new.below - FeedMetrics.inset)) }
                 } else {
                     following.moved(from: old, to: new)
                 }
