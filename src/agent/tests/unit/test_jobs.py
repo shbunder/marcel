@@ -91,6 +91,7 @@ async def test_marcel_keeps_a_job_the_member_asks_for_in_their_own_folder(member
     assert json.loads(kept.read_text()) == {
         'jobs': [{'id': job.id, 'instruction': BINS, 'at': '2026-12-21T08:00', 'repeat': 'weekly'}],
         'outcomes': [],
+        'phone': {},
     }
     assert kept.stat().st_mode & 0o777 == 0o600
     assert (members / 'ann').stat().st_mode & 0o777 == 0o700
@@ -246,6 +247,23 @@ def test_a_job_cancelled_while_it_ran_stays_cancelled(members: Path) -> None:
     assert jobs.of('ann') == []
 
 
+def test_a_skipped_job_moves_on_like_one_that_runs_and_says_at_once_why_it_did_not(members: Path) -> None:
+    jobs = jobs_in(members)
+    once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
+    daily = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
+
+    jobs.skip('ann', once, 'Once was missed.', phone='It is not done.')
+    jobs.skip('ann', daily, 'Daily was missed.', phone='Nor is this.')
+    # Cancelled meanwhile: there is nothing to say of it any more.
+    jobs.skip('ann', once, 'Once was missed again.', phone='It is not done.')
+
+    assert jobs.of('ann') == [Job(id=daily.id, instruction='Daily.', at=datetime(2026, 12, 16, 10, 0), repeat='daily')]
+    first, second = jobs.outcomes('ann')
+    assert first == Outcome(first.id, 'Once.', 'Once was missed.')
+    assert second == Outcome(second.id, 'Daily.', 'Daily was missed.')
+    assert jobs.phone_waits('ann') == {first.id: 'It is not done.', second.id: 'Nor is this.'}
+
+
 def test_a_folder_that_is_not_a_members_has_no_jobs(members: Path) -> None:
     jobs = jobs_in(members)
     (members / '.memory-operations.json').write_text('[]')
@@ -328,6 +346,45 @@ def test_a_started_job_is_kept_as_started_until_it_is_finished_and_told(members:
     assert again.members() == ['ann']
 
 
+def test_what_the_phone_is_to_be_told_is_kept_until_it_is_told_whatever_else_changes(members: Path) -> None:
+    jobs = jobs_in(members)
+    once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
+    daily = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
+    first, second = jobs.start('ann', once), jobs.start('ann', daily)
+    assert first is not None and second is not None
+
+    before = jobs.phone_waits('ann')
+    jobs.finish('ann', first, 'Done once.', phone='It is done.')
+    jobs.finish('ann', second, 'Not done daily.', phone='It is not done.')
+    # Every other change of the file, and a restart.
+    jobs.forget('ann', [first, second])
+    other = jobs.add('ann', 'Other.', datetime(2026, 12, 15, 11, 0), 'once')
+    jobs.start('ann', other)
+    cancelled = jobs.cancel('ann', daily.id)
+    assert cancelled is not None
+    jobs.put_back('ann', cancelled)
+    again = jobs_in(members)
+    waits = again.phone_waits('ann')
+    again.phone_told('ann', [first])
+
+    assert before == {}
+    assert waits == {first: 'It is done.', second: 'It is not done.'}
+    assert again.phone_waits('ann') == {second: 'It is not done.'}
+    assert [told.instruction for told in again.outcomes('ann')] == ['Other.']
+    assert {job.instruction for job in again.of('ann')} == {'Daily.'}
+
+
+def test_a_job_list_kept_before_it_said_what_the_phone_is_to_be_told_is_still_read(members: Path) -> None:
+    (members / 'ann').mkdir()
+    old = {'jobs': [], 'outcomes': [{'id': 'run-1', 'instruction': 'Old.', 'text': 'Done.'}]}
+    (members / 'ann' / 'jobs.json').write_text(json.dumps(old))
+
+    jobs = jobs_in(members)
+
+    assert jobs.outcomes('ann') == [Outcome('run-1', 'Old.', 'Done.')]
+    assert jobs.phone_waits('ann') == {}
+
+
 def test_a_member_with_only_something_to_tell_still_counts(members: Path) -> None:
     jobs = jobs_in(members)
     once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
@@ -358,6 +415,7 @@ def test_a_job_list_kept_before_jobs_had_outcomes_is_still_read(members: Path) -
         '{"jobs": [{"id": "job-1", "instruction": "X.", "at": "tomorrow", "repeat": "once"}], "outcomes": []}',
         '{"jobs": [{"id": "job-1"}], "outcomes": []}',
         '{"jobs": [], "outcomes": [{"id": "run-1"}]}',
+        '{"jobs": [], "outcomes": [], "phone": ["run-1"]}',
         '{"jobs": 3}',
         '[3]',
     ],
@@ -403,3 +461,29 @@ def test_a_job_file_that_cannot_be_opened_says_whose_it_is(members: Path) -> Non
 
     with pytest.raises(UnreadableJobsError, match=r"^ann's jobs cannot be read$"):
         jobs_in(members).of('ann')
+
+
+def test_each_thing_the_job_loop_keeps_is_one_write_with_no_other_change_in_between(
+    members: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = jobs_in(members)
+    run = jobs.start('ann', jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once'))
+    assert run is not None
+    late = jobs.add('ann', 'Late.', datetime(2026, 12, 15, 10, 0), 'once')
+    write = jobs_module.write_whole
+    others_wait: list[bool] = []
+
+    def watched(path: Path, data: bytes) -> None:
+        others_wait.append(jobs.changing.locked())
+        write(path, data)
+
+    monkeypatch.setattr(jobs_module, 'write_whole', watched)
+
+    # In two writes, a stop in between would leave a job that is done and a phone never told (MAR-73).
+    jobs.finish('ann', run, 'Done.', phone='It is done.')
+    jobs.forget('ann', [run])
+    jobs.phone_told('ann', [run])
+    # Nor may a job that is not run ever be kept as started (MAR-74).
+    jobs.skip('ann', late, 'Missed.', phone='It is not done.')
+
+    assert others_wait == [True, True, True, True]

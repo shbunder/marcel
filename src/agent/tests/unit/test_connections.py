@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import fastmcp
 import httpx2
 import jwt
 import mcp.types as mcp_types
@@ -20,11 +21,18 @@ from mcp import MCPError
 from mcp.server import MCPServer
 from pydantic_ai import Agent, ApprovalRequired, RunContext
 from pydantic_ai.mcp import MCPToolset, ServerCapabilities
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.profiles import ModelProfile
-from pydantic_ai.tools import DeferredToolRequests, ToolAnnotations, ToolDefinition
+from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolAnnotations, ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, DeferredLoadingToolset, WrapperToolset
 from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.memory import InMemoryMemoryStore
@@ -103,6 +111,7 @@ def test_a_members_token_goes_with_each_request_and_is_remembered_as_refused_onl
 
     assert token.refused is False
     assert [answered(status) for status in (200, 500, 401, 200)] == [False, False, True, True]
+    assert token.refusals == 1
 
 
 def test_a_note_names_the_member_their_role_and_the_service(tmp_path: Path) -> None:
@@ -846,6 +855,11 @@ def _ended[T](step: Callable[[], T]) -> T:
     return given[0]
 
 
+FIND_THE_WEATHER: list[tuple[str, dict[str, Any]]] = [('search_tools', {'queries': ['weather']})]
+ASK_THE_WEATHER: list[tuple[str, dict[str, Any]]] = [('weather_forecast', {})]
+ASK_ANOTHER_TOOL: list[tuple[str, dict[str, Any]]] = [('weather_slowly', {})]
+
+
 def _with_weather(url: str, key: Path, *, lists_within: float) -> KitService:
     """A kit service whose tools were read before, with one group."""
     kit = KitService(url, service='fam', notes=Notes(key), answers_within=AMPLY)
@@ -1018,7 +1032,7 @@ def test_a_gateway_whose_connection_broke_at_its_list_is_closed_without_an_error
     told = [record for record in caplog.records if record.name == 'marcel_agent.connections']
     assert [record.getMessage() for record in told] == [
         f'The gateway at {service.url} opened a session but did not give its list of tools',
-        f'The session of the gateway at {service.url} broke before it was closed',
+        f'The session of the connection service at {service.url} broke before it was closed',
     ]
     assert all(record.exc_info is not None for record in told)
 
@@ -1074,7 +1088,7 @@ def test_a_token_the_gateway_refuses_while_it_opens_ends_the_turn_even_if_the_co
             _turns([], [connections_toolset(service.url, answers_within=AMPLY)], [])
 
 
-@pytest.mark.parametrize('step', ['server/discover', 'tools/list'])
+@pytest.mark.parametrize('step', ['server/discover', 'tools/list', 'tools/call'])
 def test_a_fault_in_marcels_own_code_while_it_asks_the_gateway_still_ends_the_turn(
     step: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1088,7 +1102,8 @@ def test_a_fault_in_marcels_own_code_while_it_asks_the_gateway_still_ends_the_tu
 
     monkeypatch.setattr(MembersToken, 'auth_flow', broken)
     with listing_service() as service, pytest.raises((KeyError, RuntimeError), match='a mistake of our own'):
-        _turns([], [connections_toolset(service.url, lists_within=AMPLY)], [])
+        gateway = connections_toolset(service.url, answers_within=AMPLY, lists_within=AMPLY)
+        _turns([], [gateway], [*FIND_THE_WEATHER, *ASK_THE_WEATHER])
 
 
 def test_a_fault_in_marcels_own_code_while_the_gateway_lists_still_ends_the_turn(
@@ -1251,6 +1266,362 @@ def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn
         'tools/call',
         'tools/call',
     ]
+
+
+# A service that goes wrong at a tool call, or a kit service at the list asked for just before it (MAR-91).
+
+type Kind = Literal['gateway', 'kit']
+KINDS = pytest.mark.parametrize('kind', ['gateway', 'kit'])
+ANSWERS_WRONGLY = [*WRONG_ANSWERS, 'fails', 'refuses', 404, 500]
+
+
+def _named(kind: Kind, url: str) -> str:
+    return 'fam service' if kind == 'kit' else f'connection service at {url}'
+
+
+def _not_known(who: str) -> str:
+    return (
+        f'The {who} did not answer this call as it should, so it is not known whether what was asked was done. '
+        'Do not ask for it again on your own: tell the person, who can decide whether to try again.'
+    )
+
+
+def _not_sent(who: str) -> str:
+    return (
+        f'The connection to the {who} broke earlier, so this call was not sent. '
+        'Tell the person, who can try again with their next message.'
+    )
+
+
+def _asked_of(kind: Kind, url: str, key: Path, *calls: tuple[str, dict[str, Any]]) -> Turns:
+    """One turn in which the model makes these calls to the tools of a service of this kind."""
+    if kind == 'kit':
+        return _ended(lambda: _turns([_with_weather(url, key, lists_within=AMPLY).capability()], [], [*calls]))
+    gateway = connections_toolset(url, answers_within=AMPLY, lists_within=AMPLY)
+    return _ended(lambda: _turns([], [gateway], [*FIND_THE_WEATHER, *calls]))
+
+
+def _told(seen: Turns) -> list[object]:
+    """What the model was told of each of its calls for the weather."""
+    return [
+        part.content
+        for message in seen.sent[-1]
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name in ('weather_forecast', 'weather_slowly')
+    ]
+
+
+@KINDS
+@ERAS
+@pytest.mark.parametrize('way', BREAKS)
+@pytest.mark.parametrize('then', [ASK_THE_WEATHER, ASK_ANOTHER_TOOL], ids=['the same tool again', 'another tool'])
+def test_a_service_that_breaks_the_connection_at_a_call_leaves_the_member_an_answer_and_the_model_is_told(
+    then: list[tuple[str, dict[str, Any]]],
+    way: Any,
+    era: Literal['modern', 'older'],
+    kind: Kind,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with listing_service(era=era) as service:
+        service.goes_wrong['tools/call'] = way
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER, *then)
+
+    who = _named(kind, service.url)
+    first, second = _told(seen)
+    # Which of the two it is depends on what the library notices first: the broken connection, or its own end.
+    assert first in (_not_known(who), f'{_not_known(who)} What was reported: Connection closed')
+    assert second == _not_sent(who)
+    assert service.asked.count('tools/call') == 1
+    told = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+    assert told[0].getMessage() == f'The call of weather_forecast went wrong at the {who}'
+    assert told[0].exc_info is not None
+
+
+@KINDS
+@ERAS
+@pytest.mark.parametrize('way', ANSWERS_WRONGLY)
+def test_a_service_that_answers_a_call_with_something_else_leaves_it_not_known_whether_it_was_done(
+    way: Any, era: Literal['modern', 'older'], kind: Kind, tmp_path: Path
+) -> None:
+    with listing_service(era=era) as service:
+        service.goes_wrong['tools/call'] = way
+        # More often than the library lets a model try again before it ends the turn.
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER * 3, *ASK_ANOTHER_TOOL)
+
+    told = _told(seen)
+    assert len(told) == 4
+    assert all(str(answer).startswith(_not_known(_named(kind, service.url))) for answer in told)
+    assert not any('validation error' in str(answer) for answer in told)
+
+
+@KINDS
+@pytest.mark.parametrize('way', ['no content', 'wrong content'])
+def test_a_tool_that_did_its_work_and_answered_without_what_it_promised_is_not_said_to_have_done_nothing(
+    way: Any, kind: Kind, tmp_path: Path
+) -> None:
+    with listing_service(era='older') as service:
+        service.goes_wrong['tools/call'] = way
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER)
+
+    assert _told(seen) == [_not_known(_named(kind, service.url))]
+
+
+@KINDS
+@pytest.mark.parametrize(
+    ('way', 'reported'),
+    [
+        ('fails', ' What was reported: Method not found'),
+        ('refuses', ' What was reported: There is no such place'),
+        (500, ' What was reported: Server returned an error response'),
+        ('breaks a stream', ' What was reported: SSE stream ended without a response'),
+        ('no json', ''),
+    ],
+)
+def test_what_was_reported_of_a_call_that_went_wrong_is_told_too_unless_it_is_only_for_developers(
+    way: Any, reported: str, kind: Kind, tmp_path: Path
+) -> None:
+    with listing_service() as service:
+        service.goes_wrong['tools/call'] = way
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER)
+
+    assert _told(seen) == [_not_known(_named(kind, service.url)) + reported]
+
+
+@KINDS
+@ERAS
+def test_a_tool_whose_promise_cannot_be_read_is_not_said_to_have_done_nothing(
+    era: Literal['modern', 'older'], kind: Kind, tmp_path: Path
+) -> None:
+    """The library finds out only once the tool has done its work and answered."""
+    with listing_service(era=era) as service:
+        service.listing = 'bad schema'
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER)
+
+    assert _told(seen) == [_not_known(_named(kind, service.url))]
+    assert service.asked.count('tools/call') == 1
+
+
+@KINDS
+def test_what_a_tool_itself_says_went_wrong_is_told_in_its_own_words(kind: Kind, tmp_path: Path) -> None:
+    with listing_service() as service:
+        service.goes_wrong['tools/call'] = 'says no'
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER)
+
+    assert _told(seen) == ['No such city']
+
+
+@KINDS
+@ERAS
+def test_of_two_actions_at_the_same_moment_each_that_was_sent_is_not_known_to_be_done(
+    era: Literal['modern', 'older'], kind: Kind, tmp_path: Path
+) -> None:
+    def asks_for_two(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+        part = messages[-1].parts[-1]
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'weather_change':
+            return ModelResponse(parts=[TextPart('done')])
+        if kind == 'gateway' and len(messages) == 1:
+            return ModelResponse(parts=[ToolCallPart(*FIND_THE_WEATHER[0])])
+        return ModelResponse(parts=[ToolCallPart('weather_change', {}), ToolCallPart('weather_change', {})])
+
+    with listing_service(era=era) as service:
+        service.goes_wrong['tools/call'] = 'closes'
+        agent = _agent_with(kind, service.url, tmp_path / 'key.pem', asks_for_two)
+        asked = _ended(lambda: agent.run_sync('change the weather twice', deps=_ctx().deps))
+        yes = DeferredToolResults(approvals={call.tool_call_id: True for call in asked.output.approvals})
+        history = asked.all_messages()
+        answered = _ended(lambda: agent.run_sync(deps=_ctx().deps, message_history=history, deferred_tool_results=yes))
+
+    who = _named(kind, service.url)
+    told = [
+        str(part.content)
+        for message in answered.new_messages()
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'weather_change'
+    ]
+    not_known = [answer for answer in told if answer.startswith(_not_known(who))]
+    assert len(told) == 2
+    assert len(not_known) >= service.asked.count('tools/call') >= 1
+    # Whatever else is said, is said of a call that did not go out: after the break, or still at the kit's list.
+    assert {answer for answer in told if answer not in not_known} <= {_not_sent(who), _not_answering('fam')}
+
+
+@KINDS
+@pytest.mark.parametrize('step', ['direct_call_tool', 'list_tools'])
+def test_a_fault_in_marcels_own_code_around_a_call_is_not_taken_for_the_services(
+    step: str, kind: Kind, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Here the session stays whole, so closing it does not show the fault either."""
+
+    async def broken(*_: object, **__: object) -> None:
+        raise KeyError('a mistake of our own')
+
+    monkeypatch.setattr(MCPToolset, step, broken)
+    with listing_service() as service, pytest.raises(KeyError, match='a mistake of our own'):
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        if kind == 'kit':
+            _turns([kit.capability()], [], ASK_THE_WEATHER)
+        else:
+            gateway = connections_toolset(service.url, answers_within=AMPLY, lists_within=AMPLY)
+            _turns([], [gateway], [*FIND_THE_WEATHER, *ASK_THE_WEATHER])
+
+
+@KINDS
+@pytest.mark.parametrize('status', [401, 403])
+def test_a_caller_refused_only_at_a_call_is_told_as_refused_and_what_follows_is_not(
+    status: int, kind: Kind, tmp_path: Path
+) -> None:
+    told: list[object] = []
+    with listing_service() as service:
+        service.goes_wrong['tools/call'] = status
+
+        def then_goes_wrong(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+            part = messages[-1].parts[-1]
+            if isinstance(part, ToolReturnPart) and part.tool_name == 'weather_forecast':
+                told.append(part.content)
+                service.goes_wrong['tools/call'] = status if len(told) == 1 else 500
+            if len(told) == 3:
+                return ModelResponse(parts=[TextPart('done')])
+            found = kind == 'kit' or len(messages) > 1
+            return ModelResponse(parts=[ToolCallPart(*(ASK_THE_WEATHER if found else FIND_THE_WEATHER)[0])])
+
+        _ended(
+            lambda: _agent_with(kind, service.url, tmp_path / 'key.pem', then_goes_wrong).run_sync(
+                'hi', deps=_ctx().deps
+            )
+        )
+
+    not_known = _not_known(_named(kind, service.url))
+    refused = f'{not_known} What was reported: the service refused the sign-in it was called with'
+    assert told == [
+        refused,
+        refused,
+        f'{not_known} What was reported: Server returned an error response',
+    ]
+
+
+def _agent_with(kind: Kind, url: str, key: Path, model: Callable[..., ModelResponse]) -> Agent[MemberDeps, Any]:
+    """An agent with the tools of this service, weather_change among them, which asks the member first."""
+    kit = _with_weather(url, key, lists_within=AMPLY)
+    changes = _kit_tool('weather_change', 'weather', starts_loaded=True).model_copy(update={'annotations': None})
+    assert kit.copy is not None
+    kit.copy = Copy(kit.copy.groups, (*kit.copy.tools, changes))
+    return Agent(
+        FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset())),
+        deps_type=MemberDeps,
+        output_type=[str, DeferredToolRequests],
+        capabilities=[kit.capability()] if kind == 'kit' else [],
+        toolsets=[] if kind == 'kit' else [connections_toolset(url, answers_within=AMPLY, lists_within=AMPLY)],
+    )
+
+
+@KINDS
+@ERAS
+@pytest.mark.parametrize('way', [*BREAKS, *ANSWERS_WRONGLY])
+def test_an_action_that_may_have_been_done_is_never_sent_again_unless_the_member_says_yes_again(
+    way: Any, era: Literal['modern', 'older'], kind: Kind, tmp_path: Path
+) -> None:
+    """The model here does the worst it can: it asks for the same action again, at once, every time."""
+    told: list[str] = []
+
+    def insists(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+        part = messages[-1].parts[-1]
+        if isinstance(part, ToolReturnPart) and part.tool_name == 'weather_change':
+            told.append(str(part.content))
+        found = kind == 'kit' or len(messages) > 1
+        return ModelResponse(
+            parts=[ToolCallPart('weather_change', {}) if found else ToolCallPart(*FIND_THE_WEATHER[0])]
+        )
+
+    with listing_service(era=era) as service:
+        service.goes_wrong['tools/call'] = way
+        agent = _agent_with(kind, service.url, tmp_path / 'key.pem', insists)
+
+        def said_yes_to(asked: Any) -> Any:
+            assert isinstance(asked.output, DeferredToolRequests)
+            (call,) = asked.output.approvals
+            yes = DeferredToolResults(approvals={call.tool_call_id: True})
+            history = asked.all_messages()
+            return _ended(lambda: agent.run_sync(deps=_ctx().deps, message_history=history, deferred_tool_results=yes))
+
+        first = _ended(lambda: agent.run_sync('change the weather', deps=_ctx().deps))
+        sent = [service.asked.count('tools/call')]
+        again = said_yes_to(first)
+        sent.append(service.asked.count('tools/call'))
+        # Only a question to the member came of asking again. Their yes is a new one, and is followed.
+        said_yes_to(again)
+        sent.append(service.asked.count('tools/call'))
+
+    assert sent == [0, 1, 2]
+    assert len(told) == 2
+    assert all(answer.startswith(_not_known(_named(kind, service.url))) for answer in told)
+
+
+@pytest.mark.parametrize(
+    ('era', 'step', 'way'),
+    [
+        *GOES_WRONG,
+        *[(era, 'tools/list', way) for era in ('modern', 'older') for way in ('fails', 500, 404, 401)],
+    ],
+)
+def test_a_kit_service_that_goes_wrong_before_a_call_is_said_not_to_answer_and_the_call_is_not_made(
+    era: Literal['modern', 'older'], step: str, way: Any, tmp_path: Path
+) -> None:
+    with listing_service(era=era) as service:
+        service.goes_wrong[step] = way
+        seen = _asked_of('kit', service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER * 3)
+
+    assert _told(seen) == [_not_answering('fam')] * 3
+    assert step in service.asked
+    assert 'tools/call' not in service.asked
+
+
+@pytest.mark.parametrize('step', ['server/discover', 'tools/list', 'tools/call'])
+def test_a_fault_in_marcels_own_code_while_it_asks_a_kit_service_ends_the_turn(
+    step: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sign = SignedNote.auth_flow
+
+    def broken(self: SignedNote, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
+        if step.encode() in request.content:
+            raise KeyError('a mistake of our own')
+        yield from sign(self, request)
+
+    monkeypatch.setattr(SignedNote, 'auth_flow', broken)
+    with listing_service() as service, pytest.raises((KeyError, RuntimeError), match='a mistake of our own'):
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        _turns([kit.capability()], [], ASK_THE_WEATHER)
+
+
+def test_a_kit_service_whose_connection_breaks_while_its_tools_are_read_is_named_in_the_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with listing_service() as service:
+        service.listing = 'closes'
+        kit = KitService(service.url, service='fam', notes=Notes(tmp_path / 'key.pem'), answers_within=AMPLY)
+        assert asyncio.run(kit.refresh()) is False
+
+    assert 'The session of the fam service broke before it was closed' in caplog.messages
+
+
+# A gateway that hangs where nothing is asked of it: at the notice that the session is open, and at closing. The
+# library waits 5 seconds for each; here it is handed a short time, long enough for a busy computer to get there.
+
+
+@pytest.mark.parametrize('step', ['notifications/initialized', 'DELETE'])
+def test_a_gateway_that_hangs_at_the_opening_notice_or_at_closing_does_not_keep_the_member_from_an_answer(
+    step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fastmcp.settings, 'client_disconnect_timeout', 1.0)
+    monkeypatch.setattr('mcp.shared.jsonrpc_dispatcher._ABANDON_WRITE_TIMEOUT', AT_ONCE)
+    at_the_notice = step == 'notifications/initialized'
+    with listing_service(era='older') as service:
+        service.goes_wrong[step] = 'hangs'
+        gateway = connections_toolset(service.url, lists_within=AT_ONCE if at_the_notice else AMPLY)
+        seen = _ended(lambda: _turns([], [gateway], []))
+
+    assert service.asked.count(step) == 1
+    assert (gateway_not_answering(service.url) in seen.shown[0][0]) is at_the_notice
 
 
 class StandInGateway:

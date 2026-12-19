@@ -5,8 +5,8 @@ member's own folder, members/<id>/jobs.json, so it survives a restart. A job run
 or every week, at a time on the clock where the family lives, so it keeps its hour when summer time
 starts or ends. A job missed while the server was down is due once when it is back, then keeps its
 time. The same file keeps what each started job did until it is in the member's conversation
-(JOB-2). Running a job, and deciding when it is too late to run, is `job_runs.py`'s work; this
-module keeps the list.
+(JOB-2), and what the member's phone is still to be told of it (MAR-73). Running a job, and deciding
+when it is too late to run, is `job_runs.py`'s work; this module keeps the list.
 """
 
 import functools
@@ -142,10 +142,15 @@ class Jobs:
         """What jobs that started have done, until it is told."""
         return self._read(member_id)[1]
 
-    def _read(self, member_id: str) -> tuple[list[Job], list[Outcome]]:
+    def phone_waits(self, member_id: str) -> dict[str, str]:
+        """What the member's phone is still to be told, by run. Apart from the outcomes: a note can be in the
+        conversation before the phone is told, and the phone can be told while the note waits (MAR-73)."""
+        return self._read(member_id)[2]
+
+    def _read(self, member_id: str) -> tuple[list[Job], list[Outcome], dict[str, str]]:
         kept = folder_of(self.members_dir, member_id) / _FILE
         if not kept.exists():
-            return [], []
+            return [], [], {}
         try:
             read = json.loads(kept.read_text())
             # Kept as a bare list of jobs before JOB-2.
@@ -161,9 +166,11 @@ class Jobs:
                 for job in read['jobs']
             ]
             outcomes = [Outcome(told['id'], told['instruction'], told['text']) for told in read['outcomes']]
+            # Not kept before MAR-73.
+            phone = dict(read.get('phone', {}))
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise UnreadableJobsError(f"{member_id}'s jobs cannot be read") from error
-        return jobs, outcomes
+        return jobs, outcomes, phone
 
     @_one_at_a_time
     def add(self, member_id: str, instruction: str, at: datetime, repeat: str) -> Job:
@@ -179,27 +186,27 @@ class Jobs:
         now = self.now()
         if at < now:
             raise JobRefusedError(f'That time has passed: it is now {now:%A} {now.day} {now:%B %Y, %H:%M}.')
-        jobs, outcomes = self._read(member_id)
+        jobs, outcomes, phone = self._read(member_id)
         if len(jobs) >= MOST_JOBS:
             raise JobRefusedError(f'You already have {MOST_JOBS} jobs, the most there can be. Cancel one first.')
         job = Job(id=f'job-{uuid.uuid4().hex[:6]}', instruction=instruction, at=at, repeat=kind)
-        self._keep(member_id, [*jobs, job], outcomes)
+        self._keep(member_id, [*jobs, job], outcomes, phone)
         return job
 
     @_one_at_a_time
     def cancel(self, member_id: str, job_id: str) -> Cancelled | None:
         """Cancels the member's job by this id; what was cancelled, or None if they have none by it."""
-        jobs, outcomes = self._read(member_id)
+        jobs, outcomes, phone = self._read(member_id)
         left = [job for job in jobs if job.id != job_id]
-        self._keep(member_id, left, outcomes)
+        self._keep(member_id, left, outcomes, phone)
         return next((Cancelled(job, place) for place, job in enumerate(jobs) if job.id == job_id), None)
 
     @_one_at_a_time
     def put_back(self, member_id: str, cancelled: Cancelled) -> None:
         """A cancelled job back where it was, as it was: the turn that cancelled it failed (JOB-3)."""
-        jobs, outcomes = self._read(member_id)
+        jobs, outcomes, phone = self._read(member_id)
         jobs.insert(cancelled.place, cancelled.job)
-        self._keep(member_id, jobs, outcomes)
+        self._keep(member_id, jobs, outcomes, phone)
 
     def members(self) -> list[str]:
         """The members who have jobs, or something a job did to tell them."""
@@ -214,8 +221,18 @@ class Jobs:
     def start(self, member_id: str, job: Job) -> str | None:
         """Before a job runs: gone if it runs once, else at its next time after now, and kept as started,
         in one write. None if it was cancelled meanwhile: it stays cancelled, and does not run."""
+        return self._move_on(member_id, job, None, None)
+
+    @_one_at_a_time
+    def skip(self, member_id: str, job: Job, text: str, *, phone: str) -> None:
+        """Instead of running a job: moved on as `start` does, and in the same write why it did not run and what
+        the phone is to be told, so it is never taken for one that was started (MAR-74)."""
+        self._move_on(member_id, job, text, phone)
+
+    def _move_on(self, member_id: str, job: Job, text: str | None, says: str | None) -> str | None:
+        """What `start` and `skip` share: the job moved on, and what is known of it already, in one write."""
         now = self.now()
-        jobs, outcomes = self._read(member_id)
+        jobs, outcomes, phone = self._read(member_id)
         if all(kept.id != job.id for kept in jobs):
             return None
         moved: list[Job] = []
@@ -229,27 +246,39 @@ class Jobs:
         # Whole, not cut short like a job's id: a note is known by it for as long as the conversation is kept,
         # and one taken for an earlier run's would be lost (MAR-39).
         run = f'run-{uuid.uuid4().hex}'
-        self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, None)])
+        if says is not None:
+            phone[run] = says
+        self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, text)], phone)
         return run
 
     @_one_at_a_time
-    def finish(self, member_id: str, run: str, text: str) -> None:
-        """What the run did, to be told."""
-        jobs, outcomes = self._read(member_id)
-        self._keep(member_id, jobs, [replace(told, text=text) if told.id == run else told for told in outcomes])
+    def finish(self, member_id: str, run: str, text: str, *, phone: str | None = None) -> None:
+        """What the run did, to be told, and in the same write what the member's phone is to be told of it."""
+        jobs, outcomes, waits = self._read(member_id)
+        if phone is not None:
+            waits[run] = phone
+        outcomes = [replace(told, text=text) if told.id == run else told for told in outcomes]
+        self._keep(member_id, jobs, outcomes, waits)
 
     @_one_at_a_time
     def forget(self, member_id: str, runs: list[str]) -> None:
-        """Once told."""
-        jobs, outcomes = self._read(member_id)
-        self._keep(member_id, jobs, [told for told in outcomes if told.id not in runs])
+        """Once in the conversation. What the phone is to be told of them stays until `phone_told`."""
+        jobs, outcomes, phone = self._read(member_id)
+        self._keep(member_id, jobs, [told for told in outcomes if told.id not in runs], phone)
 
-    def _keep(self, member_id: str, jobs: list[Job], outcomes: list[Outcome]) -> None:
+    @_one_at_a_time
+    def phone_told(self, member_id: str, runs: list[str]) -> None:
+        """Once the phone was told of these runs."""
+        jobs, outcomes, phone = self._read(member_id)
+        self._keep(member_id, jobs, outcomes, {run: says for run, says in phone.items() if run not in runs})
+
+    def _keep(self, member_id: str, jobs: list[Job], outcomes: list[Outcome], phone: dict[str, str]) -> None:
         folder = folder_of(self.members_dir, member_id)
         folder.mkdir(mode=0o700, exist_ok=True)
         kept = {
             'jobs': [{**asdict(job), 'at': f'{job.at:{_MINUTE}}'} for job in jobs],
             'outcomes': [asdict(told) for told in outcomes],
+            'phone': phone,
         }
         write_whole(folder / _FILE, json.dumps(kept).encode())
 
