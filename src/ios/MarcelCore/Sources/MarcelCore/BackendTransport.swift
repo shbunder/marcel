@@ -109,7 +109,8 @@ public struct BackendTransport: ChatTransport {
 
     public func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
         stream { yield in
-            guard try await catchUp(runId: nil, yield).0 == .ended else { return }
+            // Only a turn that broke is asked for again: one that ended, or none, is done here (MAR-112).
+            guard try await catchUp(runId: nil, yield).0 == .broken else { return }
             try await reconnect(runId: nil, yield)
         }
     }

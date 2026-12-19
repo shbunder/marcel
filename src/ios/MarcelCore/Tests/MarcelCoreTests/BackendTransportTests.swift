@@ -607,6 +607,29 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertTrue(all.isEmpty)
     }
 
+    /// MAR-112: a reply that ended is followed once; only a broken one is asked for again.
+    func testAFollowedReplyThatEndsIsReadOnceWithGetAgent() async throws {
+        server.on("GET /agent", .stream(try recorded("tool-step.sse", runId: "whatever")))
+
+        _ = try await updates(transport.follow())
+
+        XCTAssertEqual(server.requests.filter { $0.method == "GET" }.count, 1)
+    }
+
+    func testAFollowedReplyThatBreaksHalfwayIsAskedForAgain() async throws {
+        var tries = 0
+        server.on("GET /agent") { [unowned self] _ in
+            tries += 1
+            return .stream(try! recorded(tries == 1 ? "cut-mid-reply.sse" : "replay.sse", runId: "whatever"),
+                           breaks: tries == 1)
+        }
+
+        let last = replies(try await updates(transport.follow())).last
+
+        XCTAssertEqual(tries, 2)
+        XCTAssertEqual(last?.outcome, .finished)
+    }
+
     // MARK: The conversation so far
 
     func testTheConversationIsLoadedWithTheTokenAndMapped() async throws {
