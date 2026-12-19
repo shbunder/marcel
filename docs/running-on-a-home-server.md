@@ -530,6 +530,7 @@ assistant's name and one of these texts:
 | "Did something you asked for." | A job ran |
 | "Something you asked for needs you." | A job is waiting for the member |
 | "Something you asked for could not be done." | A job failed |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.

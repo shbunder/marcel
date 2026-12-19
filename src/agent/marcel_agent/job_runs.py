@@ -54,6 +54,9 @@ NEEDS_YOU = 'Something you asked for needs you.'
 JOB_FAILED = 'Something you asked for could not be done.'
 """What the member's phone says when a job failed or ran out of time."""
 
+JOB_UNSURE = 'Something you asked for may not have been done.'
+"""What the member's phone says when a job was started, and the server stopped before its answer was kept."""
+
 LATEST = timedelta(hours=3)
 """How late a job may run. Later, after the server was down or a backup was put back, it is noted as missed."""
 
@@ -64,7 +67,7 @@ _PROMPT = (
     'anything, and you cannot change your notes about them. What you answer is added to your conversation with '
     'them, and their phone is told. Answer in a few lines, as a message to them.'
 )
-_PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_DONE)
+_PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
 
 _STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
@@ -173,7 +176,7 @@ class JobRuns:
         # written down, or the server stopped before it was.
         for told in self.jobs.outcomes(member.id):
             if told.text is None:
-                not_kept = _NOT_KEPT.format(instruction=told.instruction), JOB_FAILED
+                not_kept = _NOT_KEPT.format(instruction=told.instruction), JOB_UNSURE
                 self._finish(member.id, told.id, self._unwritten.pop((member.id, told.id), not_kept))
         for job in due:
             await self._do(member, job)
