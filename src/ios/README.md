@@ -119,7 +119,7 @@ also goes back there by itself when the backend no longer knows the phone's toke
 here"). The turn ends with that question; the app asks iOS (the first time, iOS asks the member's permission), and
 sends the answer as the next turn, so the member sees one reply. The answer is the town, the position to about a
 kilometre and the time zone. It does not include the street. The app does not store the position or follow it in the
-background. Without permission, or without a position within 10 seconds, the answer says so. The town's name gets 3
+background. Without permission, or without a position in time, the answer says so. The wait is 10 seconds, or two minutes while iOS's "Allow Marcel to use your location?" question is on screen, so the member may take their time (MAR-125). The town's name gets 3
 seconds more; without it the answer has the position and "unknown place". Both limits also hold when iOS itself does
 not respond (MAR-119): the app then stops waiting for it. `PhoneLocator` asks iOS;
 `BackendTransport` answers and carries the reply on. When the answer does not reach the backend, "Try again" asks the
@@ -269,14 +269,14 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 578 tests in five packages:
+`make -C src/ios test` runs 635 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
-| MarcelCore | 194 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests, the limit on waiting for iOS |
-| MarcelChat | 249 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
+| MarcelCore | 205 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far, reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests, the limit on waiting for iOS, the wait for the place with the question on screen (two minutes, or ten seconds) |
+| MarcelChat | 295 | Sending, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
 | MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
