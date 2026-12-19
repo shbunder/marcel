@@ -45,9 +45,9 @@ struct MarcelReply: View {
         let parts = ItemMarkdown.parse(text)
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty {
-                // One element for VoiceOver; the reply's web links stay reachable as named actions.
+                // Not combined into one element: each paragraph, heading and table row is read on its own, so a
+                // heading is only the heading. The reply's web links stay reachable as named actions.
                 MarkdownView(parts: parts, style: .chat)
-                    .accessibilityElement(children: .combine)
                     .modifier(LinkActions(links: parts.flatMap(\.links), open: { openURL($0) }))
             }
             ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
