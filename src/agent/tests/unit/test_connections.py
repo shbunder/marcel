@@ -111,6 +111,7 @@ def test_a_members_token_goes_with_each_request_and_is_remembered_as_refused_onl
 
     assert token.refused is False
     assert [answered(status) for status in (200, 500, 401, 200)] == [False, False, True, True]
+    assert token.refusals == 1
 
 
 def test_a_note_names_the_member_their_role_and_the_service(tmp_path: Path) -> None:
