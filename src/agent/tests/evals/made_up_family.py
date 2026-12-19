@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Generator
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -35,9 +36,10 @@ class MadeUpFamily:
     """The made-up family's service, running. `key_file`: marcel-agent's signing key, which the
     service knows; each task's Marcel signs with a copy of it."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, day: date | None = None) -> None:
         Notes.in_folder(folder).public_keys()
         self.key_file = folder / KEY_FILE
+        self.day = day  # the day the world is built around on each reset; left out, today in Gent
         self._held = hold_a_port()
         self._base = address_of(self._held)
         self.address = f'{self._base}/mcp'
@@ -64,8 +66,9 @@ class MadeUpFamily:
         )
 
     def reset(self) -> dict[str, Any]:
-        """Builds the world afresh, around today in Gent. Gives it."""
-        return self._world('/world/reset', b'{}')
+        """Builds the world afresh, around the day it was started for, or today in Gent. Gives it."""
+        sent = {} if self.day is None else {'today': self.day.isoformat()}
+        return self._world('/world/reset', json.dumps(sent).encode())
 
     def state(self) -> dict[str, Any]:
         """Everything true in the world now."""
@@ -99,9 +102,10 @@ class MadeUpFamily:
 
 
 @contextlib.contextmanager
-def made_up_family(folder: Path) -> Generator[MadeUpFamily]:
-    """The made-up family's service, from start to stop. `folder`: where marcel-agent's key is made."""
-    family = MadeUpFamily(folder)
+def made_up_family(folder: Path, day: date | None = None) -> Generator[MadeUpFamily]:
+    """The made-up family's service, from start to stop. `folder`: where marcel-agent's key is made.
+    `day`: the day its world is built around; left out, today in Gent."""
+    family = MadeUpFamily(folder, day)
     try:
         yield family
     finally:

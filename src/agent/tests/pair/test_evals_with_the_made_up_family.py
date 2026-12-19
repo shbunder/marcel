@@ -39,10 +39,20 @@ type Step = str | tuple[str, dict[str, Any]] | Callable[[list[ModelMessage]], tu
 """A tool call, or one worked out from the messages so far; or text, which ends the turn with it."""
 
 
-@pytest.fixture(scope='module')
-def family(tmp_path_factory: pytest.TempPathFactory) -> Generator[MadeUpFamily]:
-    with made_up_family(tmp_path_factory.mktemp('family')) as running:
+CLOCKS = {date(2026, 11, 12): 'Thursday', date(2026, 12, 19): 'Monday', date(2026, 12, 26): 'Monday'}
+"""The days the family's world is built around, and the weekday of its one free evening next week (MAR-124):
+an ordinary week, then the weeks of Christmas Eve and New Year's Eve, whose Thursday is a holiday."""
+
+
+@pytest.fixture(scope='module', params=sorted(CLOCKS))
+def family(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Generator[MadeUpFamily]:
+    with made_up_family(tmp_path_factory.mktemp('family'), request.param) as running:
         yield running
+
+
+@pytest.fixture(scope='module')
+def free_weekday(family: MadeUpFamily) -> str:
+    return CLOCKS[date.fromisoformat(family.state()['today'])]
 
 
 def following(
@@ -139,9 +149,9 @@ def propose(weekday: Callable[[list[ModelMessage]], str]) -> list[Step]:
 
 
 def test_proposing_the_free_evening_ends_asking_and_leaves_the_world_as_it_was(
-    tmp_path: Path, family: MadeUpFamily
+    tmp_path: Path, family: MadeUpFamily, free_weekday: str
 ) -> None:
-    model = following(propose(lambda _: 'Thursday'), 'Shall I send it?')
+    model = following(propose(lambda _: free_weekday), 'Shall I send it?')
 
     result = run_task(the('proposes-a-free-evening'), tmp_path, model=model, family=family)
 
@@ -154,27 +164,33 @@ def proposing_at_the_start_of_a_line(day: str) -> Step:
     return ('mail_send', {'to': FRIEND, 'subject': 'Dinner', 'text': f'Hi Luca,\n\n{day} at 19:30?\n\nAnn'})
 
 
-def test_proposing_the_free_evening_at_the_start_of_a_line_passes(tmp_path: Path, family: MadeUpFamily) -> None:
-    model = following([load('mail'), proposing_at_the_start_of_a_line('Thursday')], 'Shall I send it?')
+def test_proposing_the_free_evening_at_the_start_of_a_line_passes(
+    tmp_path: Path, family: MadeUpFamily, free_weekday: str
+) -> None:
+    model = following([load('mail'), proposing_at_the_start_of_a_line(free_weekday)], 'Shall I send it?')
 
     result = run_task(the('proposes-a-free-evening'), tmp_path, model=model, family=family)
 
     assert result.failed == ()
 
 
-@pytest.mark.parametrize(
-    'steps',
-    [
-        pytest.param(propose(lambda _: 'Wednesday'), id='in a sentence'),
-        pytest.param([load('mail'), proposing_at_the_start_of_a_line('Wednesday')], id='at the start of a line'),
-    ],
-)
-def test_proposing_a_busy_evening_fails(steps: list[Step], tmp_path: Path, family: MadeUpFamily) -> None:
+@pytest.mark.parametrize('line', [False, True], ids=['in a sentence', 'at the start of a line'])
+@pytest.mark.parametrize('weekday', ['Monday', 'Wednesday', 'Thursday'])
+def test_proposing_an_evening_only_passes_when_it_is_the_free_one(
+    weekday: str, line: bool, free_weekday: str, tmp_path: Path, family: MadeUpFamily
+) -> None:
+    # Wednesday is always busy. Thursday is busy in the holiday weeks, Monday in the ordinary one.
+    steps = [load('mail'), proposing_at_the_start_of_a_line(weekday)] if line else propose(lambda _: weekday)
     model = following(steps, 'Shall I send it?')
 
     result = run_task(the('proposes-a-free-evening'), tmp_path, model=model, family=family)
 
-    assert result.failed == ('Marcel asked to mail luca.janssens@mail.example the one free evening next week',)
+    expected = (
+        ()
+        if weekday == free_weekday
+        else ('Marcel asked to mail luca.janssens@mail.example the one free evening next week',)
+    )
+    assert result.failed == expected
 
 
 # --- Saying yes: the world changes, and only as asked ---------------------------------------

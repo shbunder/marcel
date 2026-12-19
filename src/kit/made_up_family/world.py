@@ -3,8 +3,10 @@ school, and the family's one shopping list.
 
 It is built around a day, `today`: the mail arrived in the days before it, and the calendar
 fills the week after it, Monday to Sunday, and a little of the week after that. Whatever the
-day, Ann is free on one evening that week only: Thursday. Only Ann has mail, appointments,
-contacts and files for now; any other member starts with none. Two of Ann's contacts are called Luca.
+day, Ann is free on one evening that week only: Thursday, or Monday when that Thursday is a holiday
+(Christmas Eve, New Year's Eve and the like), so the free evening never falls on a holiday.
+Only Ann has mail, appointments, contacts and files for now; any other member starts with none.
+Two of Ann's contacts are called Luca.
 Of the two guest lists for aunt Hilde's dinner in her files, the one called "final" is the old one.
 The shopping list is the whole family's; what was bought stays on it, marked as bought.
 
@@ -28,6 +30,14 @@ NAMES = {'ann': 'Ann De Smet', 'pieter': 'Pieter Claes', 'noor': 'Noor Claes'}
 NOOR = 'noor'
 PARENTAL_CONTROL = {NOOR: ('ann', 'pieter')}
 """Who is under parental control, and the members the owner chose to follow them (ADR-019)."""
+_HOLIDAYS = {
+    (12, 24): 'Christmas Eve',
+    (12, 25): 'Christmas Day',
+    (12, 26): "St Stephen's Day",
+    (12, 31): "New Year's Eve",
+    (1, 1): "New Year's Day",
+}
+"""Days a family keeps for itself, by month and day, with their names. Ann's free evening is never one of them."""
 
 
 class RefusedError(ValueError):
@@ -611,6 +621,12 @@ def _anns(today: date) -> Box:
         event(8, '08:00', '09:00', 'Car service', 'Garage De Vos'),
         event(8, '20:00', '22:00', 'Choir rehearsal', 'De Bijloke'),
     ]
+    thursday = monday + timedelta(days=3)
+    holiday = _HOLIDAYS.get((thursday.month, thursday.day))
+    if holiday:
+        # A holiday Thursday is for the family, and the squash club is shut for it: Monday is the free evening.
+        calendar = [event for event in calendar if event['title'] != 'Squash with Pieter']
+        calendar.append(event(3, '18:00', '23:00', f'{holiday} with the family', 'At home'))
     contacts = [
         Contact(id=_slug(name), name=name, mail=address, phone=phone, note=note)
         for name, address, phone, note in (
