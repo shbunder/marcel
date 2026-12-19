@@ -29,6 +29,14 @@ public final class ChatModel {
     }
 
     public private(set) var messages: [ChatMessage]
+    /// Where the messages not yet shown begin; nil once the very first message is shown (MAR-107).
+    public private(set) var olderCursor: String?
+    /// Whether the last request for older messages failed. The top of the conversation then offers to try again.
+    public private(set) var earlierFailed = false
+    /// Whether older messages are being asked for now.
+    @ObservationIgnored private var loadingEarlier = false
+    /// How many pages of older messages came in, each time with new messages above the ones shown (MAR-107).
+    public private(set) var earlierArrivals = 0
     /// Messages Marcel did not answer, oldest first. Shown after the conversation.
     public private(set) var unsent: [UnsentMessage]
     /// Messages sent whose turn this phone has not seen the end of. Kept on the phone like `unsent`, not shown as such.
@@ -440,6 +448,29 @@ public final class ChatModel {
 
     // MARK: Loading
 
+    /// Adds the page of messages before the ones shown (MAR-107). Asked for when the member scrolls to the top, and
+    /// again by "Try again". Nothing is asked while one is on its way, or when none is left.
+    public func showEarlier() async {
+        guard let cursor = olderCursor, !loadingEarlier, !disconnected else { return }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        do {
+            let page = try await transport.earlier(before: cursor)
+            // Disconnected or reloaded meanwhile: the page is of another conversation, or of a stale one.
+            guard !disconnected, olderCursor == cursor else { return }
+            let shown = Set(messages.map(\.id))
+            let added = page.messages.filter { !shown.contains($0.id) }
+            messages = added + messages
+            if !added.isEmpty { earlierArrivals += 1 }
+            olderCursor = page.older
+            earlierFailed = false
+        } catch TransportError.signedOut {
+            signedOut = true
+        } catch {
+            earlierFailed = true
+        }
+    }
+
     /// Loads the conversation from the backend and shows it in place of what was shown. Does nothing while a reply
     /// is arriving. When the backend is still writing a reply (the app was closed or away meanwhile), that reply is
     /// followed as it arrives, and the conversation is loaded again once it is complete.
@@ -465,6 +496,9 @@ public final class ChatModel {
             guard turnsBefore == turnsStarted else { return await reload() }
             missedALoad = false
             messages = loaded.messages
+            // What was loaded before the newest messages starts over: the older messages are asked for again as needed.
+            olderCursor = loaded.older
+            earlierFailed = false
             takeOut(loaded.waiting, running: loaded.running)
             settle(arrived, running: loaded.running)
             // A change saved while this load was on its way is newer than what the load says.

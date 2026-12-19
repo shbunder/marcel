@@ -8,7 +8,7 @@ import Foundation
 ///   the latest turn is an earlier one, the message never arrived.
 /// - A message sent before is looked up in the conversation first (`lookUp`). When it waits there for the phone's
 ///   answer, the phone is asked again and only that answer is posted (MAR-113).
-/// - `conversation` loads `GET /conversation?limit=50`.
+/// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107).
 public struct BackendTransport: ChatTransport {
     public let address: URL
     private let tokens: any TokenSource
@@ -45,14 +45,20 @@ public struct BackendTransport: ChatTransport {
 
     public func conversation() async throws -> Conversation { try await conversation(newest: Self.shownMessages) }
 
+    public func earlier(before cursor: String) async throws -> Conversation {
+        try await conversation(newest: Self.shownMessages, before: cursor)
+    }
+
     public func has(_ ids: [String]) async throws -> Set<String> {
         let soFar = try await conversation(newest: Self.searchedMessages)
         return Set(soFar.messages.map(\.id)).intersection(ids).subtracting([soFar.waiting?.asked].compactMap(\.self))
     }
 
-    private func conversation(newest limit: Int) async throws -> Conversation {
+    private func conversation(newest limit: Int, before cursor: String? = nil) async throws -> Conversation {
         var request = try request("conversation")
-        request.url = request.url?.appending(queryItems: [URLQueryItem(name: "limit", value: String(limit))])
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+        request.url = request.url?.appending(queryItems: query)
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -60,7 +66,8 @@ public struct BackendTransport: ChatTransport {
             throw TransportError.unreachable
         }
         switch Self.status(response) {
-        case 200: return try ConversationHistory.conversation(from: data)
+        case 200:
+            return cursor == nil ? try ConversationHistory.conversation(from: data) : try ConversationHistory.earlier(from: data)
         case 401: throw TransportError.signedOut
         case let status: throw TransportError.refused(status)
         }

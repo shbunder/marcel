@@ -29,6 +29,7 @@ from marcel_agent.connections import (
     a_list_and_entry,
 )
 from marcel_agent.conversations import MemberConversations
+from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
@@ -66,6 +67,8 @@ class _AssistantChange(BaseModel):
 class _ConversationSoFar(history.SoFar):
     # The member's own assistant as it is now, which the app shows wherever it speaks of it.
     assistant: _AssistantShown
+    # Where the next older part begins (its `before`), or None when this is the very first message (MAR-107).
+    older: str | None
 
 
 def _assistant(member: Member) -> _AssistantShown:
@@ -329,6 +332,50 @@ class _PushAddressGiven(BaseModel):
     sandbox: bool
 
 
+async def _so_far(
+    answering: Answering,
+    conversations: MemberConversations,
+    turns: Turns,
+    member: Member,
+    *,
+    limit: int,
+    before: str | None,
+) -> _ConversationSoFar:
+    """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107)."""
+    if before is not None:
+        return await _earlier_so_far(conversations, member, limit=limit, before=before)
+    return await _newest_so_far(answering, conversations, turns, member, limit=limit)
+
+
+async def _newest_so_far(
+    answering: Answering, conversations: MemberConversations, turns: Turns, member: Member, *, limit: int
+) -> _ConversationSoFar:
+    """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
+    # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
+    # both, never in neither (JOB-2b).
+    waiting = _waiting(answering.jobs, member)
+    # Also before it: of a turn that ends meanwhile the app then hears "still answering", never "not there, and not
+    # answering", after which it would send the message again (MAR-98).
+    running = turns.running(member.id)
+    entries, older = await conversations_page(
+        conversations.of(member.id), member.id, scope=member.id, limit=limit, before=None
+    )
+    so_far = history.for_the_app(entries, running=running)
+    so_far = history.with_waiting_jobs(so_far, waiting, entries)
+    # Read again on every load, so the app shows a change made by the owner or on another phone.
+    return {**so_far, 'older': older, 'assistant': _assistant(member)}
+
+
+async def _earlier_so_far(
+    conversations: MemberConversations, member: Member, *, limit: int, before: str
+) -> _ConversationSoFar:
+    """The page of messages just before `before`, as `GET /conversation` gives the newest one (MAR-107)."""
+    page, older = await conversations_page(
+        conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
+    )
+    return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member)}
+
+
 def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
     """What the member's jobs did that waits to be added to the conversation. A job file that cannot be read
     leaves the conversation as it is: the job loop logs it."""
@@ -421,24 +468,17 @@ def _conversation(
 
     @door.get('/conversation')
     async def conversation_so_far(
-        credentials: _Credentials, limit: Annotated[int, Query(ge=1, le=200)] = 50
+        credentials: _Credentials,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        before: Annotated[str | None, Query(max_length=64)] = None,
     ) -> _ConversationSoFar:
         """The newest part of the member's conversation, for an app that is starting or has been away.
 
-        Nothing is asked of the model. `limit` counts stored messages, newest last.
+        Nothing is asked of the model. `limit` counts stored messages, newest last. With `before` (an `older` of an
+        earlier answer), the part just before it, so the app can scroll back to the very first message (MAR-107).
+        `older` is where the next older part begins, or null when there is nothing older.
         """
-        member = member_for(credentials)
-        # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
-        # both, never in neither (JOB-2b).
-        waiting = _waiting(answering.jobs, member)
-        # Also before it: of a turn that ends meanwhile the app then hears "still answering", never "not there, and not
-        # answering", after which it would send the message again (MAR-98).
-        running = turns.running(member.id)
-        entries = await conversations.of(member.id).load_entries(member.id, scope=member.id, limit=limit) or []
-        so_far = history.for_the_app(entries, running=running)
-        so_far = history.with_waiting_jobs(so_far, waiting, entries)
-        # Read again on every load, so the app shows a change made by the owner or on another phone.
-        return {**so_far, 'assistant': _assistant(member)}
+        return await _so_far(answering, conversations, turns, member_for(credentials), limit=limit, before=before)
 
     return door
 

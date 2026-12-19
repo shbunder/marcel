@@ -646,6 +646,20 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
     }
 
+    func testAnOlderPageIsAskedBeforeTheCursorOfTheOneShown() async throws {
+        // MAR-107: the newest page says where the older messages begin; the next page is asked from there.
+        server.on("GET /conversation", .status(200, #"{"messages": [{"id": "n1", "role": "user", "content": "Newest"}], "times": {}, "running": false, "older": "cursor-1"}"#))
+        let newest = try await transport.conversation()
+        XCTAssertEqual(newest.older, "cursor-1")
+
+        server.on("GET /conversation", .status(200, #"{"messages": [{"id": "o1", "role": "user", "content": "Oldest"}], "times": {}, "older": null}"#))
+        let older = try await transport.earlier(before: "cursor-1")
+
+        XCTAssertEqual(server.requests.last?.query, "limit=50&before=cursor-1")
+        XCTAssertEqual(older.messages.map(\.text), ["Oldest"])
+        XCTAssertNil(older.older, "nothing before the very first message")
+    }
+
     func testLoadingTheConversationSignedOutOrOfflineSaysSo() async {
         server.on("GET /conversation", .status(401))
         do {

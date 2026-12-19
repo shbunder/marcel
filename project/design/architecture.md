@@ -189,6 +189,7 @@ changed (a new message), with its time zone.
 |---|---|
 | `GET /side-chats` | `{"side_chats": [<side chat>, …]}`, the one changed last first |
 | `POST /side-chats` (no body) | 201, the new `<side chat>`. It is told where the main conversation stands now |
+| `GET /conversation?limit=50&before=<older>` | The page of messages before `older` (the `older` of the answer before it), where a reply starts, so no reply is cut in two. `older` in every answer is where the next older page begins, or null at the very first message (MAR-107) |
 | `GET /side-chats/<id>?limit=50` | `<side chat>` plus `messages`, `times`, `running`, exactly as `/conversation` gives them. `limit` is 1 to 200 |
 | `DELETE /side-chats/<id>` | 204. 409 while it is still answering |
 | `POST /side-chats/<id>/agent` | One turn, as `POST /agent`: same AG-UI request and event stream, same errors (`daily_limit`, `took_too_long`, `failed`). 409 `{"detail": "Marcel is still answering your last message in this side chat"}` while its previous turn runs. The main conversation and other side chats are not held up |

@@ -11,13 +11,17 @@ public struct Conversation: Equatable, Sendable {
     public var assistant: Assistant?
     /// The message Marcel cannot answer before the phone has answered it. Nil when there is none.
     public var waiting: WaitingForThePhone?
+    /// Where the messages older than these begin, to ask for them with `ChatTransport.earlier`. Nil when these are the
+    /// very first messages (MAR-107).
+    public var older: String?
 
     public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil,
-                waiting: WaitingForThePhone? = nil) {
+                waiting: WaitingForThePhone? = nil, older: String? = nil) {
         self.messages = messages
         self.running = running
         self.assistant = assistant
         self.waiting = waiting
+        self.older = older
     }
 }
 
@@ -68,8 +72,18 @@ public enum ConversationHistory {
         let assistant = Assistant.read(from: data)
         return Conversation(messages: try messages(from: data, assistant: (assistant ?? .marcel).name),
                             running: running, assistant: assistant,
-                            waiting: WaitingForThePhone(try JSONDecoder().decode(SoFar.self, from: data).messages))
+                            waiting: WaitingForThePhone(try JSONDecoder().decode(SoFar.self, from: data).messages),
+                            older: try JSONDecoder().decode(Older.self, from: data).older)
     }
+
+    /// An older page: its messages and where the next older one begins. Nothing waits in it: the newest page shows that.
+    public static func earlier(from data: Data, assistant: String = Assistant.marcel.name) throws -> Conversation {
+        Conversation(messages: try messages(from: data, assistant: assistant), running: false,
+                     older: try JSONDecoder().decode(Older.self, from: data).older)
+    }
+
+    /// `"older"` of `GET /conversation`: where the older messages begin, or null.
+    private struct Older: Decodable { var older: String? }
 
     /// The rows; `assistant` is the name in the sentence that stands in for an approval.
     public static func messages(from data: Data, assistant: String = Assistant.marcel.name) throws -> [ChatMessage] {

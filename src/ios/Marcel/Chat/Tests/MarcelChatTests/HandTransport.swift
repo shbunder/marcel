@@ -50,8 +50,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func answerSeen() { for waiting in lock.withLock({ waitingToBeSeen }) { waiting.resume() } }
 
     /// What `conversation()` answers from now on.
-    func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil) {
-        lock.withLock { history = [.success(Conversation(messages: rows, running: running, assistant: assistant))] }
+    func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil, older: String? = nil) {
+        lock.withLock { history = [.success(Conversation(messages: rows, running: running, assistant: assistant, older: older))] }
     }
     /// Answers these, one load after the other.
     func conversationsAre(_ answers: [Conversation]) { lock.withLock { history = answers.map { .success($0) } } }
@@ -69,6 +69,45 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         }
         await whileLoading?()
         // As a real request: one asked by a cancelled task fails.
+        try Task.checkCancellation()
+        return try answer.get()
+    }
+
+    /// The pages of older messages the backend gives, one for each request, the last one repeating (MAR-107).
+    private var earlierAnswers: [Result<Conversation, Error>] = []
+    private var askedBefore: [String] = []
+    /// The cursors each older page was asked before, in order.
+    var earlierCursors: [String] { lock.withLock { askedBefore } }
+
+    func earlierPagesAre(_ pages: [([ChatMessage], String?)]) {
+        lock.withLock { earlierAnswers = pages.map { .success(Conversation(messages: $0.0, running: false, older: $0.1)) } }
+    }
+
+    func earlierFails(_ error: Error) { lock.withLock { earlierAnswers = [.failure(error)] } }
+
+    /// While set, an older page is answered only once `releaseEarlier()` is called, so a test can look at the screen first.
+    var holdsEarlier = false
+    private var heldEarlier: [CheckedContinuation<Void, Never>] = []
+
+    func releaseEarlier() {
+        let held = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            defer { heldEarlier = [] }
+            return heldEarlier
+        }
+        for waiting in held { waiting.resume() }
+    }
+
+    func earlier(before cursor: String) async throws -> Conversation {
+        let holds = lock.withLock { () -> Bool in
+            askedBefore.append(cursor)
+            return holdsEarlier
+        }
+        if holds {
+            await withCheckedContinuation { waiting in lock.withLock { heldEarlier.append(waiting) } }
+        }
+        let answer = lock.withLock { () -> Result<Conversation, Error> in
+            earlierAnswers.count > 1 ? earlierAnswers.removeFirst() : earlierAnswers[0]
+        }
         try Task.checkCancellation()
         return try answer.get()
     }

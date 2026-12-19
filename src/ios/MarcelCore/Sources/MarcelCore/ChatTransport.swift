@@ -16,6 +16,9 @@ public enum TurnUpdate: Equatable, Sendable {
 public protocol ChatTransport: Sendable {
     /// The conversation so far, oldest first, and whether a reply is still being written.
     func conversation() async throws -> Conversation
+    /// The page of messages before `cursor`, which the last `Conversation.older` gave: the older messages, scrolled to
+    /// from the newest one back to the very first (MAR-107). A transport with no history has none.
+    func earlier(before cursor: String) async throws -> Conversation
     /// Which of the messages by these ids the backend has, also further back than `conversation` gives. Not one that
     /// waits for the phone's answer.
     func has(_ ids: [String]) async throws -> Set<String>
@@ -93,6 +96,7 @@ public struct CannedTransport: ChatTransport {
     }
 
     public func conversation() async throws -> Conversation { Conversation(messages: history, running: false) }
+    public func earlier(before cursor: String) async throws -> Conversation { Conversation(messages: [], running: false) }
 
     public func has(_ ids: [String]) async throws -> Set<String> { Set(history.map(\.id)).intersection(ids) }
 
