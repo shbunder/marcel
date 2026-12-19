@@ -1,15 +1,16 @@
-"""The ten fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The fourteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all ten
+    python3 src/ios/scripts/journeys.py                  all fourteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
 Between the app and the backend sits a gate: a small relay this script can close, so the home server is out of reach
-for the app while the backend keeps its data, and open again.
+for the app while the backend keeps its data, and open again. It can also keep the answers back: the backend gets what
+the app says, and the app does not know.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ SIMULATOR = "Marcel Journeys"
 """The simulator the journeys use when MARCEL_SIMULATOR names none."""
 HOST = "127.0.0.1"
 LINK_PREFIX = "Pair the app with: "
+HELD = "held"
+"""The file in the stand-in backend's folder that holds its answers back."""
 BACKEND_START = 120.0
 """Seconds the stand-in backend may take to print its link. The first start in a fresh copy compiles a lot."""
 OUT_OF_REACH = 60.0
@@ -49,6 +52,10 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 """Ctrl-C and a plain kill."""
 COMMAND_A, BACKSPACE = ("227", "4"), "42"
 """The keys that select everything in a field and delete it."""
+
+
+NOTHING = hands.Element("", "", "", 0, 0, 0.0, 0.0)
+"""What a look gives when what it waits for is that something is not there."""
 
 
 class Failed(Exception):
@@ -67,11 +74,13 @@ class Stopped(BaseException):
 
 
 class Gate:
-    """A relay on a port of its own to the backend's port. Closed, nothing answers on its port: out of reach."""
+    """A relay on a port of its own to the backend's port. Closed, nothing answers on its port: out of reach.
+    While `keeps_answers` is set, what the app says still arrives, and what the backend says is thrown away."""
 
     def __init__(self, target: int) -> None:
         self.target = target
         self.port = free_port()
+        self.keeps_answers = False
         self._server: Optional[socket.socket] = None
         self._live: list[socket.socket] = []
         self._lock = threading.Lock()
@@ -104,14 +113,15 @@ class Gate:
                 continue
             with self._lock:
                 self._live += [app, backend]
-            for source, sink in ((app, backend), (backend, app)):
-                threading.Thread(target=pump, args=(source, sink), daemon=True).start()
+            threading.Thread(target=pump, args=(app, backend), daemon=True).start()
+            threading.Thread(target=pump, args=(backend, app, lambda: self.keeps_answers), daemon=True).start()
 
 
-def pump(source: socket.socket, sink: socket.socket) -> None:
+def pump(source: socket.socket, sink: socket.socket, drops: Callable[[], bool] = lambda: False) -> None:
     try:
         while data := source.recv(65536):
-            sink.sendall(data)
+            if not drops():
+                sink.sendall(data)
     except OSError:
         pass
     shut(source)
@@ -184,6 +194,14 @@ class Backend:
         run_or_fail(["uv", "run", "--directory", AGENT, "python", "-m", "tests.support.stand_in_backend",
                      "--folder", self.folder, "--add-note", words])
 
+    def hold_answers(self, after: int) -> None:
+        """From here on an answer stops after this many pieces (0: before the first), until `let_answers_go`."""
+        with open(os.path.join(self.folder, HELD), "w") as held:
+            held.write(str(after))
+
+    def let_answers_go(self) -> None:
+        os.remove(os.path.join(self.folder, HELD))
+
     def stop(self) -> None:
         if getattr(self, "gate", None) is not None:
             self.gate.close()
@@ -235,6 +253,13 @@ class Tester:
         """The app closed and opened again."""
         self.phone.simctl("launch", "--terminate-running-process", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS)
 
+    def asks_again(self, *permissions: str) -> None:
+        """iOS forgets what it was told about these, which outlives a fresh install. The app is opened again: iOS
+        closes it."""
+        for permission in permissions:
+            self.phone.simctl("privacy", self.phone.udid, "reset", permission, hands.BUNDLE_ID)
+        self.restart()
+
     def go_home(self) -> None:
         """To the home screen. The app stays open in the background."""
         self.phone.axe("button", "home")
@@ -270,6 +295,15 @@ class Tester:
     def back_in_reach(self) -> None:
         assert self.backend is not None
         self.backend.gate.open()
+
+    def unheard(self) -> None:
+        """From here on the backend gets what the app says, and the app hears nothing back."""
+        assert self.backend is not None
+        self.backend.gate.keeps_answers = True
+
+    def heard_again(self) -> None:
+        assert self.backend is not None
+        self.backend.gate.keeps_answers = False
 
     # The screen
 
@@ -358,6 +392,22 @@ class Tester:
         if hands.says(elements, words) is not None:
             raise Failed(f'"{words}" is on screen and should not be.\n{self.on_screen()}')
 
+    def gone(self, words: str, timeout: float = 10.0) -> None:
+        """Waits until the words are no longer on screen."""
+        there = self.look_for(lambda elements: None if hands.says(elements, words) else NOTHING, timeout)
+        if there is None:
+            raise Failed(f'"{words}" is still on screen after {timeout:g} s.\n{self.on_screen()}')
+
+    def see_once_above(self, words: str, below: str) -> None:
+        """Fails unless one element says `words`, and it stands above the one that says `below`."""
+        elements, _ = self.phone.screen()
+        found = [element for element in elements if element.says(words)]
+        if len(found) != 1:
+            raise Failed(f'"{words}" is on screen {len(found)} times and should be once.\n{self.on_screen()}')
+        under = hands.says(elements, below)
+        if under is None or under.y <= found[0].y:
+            raise Failed(f'"{words}" does not stand above "{below}".\n{self.on_screen()}')
+
     def out_of_sight(self, words: str) -> None:
         """Fails when the words are in sight: below the avatar at the top and above the bottom of the screen."""
         elements, _ = self.phone.screen()
@@ -403,7 +453,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The ten journeys -----------------------------------------------------------------------------------------------
+# --- The fourteen journeys -------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -500,6 +550,9 @@ def out_of_reach(t: Tester) -> None:
     t.see("That didn't work. Your message is kept on this phone, so you can try again.", timeout=OUT_OF_REACH)
     t.see("Marcel, out of reach")
     t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.see("You said: Are you there")
+    t.see("That didn't work.")
     t.tap("Try again")
     t.see("Heard 1. Last: Are you there")
     t.not_see("That didn't work")
@@ -587,6 +640,145 @@ def find_old(t: Tester) -> None:
     t.see(f"Heard 1. Last: {FIRST_NOTE}")
 
 
+ANSWERED = 5.0
+"""Seconds in which the stand-in backend has surely answered a message the app hears nothing about."""
+
+
+def closed_while_sending(t: Tester) -> None:
+    t.paired()
+    t.out_of_reach()
+    t.send("Nora has swimming at five")
+    t.see("Marcel, out of reach")
+    t.not_see("That didn't work")
+    t.restart()
+    t.see("You said: Nora has swimming at five")
+    t.see("That didn't work. Your message is kept on this phone, so you can try again.")
+    t.back_in_reach()
+    t.tap("Try again")
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.not_see("That didn't work")
+    t.unheard()
+    t.send("And bring a towel")
+    t.phone.sleep(ANSWERED)
+    t.not_see("Heard 2.")
+    t.heard_again()
+    t.restart()
+    t.see("Heard 2. Last: And bring a towel")
+    t.not_see("That didn't work")
+    t.send("Thanks")
+    t.see("Heard 3. Last: Thanks")
+
+
+TRIES_AGAIN = 25.0
+"""Seconds in which an open app has surely loaded the conversation after the home server came back: it tries at least
+every 15 seconds."""
+
+
+REFUSED = 2.0
+"""Seconds after which a message has surely met the closed relay."""
+
+
+def opened_out_of_reach(t: Tester) -> None:
+    t.paired()
+    t.send("Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.out_of_reach()
+    t.restart()
+    t.see("Marcel, out of reach")
+    t.back_in_reach()
+    t.see("You said: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.not_see("out of reach")
+    t.out_of_reach()
+    t.restart()
+    t.see("Marcel, out of reach")
+    t.send("Are you back")
+    t.phone.sleep(REFUSED)
+    t.back_in_reach()
+    t.see("That didn't work.", timeout=OUT_OF_REACH)
+    t.see("Heard 1. Last: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.tap("Try again")
+    t.see("Heard 2. Last: Are you back")
+    t.see("You said: Nora has swimming at five")
+    t.not_see("That didn't work")
+
+
+def left_during_an_answer(t: Tester) -> None:
+    question, answer = "You said: Think about Saturday", "Heard 2."
+
+    def waits_for_its_answer() -> None:
+        t.see("Marcel, answering")
+        t.gone("That didn't work")
+        t.see(question)
+        t.see_once_above(question, "Message to Marcel")
+
+    t.paired()
+    assert t.backend is not None
+    t.send("Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
+    t.backend.hold_answers(after=0)
+    t.send("Think about Saturday")
+    t.see("Marcel, answering")
+    t.go_home()
+    t.tap_the_icon()
+    waits_for_its_answer()
+    t.restart()
+    waits_for_its_answer()
+    t.not_see(answer)
+    t.backend.hold_answers(after=1)
+    t.see(answer)
+    t.see_once_above(question, answer)
+    t.go_home()
+    t.tap_the_icon()
+    waits_for_its_answer()
+    t.see(answer)
+    t.see_once_above(question, answer)
+    t.backend.let_answers_go()
+    t.see("Heard 2. Last: Think about Saturday")
+    t.gone("answering")
+    t.see_once_above(question, answer)
+
+
+MAY_IT_LOOK = "full access to your Calendar"
+"""What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
+
+
+def phone_answer_lost(t: Tester) -> None:
+    def is_offered_once(question: str) -> None:
+        t.see("That didn't work.", timeout=OUT_OF_REACH)
+        t.see_once_above(question, "Try again")
+
+    def is_answered_once(question: str, answer: str) -> None:
+        t.see(answer)
+        t.not_see("That didn't work")
+        t.see_once_above(question, answer)
+
+    t.paired()
+    t.asks_again("calendar", "reminders")
+    t.send("What is in my calendar")
+    t.see(MAY_IT_LOOK)
+    t.out_of_reach()
+    t.tap("Don't Allow")
+    t.see("access your Reminders")
+    t.tap("Don't Allow")
+    is_offered_once("You said: What is in my calendar")
+    t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    is_offered_once("You said: What is in my calendar")
+    t.tap("Try again")
+    is_answered_once("You said: What is in my calendar", "Heard 1. Last: What is in my calendar")
+    t.asks_again("calendar")
+    t.send("And in my calendar tomorrow")
+    t.see(MAY_IT_LOOK)
+    t.restart()
+    t.tap("Don't Allow")
+    is_offered_once("You said: And in my calendar tomorrow")
+    t.tap("Try again")
+    is_answered_once("You said: And in my calendar tomorrow", "Heard 2. Last: And in my calendar tomorrow")
+    t.restart()
+    is_answered_once("You said: And in my calendar tomorrow", "Heard 2. Last: And in my calendar tomorrow")
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
@@ -614,8 +806,8 @@ JOURNEYS = [
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
         'The home server goes out of reach; say "Are you there"; it comes back; tap "Try again"',
-        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", then "Heard 1. Last: Are '
-        'you there"', out_of_reach,
+        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", which goes away by itself while '
+        'the message stays, then "Heard 1. Last: Are you there"', out_of_reach,
     ),
     Journey(
         "kept-after-restart", "A message not sent survives closing the app", "Paired, in the conversation",
@@ -642,6 +834,35 @@ JOURNEYS = [
         f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more, scroll up, go to the home screen and back; close and open the app, '
         "scroll up",
         f'"{FIRST_NOTE}" is still in sight on coming back; after opening again it is out of sight, then it and its answer come into sight', find_old,
+    ),
+    Journey(
+        "closed-while-sending", "Closing the app while a message is being sent", "Paired, in the conversation",
+        'The home server goes out of reach; say "Nora has swimming at five"; close and open the app before it gives up; '
+        'the home server comes back; tap "Try again". Then say "And bring a towel" while no answer gets back to the '
+        "app; close and open the app",
+        'The message, "That didn\'t work…" and "Try again", then "Heard 1. …". The second message shows once, with '
+        '"Heard 2. …" and without "That didn\'t work"', closed_while_sending,
+    ),
+    Journey(
+        "opened-out-of-reach", "The conversation comes back by itself with the home server", "Paired, in the conversation",
+        'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
+        'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
+        '"out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then '
+        '"Heard 2. Last: Are you back"', opened_out_of_reach,
+    ),
+    Journey(
+        "left-during-an-answer", "Leaving the app during an answer and coming back", "Paired, in the conversation",
+        'Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open '
+        "the app; half the answer comes; to the home screen and back; the rest comes",
+        '"answering" and the message, once, every time; then the message above its answer', left_during_an_answer,
+    ),
+    Journey(
+        "phone-answer-lost", "The phone's own answer does not reach Marcel", "Paired, in the conversation",
+        'Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home '
+        'server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks '
+        'again; refuse it; tap "Try again"; close and open the app',
+        'Each message once, with "That didn\'t work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" '
+        'and "Heard 2. Last: And in my calendar tomorrow"', phone_answer_lost,
     ),
 ]
 
@@ -733,7 +954,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all ten when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all fourteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

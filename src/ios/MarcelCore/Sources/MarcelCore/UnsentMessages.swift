@@ -1,21 +1,30 @@
 import Foundation
 
-/// A message of the member that Marcel did not answer. The backend keeps nothing of a failed turn, so the phone keeps
-/// it until it is sent again or dismissed (ADR-015).
+/// A message of the member that Marcel did not answer, as far as this phone knows. The backend keeps nothing of a
+/// failed turn, so the phone keeps it until it is sent again or dismissed (ADR-015), from before the first try, so it
+/// is still there when the app closes meanwhile (MAR-98).
 public struct UnsentMessage: Codable, Equatable, Identifiable, Sendable {
+    /// The id it was last sent under. The backend keeps a message it answered under that id.
     public var id: String
+    /// The ids of the tries before that one. Nil when there was none.
+    public var earlier: [String]?
     public var text: String
     /// Why it was not answered, in plain words: the backend's sentence, or the app's when the connection failed.
     public var reason: String
     /// The backend's code (`took_too_long`, `daily_limit`, `failed`); nil when the connection failed.
     public var code: String?
 
-    public init(id: String = UUID().uuidString, text: String, reason: String, code: String? = nil) {
+    public init(id: String = UUID().uuidString, text: String, reason: String, code: String? = nil,
+                earlier: [String]? = nil) {
         self.id = id
+        self.earlier = earlier
         self.text = text
         self.reason = reason
         self.code = code
     }
+
+    /// Every id it was sent under.
+    public var ids: [String] { (earlier ?? []) + [id] }
 
     /// Sending it again cannot help when today's spending limit is reached.
     public var canTryAgain: Bool { code != "daily_limit" }

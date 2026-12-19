@@ -9,11 +9,55 @@ public struct Conversation: Equatable, Sendable {
     public var running: Bool
     /// The member's assistant as it is now. Nil from an older backend that does not say.
     public var assistant: Assistant?
+    /// The message Marcel cannot answer before the phone has answered it. Nil when there is none.
+    public var waiting: WaitingForThePhone?
 
-    public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil) {
+    public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil,
+                waiting: WaitingForThePhone? = nil) {
         self.messages = messages
         self.running = running
         self.assistant = assistant
+        self.waiting = waiting
+    }
+}
+
+/// The newest message of a conversation, when Marcel asked the phone something for it and the answer did not arrive
+/// (MAR-113). While `running`, the answer may be what Marcel is working on.
+public struct WaitingForThePhone: Equatable, Sendable {
+    /// The id of the member's message.
+    public var asked: String
+    /// The id of the row with what Marcel said and did for it so far.
+    public var row: String
+    /// The same as a reply, with Marcel's questions for the phone.
+    public var reply: Reply
+
+    public init(asked: String, row: String, reply: Reply) {
+        self.asked = asked
+        self.row = row
+        self.reply = reply
+    }
+
+    /// Nil when nothing in these stored messages waits for the phone.
+    fileprivate init?(_ stored: [SoFar.Message]) {
+        guard let at = stored.lastIndex(where: { $0.role == "user" }) else { return nil }
+        var reply = Reply()
+        for message in stored[at...] {
+            if message.role == "assistant" {
+                reply.apply(.text(messageId: message.id, delta: message.content ?? ""))
+                for call in message.toolCalls ?? [] {
+                    reply.apply(.toolStarted(id: call.id, name: call.function.name))
+                    reply.apply(.toolArguments(id: call.id, delta: call.function.arguments ?? ""))
+                }
+            } else if message.role == "tool", let call = message.toolCallId {
+                reply.apply(.toolResult(id: call))
+            } else if message.activityType == "job_change", let line = message.note?.text {
+                reply.apply(.jobLine(text: line))
+            }
+        }
+        reply.apply(.runFinished(interrupts: []))
+        guard !reply.questionsForThePhone.isEmpty,
+              let row = stored[at...].first(where: { $0.role == "assistant" })?.id else { return nil }
+        self.init(asked: stored[at].id, row: row, reply: reply)
     }
 }
 
@@ -23,7 +67,8 @@ public enum ConversationHistory {
         let running = try JSONDecoder().decode(Running.self, from: data).running ?? false
         let assistant = Assistant.read(from: data)
         return Conversation(messages: try messages(from: data, assistant: (assistant ?? .marcel).name),
-                            running: running, assistant: assistant)
+                            running: running, assistant: assistant,
+                            waiting: WaitingForThePhone(try JSONDecoder().decode(SoFar.self, from: data).messages))
     }
 
     /// The rows; `assistant` is the name in the sentence that stands in for an approval.
@@ -116,7 +161,11 @@ private struct ReplySoFar {
 private struct SoFar: Decodable {
     struct Message: Decodable {
         struct Call: Decodable {
-            struct Function: Decodable { var name: String }
+            struct Function: Decodable {
+                var name: String
+                var arguments: String?
+            }
+
             var id: String
             var function: Function
         }

@@ -3,7 +3,9 @@ import Foundation
 /// One event of a reply, as marcel-agent sends it: AG-UI, one JSON object per `data:` line of a server-sent event
 /// stream. Only the events the app uses are named; every other kind is kept as `.other` and changes nothing.
 public enum AGUIEvent: Equatable, Sendable {
-    case runStarted(runId: String)
+    /// The turn starts. `asked` is the member's message it answers, as the backend repeats it (MAR-103); nil for a turn
+    /// that carries the phone's answer, and from an older backend.
+    case runStarted(runId: String, asked: ChatMessage? = nil)
     case textStarted(messageId: String)
     case text(messageId: String, delta: String)
     case textEnded(messageId: String)
@@ -36,7 +38,7 @@ public enum AGUIEvent: Equatable, Sendable {
     private static func event(_ type: String, _ object: [String: Any]) -> AGUIEvent {
         func text(_ key: String) -> String { object[key] as? String ?? "" }
         switch type {
-        case "RUN_STARTED": return .runStarted(runId: text("runId"))
+        case "RUN_STARTED": return .runStarted(runId: text("runId"), asked: asked(object["input"] as? [String: Any]))
         case "TEXT_MESSAGE_START": return .textStarted(messageId: text("messageId"))
         case "TEXT_MESSAGE_CONTENT": return .text(messageId: text("messageId"), delta: text("delta"))
         case "TEXT_MESSAGE_END": return .textEnded(messageId: text("messageId"))
@@ -54,6 +56,13 @@ public enum AGUIEvent: Equatable, Sendable {
             return .jobLine(text: line)
         default: return .other(type: type)
         }
+    }
+
+    /// What the member asked, from what the turn was started with: its last message, when that is the member's.
+    private static func asked(_ input: [String: Any]?) -> ChatMessage? {
+        guard let last = (input?["messages"] as? [[String: Any]])?.last, last["role"] as? String == "user",
+              let id = last["id"] as? String else { return nil }
+        return ChatMessage(id: id, author: .member, text: last["content"] as? String ?? "")
     }
 }
 
@@ -86,6 +95,8 @@ public struct Reply: Equatable, Sendable {
 
     /// The turn this is, from its first event.
     public private(set) var runId: String?
+    /// The member's message this turn answers, when its first event says so.
+    public private(set) var asked: ChatMessage?
     public private(set) var text = ""
     public private(set) var steps: [Step] = []
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
@@ -101,7 +112,7 @@ public struct Reply: Equatable, Sendable {
     public mutating func apply(_ event: AGUIEvent) {
         guard outcome == nil else { return }
         switch event {
-        case .runStarted(let runId): self.runId = runId
+        case .runStarted(let runId, let asked): (self.runId, self.asked) = (runId, asked)
         case .text(let message, let delta) where !delta.isEmpty:
             // A new text message after a tool step starts a new paragraph.
             if let speaking, speaking != message { text += "\n\n" }

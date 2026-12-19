@@ -7,6 +7,7 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var texts: [String] = []
+    private var tries: [(id: String, earlier: [String])] = []
     private var turn: AsyncThrowingStream<TurnUpdate, Error>.Continuation?
     private var reply = Reply()
     /// What `conversation()` answers, in turn; the last one repeats.
@@ -20,6 +21,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     /// Every text sent, in order.
     var sent: [String] { lock.withLock { texts } }
+    /// The id each was sent under, and the ids of the tries before it.
+    var sentAs: [(id: String, earlier: [String])] { lock.withLock { tries } }
     /// How often the conversation was loaded.
     var conversationLoads: Int { lock.withLock { loads } }
     /// How often a running reply was followed.
@@ -68,7 +71,18 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         return try answer.get()
     }
 
-    func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
+    /// Messages the backend has further back than what `conversation()` gives.
+    var furtherBack: Set<String> = []
+
+    /// Happens after messages were looked up and before the answer arrives.
+    var whileLookingUp: (@Sendable () async -> Void)?
+
+    func has(_ ids: [String]) async throws -> Set<String> {
+        await whileLookingUp?()
+        return furtherBack.intersection(ids)
+    }
+
+    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
         let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
         continuation.onTermination = { [weak self] ending in
             guard case .cancelled = ending, let self else { return }
@@ -76,6 +90,7 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         }
         lock.withLock {
             texts.append(text)
+            tries.append((id, earlier))
             turn = continuation
             turns += 1
             reply = Reply()

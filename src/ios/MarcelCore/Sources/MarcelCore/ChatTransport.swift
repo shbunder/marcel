@@ -16,9 +16,15 @@ public enum TurnUpdate: Equatable, Sendable {
 public protocol ChatTransport: Sendable {
     /// The conversation so far, oldest first, and whether a reply is still being written.
     func conversation() async throws -> Conversation
-    /// Sends the member's text. The stream ends when the turn is over (finished, waiting for an approval, or failed:
-    /// see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
-    func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error>
+    /// Which of the messages by these ids the backend has, also further back than `conversation` gives. Not one that
+    /// waits for the phone's answer.
+    func has(_ ids: [String]) async throws -> Set<String>
+    /// Sends the member's text as a new message with this id, which the backend keeps it under; the turn's run id is the
+    /// same. `earlier` are the ids it was sent under before: when the backend has one of those it throws
+    /// `alreadyArrived` and sends nothing, unless that one still waits for the phone's answer: then only that answer is
+    /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
+    /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
+    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
@@ -39,6 +45,8 @@ public enum TransportError: Error, LocalizedError, Equatable {
     case lost
     /// The message never reached Marcel: the backend's latest turn is an earlier one.
     case notDelivered
+    /// An earlier try did reach Marcel after all, so the message was not sent again.
+    case alreadyArrived
     /// The backend answered with a status the app does not expect.
     case refused(Int)
 
@@ -51,6 +59,7 @@ public enum TransportError: Error, LocalizedError, Equatable {
         case .unreachable: "\(name) is out of reach. Check that this phone is online, then try again."
         case .lost: "The connection broke and \(name)'s answer was lost."
         case .notDelivered: "This message did not reach \(name)."
+        case .alreadyArrived: "This message had already reached \(name)."
         case .refused(let status): "Marcel's server could not take this (error \(status))."
         }
     }
@@ -85,11 +94,13 @@ public struct CannedTransport: ChatTransport {
 
     public func conversation() async throws -> Conversation { Conversation(messages: history, running: false) }
 
+    public func has(_ ids: [String]) async throws -> Set<String> { Set(history.map(\.id)).intersection(ids) }
+
     public func follow() -> AsyncThrowingStream<TurnUpdate, Error> { AsyncThrowingStream { $0.finish() } }
 
     public func seen(_ runId: String) async {}
 
-    public func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
+    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
         let pieces = Self.pieces(of: reply(text))
         let thinking = thinking, between = between
         return AsyncThrowingStream { continuation in
