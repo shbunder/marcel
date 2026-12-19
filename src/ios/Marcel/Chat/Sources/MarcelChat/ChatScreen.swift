@@ -128,12 +128,12 @@ public struct ChatScreen: View {
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
                 if new.covered != old.covered {
-                    if !following.follows { hold.stay(at: old.top) }
+                    if !following.isFollowingNow { hold.stay(at: old.top) }
                 } else {
                     following.moved(from: old, to: new)
                 }
                 // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.shouldShowNews() {
+                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }

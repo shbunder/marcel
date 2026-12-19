@@ -76,6 +76,7 @@ final class ChatScrollTests: XCTestCase {
     /// The end is in view: at most the space under the last message is below the screen.
     private func assertAtTheEnd(_ when: String, line: UInt = #line) {
         XCTAssertLessThanOrEqual(below, FeedMetrics.inset + 1, when, line: line)
+        XCTAssertGreaterThanOrEqual(below, -1, "\(when): not past the end", line: line)
     }
 
     func testOpeningShowsTheNewest() async throws {
@@ -234,8 +235,81 @@ final class ChatScrollTests: XCTestCase {
             await model.reload()
             await settle()
             XCTAssertEqual(model.messages.count, count)
-            XCTAssertLessThanOrEqual(below, FeedMetrics.inset + 1, "\(count) messages")
+            assertAtTheEnd("\(count) messages")
         }
+    }
+
+    /// A tap on the status bar or VoiceOver moves the conversation without a finger, over rows the list only guessed the
+    /// length of.
+    func testJumpingUpOverUnseenLongAnswersIsNotUndone() async throws {
+        for screens in 1...6 {
+            let uneven = (1...16).map { number in
+                ChatMessage(id: "m\(number)", author: number.isMultiple(of: 2) ? .marcel : .member,
+                            text: String(repeating: "Some words.\n\n", count: 1 + number * number % 23))
+            }
+            try await open(uneven)
+            let start = feed.contentOffset.y
+            await scroll(to: start - CGFloat(screens) * 500)
+            XCTAssertGreaterThan(below, 300, "\(screens) times 500 points up")
+            await sendAndHearALongAnswer()
+            XCTAssertGreaterThan(below, 300, "\(screens) times 500 points up, and news")
+        }
+    }
+
+    func testAnOpenedWorkLineIsStillOpenAfterScrollingAway() async throws {
+        let work = Work(steps: ["Looked in the calendar"], started: .now.addingTimeInterval(-6), finished: .now)
+        try await open([ChatMessage(id: "w", author: .marcel, text: "Dentist at nine.", work: work)] + old + old.map {
+            ChatMessage(id: "more " + $0.id, author: $0.author, text: $0.text)
+        })
+        for _ in 1...8 { await scroll(to: -feed.adjustedContentInset.top) }
+        let line = VoiceOverTree.elements(in: window).first { $0.label.hasPrefix("Worked") }
+        XCTAssertEqual(line?.activate(), true)
+        _ = try await end(of: "Looked in the calendar")
+        for _ in 1...5 { await scroll(to: feed.contentOffset.y + below) }
+        for _ in 1...8 { await scroll(to: -feed.adjustedContentInset.top) }
+        _ = try await end(of: "Looked in the calendar")
+    }
+
+    func testTheConversationDoesNotLookLikeAList() async throws {
+        let notes = (1...50).map { ChatMessage(id: "n\($0)", author: .marcel, text: "Note number \($0).") }
+        try await open(notes)
+        _ = try await end(of: "Note number 50.")
+        // The list also keeps rows it is done with, from the top: look at the last fifteen.
+        let read = VoiceOverTree.elements(in: window)
+        let frames = try (36...50).map { number in
+            try XCTUnwrap(read.first { $0.label == "Note number \(number)." }).object.accessibilityFrame
+        }
+        for (above, under) in zip(frames, frames.dropFirst()) {
+            XCTAssertEqual(under.minY - above.maxY, FeedMetrics.spacing, accuracy: 0.7)
+            XCTAssertEqual(under.minX, FeedMetrics.inset, accuracy: 0.7)
+        }
+        // No lines between the messages, and no colour behind them: one colour beside the words.
+        XCTAssertGreaterThan(try colours(in: CGRect(x: 14, y: 250, width: 88, height: 400)), 1, "the words are drawn")
+        XCTAssertEqual(try colours(in: CGRect(x: 300, y: 250, width: 88, height: 400)), 1)
+    }
+
+    private func colours(in place: CGRect) throws -> Int {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let picture = UIGraphicsImageRenderer(size: place.size, format: format).image { context in
+            context.cgContext.translateBy(x: -place.minX, y: -place.minY)
+            window.layer.render(in: context.cgContext)
+        }
+        let image = try XCTUnwrap(picture.cgImage)
+        let bytes = try XCTUnwrap(image.dataProvider?.data as Data?)
+        var found: Set<Data> = []
+        for y in 0..<image.height {
+            for x in 0..<image.width {
+                let start = y * image.bytesPerRow + x * image.bitsPerPixel / 8
+                found.insert(bytes.subdata(in: start..<start + image.bitsPerPixel / 8))
+            }
+        }
+        return found.count
+    }
+
+    func testSwipingDownPutsTheKeyboardAway() async throws {
+        try await open()
+        XCTAssertTrue([.interactive, .interactiveWithAccessory].contains(feed.keyboardDismissMode))
     }
 
     func testScrolledUpOnlyALittleStaysPutToo() async throws {
@@ -303,6 +377,21 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertTrue(following.shouldShowNews())
         XCTAssertFalse(following.scrolling(true))
         XCTAssertFalse(following.scrolling(false), "nothing arrived this time")
+    }
+
+    func testJumpingUpWhileTheListLearnsItsLengthIsScrollingUp() {
+        var following = atTheEnd
+        following.moved(from: end, to: Following.Place(top: 500, below: 800, shown: 600))
+        XCTAssertFalse(following.isFollowingNow)
+        XCTAssertFalse(following.shouldShowNews())
+    }
+
+    func testOnlyLookingWhetherItFollowsIsNoNews() {
+        var following = atTheEnd
+        _ = following.scrolling(true)
+        XCTAssertFalse(following.isFollowingNow, "the finger is on it")
+        XCTAssertFalse(following.scrolling(false), "nothing arrived")
+        XCTAssertTrue(following.isFollowingNow)
     }
 
     func testLettingGoFurtherUpStaysThere() {

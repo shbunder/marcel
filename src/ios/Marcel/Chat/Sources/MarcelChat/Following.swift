@@ -34,14 +34,22 @@ struct Following: Equatable {
 
         /// Whether only the place changed, not the length of the conversation or the room for it.
         func isScrolled(from old: Place) -> Bool {
-            abs(top + below - old.top - old.below) < 1 && abs(shown - old.shown) < 1
+            abs(length - old.length) < 1 && abs(shown - old.shown) < 1
         }
+
+        /// Whether it went up though there is more below: growing only pushes the end down. A list learns how long its
+        /// rows are as they come on screen.
+        func isScrolledUpAsItGrew(from old: Place) -> Bool {
+            length > old.length && top < old.top - FeedMetrics.inset - 1 && abs(shown - old.shown) < 1
+        }
+
+        private var length: CGFloat { top + below }
     }
 
     /// Whether this is the member's finger, or the conversation rolling on after it. Not a move the app or iOS makes.
     static func isByTheMember(_ phase: ScrollPhase) -> Bool { phase.isScrolling && phase != .animating }
 
-    private(set) var follows = true
+    private var follows = true
     /// The member's finger is on the conversation, or it is still rolling on.
     private var isMoving = false
     private var missedSome = false
@@ -56,10 +64,13 @@ struct Following: Equatable {
             follows = true
             bottom = new.top + new.below
         } else if let bottom, new.top < min(old.top, bottom - FeedMetrics.inset - 1),
-                  isMoving || new.isScrolled(from: old) {
+                  isMoving || new.isScrolled(from: old) || new.isScrolledUpAsItGrew(from: old) {
             follows = false
         }
     }
+
+    /// Whether the conversation is being kept at its end at this moment.
+    var isFollowingNow: Bool { follows && !isMoving }
 
     /// Something new arrived. Whether to go to it now: never under the member's finger.
     mutating func shouldShowNews() -> Bool {

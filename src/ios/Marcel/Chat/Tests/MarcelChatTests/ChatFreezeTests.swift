@@ -100,6 +100,7 @@ final class ChatFreezeTests: XCTestCase {
             window.rootViewController?.additionalSafeAreaInsets = insets
             await swipe(by: -distance / 2)
             await settle()
+            XCTAssertLessThan(feed.contentOffset.y, bottom - 100, "it went up")
             await swipe(by: 2500, perFrame: 150)
             await settle()
         }
@@ -157,6 +158,7 @@ final class ChatFreezeTests: XCTestCase {
         try await open(conversation(longAnswers: 150))
         XCTAssertEqual(feed.contentOffset.y, bottom, accuracy: FeedMetrics.inset + 1)
         await swipe(by: -20_000, perFrame: 200)
+        XCTAssertLessThan(feed.contentOffset.y, bottom - 10_000, "it went up")
         await swipe(toTheTop: false)
     }
 }
