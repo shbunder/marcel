@@ -50,14 +50,22 @@ Everything that is built goes into `src/ios/.build/`. Git ignores it (`src/ios/.
 ### The simulator
 
 The first command that needs a simulator makes one called **Marcel Dev**: an iPhone 17 on the newest iOS version
-that is installed. `make run` uses it, and so does any command when you have not chosen one. It may be paired with
-the live Marcel. `scripts/hands.py` and the journeys refuse to use it unless you chose one; `make test` does not
-check that yet. To choose, do one of these:
+that is installed. `make run` uses it, and so do `make screenshot`, `make reset` and `make stop` when you have not
+chosen one. It may be paired with the live Marcel, so the tests never use it:
+
+- `scripts/hands.py` and the journeys refuse to run unless you chose one.
+- `make test`, `make test-<package>`, `make boot` and `make check` stop with a message unless you chose one. They
+  start no simulator and build nothing first.
+
+To choose, do one of these:
 
 - `make -C src/ios test SIM=<its id>`, or `export SIM=<its id>` first. The id is the simulator's UDID.
 - `export MARCEL_SIMULATOR="Marcel App Test"`, or a name of your own. The first command makes that simulator.
 
 Either form works for every command here, `test` included. A choice you make wins over "Marcel Dev".
+
+`make land` runs `make -C src/ios check` on the Mac that lands the work. That Mac must choose a simulator first, for
+example with `export MARCEL_SIMULATOR="Marcel App Test"`, or the check stops with the message above.
 
 `make run` also tries to open the Simulator app so you can see and tap the phone. On a Mac whose Xcode has no
 Simulator app, the app still runs but there is no window. Use `make screenshot` to see it.
