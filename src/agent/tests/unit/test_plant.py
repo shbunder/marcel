@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,6 +12,13 @@ from factory.plant import files_to_plant, main
 
 AGENT, KIT = 'src/agent', 'src/kit'
 SETTINGS = '[tool.mutmut]\nsource_paths = [{}]\nprocess_isolation = "forkserver"\n'
+
+
+@pytest.fixture(autouse=True)
+def command_line_is_not_ours(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`main` is given its arguments. Under the full run the command line is mutmut's, and a planted bug that
+    reads it would plant bugs with the real tool inside a test, until the tool runs out of CPU (MAR-123)."""
+    monkeypatch.setattr(sys, 'argv', ['not-ours', '--not-an-option'])
 
 
 def write(file: Path, text: str = '') -> None:
@@ -186,7 +194,7 @@ def test_only_the_named_files_are_done_and_counted(
     )
 
 
-@pytest.mark.parametrize('outcome', ['survived', 'no tests', 'timeout', 'segfault', 'not checked'])
+@pytest.mark.parametrize('outcome', ['survived', 'no tests', 'segfault', 'not checked'])
 def test_any_other_outcome_fails_and_is_named(
     mutmut: StandIn, capsys: pytest.CaptureFixture[str], outcome: str
 ) -> None:
@@ -211,6 +219,73 @@ def test_a_suspicious_one_is_run_once_more(package: Path, mutmut: StandIn, secon
         'mutmut run app.a.x_one__mutmut_1',
         'mutmut results --all true',
     ]
+
+
+def test_a_planted_bug_that_ran_out_of_time_is_tried_once_more_alone(
+    package: Path, mutmut: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MAR-123: the owner said yes to one more try. Only the one that timed out runs again."""
+    first = f'    {ONE}: timeout\n    {TWO}: killed\n'
+    mutmut(first, f'    {ONE}: killed\n    {TWO}: killed\n', planted={'app/a.py': bugs(ONE, TWO)})
+
+    assert main(['app/a.py']) == 0
+    assert (package / 'asked').read_text().splitlines() == [
+        'mutmut run app.a.x*',
+        'mutmut results --all true',
+        f'mutmut run {ONE}',
+        'mutmut results --all true',
+    ]
+    assert capsys.readouterr().out == (
+        f'Ran out of time, app/a.py: {ONE}: caught on the one more try\n'
+        'Mutation testing, only in app/a.py:\n2 of 2 planted bugs caught or exempt.\n'
+    )
+
+
+@pytest.mark.parametrize('again', ['timeout', 'survived'])
+def test_out_of_time_again_or_missed_fails_and_is_named(
+    mutmut: StandIn, capsys: pytest.CaptureFixture[str], again: str
+) -> None:
+    """Out of time twice, or missed on the try: the group fails as it does without the try."""
+    first = f'    {ONE}: timeout\n    {TWO}: killed\n'
+    mutmut(first, f'    {ONE}: {again}\n    {TWO}: killed\n', planted={'app/a.py': bugs(ONE, TWO)})
+
+    assert main(['app/a.py']) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f'Ran out of time, app/a.py: {ONE}: {again}'
+    assert lines[2:] == ['1 of 2 planted bugs caught or exempt.', f'  {ONE}: {again}']
+
+
+def test_the_full_run_names_and_tries_again_the_ones_out_of_time(
+    package: Path, mutmut: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MAR-123: `make mutation` has already planted every file in mutants/. Its list of out-of-time bugs is
+    named with its file, and each is tried once more alone, before the gate reads the results."""
+    first = f'    {ONE}: timeout\n    {TWO}: killed\n'
+    mutmut(first, f'    {ONE}: killed\n    {TWO}: killed\n', planted={'app/a.py': bugs(ONE, TWO)})
+    write(package / 'asked', 'mutmut run\n')  # the full run, done before this
+    write(package / 'mutants/app/a.py.meta', bugs(ONE, TWO))
+
+    assert main(['--again']) == 0
+    assert (package / 'asked').read_text().splitlines() == [
+        'mutmut run',
+        'mutmut results --all true',
+        f'mutmut run {ONE}',
+        'mutmut results --all true',
+    ]
+    assert capsys.readouterr().out == f'Ran out of time, app/a.py: {ONE}: caught on the one more try\n'
+
+
+def test_the_full_run_names_a_bug_out_of_time_again(
+    package: Path, mutmut: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Out of time on the try as well: it is named, and the gate reads it as the full run always has."""
+    first = f'    {ONE}: timeout\n    {TWO}: killed\n'
+    mutmut(first, f'    {ONE}: timeout\n    {TWO}: killed\n', planted={'app/a.py': bugs(ONE, TWO)})
+    write(package / 'asked', 'mutmut run\n')
+    write(package / 'mutants/app/a.py.meta', bugs(ONE, TWO))
+
+    assert main(['--again']) == 0
+    assert capsys.readouterr().out == f'Ran out of time, app/a.py: {ONE}: timeout\n'
 
 
 def test_a_file_the_tool_never_came_to_fails(mutmut: StandIn, capsys: pytest.CaptureFixture[str]) -> None:
@@ -240,10 +315,50 @@ def test_a_planted_bug_without_a_result_fails(
     assert capsys.readouterr().out.splitlines()[-1] == f'  {TWO}: no result'
 
 
-def test_it_wants_to_know_which_files(mutmut: StandIn) -> None:
+def test_it_wants_to_know_which_files(mutmut: StandIn, capsys: pytest.CaptureFixture[str]) -> None:
     mutmut('', planted={})
     with pytest.raises(SystemExit):
         main([])
+    assert 'error: name the files to plant bugs in, or pass --again' in ' '.join(capsys.readouterr().err.split())
+
+
+def test_the_help_says_what_again_is_for(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(['--help'])
+    assert '--again after the full run: name and retry the out-of-time ones' in ' '.join(
+        capsys.readouterr().out.split()
+    )
+
+
+def test_main_reads_the_arguments_it_is_given_not_the_command_line(
+    package: Path, mutmut: StandIn, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, 'argv', ['mutmut', 'run'])
+    mutmut(f'    {ONE}: killed\n', planted={'app/a.py': bugs(ONE)})
+    write(package / 'mutants/app/a.py.meta', bugs(ONE))
+
+    assert main(['--again']) == 0
+    assert capsys.readouterr().out == ''
+
+
+def test_a_timed_out_bug_that_gets_no_result_on_the_try_is_named_so_and_fails(
+    package: Path, mutmut: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = f'    {ONE}: timeout\n    {TWO}: killed\n'
+    mutmut(first, f'    {TWO}: killed\n', planted={'app/a.py': bugs(ONE, TWO)})
+
+    assert main(['app/a.py']) == 1
+    assert capsys.readouterr().out.splitlines()[0] == f'Ran out of time, app/a.py: {ONE}: no result'
+
+
+def test_a_timed_out_bug_no_file_planted_is_named_with_a_question_mark(
+    package: Path, mutmut: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = f'    {ONE}: timeout\n    {TWO}: killed\n'
+    mutmut(first, f'    {ONE}: killed\n    {TWO}: killed\n', planted={'app/a.py': bugs(TWO)})
+
+    assert main(['app/a.py']) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f'Ran out of time, ?: {ONE}: caught on the one more try'
 
 
 @pytest.mark.parametrize(

@@ -105,17 +105,36 @@ def _outcomes() -> dict[str, str]:
     return dict(re.findall(r'(\S+): (.+)', results))
 
 
-def _plant(files: Sequence[str]) -> dict[str, str]:
-    """Suspicious means the tool's own helper process failed. Those are run once more, on their own.
-    The exit codes are not used: a run is also a failure when a file has nothing to plant a bug in.
-    What counts is that every planted bug has a good outcome."""
+_TRIED_AGAIN = ('suspicious', 'timeout')
+"""Suspicious: the tool's helper process failed. Timeout: the run ran out of time on a busy machine.
+Both are run once more, alone, after all the others. A missed bug is never tried again."""
+
+
+def _timed_out(outcomes: dict[str, str]) -> list[str]:
+    return [name for name, outcome in outcomes.items() if outcome == 'timeout']
+
+
+def _try_again(outcomes: dict[str, str]) -> dict[str, str]:
+    """Runs again, alone and after all the others, each bug that was suspicious or out of time."""
+    again = [name for name, outcome in outcomes.items() if outcome in _TRIED_AGAIN]
+    if not again:
+        return outcomes
+    subprocess.run(['mutmut', 'run', *again])
+    return _outcomes()
+
+
+def _plant(files: Sequence[str]) -> tuple[dict[str, str], list[str]]:
+    """The exit codes are not used: a run is also a failure when a file has nothing to plant a bug in.
+    What counts is that every planted bug has a good outcome. Also gives back the bugs that ran out of
+    time on the first run, so the landing can name them."""
     subprocess.run(['mutmut', 'run', *[_pattern(file) for file in files]])
     outcomes = _outcomes()
-    again = [name for name, outcome in outcomes.items() if outcome == 'suspicious']
-    if again:
-        subprocess.run(['mutmut', 'run', *again])
-        outcomes = _outcomes()
-    return outcomes
+    return _try_again(outcomes), _timed_out(outcomes)
+
+
+def _every_file() -> list[str]:
+    """Every file the full run planted bugs in, from the tool's own lists in mutants/."""
+    return sorted(path.relative_to(_KEPT).as_posix().removesuffix('.meta') for path in _KEPT.rglob('*.py.meta'))
 
 
 def _uncaught(bugs: Iterable[str], outcomes: dict[str, str]) -> list[str]:
@@ -124,22 +143,49 @@ def _uncaught(bugs: Iterable[str], outcomes: dict[str, str]) -> list[str]:
     return [f'{bug}: {outcome}' for bug, outcome in found if outcome not in _ACCEPTED]
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument('files', nargs='+')
-    files = parser.parse_args(argv).files
-    shutil.rmtree(_KEPT, ignore_errors=True)
+def _name_timed_out(timed_out: Sequence[str], planted: dict[str, list[str] | None], outcomes: dict[str, str]) -> None:
+    """Print each planted bug that ran out of time, with its file, so a later check cannot lose the names."""
+    where = {bug: file for file, found in planted.items() for bug in found or ()}
+    for bug in timed_out:
+        result = 'caught on the one more try' if outcomes.get(bug) in _ACCEPTED else outcomes.get(bug, 'no result')
+        print(f'Ran out of time, {where.get(bug, "?")}: {bug}: {result}')  # noqa: T201
 
-    outcomes = _plant(files)
+
+def _again() -> int:
+    """After the full run: name the out-of-time bugs and try them again. The gate reads the results after."""
+    files = _every_file()
+    outcomes = _outcomes()
+    timed_out = _timed_out(outcomes)
+    outcomes = _try_again(outcomes)
+    _name_timed_out(timed_out, {file: _planted(file) for file in files}, outcomes)
+    return 0
+
+
+def _landing(files: Sequence[str]) -> int:
+    shutil.rmtree(_KEPT, ignore_errors=True)
+    outcomes, timed_out = _plant(files)
     planted = {file: _planted(file) for file in files}
     bugs = [bug for found in planted.values() for bug in found or ()]
     problems = _uncaught(bugs, outcomes)
+    _name_timed_out(timed_out, planted, outcomes)
     print(f'Mutation testing, only in {", ".join(files)}:')  # noqa: T201
     print(f'{len(bugs) - len(problems)} of {len(bugs)} planted bugs caught or exempt.')  # noqa: T201
     problems += [f'{file}: the planting did not get to this file' for file in files if planted[file] is None]
     for problem in problems:
         print(f'  {problem}')  # noqa: T201
     return 1 if problems else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('files', nargs='*')
+    parser.add_argument('--again', action='store_true', help='after the full run: name and retry the out-of-time ones')
+    args = parser.parse_args(argv)
+    if args.again:
+        return _again()
+    if not args.files:
+        parser.error('name the files to plant bugs in, or pass --again')
+    return _landing(args.files)
 
 
 if __name__ == '__main__':  # pragma: no cover
