@@ -13,12 +13,18 @@ public struct ConnectionsScreen: View {
     /// Back to the conversation.
     var close: () -> Void
 
-    @State private var path: [ConnectionRoute] = []
+    @State private var path: [ConnectionRoute]
     @Environment(\.colorScheme) private var scheme
 
     public init(model: ConnectionsModel, close: @escaping () -> Void) {
+        self.init(model: model, path: [], close: close)
+    }
+
+    /// Starts further in than the list, for the tests.
+    init(model: ConnectionsModel, path: [ConnectionRoute], close: @escaping () -> Void) {
         self.model = model
         self.close = close
+        _path = State(initialValue: path)
     }
 
     public var body: some View {
@@ -336,7 +342,8 @@ struct SignInFormScreen: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
+        // Not a Group: a Group hands `onAppear` to what is in it, so an empty one never makes the form (MAR-97).
+        ZStack {
             if let form, form.phase == .switchedOn {
                 SwitchedOnContent(form: form, close: close)
                     .padding(ConnectionMetrics.inset)
@@ -349,6 +356,11 @@ struct SignInFormScreen: View {
                 }
                 .safeAreaInset(edge: .bottom) {
                     SignInFormButton(form: form).padding(ConnectionMetrics.inset)
+                }
+            } else {
+                // The connection is no longer in the list: the way back, as on its own page.
+                Spacer().safeAreaInset(edge: .top) {
+                    HStack { BackButton(action: back); Spacer() }.padding(.horizontal, ConnectionMetrics.inset)
                 }
             }
         }

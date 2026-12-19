@@ -6,11 +6,14 @@ import Observation
 /// The one conversation, as the screen shows it.
 ///
 /// - The conversation comes from the backend (`reload`), on start and when the app comes back (`cameBack`). What it loads
-///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in.
+///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in. A load that fails
+///   is tried again while the app is in front, and after the next reply (MAR-102).
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
 ///   is arriving you can type the next message, but not send it.
 /// - A message Marcel did not answer leaves the conversation and is kept on the phone (`unsent`), with the reason,
 ///   until it is sent again or dismissed. The backend keeps nothing of a failed turn (ADR-015).
+/// - It is kept from before the first try (`sending`), so it is there when the app closes meanwhile (MAR-98). The phone
+///   lets go of it once its turn ended well, or the conversation the backend gives holds it.
 @MainActor
 @Observable
 public final class ChatModel {
@@ -25,6 +28,10 @@ public final class ChatModel {
     public private(set) var messages: [ChatMessage]
     /// Messages Marcel did not answer, oldest first. Shown after the conversation.
     public private(set) var unsent: [UnsentMessage]
+    /// Messages sent whose turn this phone has not seen the end of. Kept on the phone like `unsent`, not shown as such.
+    @ObservationIgnored private var sending: [UnsentMessage] = []
+    /// The phone is disconnected: nothing is kept any more.
+    @ObservationIgnored private var disconnected = false
     /// What is in the text field.
     public var draft = ""
     public private(set) var status: Status = .here
@@ -42,8 +49,14 @@ public final class ChatModel {
     @ObservationIgnored private var leaving = false
     /// The app is in the background, or has been since it was last in front.
     @ObservationIgnored private var away = false
-    /// A load was asked for, or answered, while a reply was arriving: load once that reply is over.
+    /// A load was asked for and none has worked since: load once the reply that is arriving is over.
     @ObservationIgnored private var missedALoad = false
+    /// The wait before the next try of a load that failed.
+    @ObservationIgnored private var nextTry: Task<Void, Never>?
+    /// How many loads failed in a row, for how long to wait.
+    @ObservationIgnored private var failedLoads = 0
+    /// What `status` says is about a load that failed, not about a message.
+    @ObservationIgnored private var statusIsOfALoad = false
     /// How many loads and turns were started, to tell whether a load was overtaken.
     @ObservationIgnored private var loadsStarted = 0
     @ObservationIgnored private var turnsStarted = 0
@@ -60,17 +73,20 @@ public final class ChatModel {
     /// How often the assistant was heard of, to tell whether a load was overtaken by a change.
     @ObservationIgnored private var timesHeard = 0
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
 
     /// `assistant` is what pairing kept (nil: Marcel); `remember` keeps a new name the backend gives on a load, so it
-    /// shows at once after a restart.
+    /// shows at once after a restart. `pause` waits between two tries to load the conversation.
     public init(transport: any ChatTransport, unsent: any UnsentStore = MemoryUnsentStore(),
                 assistant: Assistant? = nil, remember: @escaping (Assistant) -> Void = { _ in },
-                now: @escaping () -> Date = Date.init, messages: [ChatMessage] = []) {
+                now: @escaping () -> Date = Date.init, messages: [ChatMessage] = [],
+                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.transport = transport
         self.store = unsent
         self.assistant = assistant ?? .marcel
         self.remember = remember
         self.now = now
+        self.pause = pause
         self.messages = messages
         self.unsent = unsent.load()
     }
@@ -121,30 +137,44 @@ public final class ChatModel {
     @discardableResult
     public func tryAgain(_ id: String) -> Task<Void, Never>? {
         guard !answering, let message = unsent.first(where: { $0.id == id }), message.canTryAgain else { return nil }
-        forget(id)
-        return start(message.text)
+        unsent.removeAll { $0.id == id }
+        return start(message.text, earlier: message.ids)
     }
 
     /// Forgets an unsent message.
     public func dismiss(_ id: String) {
-        forget(id)
+        unsent.removeAll { $0.id == id }
+        save()
         if unsent.isEmpty, status == .problem { status = .here }
     }
 
-    private func forget(_ id: String) {
-        unsent.removeAll { $0.id == id }
-        store.save(unsent)
+    /// The phone is disconnected: the unsent messages go, and a message still being sent is not kept either.
+    func forgetUnsent() {
+        disconnected = true
+        listening?.cancel()
+        nextTry?.cancel()
+        store.save([])
     }
 
-    private func start(_ text: String) -> Task<Void, Never> {
-        let asked = ChatMessage(author: .member, text: text, time: now())
-        messages.append(asked)
+    private func save() {
+        guard !disconnected else { return }
+        store.save(unsent + sending)
+    }
+
+    /// `earlier`: the ids this text was sent under before. Each try has its own: the backend takes an id it knows for
+    /// a message to answer again.
+    private func start(_ text: String, earlier: [String]? = nil) -> Task<Void, Never> {
+        let message = UnsentMessage(text: text, reason: sentence(TransportError.unreachable), earlier: earlier)
+        messages.append(ChatMessage(id: message.id, author: .member, text: text, time: now()))
+        sending.append(message)
+        save()
         answering = true
         current = nil
         status = .answering
+        statusIsOfALoad = false
         turnsStarted += 1
         let task = Task {
-            await run(text, asked: asked.id)
+            await run(message)
             await loadWhatWasMissed()
         }
         listening = task
@@ -159,6 +189,7 @@ public final class ChatModel {
     /// `cameBack` shows the reply as the backend finished it.
     public func wentAway() {
         away = true
+        nextTry?.cancel()
         guard answering else { return }
         if backendHasIt { listening?.cancel() } else { leaving = true }
     }
@@ -168,6 +199,7 @@ public final class ChatModel {
     public func cameBack() async {
         guard away else { return }
         away = false
+        failedLoads = 0
         // Back before the backend had the turn: keep listening to it.
         leaving = false
         // A reply still listened to goes on first. One let go of may not be tidied up yet: iOS can stop the app in
@@ -187,13 +219,13 @@ public final class ChatModel {
         await Task { await reload() }.value
     }
 
-    private func run(_ text: String, asked: String) async {
+    private func run(_ message: UnsentMessage) async {
         let started = now()
         let replyId = UUID().uuidString
         backendHasIt = false
         leaving = false
         do {
-            for try await update in transport.send(text) {
+            for try await update in transport.send(message.text, id: message.id, earlier: message.earlier ?? []) {
                 switch update {
                 case .reconnecting:
                     backendHasIt = false
@@ -201,6 +233,7 @@ public final class ChatModel {
                 case .askingThePhone:
                     backendHasIt = false
                 case .reply(let reply):
+                    if current == nil { arrived(message.id) }
                     backendHasIt = true
                     status = .answering
                     show(reply, as: replyId, started: started)
@@ -209,30 +242,36 @@ public final class ChatModel {
             }
             if Task.isCancelled, current?.outcome == nil { return noLongerListening() }
             shown(current)
-            switch current?.outcome {
-            case .failed(let why, let code):
-                keep(text, asked: asked, reply: replyId, reason: why, code: code, status: .problem)
-            case .finished, .needsApproval: status = .here
-            case nil: keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.lost), status: .problem)
+            if current?.outcome == nil {
+                keep(message.id, reply: replyId, reason: sentence(TransportError.lost), status: .problem)
+            } else {
+                status = .here
+                ended(message.id, reply: replyId)
             }
         } catch _ where Task.isCancelled {
             return noLongerListening()
         } catch TransportError.signedOut {
             signedOut = true
         } catch TransportError.busy {
-            keep(text, asked: asked, reply: replyId, reason: sentence(TransportError.busy), status: .problem)
+            keep(message.id, reply: replyId, reason: sentence(TransportError.busy), status: .problem)
             // Not in the background: a reply followed there counts as watched, and is not announced (PUSH-1).
             if !away {
                 // Following only reads a turn the backend already has.
                 backendHasIt = true
                 await followTheRunningTurn()
             }
-            noLongerListening(status: .problem)
+            // What it was busy with can be an earlier try of this very message.
+            noLongerListening(status: unsent.isEmpty ? .here : .problem)
             // Loaded after this turn, or on return when the app is in the background.
+            missedALoad = true
+        } catch TransportError.alreadyArrived {
+            // The conversation, loaded after this, shows it where it was said, with its answer.
+            settled(message.id)
+            status = .here
             missedALoad = true
         } catch {
             let away = (error as? TransportError) == .unreachable
-            keep(text, asked: asked, reply: replyId, reason: sentence(error),
+            keep(message.id, reply: replyId, reason: sentence(error),
                  status: away ? .outOfReach : .problem)
         }
         answering = false
@@ -270,21 +309,92 @@ public final class ChatModel {
         if let at { messages[at] = row } else { messages.append(row) }
     }
 
-    /// Takes the message and its reply out of the conversation and keeps the message as unsent.
-    private func keep(_ text: String, asked: String, reply: String, reason: String, code: String? = nil,
-                      status: Status) {
-        messages.removeAll { $0.id == asked || $0.id == reply }
-        unsent.append(UnsentMessage(text: text, reason: reason, code: code))
-        store.save(unsent)
+    /// Takes the message and its reply out of the conversation and shows the message as unsent.
+    private func keep(_ id: String, reply: String, reason: String, code: String? = nil, status: Status) {
+        messages.removeAll { $0.id == id || $0.id == reply }
+        guard let at = sending.firstIndex(where: { $0.id == id }) else { return }
+        var message = sending.remove(at: at)
+        (message.reason, message.code) = (reason, code)
+        unsent.append(message)
+        save()
         self.status = status
+    }
+
+    /// The backend has the message, so it is not out of reach: what to say if its answer is never seen.
+    private func arrived(_ id: String) {
+        guard let at = sending.firstIndex(where: { $0.id == id }) else { return }
+        sending[at].reason = sentence(TransportError.lost)
+        save()
+    }
+
+    /// The turn of this message is over, as `current` says.
+    private func ended(_ id: String, reply: String) {
+        switch current?.outcome {
+        case .failed(let why, let code): keep(id, reply: reply, reason: why, code: code, status: .problem)
+        case .finished, .needsApproval: settled(id)
+        case nil: break
+        }
+    }
+
+    /// The backend has the message for good: the phone need not keep it.
+    private func settled(_ id: String) {
+        sending.removeAll { $0.id == id }
+        save()
+    }
+
+    /// The ids of the messages the backend has: those it just gave, and those of kept messages further back. A reply
+    /// with many tool steps can fill all it gives.
+    private func arrived(with loaded: Conversation) async -> Set<String> {
+        let given = Set(loaded.messages.map(\.id))
+        let missing = (unsent + sending).filter { given.isDisjoint(with: $0.ids) }.flatMap(\.ids)
+        guard !missing.isEmpty, !loaded.running else { return given }
+        // When it cannot be asked, they stay kept. "Try again" looks them up before it sends.
+        return given.union((try? await transport.has(missing)) ?? [])
+    }
+
+    /// Lets go of every kept message the backend has. Another, while Marcel is not answering, was not answered: it
+    /// shows as unsent. While Marcel is, it stays in the conversation.
+    private func settle(_ there: Set<String>, running: Bool) {
+        let kept = unsent + sending
+        unsent.removeAll { !there.isDisjoint(with: $0.ids) }
+        sending.removeAll { !there.isDisjoint(with: $0.ids) }
+        if running {
+            sending.forEach(showAsked)
+        } else {
+            unsent += sending
+            sending = []
+        }
+        if unsent + sending != kept { save() }
+        if unsent.isEmpty, status == .problem { status = .here }
+    }
+
+    /// When the turn by this id is that of a kept message, shows the message in the conversation, as one being
+    /// answered: the backend adds it there only once the turn is over. Gives the message's id.
+    private func recognise(_ runId: String?) -> String? {
+        guard let runId else { return nil }
+        if let at = unsent.firstIndex(where: { $0.ids.contains(runId) }) { sending.append(unsent.remove(at: at)) }
+        guard let message = sending.first(where: { $0.ids.contains(runId) }) else { return nil }
+        showAsked(message)
+        return message.id
+    }
+
+    /// Puts a message being answered in the conversation, unless it is there.
+    private func showAsked(_ message: UnsentMessage) {
+        guard !messages.contains(where: { $0.id == message.id }) else { return }
+        messages.append(ChatMessage(id: message.id, author: .member, text: message.text))
     }
 
     /// When the backend is still busy with an earlier message: show that turn until it is over.
     private func followTheRunningTurn() async {
         let id = UUID().uuidString
+        var asked: String?
         do {
-            for try await case .reply(let reply) in transport.follow() { show(reply, as: id, started: now()) }
+            for try await case .reply(let reply) in transport.follow() {
+                asked = asked ?? recognise(reply.runId)
+                show(reply, as: id, started: now())
+            }
             shown(current)
+            if let asked { ended(asked, reply: id) }
         } catch {
             // The reload after this shows whatever the backend kept.
         }
@@ -313,29 +423,31 @@ public final class ChatModel {
     /// is arriving. When the backend is still writing a reply (the app was closed or away meanwhile), that reply is
     /// followed as it arrives, and the conversation is loaded again once it is complete.
     public func reload() async {
+        // The token may already be that of whoever paired after this member.
+        guard !disconnected else { return }
         // Back before the backend had the turn: keep listening to it.
         leaving = false
-        guard !answering else {
-            missedALoad = true
-            return
-        }
-        missedALoad = false
+        missedALoad = true
+        guard !answering else { return }
+        nextTry?.cancel()
         loadsStarted += 1
         let (load, turnsBefore, heardBefore) = (loadsStarted, turnsStarted, timesHeard)
         do {
             let loaded = try await transport.conversation()
-            guard !answering else {
-                missedALoad = true
-                return
-            }
+            let arrived = await arrived(with: loaded)
+            guard !answering else { return }
             // A newer load answers, or answered, for this one.
             guard load == loadsStarted else { return }
             // A whole turn went by meanwhile, which this answer may not have.
             guard turnsBefore == turnsStarted else { return await reload() }
+            missedALoad = false
             messages = loaded.messages
+            settle(arrived, running: loaded.running)
             // A change saved while this load was on its way is newer than what the load says.
             if let assistant = loaded.assistant, timesHeard == heardBefore { take(assistant) }
-            if status == .outOfReach { status = .here }
+            if status == .outOfReach || statusIsOfALoad { status = .here }
+            statusIsOfALoad = false
+            failedLoads = 0
             // Not in the background: a reply followed there counts as watched, and is not announced (PUSH-1).
             if loaded.running, !away {
                 answering = true
@@ -352,10 +464,27 @@ public final class ChatModel {
             }
         } catch TransportError.signedOut {
             signedOut = true
-        } catch TransportError.unreachable {
-            status = .outOfReach
         } catch {
-            status = .problem
+            // A newer load answers for this one, or the reply that is arriving has its own word and loads after it.
+            guard load == loadsStarted, !answering else { return }
+            status = (error as? TransportError) == .unreachable ? .outOfReach : .problem
+            statusIsOfALoad = true
+            tryAgainLater()
+        }
+    }
+
+    /// Loads again after a while, at the pace a broken reply is tried again, and then keeps to the longest wait. Not in
+    /// the background: coming back loads anyway.
+    private func tryAgainLater() {
+        guard !away, !disconnected else { return }
+        let waits = BackendTransport.retryDelays
+        let wait = waits[min(failedLoads, waits.count - 1)]
+        failedLoads += 1
+        nextTry = Task { [weak self, pause] in
+            try? await pause(wait)
+            guard !Task.isCancelled else { return }
+            // A task of its own: the next wait, or going away, cancels this one, and its requests with it.
+            Task { await self?.reload() }
         }
     }
 }

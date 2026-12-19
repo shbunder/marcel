@@ -38,13 +38,16 @@ public final class PhoneModel {
     /// Pairs with what was scanned or pasted. Throws the reason it did not work.
     public func pair(_ text: String) async throws {
         let backend = try await pairing.pair(text)
+        // Whatever is still kept was written to the Marcel this phone belonged to before.
+        unsent.save([])
         member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
     }
 
     /// "Disconnect this phone", or the backend no longer knows it: the token, the address and the unsent messages go.
     public func forget() {
+        // First, so that a message still being sent is not kept for whoever pairs next.
+        member?.chat.forgetUnsent()
         pairing.forget()
-        unsent.save([])
         member = nil
     }
 
