@@ -19,6 +19,11 @@ final class EarlierMessagesTests: XCTestCase {
         await model.reload()
     }
 
+    /// The turn runs in a task of its own: wait until the transport has it, before it is driven.
+    private func waitUntilSent() async {
+        for _ in 0..<200 where transport.sent.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
     func testScrollingUpLoadsTheOlderPagesOneAfterTheOtherUntilTheFirstMessage() async {
         transport.earlierPagesAre([([middle], "c1"), ([oldest], nil)])
 
@@ -107,5 +112,61 @@ final class EarlierMessagesTests: XCTestCase {
 
         XCTAssertEqual(model.messages.map(\.id), ["f1", "f2", "f3"], "no silent gap: only what joins up is shown")
         XCTAssertEqual(model.olderCursor, "c9", "older messages are asked for from the oldest one now shown")
+    }
+
+    /// A message Marcel did not answer stays on screen, once, through a reload that keeps the older pages (MAR-107).
+    func testAReloadWithAnUnsentMessageOnScreenKeepsItOnceAndTheOlderPages() async {
+        transport.earlierPagesAre([([middle], "c1"), ([oldest], nil)])
+        await model.showEarlier()
+        await model.showEarlier()
+        model.draft = "Lost"
+        let task = model.send()
+        await waitUntilSent()
+        transport.start()
+        transport.fail("Something went wrong.")
+        await task?.value
+        let unsent = model.unsent.map(\.id)
+        XCTAssertEqual(unsent.count, 1)
+        let before = model.messages.map(\.id)
+        XCTAssertEqual(before, ["o1", "o2", "n1"])
+
+        transport.conversationIs(newest, older: "c2")
+        await model.reload()
+
+        XCTAssertEqual(model.messages.map(\.id), before, "the older pages stay where they were, nothing shows twice")
+        XCTAssertEqual(model.unsent.map(\.id), unsent, "the unsent message is still there, once")
+        XCTAssertNil(model.olderCursor, "the very first message is still shown")
+    }
+
+    /// A reply still arriving stays on screen through a reload asked for meanwhile, and once it ends, a reload keeps the
+    /// older pages above the conversation, with the question and the answer once each (MAR-107).
+    func testAReloadWhileAReplyIsOnScreenKeepsTheOlderPagesAndTheReplyOnce() async {
+        transport.earlierPagesAre([([middle], "c1"), ([oldest], nil)])
+        await model.showEarlier()
+        await model.showEarlier()
+        model.draft = "Tell me"
+        let task = model.send()
+        await waitUntilSent()
+        transport.start()
+        transport.say("Partial")
+        for _ in 0..<100 where model.messages.count < 5 { try? await Task.sleep(for: .milliseconds(20)) }
+        let loads = transport.conversationLoads
+        XCTAssertEqual(model.messages.count, 5, "the question and the reply so far are on screen")
+
+        await model.reload()
+
+        XCTAssertEqual(transport.conversationLoads, loads, "nothing is loaded while the reply is arriving")
+        XCTAssertEqual(Array(model.messages.prefix(3).map(\.id)), ["o1", "o2", "n1"])
+        XCTAssertEqual(model.messages.last?.text, "Partial")
+
+        transport.finish()
+        await task?.value
+        transport.conversationIs([newest[0], ChatMessage(id: "b-q", author: .member, text: "Tell me"),
+                                  ChatMessage(id: "b-a", author: .marcel, text: "Partial")], older: "c2")
+        await model.reload()
+
+        XCTAssertEqual(model.messages.map(\.id), ["o1", "o2", "n1", "b-q", "b-a"],
+                       "nothing disappears, nothing shows twice, the older pages stay in place")
+        XCTAssertNil(model.olderCursor)
     }
 }

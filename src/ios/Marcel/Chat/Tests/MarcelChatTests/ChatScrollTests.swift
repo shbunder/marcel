@@ -265,7 +265,7 @@ final class ChatScrollTests: XCTestCase {
             await settle()
             // Older messages already shown stay above the newest ones (MAR-107), so the newest ones are checked, not the count.
             XCTAssertEqual(model.messages.suffix(count).map(\.id), old.suffix(count).map(\.id))
-            XCTAssertGreaterThanOrEqual(model.messages.count, count)
+            XCTAssertEqual(model.messages.map(\.id), old.suffix(model.messages.count).map(\.id))
             assertAtTheEnd("\(count) messages")
         }
     }
