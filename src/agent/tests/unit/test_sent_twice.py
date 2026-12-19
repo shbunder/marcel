@@ -246,6 +246,35 @@ def test_a_client_that_sends_all_it_has_gets_its_new_message_answered(marcel: Ap
     assert _said(marcel, MAIN) == SWIMMING_AND_OTHER
 
 
+def test_after_a_failed_turn_such_a_client_gets_its_new_message_answered_too(marcel: AppDriver) -> None:
+    """It sends the failed message along, still without an answer after it: the newest one says which turn it is."""
+    swimming, other = turn_body('Swimming at five'), turn_body('Other')
+    marcel.model.break_next_reply()
+    _post(marcel, MAIN, swimming)
+    both = other | {'messages': [*_messages(swimming), *_messages(other)]}
+
+    answered = _post(marcel, MAIN, both)
+    again = _post(marcel, MAIN, both | {'runId': 'another-run'})
+
+    assert reply_text(answered.text).startswith('Heard ')
+    assert events_in(answered.text)[-1]['type'] == 'RUN_FINISHED'
+    assert again.text == answered.text
+    # The first of the two went along with an answered turn now, so it is not answered on its own either.
+    _post(marcel, MAIN, turn_body('More'))
+    assert _post(marcel, MAIN, swimming | {'runId': 'a-third-run'}).json() == ALREADY_HERE[1]
+
+
+def test_a_new_message_sent_after_one_the_conversation_holds_cuts_nothing(marcel: AppDriver) -> None:
+    """Without Marcel's words between them, the model library would go back to the first of the two."""
+    swimming, more = turn_body('Swimming at five'), turn_body('More')
+    _post(marcel, MAIN, swimming)
+    _post(marcel, MAIN, turn_body('Other'))
+
+    _post(marcel, MAIN, more | {'messages': [*_messages(swimming), *_messages(more)]})
+
+    assert _said(marcel, MAIN) == SWIMMING_AND_OTHER
+
+
 def test_a_known_message_with_empty_words_of_marcel_after_it_cuts_nothing(marcel: AppDriver) -> None:
     """The model library passes over an answer without words, so the message before it counts as sent again."""
     swimming = turn_body('Swimming at five')

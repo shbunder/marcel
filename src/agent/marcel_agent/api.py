@@ -337,14 +337,17 @@ class _Conversation:
         again (MAR-110): of the latest turn the reply there already is is given, any other is refused."""
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
-        message_ids = _new_messages(run)
-        ids = message_ids | {run.run_id}
+        new = _new_messages(run)
+        ids = {run.run_id, *new}
+        # What says which turn this is. A client may send along an earlier message whose turn failed.
+        own = {run.run_id, *new[:1]}
+        # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
         latest = self.turns.latest(self.id)
-        if latest is not None and not latest.ids.isdisjoint(ids):
+        if latest is not None and not latest.ids.isdisjoint(own):
             return StreamingResponse(latest.follow(), media_type=latest.media_type)
-        if answered or self.sent_before.begun(self.member_id, self.id, ids):
+        if answered or self.sent_before.begun(self.member_id, self.id, own):
             raise HTTPException(status_code=409, detail=_HAD_BEFORE)
         if self.turns.running(self.id):
             raise HTTPException(status_code=409, detail=self.still_answering)
@@ -356,23 +359,23 @@ class _Conversation:
             response.body_iterator,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=message_ids,
+            message_ids=frozenset(new),
             when_unheard=when_unheard,
         )
         response.body_iterator = turn.follow()
         return response
 
 
-def _new_messages(run: RunAgentInput) -> frozenset[str]:
-    """The ids of the member's messages a turn answers: those after Marcel's last words. An answer without
-    words does not count: the model library passes over it too."""
-    ids: set[str] = set()
+def _new_messages(run: RunAgentInput) -> list[str]:
+    """The ids of the member's messages a turn answers, the newest first: those after Marcel's last words. An
+    answer without words does not count: the model library passes over it too."""
+    ids: list[str] = []
     for message in reversed(run.messages):
         if isinstance(message, AssistantMessage) and (message.content or message.tool_calls):
             break
         if isinstance(message, UserMessage):
-            ids.add(message.id)
-    return frozenset(ids)
+            ids.append(message.id)
+    return ids
 
 
 class _Seen(BaseModel):
