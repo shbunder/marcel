@@ -1,10 +1,10 @@
-"""The fourteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The fifteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all fourteen
+    python3 src/ios/scripts/journeys.py                  all fifteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -25,9 +25,10 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import FrameType
-from typing import Callable, List, Optional
+from typing import Callable, Iterator, List, Optional
 
 import hands
 
@@ -39,11 +40,15 @@ HOST = "127.0.0.1"
 LINK_PREFIX = "Pair the app with: "
 HELD = "held"
 """The file in the stand-in backend's folder that holds its answers back."""
+PHONE_SAID = "phone-said"
+"""The file in the stand-in backend's folder with what the phone last answered."""
 BACKEND_START = 120.0
 """Seconds the stand-in backend may take to print its link. The first start in a fresh copy compiles a lot."""
 OUT_OF_REACH = 60.0
 """Seconds the app may take to give up on a message: it tries five times over about half a minute."""
 APP_ARGUMENTS = ["-MarcelNoLock"]
+LOOK_AT_THE_FILE = 0.1
+"""Seconds between two looks whether the phone has answered."""
 STILL = 0.3
 """Seconds between two looks that must find something to tap in the same place."""
 NOTIFICATIONS = "Would Like to Send You Notifications"
@@ -199,6 +204,19 @@ class Backend:
         with open(os.path.join(self.folder, HELD), "w") as held:
             held.write(str(after))
 
+    def phone_said(self) -> Optional[str]:
+        """What the phone answered since the last time this was asked; None while it has not."""
+        file = os.path.join(self.folder, PHONE_SAID)
+        try:
+            with open(file) as answer:
+                said = answer.read()
+        except FileNotFoundError:
+            return None
+        if not said:
+            return None  # being written
+        os.remove(file)
+        return said
+
     def let_answers_go(self) -> None:
         os.remove(os.path.join(self.folder, HELD))
 
@@ -259,6 +277,31 @@ class Tester:
         for permission in permissions:
             self.phone.simctl("privacy", self.phone.udid, "reset", permission, hands.BUNDLE_ID)
         self.restart()
+
+    def position(self, *place: str) -> None:
+        """Where the simulator says it is, as "51.05,3.72"; without one it has no position."""
+        self.phone.simctl("location", self.phone.udid, *(("set", *place) if place else ("clear",)))
+
+    @contextmanager
+    def stuck(self, service: str) -> Iterator[None]:
+        """Meanwhile this iOS service of the simulator is there but does not respond, as can happen to a busy one."""
+        process = self._process_of(service)
+        self.phone.run(["kill", "-STOP", process])
+        try:
+            yield
+        finally:
+            self.phone.run(["kill", "-CONT", process])
+
+    def _process_of(self, service: str) -> str:
+        """Every simulator that is on has its own, started by its own launchd; the Mac has one too."""
+        lines = self.phone.run(["ps", "-axo", "pid=,ppid=,command="]).splitlines()
+        processes = [line.split(None, 2) for line in lines if len(line.split(None, 2)) == 3]
+        own = {pid for pid, _, command in processes
+               if command.startswith("launchd_sim") and self.phone.udid in command}
+        for pid, parent, command in processes:
+            if parent in own and command.strip().endswith(f"/{service}"):
+                return pid
+        raise Failed(f"The simulator has no {service} to hold up.")
 
     def go_home(self) -> None:
         """To the home screen. The app stays open in the background."""
@@ -375,9 +418,12 @@ class Tester:
         self.phone.axe("key-combo", "--modifiers", COMMAND_A[0], "--key", COMMAND_A[1])
         self.phone.axe("key", BACKSPACE)
 
-    def send(self, message: str, to: str = "Marcel") -> None:
+    def write(self, message: str, to: str = "Marcel") -> None:
         self.tap(f"Message to {to}")
         self.type(message)
+
+    def send(self, message: str, to: str = "Marcel") -> None:
+        self.write(message, to)
         self.tap("Send")
 
     def see(self, words: str, timeout: float = 10.0) -> hands.Element:
@@ -386,6 +432,18 @@ class Tester:
         if found is None:
             raise Failed(f'"{words}" is not on screen after {timeout:g} s.\n{self.on_screen()}')
         return found
+
+    def phone_answers(self, *parts: str) -> None:
+        """The phone tells the backend all of this, within IN_TIME seconds by the clock. Does not look at the screen:
+        on a busy Mac one look can take longer than that."""
+        assert self.backend is not None
+        started = time.monotonic()
+        while (said := self.backend.phone_said()) is None:
+            if time.monotonic() - started > IN_TIME:
+                raise Failed(f"The phone had not answered Marcel after {IN_TIME:g} s.")
+            self.phone.sleep(LOOK_AT_THE_FILE)
+        if not all(part in said for part in parts):
+            raise Failed(f"The phone told Marcel {said}, without {' and '.join(parts)}.")
 
     def not_see(self, words: str) -> None:
         elements, _ = self.phone.screen()
@@ -453,7 +511,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The fourteen journeys -------------------------------------------------------------------------------------------
+# --- The fifteen journeys -------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -779,6 +837,38 @@ def phone_answer_lost(t: Tester) -> None:
     is_answered_once("You said: And in my calendar tomorrow", "Heard 2. Last: And in my calendar tomorrow")
 
 
+IN_TIME = 15.0
+"""Seconds the phone may take to answer a question about the place, whatever iOS does."""
+REFUSED = "The member has not allowed Marcel to see where this phone is."
+NO_POSITION = "This phone could not tell where it is just now."
+
+
+def where_you_are(t: Tester) -> None:
+    t.paired()
+    t.position()
+    t.asks_again("location")
+    t.send("Is it dry where I am")
+    t.tap("Don't Allow")
+    t.phone_answers(REFUSED)
+    t.see("Heard 1. Last: Is it dry where I am")
+    t.asks_again("location")
+    t.send("Is it warm where I am")
+    t.tap("Allow While Using App")
+    t.phone_answers(NO_POSITION)
+    t.see("Heard 2. Last: Is it warm where I am")
+    t.write("Is it windy where I am")
+    with t.stuck("locationd"):
+        t.tap("Send")
+        t.phone_answers(NO_POSITION)
+    t.see("Heard 3. Last: Is it windy where I am")
+    t.position("51.05,3.72")
+    t.write("Is it dark where I am")
+    with t.stuck("geod"):
+        t.tap("Send")
+        t.phone_answers('"latitude":51.05', '"unknown place"')
+    t.see("Heard 4. Last: Is it dark where I am")
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
@@ -863,6 +953,14 @@ JOURNEYS = [
         'again; refuse it; tap "Try again"; close and open the app',
         'Each message once, with "That didn\'t work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" '
         'and "Heard 2. Last: And in my calendar tomorrow"', phone_answer_lost,
+    ),
+    Journey(
+        "where-you-are", "A question about the place is answered, whatever iOS does", "Paired, in the conversation",
+        'Say "Is it dry where I am" and refuse the location; ask again and allow it, without a position; ask while '
+        "iOS's location service does not respond; ask with a position while iOS's service for town names does not "
+        "respond",
+        f"The phone tells Marcel within {IN_TIME:g} seconds: not allowed; no position, twice; the position with an unknown "
+        "place. After each, Marcel's answer", where_you_are,
     ),
 ]
 
@@ -954,7 +1052,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all fourteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all fifteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")
