@@ -232,6 +232,30 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertNil(try ConversationHistory.conversation(from: Data(#"{"messages": [], "times": {}}"#.utf8)).waiting)
     }
 
+    /// MAR-120: the sentence for a question that waits for the phone, read from the stored reply, on every phone.
+    private func storedReply(waitingOn tool: String) throws -> [ChatMessage] {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Is it dry where I am"},
+            {"id": "b", "role": "assistant", "content": "Let me look.", "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "\(tool)", "arguments": "{}"}}]}
+        ], "times": {}}
+        """
+        return try ConversationHistory.messages(from: Data(json.utf8))
+    }
+
+    func testAStoredReplyThatWaitsForThePhoneSaysSoNotThatItNeedsApproval() throws {
+        let rows = try storedReply(waitingOn: "phone_location")
+
+        XCTAssertEqual(rows.last?.text, "Let me look.\n\nMarcel was waiting for an answer from your phone.")
+    }
+
+    func testAStoredReplyThatWaitsForTheCalendarOfThePhoneSaysSoToo() throws {
+        let rows = try storedReply(waitingOn: "phone_calendar")
+
+        XCTAssertEqual(rows.last?.text, "Let me look.\n\nMarcel was waiting for an answer from your phone.")
+    }
+
     func testAStepThatWaitsForTheMembersYesDoesNotWaitForThePhone() throws {
         XCTAssertNil(try waiting(tool: "send_mail"))
     }
