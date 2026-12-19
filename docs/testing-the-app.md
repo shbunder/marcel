@@ -148,7 +148,7 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All fourteen take about eleven minutes.
+journey failed. All fourteen take about eight minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the

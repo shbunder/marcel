@@ -799,6 +799,17 @@ final class ChatModelTests: XCTestCase {
         turn?.cancel()
     }
 
+    func testAMessageWaitingForThePhoneSinceAnEarlierTryShowsOnceToo() async {
+        unsent.save([UnsentMessage(id: "try-2", text: "What is the weather here?", reason: "r", earlier: ["try-1"])])
+        model = makeModel()
+        transport.conversationsAre([waitingForThePhone("try-1")])
+
+        await model.reload()
+
+        XCTAssertEqual(texts(), ["Earlier"])
+        XCTAssertEqual(model.unsent.map(\.ids), [["try-1", "try-2"]])
+    }
+
     func testAMessageWaitingForThePhoneThatThisPhoneDoesNotKeepStaysInTheConversation() async {
         let conversation = waitingForThePhone("from-another-phone")
         transport.conversationsAre([conversation])

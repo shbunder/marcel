@@ -224,6 +224,8 @@ All of it is in `MarcelCore`, with URLSession only.
   again" does not send the message. It asks the phone afresh and posts only that answer, so Marcel goes on where it
   was and repeats no step. Nothing the phone looked up is kept. If the member says something else first, Marcel
   no longer waits for the phone, and the message stays in the conversation as it is.
+  "Dismiss" only lets go of the phone's copy: the backend has the message, so it shows in the conversation at the next
+  load.
 - **A reply still being written** when the app starts or comes back (the backend says `"running": true`) is
   followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete. The backend adds the
   question to the conversation only then, so until then the app shows its own kept copy above the reply. For a question

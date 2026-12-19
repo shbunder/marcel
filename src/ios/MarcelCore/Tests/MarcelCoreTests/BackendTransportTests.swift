@@ -361,6 +361,42 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertTrue(last.steps.allSatisfy(\.done))
     }
 
+    func testAfterSeveralTriesTheOneThatArrivedIsGoneOnWithAlsoWhenThePhoneIsAskedASecondThing() async throws {
+        let phone = FakePhone(answer: .unknown)
+        transport = answering(with: phone)
+        server.on("GET /conversation", waitingForThePhone("try-1"))
+        server.on("POST /agent") { [unowned self] request in
+            let name = posts() == 1 ? "phone-question.sse" : "phone-answered.sse"
+            return .stream(try! recorded(name, runId: request.json?["runId"] as? String ?? "?"))
+        }
+
+        let last = replies(try await updates(transport.send("Hi", id: "try-3", earlier: ["try-0", "try-1", "try-2"]))).last
+
+        XCTAssertEqual(messagesPosted().map { $0["role"] as? String }, ["tool", "tool"])
+        XCTAssertEqual(phone.questions, ["phone_calendar", "phone_location"])
+        XCTAssertEqual(last?.outcome, .finished)
+        XCTAssertEqual(last?.text, "Let me look.\n\nIn Gent it is 6 degrees and dry.")
+    }
+
+    func testTwoThingsAskedOfThePhoneAtOnceAreBothAnsweredInOneTurn() async throws {
+        let phone = FakePhone(answer: .unknown)
+        transport = answering(with: phone)
+        server.on("GET /conversation", .status(200, """
+        {"messages": [
+            {"id": "try-1", "role": "user", "content": "Hi"},
+            {"id": "01.0", "role": "assistant", "toolCalls": [
+                {"id": "c1", "type": "function", "function": {"name": "phone_location", "arguments": "{}"}},
+                {"id": "c2", "type": "function", "function": {"name": "phone_calendar", "arguments": "{}"}}]}
+        ], "times": {}}
+        """))
+        answerTurns(with: "phone-answered.sse")
+
+        _ = try await updates(transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(messagesPosted().map { $0["toolCallId"] as? String }, ["c1", "c2"])
+        XCTAssertEqual(posts(), 1)
+    }
+
     func testAnAnswerOfThePhoneThatDidArriveIsNotPostedAgain() async {
         let phone = FakePhone(answer: .unknown)
         transport = answering(with: phone)
