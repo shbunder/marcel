@@ -42,6 +42,8 @@ listens on `127.0.0.1:7466` (`--port` to change it), and prints the link that pa
 Pair the app with: http://127.0.0.1:7466/pair#<code>
 ```
 
+The folder goes when the backend stops. To keep its data, name an empty folder yourself with `--folder`.
+
 Copy the whole link, `http://` included. If you opened it in Safari in the simulator, copy it with Share, then Copy
 (Share is under the "More" button, the three dots). Safari's address bar leaves out `http://`, also in what you copy
 from it, and the app then refuses the link with "That is not a Marcel pairing link." A family's real link starts with
@@ -95,9 +97,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The ten fixed journeys
+## The twelve fixed journeys
 
-Ten journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Twelve journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -134,11 +136,11 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-9 of 10 journeys passed.
+11 of 12 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All ten take about seven minutes.
+journey failed. All twelve take about eight minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -147,6 +149,7 @@ journey failed. All ten take about seven minutes.
   "Marcel Dev". It shuts the simulator down at the end (`--keep` leaves it running).
 - **Out of reach on purpose.** Between the app and the backend sits a small relay. Closed, nothing answers on its port,
   as when the home server is unreachable. The backend keeps its data, so the message can be sent once it opens again.
+  The relay can also keep the answers back: the backend gets the message and the app does not know.
 - **iOS asking about notifications** gets "Don't Allow" whenever it comes. No journey is about notifications.
 
 | Command | What it does |
@@ -167,6 +170,8 @@ journey failed. All ten take about seven minutes.
 | 8 | connections | In the conversation | Avatar, Connections, Back | "No connections yet. The person who runs Marcel at home adds them." (the stand-in has none) |
 | 9 | disconnect | In the conversation | Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app | The backend's address under This phone, then the welcome screen, also after opening again |
 | 10 | find-old | In the conversation | Say "The very first note" and 9 more, scroll up, go to the home screen and back; close and open the app, scroll up | The first note is still in sight on coming back; after opening again it is out of sight, then it and its answer come into sight |
+| 11 | closed-while-sending | In the conversation | The home server goes out of reach; say "Nora has swimming at five"; close and open the app before it gives up; the home server comes back; tap "Try again". Then say "And bring a towel" while no answer gets back to the app; close and open the app | The message, "That didn't work…" and "Try again", then "Heard 1. …". The second message once, with "Heard 2. …" and without "That didn't work" |
+| 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
@@ -190,4 +195,6 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
 - `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a
-  simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own).
+  simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own). `check` also runs the
+  tests inside the simulator, so it first needs a simulator chosen, for example `make -C src/ios check SIM=<udid>`
+  (`src/ios/README.md`, "The simulator").

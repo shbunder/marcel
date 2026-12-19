@@ -166,7 +166,7 @@ Contents:
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
-| `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
+| `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation and their phone is told. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
 
 Adding the first member creates `family.json`, and marcel-agent does not start without it. If the file
 can't be read, marcel-agent does not start either, and the log says what is wrong and where, for
@@ -462,6 +462,38 @@ once.
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
 
+## Which commit runs
+
+The first line of marcel-agent's log names the commit it was built from, also when it then refuses to start:
+
+```sh
+docker logs marcel-agent 2>&1 | head -1     # INFO marcel_agent.main: marcel-agent starts, commit 1a2b3c4d...
+```
+
+It says "commit not known" for an image built with `docker compose build`, which is what the steps on this
+page use. `/health` does not give the commit, because that address answers anyone on the internet.
+
+An image that names its commit is built from main, in a clean copy, whatever is checked out:
+
+| Command, from the top of the repository | What it does |
+|---|---|
+| `make image` | Builds the image of the newest main |
+| `make image COMMIT=1a2b3c4d` | Builds the image of that commit, which must be on main |
+
+`make land` does this by itself on the home server when `src/agent` or `src/kit` changed since the last
+image. The image is called `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest commit that has
+one. To see them, and the commit and build date of one:
+
+```sh
+docker images marcel-agent
+docker image inspect marcel-agent:main --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.created"}}'
+```
+
+- The last ten stay on the server. After that each new one removes the oldest, but never one that a container
+  uses, running or stopped, and never an image with another name.
+- Nothing here starts, stops or updates a Marcel. The live one still runs the image Docker Compose builds,
+  `marcel-marcel-agent`.
+
 ## A test Marcel beside the live one
 
 For trying a change before the family gets it, a second Marcel can run on the same server. Its
@@ -530,6 +562,7 @@ assistant's name and one of these texts:
 | "Did something you asked for." | A job ran |
 | "Something you asked for needs you." | A job is waiting for the member |
 | "Something you asked for could not be done." | A job failed |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.

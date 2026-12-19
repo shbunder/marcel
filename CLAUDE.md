@@ -46,10 +46,12 @@ Run from the repo root.
 | `make check` | Fast gates of marcel-agent and the kit |
 | `make check-agent` | marcel-agent only, about a minute: lint, types, tests with coverage, CRAP score, layering rules |
 | `make check-all` | Everything, including mutation testing and the tests as another provider |
-| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on main |
+| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on main. Bugs are planted only in the files they changed; the full run is at night |
+| `make image COMMIT=1a2b3c4d` | Builds marcel-agent's image from a commit on main (without: the newest). `make land` does it by itself on the home server |
 | `make test-marcel-start` | Starts the test Marcel beside the live one; `-update` and `-stop` too |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
+| `make -C src/agent mutation-changed PLANT_IN="marcel_agent/jobs.py"` | Plants bugs in the files you name, as a landing does (`src/kit` too) |
 | `cd src/agent && uv run mutmut results` | List planted bugs the tests missed |
 | `cd src/agent && uv add <library>` | Add a library (do not edit `pyproject.toml` by hand) |
 | `make check-kit` | The connection kit only, seconds |
@@ -62,7 +64,8 @@ Building and testing are separate, and go on side by side:
    the code in `.claude/worktrees/`. Test first. `/story` walks through the start, `/finish-story` through
    handing over.
 2. **Technical tests**, per group. The coordinator lands built stories together with `make land`. Nothing
-   a builder made reaches main without every check its changes need.
+   a builder made reaches main without every check its changes need. Bugs are planted only in the files the
+   group changed; every file is done at night.
 3. **Functional tests**, deep, on what landed: is Marcel clever enough, and does the app work for a member?
    On a test Marcel, never on the family's live one.
 4. **Findings** go to the coordinator, who turns them into stories and starts builders again (`/coordinate`).

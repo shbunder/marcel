@@ -42,6 +42,7 @@ class FakeGate:
     def __init__(self):
         self.port = 50123
         self.is_open = True
+        self.keeps_answers = False
 
     def open(self):
         self.is_open = True
@@ -229,6 +230,15 @@ class TheApp(Steps):
         tester.back_in_reach()
         self.assertTrue(self.backend.gate.is_open)
 
+    def test_unheard_keeps_the_answers_back_until_heard_again(self):
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.start_backend()
+        tester.unheard()
+        self.assertTrue(self.backend.gate.keeps_answers)
+        self.assertTrue(self.backend.gate.is_open)
+        tester.heard_again()
+        self.assertFalse(self.backend.gate.keeps_answers)
+
 
 class TheGate(unittest.TestCase):
     def setUp(self):
@@ -254,6 +264,18 @@ class TheGate(unittest.TestCase):
     def test_open_passes_everything_on_both_ways(self):
         self.gate.open()
         self.assertEqual(self.say(b"hello"), b"hello")
+
+    def test_keeping_answers_back_still_passes_on_what_the_app_says(self):
+        self.gate.open()
+        self.gate.keeps_answers = True
+        app = socket.create_connection((journeys.HOST, self.gate.port), timeout=0.5)
+        self.addCleanup(app.close)
+        app.sendall(b"one")
+        with self.assertRaises(TimeoutError):
+            app.recv(100)
+        self.gate.keeps_answers = False
+        app.sendall(b"two")
+        self.assertEqual(app.recv(100), b"two")
 
     def test_closed_nothing_answers(self):
         self.gate.open()
@@ -579,10 +601,10 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
-class TheTen(unittest.TestCase):
-    def test_are_ten_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 10)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 10)
+class TheTwelve(unittest.TestCase):
+    def test_are_twelve_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 12)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 12)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

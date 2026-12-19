@@ -75,6 +75,12 @@ enum VoiceOverTree {
     /// scroll view is not among them: the test runner does not get to see it.
     static func onScreen() -> [Element] {
         guard let shown = windows.last?.rootViewController?.view else { return [] }
+        return elements(in: shown)
+    }
+
+    /// The accessibility elements of a view a test shows in a window of its own.
+    static func elements(in root: UIView) -> [Element] {
+        switchOn()
         var found: [Element] = []
         func walk(_ object: NSObject, depth: Int) {
             guard depth < 40 else { return }
@@ -89,7 +95,7 @@ enum VoiceOverTree {
                 view.subviews.forEach { walk($0, depth: depth + 1) }
             }
         }
-        walk(shown, depth: 0)
+        walk(root, depth: 0)
         return found
     }
 

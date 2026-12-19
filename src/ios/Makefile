@@ -16,9 +16,14 @@ SDK_VER := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun --sdk iphonesimulator --
 PLAT    := $(DEVELOPER_DIR)/Platforms/iPhoneSimulator.platform/Developer
 TRIPLE  := $(ARCH)-apple-ios18.0-simulator
 RUNNER  := $(BUILD)/runner/SimTestRunner
-# The simulator everything runs on: "Marcel Dev", made on first use. Looked up when a recipe needs it (recursive `=`),
-# so `make app` and `make clean` never create one. Pick another with `SIM=<udid> make test`.
-SIM      = $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) python3 scripts/simulator.py $(SDK_VER))
+# The simulator everything runs on. Pick one with `SIM=<udid>`, either exported in the shell or given on the command
+# line (`make -C src/ios test SIM=<udid>`); both work. Without it, "Marcel Dev" is used, made on first use.
+# `?=` keeps a SIM given from outside; a plain `=` here would overwrite it. Looked up when a recipe needs it
+# (recursive), so `make app` and `make clean` never create one. A name instead of an id: `MARCEL_SIMULATOR`.
+# The tests and `boot` refuse "Marcel Dev": they need a choice (require-simulator below). `make run` does not.
+# SIM_GIVEN reads SIM without expanding it, so it is taken before `SIM ?=` below fills it in.
+SIM_GIVEN := $(strip $(value SIM))
+SIM     ?= $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) python3 scripts/simulator.py $(SDK_VER))
 APP_PATH := $(BUILD)/xcode/Debug-iphonesimulator/Marcel.app
 BUNDLE_ID := com.shbunder.marcel
 
@@ -32,10 +37,17 @@ path_MarcelWelcome := Marcel/Welcome
 # The packages whose tests compare pictures with the PNGs in their `__Snapshots__` folder.
 SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome
 
-.PHONY: check app run run-demo screenshot reset test test-scripts journeys boot stop clean $(addprefix test-,$(PACKAGES)) \
-  $(addprefix record-,$(SNAPSHOT_PACKAGES))
+.PHONY: check app run run-demo screenshot reset test test-scripts journeys boot start-simulator require-simulator stop \
+  clean $(addprefix test-,$(PACKAGES)) $(addprefix record-,$(SNAPSHOT_PACKAGES))
 
-check: app test-scripts test
+# Stops the tests and `boot` unless the simulator was chosen: SIM or MARCEL_SIMULATOR, in the shell or on the command
+# line. Without one they would use "Marcel Dev", which may be paired with the live Marcel. It runs before anything
+# else in those recipes, so nothing is built and no simulator is asked for. `make run` does not need it.
+CHOSEN := $(SIM_GIVEN)$(strip $(MARCEL_SIMULATOR))
+require-simulator:
+	@[ -n '$(CHOSEN)' ] || { echo 'No simulator chosen, so the tests stop here. Choose one: make -C src/ios test SIM=<udid>, or export MARCEL_SIMULATOR="Marcel App Test". "Marcel Dev" is not used for tests. See src/ios/README.md, "The simulator".' >&2; exit 1; }
+
+check: require-simulator app test-scripts test
 
 # The app and its packages, for the simulator. SWIFT_ENABLE_EXPLICIT_MODULES=NO: a target build otherwise fails to
 # order the package modules ("unable to resolve module dependency"). COMPILER_INDEX_STORE_ENABLE=NO: with Xcode 27 the
@@ -44,12 +56,16 @@ app:
 	xcodebuild build -quiet -project Marcel.xcodeproj -target Marcel -sdk iphonesimulator -configuration Debug \
 	  SYMROOT=$(BUILD)/xcode ARCHS=$(ARCH) SWIFT_ENABLE_EXPLICIT_MODULES=NO COMPILER_INDEX_STORE_ENABLE=NO
 
-boot:
+# Start the simulator and wait until it is ready. Needs a chosen simulator (require-simulator).
+boot: require-simulator start-simulator
+
+start-simulator:
 	@udid=$(SIM) && echo "Simulator: $$udid" && xcrun simctl bootstatus $$udid -b >/dev/null
 
 # Try the app: build it, boot the simulator, show the Simulator window, install and launch. `ARGS` are passed to the
 # app. A Mac whose Xcode has no Simulator app still runs it, without a window: look with `make screenshot`.
-run: app boot
+# It uses "Marcel Dev" when nothing is chosen, so it does not need require-simulator.
+run: app start-simulator
 	@udid=$(SIM) && \
 	  { open -a Simulator --args -CurrentDeviceUDID $$udid 2>/dev/null || \
 	    echo "No Simulator app on this Mac: the app runs without a window. See it with: make screenshot"; } && \
@@ -87,7 +103,7 @@ $(RUNNER): Tools/SimTestRunner/main.swift Tools/SimTestRunner/entitlements.plist
 # booted simulator. `make test-MarcelCore` runs one; `make test` runs them all; `TESTS=SomeTests` runs one class.
 # Xcode 27's SwiftPM puts the bundle in `<scratch>/debug/<Package>Tests.xctest`; Xcode 26's put it in
 # `<scratch>/<arch>-apple-ios-simulator/debug/<Package>PackageTests.xctest`.
-$(addprefix test-,$(PACKAGES)): test-%: $(RUNNER) boot
+$(addprefix test-,$(PACKAGES)): test-%: require-simulator $(RUNNER) boot
 	@echo "== $*"
 	@swift build --quiet --package-path $(path_$*) --scratch-path $(BUILD)/spm/$* --build-tests \
 	  --triple $(TRIPLE) --sdk $(SDK) -Xswiftc -F -Xswiftc $(PLAT)/Library/Frameworks \
@@ -102,9 +118,9 @@ test: $(addprefix test-,$(PACKAGES))
 # No simulator needed.
 test-scripts:
 	@echo "== scripts"
-	@cd scripts && python3 -m unittest --quiet test_hands test_journeys
+	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile
 
-# The ten fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
+# The twelve fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
 # ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See
 # docs/testing-the-app.md.
 journeys:

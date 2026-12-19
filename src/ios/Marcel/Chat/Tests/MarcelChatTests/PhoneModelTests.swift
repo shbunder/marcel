@@ -208,6 +208,52 @@ final class PhoneModelTests: XCTestCase {
         XCTAssertNil(try tokens.token())
         XCTAssertNil(self.phone().member, "nor after a restart")
     }
+
+    // MARK: A kept message belongs to one member (MAR-98)
+
+    func testAMessageStillBeingSentWhenThePhoneIsDisconnectedIsKeptForNobody() async throws {
+        let phone = try await pairedPhone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        chat.draft = "Only for my own Marcel"
+        let turn = chat.send()
+        XCTAssertEqual(unsent.load().count, 1)
+        for _ in 0..<2000 where transport.sent.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(transport.sent, ["Only for my own Marcel"])
+
+        phone.forget()
+        await turn?.value
+        XCTAssertTrue(transport.letGo)
+        XCTAssertEqual(unsent.load(), [], "also when the sending ends after it")
+
+        try await phone.pair(link)
+        XCTAssertEqual(phone.member?.chat.unsent, [])
+    }
+
+    func testALoadThatAnswersAfterDisconnectingWritesNothingBack() async throws {
+        let sent = [UnsentMessage(id: "1", text: "One", reason: "r"), UnsentMessage(id: "2", text: "Two", reason: "r")]
+        _ = try await pairedPhone()
+        unsent.save(sent)
+        let restarted = phone()
+        let chat = try XCTUnwrap(restarted.member?.chat)
+        XCTAssertEqual(chat.unsent, sent)
+        transport.conversationIs([ChatMessage(id: "1", author: .member, text: "One")])
+        transport.whileLoading = { @MainActor in restarted.forget() }
+
+        await chat.reload()
+
+        XCTAssertEqual(unsent.load(), [])
+    }
+
+    /// As on a phone put back from a backup: the messages came along, the sign-in did not.
+    func testAMessageLeftFromAnEarlierPairingDoesNotGoToTheNextMember() async throws {
+        unsent.save([UnsentMessage(text: "Only for my own Marcel", reason: "lost")])
+        let phone = phone()
+
+        try await phone.pair(link)
+
+        XCTAssertEqual(phone.member?.chat.unsent, [])
+        XCTAssertEqual(unsent.load(), [])
+    }
 }
 
 private struct PhoneService: PairingService {

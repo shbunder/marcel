@@ -27,6 +27,11 @@ public struct ChatScreen: View {
     @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
+    /// Whether new words are scrolled to: not while the member reads further up.
+    @State private var following = Following()
+    @State private var hold = FeedHold()
+    /// The room above a conversation shorter than the screen.
+    @State private var emptySpace: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
@@ -55,7 +60,9 @@ public struct ChatScreen: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // Never disabled for typing; only the send button waits for the reply to finish.
                 ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                  focused: $typing, sendEnabled: model.canSend, look: look) { model.send() }
+                                  focused: $typing, sendEnabled: model.canSend, look: look) {
+                    if model.send() != nil { following.sent() }
+                }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
@@ -87,31 +94,104 @@ public struct ChatScreen: View {
             }
     }
 
+    /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
+    /// stopped laying out a `LazyVStack` whose rows differ in height and in number of paragraphs (MAR-115).
     private var feed: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: FeedMetrics.spacing) {
+            List {
+                Group {
                     ForEach(Feed.items(model.messages)) { item in
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
-                        case .message(let message): FeedRow(message: message, look: look).id(message.id)
+                        case .message(let message): FeedRow(message: message, look: look)
                         }
                     }
                     ForEach(model.unsent) { message in
                         UnsentRow(message: message, look: look, canRetry: model.canRetry,
-                                  retry: { model.tryAgain(message.id) }, dismiss: { model.dismiss(message.id) })
+                                  retry: { if model.tryAgain(message.id) != nil { following.sent() } },
+                                  dismiss: { model.dismiss(message.id) })
                     }
-                    Color.clear.frame(height: 1).id(Self.end)
                 }
-                .padding(FeedMetrics.inset)
+                .feedRow(EdgeInsets(top: 0, leading: FeedMetrics.inset, bottom: FeedMetrics.spacing,
+                                    trailing: FeedMetrics.inset))
+                Color.clear.frame(height: 1).id(Self.end).feedRow(EdgeInsets())
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .contentMargins(.bottom, FeedMetrics.inset, for: .scrollContent)
+            // A short conversation stands at the bottom, above the composer.
+            .contentMargins(.top, FeedMetrics.inset + emptySpace, for: .scrollContent)
             .defaultScrollAnchor(.bottom)
+            .background { FeedProbe(hold: hold) }
             .scrollDismissesKeyboard(.interactively)
-            // A new message, or a reply that grew: keep the newest words in view. No animation: the words arriving
-            // are the motion. A load that brings nothing new leaves the member where they were reading.
-            .onChange(of: Feed.Newest(model.messages)) { proxy.scrollTo(Self.end, anchor: .bottom) }
-            .onChange(of: model.unsent.count) { proxy.scrollTo(Self.end, anchor: .bottom) }
+            .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
+                // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
+                if abs(new.covered - old.covered) >= 1 {
+                    // Never past the end: a conversation that became shorter (a dismissed message) keeps its end in view.
+                    if !following.isFollowingNow { hold.stay(at: min(old.top, new.top + new.below - FeedMetrics.inset)) }
+                } else {
+                    following.moved(from: old, to: new)
+                }
+                // A row turned out taller than the list thought, or the word came: still at the end.
+                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
+                    hold.stay(at: new.top + new.below - FeedMetrics.inset)
+                }
+            }
+            .onScrollGeometryChange(for: Room.self, of: { Room($0) }) { _, room in
+                emptySpace = room.emptySpace(now: emptySpace)
+            }
+            .onScrollPhaseChange { _, phase in
+                if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
+            }
+            // A new message, or a reply that grew: keep the newest words in view for a member at the bottom. No
+            // animation: the words arriving are the motion. A load that brings nothing new moves nothing.
+            .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
+            .onChange(of: model.unsent.count) { showNews(proxy) }
+            .onChange(of: emptySpace > 0) { showNews(proxy) }
         }
+    }
+
+    /// A short conversation is all on screen, and a `List` would push it up past its end.
+    private func goToTheEnd(_ proxy: ScrollViewProxy) {
+        if emptySpace == 0 { proxy.scrollTo(Self.end, anchor: .bottom) }
+    }
+
+    private func showNews(_ proxy: ScrollViewProxy) {
+        if following.shouldShowNews() { goToTheEnd(proxy) }
+    }
+}
+
+/// How much room there is for the conversation, and how much of it is left.
+struct Room: Equatable {
+    var shown: CGFloat
+    var left: CGFloat
+
+    init(shown: CGFloat, left: CGFloat) {
+        self.shown = shown
+        self.left = left
+    }
+
+    init(_ geometry: ScrollGeometry) {
+        // Without what the avatar and the composer cover.
+        let shown = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+        self.init(shown: shown, left: shown - geometry.contentSize.height)
+    }
+
+    /// The empty space that puts a short conversation at the bottom. Each change lays the list out again, which asks this
+    /// again, so it has to come to rest:
+    /// - what is left counts the empty space of now as conversation, so it is added to;
+    /// - less than a point is nothing: rounding alone kept it changing for ever;
+    /// - never more than the screen, should an iOS version not count it.
+    func emptySpace(now: CGFloat) -> CGFloat {
+        abs(left) < 1 ? now : min(max(0, now + left), shown)
+    }
+}
+
+private extension View {
+    /// A row with nothing of the look of a list: no lines, no background, only the room around it.
+    func feedRow(_ room: EdgeInsets) -> some View {
+        listRowInsets(room).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
 }
 
