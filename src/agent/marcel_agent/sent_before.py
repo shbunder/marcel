@@ -9,12 +9,19 @@ begins, a fingerprint of its ids is kept in the member's folder. It holds nothin
 """
 
 import hashlib
+import logging
+import re
+from collections.abc import Generator
 from collections.abc import Set as AbstractSet
+from contextlib import contextmanager
+from pathlib import Path
 
 from pydantic_ai.ui._utils import get_ui_message_id
 
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.files import folder_of, write_whole
+
+_log = logging.getLogger(__name__)
 
 FINGERPRINTS = '.turns-begun'
 """The file in the member's folder. Its dot keeps it out of what a member takes along (DATA-4)."""
@@ -22,6 +29,13 @@ FINGERPRINTS = '.turns-begun'
 KEPT = 1000
 """How many fingerprints a member's file holds, the newest: about 65 kB. An older message that was answered
 is still known by the conversation itself."""
+
+
+_ONE = re.compile(rb'[0-9a-f]{64}')
+
+
+class CannotKeepError(Exception):
+    """A member's fingerprints cannot be read or written. The cause is in the log."""
 
 
 class SentBefore:
@@ -40,18 +54,38 @@ class SentBefore:
         return kept is not None and any(get_ui_message_id(message) in ids for message in kept.messages)
 
     def begun(self, member_id: str, conversation_id: str, ids: AbstractSet[str]) -> bool:
-        """Whether a turn by one of these ids ever began, however it ended."""
-        return not _fingerprints(conversation_id, ids).isdisjoint(self._kept(member_id))
+        """Whether a turn by one of these ids ever began, however it ended. Raises CannotKeepError."""
+        with _in_the_log(self._file(member_id)) as file:
+            return not _fingerprints(conversation_id, ids).isdisjoint(_kept(file))
 
     def begin(self, member_id: str, conversation_id: str, ids: AbstractSet[str]) -> None:
-        """Keep that a turn by these ids begins. Called before it does: it may do something and then be cut off."""
-        kept = [*self._kept(member_id), *_fingerprints(conversation_id, ids)]
-        folder = folder_of(self._conversations.members_dir, member_id)
-        write_whole(folder / FINGERPRINTS, b'\n'.join(kept[-KEPT:]))
+        """Keep that a turn by these ids begins. Called before it does: it may do something and then be cut off.
+        Raises CannotKeepError: the turn may not begin then."""
+        with _in_the_log(self._file(member_id)) as file:
+            kept = [*_kept(file), *_fingerprints(conversation_id, ids)]
+            write_whole(file, b'\n'.join(kept[-KEPT:]))
 
-    def _kept(self, member_id: str) -> list[bytes]:
-        path = folder_of(self._conversations.members_dir, member_id) / FINGERPRINTS
-        return path.read_bytes().split() if path.exists() else []
+    def _file(self, member_id: str) -> Path:
+        return folder_of(self._conversations.members_dir, member_id) / FINGERPRINTS
+
+
+@contextmanager
+def _in_the_log(file: Path) -> Generator[Path]:
+    """Tells the owner which file is in the way. The file holds no words of a member, nor does the error."""
+    try:
+        yield file
+    except OSError as error:
+        _log.error('%s cannot be used, so no message of this member is answered', file, exc_info=error)
+        raise CannotKeepError from error
+
+
+def _kept(file: Path) -> list[bytes]:
+    """The whole fingerprints in the file. Anything else in it is passed over, and gone at the next write: it
+    may not hold a member up, nor take the place of a real one."""
+    try:
+        return [line for line in file.read_bytes().split() if _ONE.fullmatch(line)]
+    except FileNotFoundError:
+        return []
 
 
 def _fingerprints(conversation_id: str, ids: AbstractSet[str]) -> set[bytes]:

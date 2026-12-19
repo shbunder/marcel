@@ -1,5 +1,8 @@
 """MAR-110: a request that reaches Marcel twice loses nothing already said, and is not carried out again."""
 
+import errno
+import logging
+import os
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -305,6 +308,93 @@ def test_the_fingerprints_hold_no_words_and_no_ids_and_stay_few(
     before = sent_before.SentBefore(marcel.conversations)
     assert before.begun('ann', 'ann', {str(bodies[2]['runId'])})
     assert not before.begun('ann', 'ann', {str(bodies[0]['runId'])})
+
+
+CANNOT_KEEP = (
+    503,
+    {'detail': 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'},
+)
+
+
+def _refused_without_a_trace(
+    marcel: AppDriver, place: tuple[str, str], body: dict[str, Any], log: pytest.LogCaptureFixture
+) -> None:
+    """The message gets the plain refusal, nothing began, and the owner finds the file in the log."""
+    with log.at_level(logging.INFO):
+        refused = _post(marcel, place, body)
+
+    assert (refused.status_code, refused.json()) == CANNOT_KEEP
+    assert marcel.model.sent == []
+    assert marcel.client.get(place[1], headers=ANN).status_code == 204
+    assert _said(marcel, place) == []
+    [told] = [record for record in log.records if record.name == 'marcel_agent.sent_before']
+    assert told.levelno == logging.ERROR
+    assert told.getMessage().startswith(f'{marcel.conversations.members_dir / "ann" / FINGERPRINTS} cannot be used')
+    assert told.exc_info is not None
+    assert 'Swimming' not in log.text
+
+    ben = marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ben-app-token'})
+    assert reply_text(ben.text) == 'Heard 1. Last: Swimming at five'
+
+
+def test_while_the_fingerprints_cannot_be_read_a_message_is_refused_and_answered_once_they_can(
+    marcel: AppDriver, place: tuple[str, str], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    swimming = turn_body('Swimming at five')
+    in_the_way = tmp_path / 'ann' / FINGERPRINTS
+    in_the_way.mkdir(parents=True)
+
+    _refused_without_a_trace(marcel, place, swimming, caplog)
+
+    in_the_way.rmdir()
+    assert reply_text(_post(marcel, place, swimming).text) == 'Heard 1. Last: Swimming at five'
+
+
+def test_while_the_fingerprints_cannot_be_written_a_message_is_refused_and_answered_once_they_can(
+    marcel: AppDriver,
+    place: tuple[str, str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    swimming = turn_body('Swimming at five')
+    replace = os.replace
+
+    def full_for_ann(source: Path, target: Path) -> None:
+        if Path(target) == tmp_path / 'ann' / FINGERPRINTS:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        replace(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, 'replace', full_for_ann)
+        _refused_without_a_trace(marcel, place, swimming, caplog)
+
+    assert not (tmp_path / 'ann' / FINGERPRINTS).exists()
+    assert reply_text(_post(marcel, place, swimming).text) == 'Heard 1. Last: Swimming at five'
+
+
+@pytest.mark.parametrize(
+    'damage',
+    [b'\xff\x00 not a fingerprint \r\n', b'0123456789abcdef', b'{"a": 1}\n' * 2000],
+    ids=['nonsense', 'half a line', 'many lines of nonsense'],
+)
+def test_damaged_lines_among_the_fingerprints_hold_up_nothing_and_are_dropped(
+    marcel: AppDriver, tmp_path: Path, damage: bytes
+) -> None:
+    """The whole lines still count: a failed turn, known by nothing else, is not run again."""
+    swimming = turn_body('Swimming at five')
+    marcel.model.break_next_reply()
+    _post(marcel, MAIN, swimming)
+    _post(marcel, MAIN, turn_body('Other'))
+    file = tmp_path / 'ann' / FINGERPRINTS
+    file.write_bytes(file.read_bytes() + b'\n' + damage)
+
+    more = _post(marcel, MAIN, turn_body('More'))
+
+    assert reply_text(more.text) == 'Heard 2. Last: More'
+    again = _post(marcel, MAIN, swimming)
+    assert (again.status_code, again.json()) == ALREADY_HERE
+    assert [len(line) for line in file.read_bytes().split(b'\n')] == [64] * 6
 
 
 def _messages(body: dict[str, Any]) -> list[dict[str, object]]:

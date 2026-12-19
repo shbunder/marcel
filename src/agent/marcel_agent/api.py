@@ -35,7 +35,7 @@ from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
-from marcel_agent.sent_before import SentBefore
+from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
@@ -313,6 +313,7 @@ def _deps(member: Member) -> MemberDeps:
 
 
 _HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
+_CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
 
 
 @dataclass(frozen=True)
@@ -347,11 +348,15 @@ class _Conversation:
         latest = self.turns.latest(self.id)
         if latest is not None and not latest.ids.isdisjoint(own):
             return StreamingResponse(latest.follow(), media_type=latest.media_type)
-        if answered or self.sent_before.begun(self.member_id, self.id, own):
-            raise HTTPException(status_code=409, detail=_HAD_BEFORE)
-        if self.turns.running(self.id):
-            raise HTTPException(status_code=409, detail=self.still_answering)
-        self.sent_before.begin(self.member_id, self.id, ids)
+        try:
+            if answered or self.sent_before.begun(self.member_id, self.id, own):
+                raise HTTPException(status_code=409, detail=_HAD_BEFORE)
+            if self.turns.running(self.id):
+                raise HTTPException(status_code=409, detail=self.still_answering)
+            self.sent_before.begin(self.member_id, self.id, ids)
+        except CannotKeepError:
+            # Not answered rather than perhaps carried out twice.
+            raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
         # The turn runs on the server and this connection only listens to it. If the connection
         # drops, the turn still finishes and is saved, and the app can ask for it again.
         turn = self.turns.start(

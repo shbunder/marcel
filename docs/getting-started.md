@@ -89,7 +89,9 @@ If `make check` passes, your setup works. The checks never call a real model, so
    - A request that arrives twice, with the same message id or the same `runId`, is not carried out
      twice, whatever became of the first. If it is the latest turn, the second gets that turn's reply
      from its first event. Otherwise it is refused with `409`: load the conversation to see the
-     message, or send it under a new id to have it answered.
+     message, or send it under a new id to have it answered. When Marcel cannot read or write the
+     file it knows this by, a message is refused with `503` and nothing is done; it can be sent again
+     as it is.
    - A turn that is still not finished after 15 minutes is ended, and nothing from that turn
      is kept.
    - A turn that ends in an error ends with a `RUN_ERROR` event holding one plain sentence for
