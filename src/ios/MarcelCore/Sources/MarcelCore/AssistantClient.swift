@@ -44,12 +44,12 @@ public enum AssistantError: Error, Equatable, Sendable {
 /// The real client: marcel-agent's `PATCH /assistant`, with the phone's app token.
 public struct BackendAssistant: AssistantClient {
     public let address: URL
-    private let tokens: any TokenStore
+    private let tokens: any TokenSource
     private let session: URLSession
 
     static let wait: TimeInterval = 15
 
-    public init(address: URL, tokens: any TokenStore, session: URLSession = URLSession(configuration: .ephemeral)) {
+    public init(address: URL, tokens: any TokenSource, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.address = address
         self.tokens = tokens
         self.session = session

@@ -37,6 +37,7 @@ from urllib.parse import urlsplit
 import httpx2
 import mcp.types as mcp_types
 from mcp import MCPError
+from pydantic import ValidationError
 from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
@@ -230,9 +231,9 @@ def connections_toolset(
 
 
 class _Gateway(_ConnectionService):
-    """A gateway such as the first Harry, as one turn uses it. One that cannot be reached, or does not
-    give its list of tools in time or answers it with an error, leaves the turn going without its tools,
-    and the AI is told so. One that refuses the member's token still ends the turn."""
+    """A gateway such as the first Harry, as one turn uses it. One that goes wrong while it opens its session
+    or lists its tools, in whatever way, leaves the turn going without its tools, and the AI is told so. One
+    that refuses the member's token still ends the turn, and so does a fault in our own code."""
 
     def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
         super().__init__(url, **settings)
@@ -246,9 +247,8 @@ class _Gateway(_ConnectionService):
     async def __aenter__(self) -> Self:
         try:
             return await super().__aenter__()
-        except RuntimeError as error:
-            # Anything else, such as a token the gateway refuses, still ends the turn.
-            if not _not_reached(error):
+        except Exception as error:
+            if self._refused() or not _by_the_service(error):
                 raise
             _log.warning('The gateway at %s could not be reached', self._url, exc_info=error)
             self._down = True
@@ -258,7 +258,14 @@ class _Gateway(_ConnectionService):
         # A gateway that was never reached has nothing to close. One that hung later has.
         if not self.is_running:
             return None
-        return await super().__aexit__(*args)
+        try:
+            return await super().__aexit__(*args)
+        except Exception as error:
+            # A connection that broke earlier is reported again here. The turn has no more need of it.
+            if not _by_the_service(error):
+                raise
+            _log.warning('The session of the gateway at %s broke before it was closed', self._url, exc_info=error)
+            return None
 
     async def get_instructions(self, ctx: RunContext[MemberDeps]) -> InstructionPart:
         """Under the gateway's own key, an empty block while it answers and one sentence while it
@@ -266,20 +273,24 @@ class _Gateway(_ConnectionService):
         said = gateway_not_answering(self._url) if self._down else ''
         return InstructionPart(said, on_change='append')
 
-    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
-        if self._down:
-            return {}
+    async def list_tools(self) -> list[mcp_types.Tool]:
+        """The gateway's tools. None when it goes wrong, which the AI is then told."""
         try:
-            tools = await super().get_tools(ctx)
-        except (TimeoutError, MCPError) as error:
-            if self._refused():
+            return await super().list_tools()
+        except Exception as error:
+            if self._refused() or not _by_the_service(error):
                 raise
             _log.warning(
                 'The gateway at %s opened a session but did not give its list of tools', self._url, exc_info=error
             )
             # The library lists the tools before it asks for the instructions, so the AI is told at once.
             self._down = True
+            return []
+
+    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
+        if self._down:
             return {}
+        tools = await super().get_tools(ctx)
         held = _held_by(self._kits)
         for name in tools.keys() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
@@ -293,14 +304,20 @@ class _Gateway(_ConnectionService):
         return isinstance(auth, MembersToken) and auth.refused
 
 
-def _not_reached(error: BaseException) -> bool:
-    """Whether the library gave up on a service because it refused (a transport error) or took too long
-    (a time-out). The library wraps these in a RuntimeError, a time-out in two."""
-    cause = error.__cause__
-    while cause is not None:
-        if isinstance(cause, httpx2.TransportError | TimeoutError):
+_SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
+"""What the library raises for a service that goes wrong: its connection fails or breaks, it takes too long, it
+answers with an error, or with something that is not what was asked for."""
+_SAID_OF_THE_SERVICE = ('Unsupported protocol version from the server', 'Reached auto-pagination limit')
+"""Two more such faults, which the library raises as a plain RuntimeError: only its words tell them from others."""
+
+
+def _by_the_service(error: BaseException | None) -> bool:
+    """Whether an error of the library comes from the service, not from a fault in our own code. The library
+    may wrap the error that says so in a RuntimeError, a time-out in two."""
+    while error is not None:
+        if isinstance(error, _SERVICES_OWN) or any(words in str(error) for words in _SAID_OF_THE_SERVICE):
             return True
-        cause = cause.__cause__
+        error = error.__cause__
     return False
 
 

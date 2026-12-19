@@ -83,8 +83,12 @@ public struct Pairing: Sendable {
         self.clock = clock
     }
 
-    /// Where the app token is, for the transport.
-    public var tokenStore: any TokenStore { tokens }
+    /// The app token for requests to this backend: given only while the phone is still paired as it was then. After
+    /// disconnecting there is none, and the token of a later pairing is never given, so it cannot go to the server of
+    /// an earlier one (MAR-118).
+    func tokens(for backend: PairedBackend) -> any TokenSource {
+        PairingTokens(paired: backend, tokens: tokens, backends: backends)
+    }
 
     /// "Disconnect this phone", or the backend no longer knows it: the token and the address are forgotten.
     public func forget() {
@@ -106,7 +110,9 @@ public struct Pairing: Sendable {
     public func pair(_ text: String) async throws -> PairedBackend {
         let link = try PairingLink(text)
         let answer = try await service.answer(for: link)
-        // The token first: an address is only remembered once its token is safely kept.
+        // An earlier address goes before the new token comes, so that the two are never kept together.
+        backends.clear()
+        // Then the token: an address is only remembered once its token is safely kept.
         try tokens.save(answer.token)
         let backend = PairedBackend(address: link.backend, pairedAt: clock(), assistant: answer.assistant)
         try backends.save(backend)
@@ -120,5 +126,49 @@ public struct Pairing: Sendable {
         backend.assistant = assistant
         // Only the name shown at the next start is at stake; the next load of the conversation brings it again.
         try? backends.save(backend)
+    }
+}
+
+/// Everything that sends requests with the app token is made here, each for one pairing, so that
+/// none of them can be given the token of another (MAR-118).
+extension Pairing {
+    public func transport(for backend: PairedBackend, session: URLSession = .shared,
+                          retryDelays: [Duration] = BackendTransport.retryDelays,
+                          phone: (any PhoneAnswering)? = nil) -> BackendTransport {
+        BackendTransport(address: backend.address, tokens: tokens(for: backend), session: session,
+                         retryDelays: retryDelays, phone: phone)
+    }
+
+    public func connections(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral))
+        -> BackendConnections {
+        BackendConnections(address: backend.address, tokens: tokens(for: backend), session: session)
+    }
+
+    public func assistant(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral))
+        -> BackendAssistant {
+        BackendAssistant(address: backend.address, tokens: tokens(for: backend), session: session)
+    }
+
+    public func push(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral))
+        -> BackendPush {
+        BackendPush(address: backend.address, tokens: tokens(for: backend), session: session)
+    }
+}
+
+/// The app token of one pairing, for as long as that pairing lasts.
+private struct PairingTokens: TokenSource {
+    let paired: PairedBackend
+    let tokens: any TokenStore
+    let backends: any PairedBackendStore
+
+    func token() throws -> String? {
+        // The token first, then whether the pairing still holds: the other way round, a new pairing could come between
+        // the two and its token would be given.
+        let token = try tokens.token()
+        // The assistant may have changed; the address and the moment of pairing say which pairing it is.
+        guard let now = backends.load(), now.address == paired.address, now.pairedAt == paired.pairedAt else {
+            return nil
+        }
+        return token
     }
 }

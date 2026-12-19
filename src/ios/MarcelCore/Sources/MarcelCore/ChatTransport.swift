@@ -16,12 +16,14 @@ public enum TurnUpdate: Equatable, Sendable {
 public protocol ChatTransport: Sendable {
     /// The conversation so far, oldest first, and whether a reply is still being written.
     func conversation() async throws -> Conversation
-    /// Which of the messages by these ids the backend has, also further back than `conversation` gives.
+    /// Which of the messages by these ids the backend has, also further back than `conversation` gives. Not one that
+    /// waits for the phone's answer.
     func has(_ ids: [String]) async throws -> Set<String>
     /// Sends the member's text as a new message with this id, which the backend keeps it under; the turn's run id is the
     /// same. `earlier` are the ids it was sent under before: when the backend has one of those it throws
-    /// `alreadyArrived` and sends nothing. The stream ends when the turn is over (finished, waiting for an approval, or failed:
-    /// see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
+    /// `alreadyArrived` and sends nothing, unless that one still waits for the phone's answer: then only that answer is
+    /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
+    /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
     func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.

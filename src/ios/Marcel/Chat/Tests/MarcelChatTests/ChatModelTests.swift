@@ -431,6 +431,112 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(unsent.load(), [])
     }
 
+    // MARK: The question of a running turn (MAR-103)
+
+    private func half(_ runId: String, asked: ChatMessage?, _ words: String = "") -> Reply {
+        var half = Reply()
+        half.apply(.runStarted(runId: runId, asked: asked))
+        half.apply(.text(messageId: "m", delta: words))
+        return half
+    }
+
+    func testAQuestionAskedOnAnotherPhoneShowsAboveTheAnswerThatIsBeingWritten() async {
+        let question = ChatMessage(id: "q", author: .member, text: "Count slowly")
+        let before = ChatMessage(id: "00.0", author: .marcel, text: "Earlier")
+        transport.latestTurnIs([.reply(half("other", asked: question)), .reply(half("other", asked: question, "One,"))])
+        transport.followingHangs = true
+        transport.conversationIs([before], running: true)
+        let load = Task { await model.reload() }
+
+        await until("the answer shows") { texts() == ["Earlier", "Count slowly", "One,"] }
+        XCTAssertEqual(model.messages[1].id, "q")
+        XCTAssertEqual(model.messages[1].author, .member)
+        XCTAssertEqual(model.status, .answering)
+        XCTAssertEqual(unsent.load(), [], "the other phone keeps it")
+
+        model.wentAway()
+        await load.value
+        let done = [before, question, ChatMessage(id: "01.0", author: .marcel, text: "One, two.")]
+        transport.conversationIs(done)
+        await model.cameBack()
+        XCTAssertEqual(model.messages, done)
+    }
+
+    func testAQuestionShowsBeforeAnythingOfItsAnswerDoes() async {
+        transport.latestTurnIs([.reply(half("other", asked: ChatMessage(id: "q", author: .member, text: "Think")))])
+        transport.followingHangs = true
+        transport.conversationIs([], running: true)
+        let load = Task { await model.reload() }
+
+        await until("the question shows") { texts() == ["Think"] }
+        XCTAssertEqual(model.avatar, .thinking)
+        model.wentAway()
+        await load.value
+    }
+
+    func testAQuestionTheConversationAlreadyHoldsShowsOnce() async {
+        // The turn ended between the backend saying it runs and giving the conversation.
+        let question = ChatMessage(id: "q", author: .member, text: "Count slowly")
+        transport.latestTurnIs([.reply(half("other", asked: question, "One,"))])
+        transport.followingHangs = true
+        transport.conversationIs([question], running: true)
+        let load = Task { await model.reload() }
+
+        await until("the answer shows") { texts().last == "One," }
+        XCTAssertEqual(texts(), ["Count slowly", "One,"])
+        model.wentAway()
+        await load.value
+    }
+
+    func testThisPhonesOwnMessageShowsOnceWhenTheTurnNamesItToo() async {
+        let id = await closeTheAppWhileSending()
+        let question = ChatMessage(id: id, author: .member, text: "Buy milk")
+        transport.latestTurnIs([.reply(half(id, asked: question)), .reply(half(id, asked: question, "Add"))])
+        transport.followingHangs = true
+        transport.conversationIs([], running: true)
+        let load = Task { await model.reload() }
+
+        await until("the answer shows") { texts().last == "Add" }
+        XCTAssertEqual(texts(), ["Buy milk", "Add"])
+        XCTAssertEqual(model.unsent, [])
+        XCTAssertEqual(unsent.load().map(\.id), [id])
+        model.wentAway()
+        await load.value
+    }
+
+    func testTheQuestionMarcelWasBusyWithShowsAboveItsAnswerToo() async {
+        let question = ChatMessage(id: "q", author: .member, text: "Count slowly")
+        transport.latestTurnIs([.reply(half("other", asked: question, "One,"))])
+        transport.followingHangs = true
+        let turn = await send("Hi")
+        transport.breakOff(TransportError.busy)
+
+        await until("the answer shows") { texts() == ["Count slowly", "One,"] }
+        XCTAssertEqual(model.unsent.map(\.text), ["Hi"])
+        model.wentAway()
+        await turn?.value
+    }
+
+    /// Without its time, the line "Today" would come between the question and its answer.
+    func testTheFirstQuestionOfTheDayStandsUnderTheDayLineWithItsAnswer() async {
+        let yesterday = ChatMessage(id: "00.0", author: .marcel, text: "Earlier", time: clock - 86_400)
+        for asked in [ChatMessage(id: "q", author: .member, text: "Buy milk"), nil] {
+            (transport, unsent) = (HandTransport(), MemoryUnsentStore())
+            if asked == nil { unsent.save([UnsentMessage(id: "q", text: "Buy milk", reason: "r")]) }
+            model = makeModel()
+            transport.latestTurnIs([.reply(half("q", asked: asked, "Add"))])
+            transport.followingHangs = true
+            transport.conversationIs([yesterday], running: true)
+            let load = Task { await model.reload() }
+
+            await until("the answer shows") { texts().last == "Add" }
+            XCTAssertEqual(Feed.items(model.messages, now: clock).map(\.label),
+                           ["Yesterday", "Earlier", "Today", "Buy milk", "Add"])
+            model.wentAway()
+            await load.value
+        }
+    }
+
     func testAMessageWhoseTurnFailsAfterTheAppOpenedAgainIsUnsentWithTheBackendsReason() async {
         let id = await closeTheAppWhileSending()
         var failed = Reply()
@@ -615,7 +721,7 @@ final class ChatModelTests: XCTestCase {
     func testTryingAgainAMessageMarcelIsAnsweringFollowsThatAnswer() async {
         let id = await closeTheAppWhileSending()
         var reply = Reply()
-        reply.apply(.runStarted(runId: id))
+        reply.apply(.runStarted(runId: id, asked: ChatMessage(id: id, author: .member, text: "Buy milk")))
         reply.apply(.text(messageId: "m", delta: "Added."))
         reply.apply(.runFinished(interrupts: []))
         transport.latestTurnIs([.reply(reply)])
@@ -629,6 +735,110 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(texts(), ["Buy milk", "Added."], "also when the load after it fails")
         XCTAssertEqual(model.unsent, [])
         XCTAssertEqual(unsent.load(), [])
+    }
+
+    // MARK: The phone's answer did not arrive (MAR-113)
+
+    /// The conversation when Marcel asked the phone something for the message by this id, and waits for the answer.
+    private func waitingForThePhone(_ id: String, running: Bool = false) -> Conversation {
+        Conversation(messages: [ChatMessage(id: "00.0", author: .marcel, text: "Earlier"),
+                                ChatMessage(id: id, author: .member, text: "What is the weather here?"),
+                                ChatMessage(id: "01.0", author: .marcel, text: "Let me look.")],
+                     running: running, waiting: WaitingForThePhone(asked: id, row: "01.0", reply: Reply()))
+    }
+
+    private func answered(_ id: String) -> [ChatMessage] {
+        [ChatMessage(id: id, author: .member, text: "What is the weather here?"),
+         ChatMessage(id: "01.0", author: .marcel, text: "Let me look.\n\nIt is dry.")]
+    }
+
+    func testAMessageWhosePhonesAnswerDidNotArriveStaysWithTryAgainAndShowsOnce() async {
+        let turn = await send("What is the weather here?")
+        transport.askThePhone()
+        transport.breakOff(TransportError.unreachable)
+        await turn?.value
+        let id = transport.sentAs[0].id
+        transport.conversationsAre([waitingForThePhone(id)])
+        transport.furtherBack = [id]
+
+        await model.reload()
+
+        XCTAssertEqual(texts(), ["Earlier"], "under the conversation, not in it as well")
+        XCTAssertEqual(model.unsent.map(\.text), ["What is the weather here?"])
+        XCTAssertEqual(unsent.load(), model.unsent)
+
+        let again = model.tryAgain(id)
+        await until("asked again") { transport.sent.count == 2 }
+        XCTAssertEqual(transport.sentAs[1].earlier, [id])
+        transport.say("It is dry.")
+        transport.finish()
+        await again?.value
+        XCTAssertEqual(texts(), ["Earlier", "What is the weather here?", "It is dry."])
+        XCTAssertEqual(unsent.load(), [])
+        transport.conversationIs(answered(id))
+        await model.reload()
+        XCTAssertEqual(model.messages, answered(id))
+        XCTAssertEqual(model.unsent, [])
+    }
+
+    func testAMessageWaitingForThePhoneWhenTheAppClosedIsOfferedAgain() async {
+        let turn = await send("What is the weather here?")
+        transport.start()
+        transport.askThePhone()
+        let id = transport.sentAs[0].id
+        await until("it arrived") { unsent.load().first?.reason == TransportError.lost.localizedDescription }
+        model = makeModel()
+        transport.conversationsAre([waitingForThePhone(id)])
+
+        await model.reload()
+
+        XCTAssertEqual(texts(), ["Earlier"])
+        XCTAssertEqual(model.unsent.map(\.ids), [[id]])
+        XCTAssertEqual(model.unsent.first?.canTryAgain, true)
+        XCTAssertEqual(unsent.load(), model.unsent)
+        turn?.cancel()
+    }
+
+    func testAMessageWaitingForThePhoneSinceAnEarlierTryShowsOnceToo() async {
+        unsent.save([UnsentMessage(id: "try-2", text: "What is the weather here?", reason: "r", earlier: ["try-1"])])
+        model = makeModel()
+        transport.conversationsAre([waitingForThePhone("try-1")])
+
+        await model.reload()
+
+        XCTAssertEqual(texts(), ["Earlier"])
+        XCTAssertEqual(model.unsent.map(\.ids), [["try-1", "try-2"]])
+    }
+
+    func testAMessageWaitingForThePhoneThatThisPhoneDoesNotKeepStaysInTheConversation() async {
+        let conversation = waitingForThePhone("from-another-phone")
+        transport.conversationsAre([conversation])
+
+        await model.reload()
+
+        XCTAssertEqual(model.messages, conversation.messages)
+        XCTAssertEqual(model.unsent, [])
+    }
+
+    func testWhileMarcelWorksOnThePhonesAnswerTheMessageShowsOnceInTheConversation() async {
+        unsent.save([UnsentMessage(id: "q", text: "What is the weather here?", reason: "r")])
+        model = makeModel()
+        // The turn that carries the phone's answer has a run id of its own.
+        transport.latestTurnIs([.reply(half("another", asked: nil, "It is"))])
+        transport.followingHangs = true
+        transport.conversationsAre([waitingForThePhone("q", running: true)])
+        let load = Task { await model.reload() }
+
+        await until("the answer shows") { texts() == ["Earlier", "What is the weather here?", "It is"] }
+        XCTAssertEqual(model.unsent, [])
+        XCTAssertEqual(unsent.load().map(\.id), ["q"], "still kept: the turn can fail")
+
+        model.wentAway()
+        await load.value
+        transport.conversationsAre([waitingForThePhone("q")])
+        await model.cameBack()
+        XCTAssertEqual(model.unsent.map(\.id), ["q"], "that turn failed: offered again")
+        XCTAssertEqual(texts(), ["Earlier"])
     }
 
     func testTryingAgainSendsTheTextAgainAndForgetsTheUnsentOne() async {

@@ -190,6 +190,52 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertEqual(rows.map(\.jobLines), [[], ["Job added: every day.", "Job cancelled: B."], []])
     }
 
+    // MARK: A message that waits for the phone's answer (MAR-113)
+
+    private func waiting(_ after: String = "", tool: String = "phone_location") throws -> WaitingForThePhone? {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Earlier"},
+            {"id": "b", "role": "assistant", "content": "Yes."},
+            {"id": "c", "role": "user", "content": "Remind me when I leave here"},
+            {"id": "d", "role": "assistant", "content": "One moment.", "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "schedule_job", "arguments": "{}"}}]},
+            {"id": "e", "role": "tool", "toolCallId": "t1", "content": "Done."},
+            {"id": "f", "role": "activity", "activityType": "job_change", "content": {"text": "Job added."}},
+            {"id": "g", "role": "assistant", "content": "And where are you?", "toolCalls": [
+                {"id": "t2", "type": "function", "function": {"name": "\(tool)", "arguments": "{\\"a\\":1}"}}]}
+            \(after)
+        ], "times": {}}
+        """
+        return try ConversationHistory.conversation(from: Data(json.utf8)).waiting
+    }
+
+    func testAQuestionForThePhoneWithoutAnAnswerWaitsWithAllMarcelDidSoFar() throws {
+        let waiting = try XCTUnwrap(try waiting())
+
+        XCTAssertEqual([waiting.asked, waiting.row], ["c", "d"])
+        XCTAssertEqual(waiting.reply.text, "One moment.\n\nAnd where are you?")
+        XCTAssertEqual(waiting.reply.jobLines, ["Job added."])
+        XCTAssertEqual(waiting.reply.steps.map(\.done), [true, false])
+        XCTAssertEqual(waiting.reply.questionsForThePhone,
+                       [Reply.Step(id: "t2", name: "phone_location", done: false, arguments: #"{"a":1}"#)])
+    }
+
+    func testAJobsNoteAfterTheQuestionDoesNotAnswerIt() throws {
+        let note = #", {"id": "h", "role": "activity", "activityType": "job_note", "content": {"text": "Bins."}}"#
+        XCTAssertEqual(try waiting(note)?.asked, "c")
+    }
+
+    func testNothingWaitsOnceThePhoneAnsweredOrTheMemberSaidSomethingElse() throws {
+        XCTAssertNil(try waiting(#", {"id": "h", "role": "tool", "toolCallId": "t2", "content": "{}"}"#))
+        XCTAssertNil(try waiting(#", {"id": "h", "role": "user", "content": "Never mind"}"#))
+        XCTAssertNil(try ConversationHistory.conversation(from: Data(#"{"messages": [], "times": {}}"#.utf8)).waiting)
+    }
+
+    func testAStepThatWaitsForTheMembersYesDoesNotWaitForThePhone() throws {
+        XCTAssertNil(try waiting(tool: "send_mail"))
+    }
+
     func testAnEmptyConversationIsEmptyAndSomethingElseIsRefused() throws {
         XCTAssertEqual(try ConversationHistory.messages(from: Data(#"{"messages": [], "times": {}}"#.utf8)), [])
         XCTAssertThrowsError(try ConversationHistory.messages(from: Data("<html>".utf8)))
