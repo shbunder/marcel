@@ -99,4 +99,99 @@ final class LargeTextTests: XCTestCase {
             }
         }
     }
+
+    /// The room a scroll view leaves above its text: its top inset, without the window's own top edge.
+    private func roomAbove(_ scroll: UIScrollView) -> CGFloat {
+        scroll.adjustedContentInset.top - (window?.safeAreaInsets.top ?? 0)
+    }
+
+    private func signInForm(_ size: DynamicTypeSize) async throws -> (UIScrollView, SignInForm) {
+        let client = HandConnections()
+        client.listIs([Sample.vault])
+        let model = ConnectionsModel(client: client)
+        await model.load()
+        let screen = SignInFormScreen(model: model, id: "vault", back: {}, close: {}).dynamicTypeSize(size)
+        let form = try XCTUnwrap(model.form("vault"))
+        return (try XCTUnwrap(scrollView(of: screen, height: 800)), form)
+    }
+
+    /// The form at an ordinary size keeps "Connect" at the foot. At the largest sizes it scrolls along under the fields,
+    /// so it never lies over them.
+    func testOnTheSignInFormLargeButtonsScrollAlongInsteadOfCoveringTheFields() async throws {
+        let (ordinary, _) = try await signInForm(.large)
+        XCTAssertGreaterThan(ordinary.adjustedContentInset.bottom, 52, "the button no longer stays at the foot")
+        for size in DynamicTypeSize.allCases where size.isAccessibilitySize {
+            let (large, form) = try await signInForm(size)
+            XCTAssertLessThan(large.adjustedContentInset.bottom, 40, "\(size): the button lies over the form")
+            let text = wanted(SignInFormContent(form: form).padding(ConnectionMetrics.inset).dynamicTypeSize(size))
+            let button = wanted(SignInFormButton(form: form).padding(ConnectionMetrics.inset).dynamicTypeSize(size))
+            XCTAssertGreaterThanOrEqual(large.contentSize.height + 1, text + button,
+                                        "\(size): the form or its button is squeezed")
+        }
+    }
+
+    /// The round Back button stays up top at ordinary sizes. At the largest it scrolls with the text, so the text never
+    /// runs under it.
+    func testTheSignInFormsBackButtonScrollsAwayAtTheLargestSizes() async throws {
+        let (ordinary, _) = try await signInForm(.large)
+        XCTAssertGreaterThan(roomAbove(ordinary), 40,
+                             "the Back button no longer has its own place")
+        for size in DynamicTypeSize.allCases where size.isAccessibilitySize {
+            let (large, _) = try await signInForm(size)
+            XCTAssertLessThan(roomAbove(large), 1,
+                              "\(size): the Back button lies over the text")
+        }
+    }
+
+    /// The same on a connection's page: its Back button scrolls away at the largest sizes instead of covering the text.
+    func testTheConnectionPagesBackButtonScrollsAwayAtTheLargestSizes() async throws {
+        let (ordinary, _) = try await page(Sample.vault, .large)
+        XCTAssertGreaterThan(roomAbove(ordinary), 40,
+                             "the Back button no longer has its own place")
+        for size in DynamicTypeSize.allCases where size.isAccessibilitySize {
+            let (large, _) = try await page(Sample.vault, size)
+            XCTAssertLessThan(roomAbove(large), 1,
+                              "\(size): the Back button lies over the text")
+        }
+    }
+
+    /// Each field is at least as tall as its own text, at every size.
+    func testEachSignInFieldIsAsTallAsItsTextAtTheLargestSize() async throws {
+        let (_, form) = try await signInForm(.accessibility5)
+        window?.isHidden = true
+        let host = UIHostingController(rootView: SignInFormContent(form: form).dynamicTypeSize(.accessibility5))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        host.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        func fields(_ view: UIView) -> [UITextField] {
+            ((view as? UITextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+        }
+        let found = fields(host.view)
+        XCTAssertFalse(found.isEmpty)
+        for field in found {
+            XCTAssertGreaterThanOrEqual(field.bounds.height + 0.5, field.intrinsicContentSize.height,
+                                        "a field is shorter than its text")
+        }
+    }
+
+    /// The sheet that asks before switching off has its text and three buttons in a scroll view at every size, so nothing
+    /// is squeezed when the text is large.
+    func testTheSwitchOffSheetScrollsAtEveryTextSize() async throws {
+        let client = HandConnections()
+        client.listIs([Sample.make("vault", .on)])
+        let model = ConnectionsModel(client: client)
+        await model.load()
+        let sheet = try XCTUnwrap(model.switchOffSheet("vault"))
+        for size in DynamicTypeSize.allCases {
+            let view = SwitchOffSheetView(sheet: sheet, model: model, id: "vault", close: {}).dynamicTypeSize(size)
+            let scroll = try XCTUnwrap(scrollView(of: view, height: 400), "\(size): the sheet cannot scroll")
+            XCTAssertTrue(scroll.isScrollEnabled, "\(size)")
+            // The buttons may sit below the scroll view, in its bottom inset: count that space too.
+            XCTAssertGreaterThanOrEqual(scroll.contentSize.height + scroll.adjustedContentInset.bottom + 1, wanted(view),
+                                        "\(size): the sheet's text or buttons are squeezed")
+        }
+    }
 }

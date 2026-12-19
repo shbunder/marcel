@@ -158,15 +158,23 @@ struct ConnectionDetailScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        let large = textSize.isAccessibilitySize
         Group {
             if let page = model.page(id) {
+                // At the largest sizes the Back button and the buttons scroll with the text, so neither covers it.
                 ScrollView {
-                    ConnectionDetailContent(page: page).padding(ConnectionMetrics.inset)
-                    // Large buttons would cover most of the page, so they come after the text instead.
-                    if textSize.isAccessibilitySize { buttons(page) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        if large { backRow }
+                        ConnectionDetailContent(page: page).padding(ConnectionMetrics.inset)
+                        // Large buttons would cover most of the page, so they come after the text instead.
+                        if large { buttons(page) }
+                    }
+                }
+                .safeAreaInset(edge: .top) {
+                    if !large { backRow }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    if !textSize.isAccessibilitySize { buttons(page) }
+                    if !large { buttons(page) }
                 }
                 .sheet(isPresented: $asking, onDismiss: model.clearSwitchOffProblem) {
                     if let sheet = model.switchOffSheet(id) {
@@ -174,14 +182,15 @@ struct ConnectionDetailScreen: View {
                     }
                 }
             } else {
-                Spacer()
+                Spacer().safeAreaInset(edge: .top) { backRow }
             }
         }
-        .safeAreaInset(edge: .top) {
-            HStack { BackButton(action: back); Spacer() }
-                .padding(.horizontal, ConnectionMetrics.inset)
-        }
         .screenFrame(scheme)
+    }
+
+    private var backRow: some View {
+        HStack { BackButton(action: back); Spacer() }
+            .padding(.horizontal, ConnectionMetrics.inset)
     }
 
     private func buttons(_ page: ConnectionPage) -> some View {
@@ -299,27 +308,44 @@ struct SwitchOffSheetView: View {
     var id: String
     var close: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top) {
-                Text(sheet.title)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Neutral.text(scheme).color)
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
+        let large = textSize.isAccessibilitySize
+        // The text scrolls when it does not fit. The three buttons stay at the foot, or at the largest sizes come
+        // after the text, so the sheet is never squeezed.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    Text(sheet.title)
+                        .font(.title2.weight(.bold))
                         .foregroundStyle(Neutral.text(scheme).color)
-                        .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
-                        .background(ConnectionColors.surface(scheme).color, in: Circle())
+                    Spacer()
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Neutral.text(scheme).color)
+                            .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
+                            .background(ConnectionColors.surface(scheme).color, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                Text(sheet.text).foregroundStyle(Neutral.text(scheme).color)
+                if let problem = model.switchOffProblem { WarningBox(text: problem) }
+                if large { choices }
             }
-            Text(sheet.text).foregroundStyle(Neutral.text(scheme).color)
-            if let problem = model.switchOffProblem { WarningBox(text: problem) }
-            Spacer(minLength: 0)
+            .padding(24)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !large { choices.padding(24) }
+        }
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+    }
+
+    private var choices: some View {
+        VStack(spacing: 16) {
             ForEach(sheet.choices, id: \.title) { choice in
                 WideButton(title: choice.title, isMain: choice.forget == nil,
                            isBusy: choice.forget != nil && model.switchingOff == id) {
@@ -328,9 +354,6 @@ struct SwitchOffSheetView: View {
                 }
             }
         }
-        .padding(24)
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        .presentationDetents([.medium, .large])
     }
 }
 
@@ -344,34 +367,43 @@ struct SignInFormScreen: View {
 
     @State private var form: SignInForm?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        let large = textSize.isAccessibilitySize
         // Not a Group: a Group hands `onAppear` to what is in it, so an empty one never makes the form (MAR-97).
         ZStack {
             if let form, form.phase == .switchedOn {
                 SwitchedOnContent(form: form, close: close)
                     .padding(ConnectionMetrics.inset)
             } else if let form {
+                // At the largest sizes the Back button and "Connect" scroll with the fields, so neither covers them.
                 ScrollView {
-                    SignInFormContent(form: form).padding(ConnectionMetrics.inset)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if large { backRow }
+                        SignInFormContent(form: form).padding(ConnectionMetrics.inset)
+                        if large { SignInFormButton(form: form).padding(ConnectionMetrics.inset) }
+                    }
                 }
                 .safeAreaInset(edge: .top) {
-                    HStack { BackButton(action: back); Spacer() }.padding(.horizontal, ConnectionMetrics.inset)
+                    if !large { backRow }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    SignInFormButton(form: form).padding(ConnectionMetrics.inset)
+                    if !large { SignInFormButton(form: form).padding(ConnectionMetrics.inset) }
                 }
             } else {
                 // The connection is no longer in the list: the way back, as on its own page.
-                Spacer().safeAreaInset(edge: .top) {
-                    HStack { BackButton(action: back); Spacer() }.padding(.horizontal, ConnectionMetrics.inset)
-                }
+                Spacer().safeAreaInset(edge: .top) { backRow }
             }
         }
         .screenFrame(scheme)
         .onAppear { if form == nil { form = model.form(id) } }
         // Leaving the form drops what was typed.
         .onDisappear { form = nil }
+    }
+
+    private var backRow: some View {
+        HStack { BackButton(action: back); Spacer() }.padding(.horizontal, ConnectionMetrics.inset)
     }
 }
 
