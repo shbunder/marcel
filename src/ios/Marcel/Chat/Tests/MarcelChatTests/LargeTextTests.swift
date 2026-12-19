@@ -145,38 +145,42 @@ final class LargeTextTests: XCTestCase {
         }
     }
 
-    /// The name field, in the window, if the view shown has one.
-    private func nameField() -> UITextField? {
-        func find(_ view: UIView) -> UITextField? {
-            (view as? UITextField) ?? view.subviews.lazy.compactMap(find).first
-        }
-        guard let root = window?.rootViewController?.view else { return nil }
-        return find(root)
+    /// Where the screen reports its parts, in window points: "field", "reason" and "buttons" (MAR-106).
+    private final class Layout {
+        var boxes: [String: CGRect] = [:]
     }
 
     /// With the keyboard up (MAR-106) the area above it is about 540 points on an iPhone 17. A name too long for the
-    /// backend shows its reason, and the name field must stay above the buttons, at every text size, on both screens.
-    func testWithTheKeyboardUpTheNameFieldIsAboveTheButtonsAtEveryTextSize() async throws {
+    /// backend shows its reason. At every text size, on both screens, the name field and the whole reason must be on
+    /// the screen above the buttons, not behind them.
+    func testWithTheKeyboardUpTheNameAndItsReasonAreAboveTheButtonsAtEveryTextSize() async throws {
         let keyboardUp: CGFloat = 540
         for size in DynamicTypeSize.allCases {
             let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
             let create = CreateMarcel(model: model)
             await create.next()
             model.name = String(repeating: "a", count: 31)
+            let layout = Layout()
+            let report: (String, CGRect) -> Void = { layout.boxes[$0] = $1 }
             let screens: [(String, AnyView)] = [
-                ("Create your Marcel", AnyView(CreateMarcelScreen(create: create) {}.dynamicTypeSize(size))),
-                ("Settings", AnyView(SettingsPartScreen(part: .name, model: model) {}.dynamicTypeSize(size))),
+                ("Create your Marcel", AnyView(CreateMarcelScreen(create: create) {}
+                    .dynamicTypeSize(size).environment(\.reportNameLayout, report))),
+                ("Settings", AnyView(SettingsPartScreen(part: .name, model: model) {}
+                    .dynamicTypeSize(size).environment(\.reportNameLayout, report))),
             ]
             for (label, screen) in screens {
+                layout.boxes = [:]
                 let scroll = try XCTUnwrap(scrollView(of: screen, height: keyboardUp), "\(label) \(size): no scroll view")
                 try await Task.sleep(nanoseconds: 300_000_000)
-                let field = try XCTUnwrap(nameField(), "\(label) \(size): no name field")
-                let window = try XCTUnwrap(self.window)
-                let shown = scroll.convert(scroll.bounds, to: window)
-                let above = shown.maxY - scroll.adjustedContentInset.bottom
-                let box = field.convert(field.bounds, to: window)
-                XCTAssertGreaterThanOrEqual(box.minY, shown.minY - 1, "\(label) \(size): the name field is above the screen")
-                XCTAssertLessThanOrEqual(box.maxY, above + 1, "\(label) \(size): the name field is behind the buttons")
+                let host = try XCTUnwrap(self.window)
+                let shown = scroll.convert(scroll.bounds, to: host)
+                let buttons = try XCTUnwrap(layout.boxes["buttons"], "\(label) \(size): the buttons were not reported")
+                // What the buttons cover starts at their top: nothing of the content may reach below it.
+                for part in ["field", "reason"] {
+                    let box = try XCTUnwrap(layout.boxes[part], "\(label) \(size): the \(part) was not reported")
+                    XCTAssertGreaterThanOrEqual(box.minY, shown.minY - 1, "\(label) \(size): the \(part) is above the screen")
+                    XCTAssertLessThanOrEqual(box.maxY, buttons.minY + 1, "\(label) \(size): the \(part) is behind the buttons")
+                }
             }
         }
     }

@@ -251,6 +251,7 @@ struct PartButtons: View {
     var title: String
     var later: (() -> Void)?
     var save: () -> Void
+    @Environment(\.reportNameLayout) private var report
 
     var body: some View {
         VStack(spacing: 10) {
@@ -260,6 +261,7 @@ struct PartButtons: View {
                        action: save)
             if let later { WideButton(title: "Do this later", isMain: false, action: later) }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("buttons", $0) }
     }
 }
 
@@ -349,6 +351,7 @@ struct NameChoice: View {
     var hint: String?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.fieldsDrawnStill) private var still
+    @Environment(\.reportNameLayout) private var report
 
     var body: some View {
         VStack(spacing: 16) {
@@ -372,12 +375,14 @@ struct NameChoice: View {
             .background(ConnectionColors.surface(scheme).color,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityLabel("Name of your Marcel")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("field", $0) }
             if let line = model.nameLine ?? hint {
                 Text(line)
                     .font(.footnote)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .multilineTextAlignment(.center)
                     .id(Self.reasonID)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("reason", $0) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -429,4 +434,10 @@ struct ToneChoice: View {
         .overlay { if isOn { shape.strokeBorder(Neutral.text(scheme).color, lineWidth: 2) } }
         .contentShape(shape)
     }
+}
+
+extension EnvironmentValues {
+    /// Tests only: told where a part of the name screen sits on the screen, in window points ("field", "reason",
+    /// "buttons"). Nil in the app, so nothing is reported (MAR-106).
+    @Entry var reportNameLayout: ((String, CGRect) -> Void)? = nil
 }
