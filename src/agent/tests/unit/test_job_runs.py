@@ -21,7 +21,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED
 from marcel_agent.config import Settings
-from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, NEEDS_YOU, job_note_in
+from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, JOB_UNSURE, NEEDS_YOU, job_note_in
 from marcel_agent.jobs import UnreadableJobsError
 from tests.support.app_driver import AppDriver, start_marcel, turn_body
 
@@ -592,7 +592,8 @@ def test_a_job_cut_off_by_a_restart_is_noted_as_started_without_a_kept_answer(ma
 
     assert len(marcel.model.sent) == asked_before
     assert job_notes(marcel) == [{'instruction': BINS, 'text': ANSWER_NOT_KEPT}]
-    assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
+    # Nothing tells whether it was done, so the phone does not say that it was not (MAR-74).
+    assert [body for _, _, body in marcel.pushed] == ['Something you asked for may not have been done.']
     assert marcel.jobs.outcomes('ann') == []
 
 
@@ -1041,16 +1042,26 @@ def test_a_phone_that_could_not_be_told_is_told_in_the_next_round(
     assert told_to(marcel) == [JOB_DONE]
 
 
-def test_of_several_runs_the_phone_was_not_told_of_the_most_pressing_is_said(marcel: AppDriver) -> None:
+@pytest.mark.parametrize(
+    ('waiting', 'said'),
+    [
+        ((JOB_DONE, JOB_UNSURE), JOB_UNSURE),
+        ((JOB_DONE, JOB_UNSURE, JOB_FAILED), JOB_FAILED),
+        ((JOB_DONE, JOB_UNSURE, JOB_FAILED, NEEDS_YOU), NEEDS_YOU),
+    ],
+)
+def test_of_several_runs_the_phone_was_not_told_of_the_most_pressing_is_said(
+    marcel: AppDriver, waiting: tuple[str, ...], said: str
+) -> None:
     phone(marcel)
-    for says in (JOB_DONE, JOB_FAILED, NEEDS_YOU):
+    for says in waiting:
         run = marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, NOW, 'once'))
         assert run is not None
         marcel.jobs.finish('ann', run, 'What it did.', phone=says)
 
     marcel.run_due_jobs()
 
-    assert told_to(marcel) == [NEEDS_YOU]
+    assert told_to(marcel) == [said]
     assert marcel.jobs.phone_waits('ann') == {}
 
 
@@ -1175,7 +1186,7 @@ def test_after_a_restart_before_the_answer_was_written_the_note_says_only_what_i
         marcel.run_due_jobs()
 
         assert stored_notes(marcel) == [ANSWER_NOT_KEPT]
-        assert (before, told_to(marcel)) == ([], [JOB_FAILED])
+        assert (before, told_to(marcel)) == ([], [JOB_UNSURE])
         assert marcel.model.sent == []
 
 
