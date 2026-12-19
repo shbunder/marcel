@@ -6,7 +6,7 @@ PORT ?= 7420
 # Four at a time: several sessions share one computer, and a check of one must leave room for the others.
 TESTS_AT_ONCE ?= 4
 
-.PHONY: install fmt lint types test crap arch check other-provider mutation check-all run
+.PHONY: install fmt lint types test crap arch check other-provider mutation mutation-changed check-all run
 
 install:  ## Install the pinned libraries
 	uv sync
@@ -45,6 +45,9 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 	  if [ -n "$$again" ]; then echo "Suspicious, run once more: $$again"; uv run mutmut run $$again; fi
 	uv run mutmut export-cicd-stats
 	uv run python -m factory.mutation_gate mutants/mutmut-cicd-stats.json
+
+mutation-changed:  ## The same, only in the files named, as a landing does: make mutation-changed PLANT_IN="a.py b.py"
+	uv run python -m factory.plant $(PLANT_IN)
 
 other-provider:  ## The tests again, as a family on another provider. Free: still the scripted stand-in model.
 	MARCEL_MODEL=openai:gpt-5 uv run pytest -n $(TESTS_AT_ONCE)

@@ -13,10 +13,10 @@ not read every line. Work therefore only counts as done when a set of automatic 
 | **Tests with coverage** (pytest) | The tests pass, and they run nearly every line and every branch | All pass. At least 95% | `make check` |
 | **CRAP score** | No function is both complicated and poorly tested | At most 10 per function | `make check` |
 | **Layering rules** (import-linter) | Modules import only what they are allowed to | No rule broken | `make check` |
-| **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all` |
+| **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all`; in changed files only, `make land` |
 
 This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute.
-`make check-all` adds mutation testing, which takes about three more minutes.
+`make check-all` adds mutation testing on every file, which takes an hour or more.
 
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
 (`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
@@ -37,10 +37,37 @@ mutation testing.
 
 Each story is built in its own copy of the code, on its own branch. `make land BRANCHES="story/a story/b"`
 merges finished branches onto the newest main in a folder kept for this, `.claude/worktrees/landing`, and
-checks them once, together. What the branches change decides what runs: `check-all` of marcel-agent, of the
+checks them once, together. What the branches change decides what runs: the checks of marcel-agent, of the
 kit, or both, the app's checks, or nothing when only words changed. If it passes, exactly what was checked
 goes to main. If it fails, each branch is checked again alone: the good ones land, the bad one is named. The
 script is `src/agent/factory/land.py`.
+
+On the home server, `make land` then builds marcel-agent's image if its code or the kit's changed, named by the
+commit (`src/agent/factory/image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+
+Everything is checked in full, the tests as another provider included, except mutation testing (since
+2026-12-18). At a landing, bugs are planted only where the group changed something:
+
+| The group changed | Bugs are planted in |
+|---|---|
+| A product file of marcel-agent or the kit | That file |
+| A test file | The product files named in its name: `test_job_runs.py` stands for `job_runs.py` and `jobs.py`. For a few names that tell nothing, such as `test_fallback.py`, `plant.py` says which file; any other, such as `test_phone.py`, adds no file |
+| `conftest.py`, `tests/support/`, `pyproject.toml`, `uv.lock` or the package's `Makefile` | Every file of that package |
+| The kit's example service, `src/kit/example/`: the kit's tests run on it | Every file of the kit |
+| The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every file of both packages |
+| Something git cannot tell | Every file of both packages |
+
+The bar is the same: one planted bug that is not caught stops the landing. After the names of what landed, the
+line `planted bugs in:` says which files were done. What happened to the image comes after it.
+`src/agent/factory/plant.py` chooses the files and plants the bugs.
+
+The full run on every file is done every night on GitHub (`.github/workflows/check.yml`), and by
+`make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
+not at the landing. So update the family's live Marcel only from a commit on which a full run has passed.
+
+The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
+lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
+on a Mac.
 
 ### Why mutation testing as well as coverage
 

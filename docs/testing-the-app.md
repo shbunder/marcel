@@ -42,6 +42,8 @@ listens on `127.0.0.1:7466` (`--port` to change it), and prints the link that pa
 Pair the app with: http://127.0.0.1:7466/pair#<code>
 ```
 
+The folder goes when the backend stops. To keep its data, name an empty folder yourself with `--folder`.
+
 Copy the whole link, `http://` included. If you opened it in Safari in the simulator, copy it with Share, then Copy
 (Share is under the "More" button, the three dots). Safari's address bar leaves out `http://`, also in what you copy
 from it, and the app then refuses the link with "That is not a Marcel pairing link." A family's real link starts with
@@ -207,4 +209,6 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
 - `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a
-  simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own).
+  simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own). `check` also runs the
+  tests inside the simulator, so it first needs a simulator chosen, for example `make -C src/ios check SIM=<udid>`
+  (`src/ios/README.md`, "The simulator").

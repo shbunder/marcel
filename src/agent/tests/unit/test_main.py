@@ -531,6 +531,32 @@ def test_the_real_backend_writes_marcels_own_log_lines_once_with_their_level_and
     assert capsys.readouterr().err == 'INFO marcel_agent.agent: model answered: test\n'
 
 
+@pytest.mark.parametrize(('commit', 'says'), [('1a2b3c4d5e', '1a2b3c4d5e'), ('', 'not known'), (None, 'not known')])
+def test_the_first_line_of_the_log_names_the_commit_also_of_a_start_that_is_refused(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    commit: str | None,
+    says: str,
+) -> None:
+    monkeypatch.delenv('MARCEL_COMMIT', raising=False)
+    if commit is not None:
+        monkeypatch.setenv('MARCEL_COMMIT', commit)
+    first = f'INFO marcel_agent.main: marcel-agent starts, commit {says}'
+
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    health = TestClient(build()).get('/health')
+    assert capsys.readouterr().err.splitlines()[0] == first
+    # That address answers anyone on the internet, so it says nothing of the version (MAR-78).
+    assert health.json() == {'status': 'ok'}
+    assert '1a2b3c4d5e' not in str(health.headers)
+
+    monkeypatch.setenv('MARCEL_MODEL', 'anthropic:no-such-model')
+    with pytest.raises(RuntimeError):
+        build()
+    assert capsys.readouterr().err.splitlines()[0] == first
+
+
 def _apple_key(folder: Path) -> ec.EllipticCurvePrivateKey:
     key = ec.generate_private_key(ec.SECP256R1())
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
@@ -637,19 +663,21 @@ def test_the_copy_leaves_a_note_already_in_the_folder_alone(data_dir: Path) -> N
     assert (note.parent / 'zoo.md').read_text() == 'Ann loves the zoo.'
 
 
-def test_files_a_crash_left_half_made_in_memory_are_removed_at_start(data_dir: Path) -> None:
+def test_files_a_crash_left_half_made_are_removed_at_start(data_dir: Path) -> None:
+    """Which files count as left behind is in test_whole_files.py."""
     members = data_dir / 'members'
     for folder in ('ann/memory', 'ann/work'):
         (members / folder).mkdir(parents=True)
-    left = [members / '.memory-tmp-1-.memory-operations.json', members / 'ann/memory/.memory-tmp-2-MEMORY.md']
-    mine = members / 'ann/work/.memory-tmp-3-plan.md'
+    name = f'.memory-tmp-{"0a1b2c3d" * 4}-MEMORY.md'
+    left = [members / name, members / 'ann' / name, members / 'ann/memory' / name]
+    mine = members / 'ann/work' / name
     for path in (*left, mine):
         path.write_text('Half written.')
 
     assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[])
 
-    assert [path.exists() for path in left] == [False, False]
-    assert mine.read_text() == 'Half written.', "the member's own files are not memory's"
+    assert [path.exists() for path in left] == [False, False, False]
+    assert mine.read_text() == 'Half written.', "the member's own files are not Marcel's to remove"
 
 
 def test_the_memory_marcel_reads_is_the_file_in_the_members_folder(data_dir: Path) -> None:

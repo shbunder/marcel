@@ -29,6 +29,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     var follows: Int { lock.withLock { followings } }
     /// While set, a followed reply goes on until nobody listens any more.
     var followingHangs = false
+    /// While set, a followed reply is said by hand, as one that was sent.
+    var followingIsByHand = false
     /// The app stopped listening to the reply before it was over: the backend sees its connection close.
     var letGo: Bool { lock.withLock { stoppedListening } }
     /// The turns the chat said it showed to their end, by run id: "r1" is the first message sent (PUSH-3).
@@ -100,6 +102,15 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     }
 
     func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
+        if followingIsByHand {
+            let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
+            lock.withLock {
+                followings += 1
+                turn = continuation
+                reply = Reply()
+            }
+            return stream
+        }
         let updates = lock.withLock { followings += 1; return followed }
         return AsyncThrowingStream { continuation in
             continuation.onTermination = { [weak self] ending in

@@ -2,6 +2,7 @@
 
 The real backend with the tests' scripted stand-in model: free, and the same answer every time
 ("Heard 1. Last: <what you typed>"). A family of one, Tess, in a new empty folder, and no connection service.
+That folder goes when the backend stops, unless you named one with --folder.
 It listens on 127.0.0.1 only, the one plain-http address the app accepts.
 
     cd src/agent && uv run python -m tests.support.stand_in_backend [--port 7466] [--folder <an empty folder>]
@@ -26,9 +27,9 @@ runs on a real family's data.
 import argparse
 import asyncio
 import sys
-import tempfile
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,6 +48,7 @@ from marcel_agent.main import assemble
 from marcel_agent.members import pairing_link
 from marcel_agent.summaries import writes_its_own
 from tests.support.app_driver import MAIN_MODEL, ScriptedModel
+from tests.support.own_folder import own_folder
 
 HOST = '127.0.0.1'
 PORT = 7466
@@ -134,7 +136,9 @@ async def add_note(folder: Path, text: str) -> None:
 def main(argv: Sequence[str] | None = None, *, serve: Callable[..., object] = uvicorn.run) -> None:
     parser = argparse.ArgumentParser(prog='python -m tests.support.stand_in_backend')
     parser.add_argument('--port', type=int, default=PORT)
-    parser.add_argument('--folder', help='an empty folder for its data; a new one in the temporary folder if left out')
+    parser.add_argument(
+        '--folder', help='an empty folder for its data; left out, a temporary one that goes when it stops'
+    )
     parser.add_argument('--add-note', metavar='TEXT', help='add this note to the conversation in --folder, and stop')
     args = parser.parse_args(argv)
     if args.add_note is not None:
@@ -142,11 +146,11 @@ def main(argv: Sequence[str] | None = None, *, serve: Callable[..., object] = uv
             parser.error('--add-note needs --folder, the folder of the backend')
         asyncio.run(add_note(Path(args.folder), args.add_note))
         return
-    folder = Path(args.folder) if args.folder else Path(tempfile.mkdtemp(prefix='marcel-stand-in-'))
-    app, link = start(folder, port=args.port)
-    sys.stdout.write(f'Pair the app with: {link}\nIts data is in {folder}\n')
-    sys.stdout.flush()
-    serve(app, host=HOST, port=args.port)
+    with nullcontext(Path(args.folder)) if args.folder else own_folder('marcel-stand-in-') as folder:
+        app, link = start(folder, port=args.port)
+        sys.stdout.write(f'Pair the app with: {link}\nIts data is in {folder}\n')
+        sys.stdout.flush()
+        serve(app, host=HOST, port=args.port)
 
 
 if __name__ == '__main__':

@@ -4,6 +4,7 @@ It knows nothing about any specific connection: everything outside arrives as to
 """
 
 import logging
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -46,7 +47,7 @@ from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
-# member's own, their assistant's name and tone, is sent after it in a block of its own.
+# member's own, their assistant's name and tone and their own name, is sent after it in a block of its own.
 INSTRUCTIONS = """\
 You are a personal assistant for one member of a family. Your name and your tone are given below.
 You have one continuous conversation with this person. Earlier parts may be summarised.
@@ -67,6 +68,8 @@ class MemberDeps:
     connections_token: str
     daily_budget_usd: Decimal | None
     assistant: Assistant
+    # What the family calls them. Empty: the model is not told a name.
+    name: str = ''
     # A job running on its own (JOB-1), with nobody watching: some tools are then hidden.
     unattended: bool = False
 
@@ -78,8 +81,13 @@ class MemberDeps:
             connections_token=member.connections_token,
             daily_budget_usd=member.daily_budget_usd,
             assistant=member.assistant,
+            name=member.name,
             unattended=unattended,
         )
+
+    def block(self) -> str:
+        """What is this member's own in the instructions: the same on every turn, until one of the names changes."""
+        return '\n'.join(filter(None, (assistant_block(self.assistant), member_block(self.name))))
 
 
 _TONES: dict[Tone, str] = {
@@ -94,12 +102,39 @@ def assistant_block(assistant: Assistant) -> str:
     return f'Your name is {assistant.name}. Your tone is {assistant.tone}: {_TONES[assistant.tone]}'
 
 
+_LONGEST_NAME_TOLD = 40
+# The marks names are written with: a straight and a curly apostrophe, a hyphen and a full stop.
+_MARKS_IN_NAMES = "'\u2019-."
+# Unicode counts these two as letters, but they look like a closing quote.
+_LETTERS_LIKE_A_QUOTE = {0x02BA: ' ', 0x02EE: ' '}
+
+
+def member_block(name: str) -> str:
+    """Who the model talks with (MAR-88). Empty when the name holds no letter or digit.
+
+    The family file takes any name, so it is made safe here, where it enters the instructions, and no
+    member is locked out over it. Only letters, digits, spaces and the marks names are written with stay,
+    on one line, cut off at 40 characters, between quotes it cannot hold itself: it reads as a name.
+    """
+    plain = ''.join(
+        character
+        if unicodedata.category(character).startswith(('L', 'M', 'N')) or character in _MARKS_IN_NAMES
+        else ' '
+        for character in name.translate(_LETTERS_LIKE_A_QUOTE)
+    )
+    told = ' '.join(plain.split())[:_LONGEST_NAME_TOLD].rstrip()
+    if not any(character.isalnum() for character in told):
+        return ''
+    return f'The family member you work for, and who speaks with you here, is called "{told}".'
+
+
 @dataclass(kw_only=True)
 class AnnounceAssistant(AbstractCapability[MemberDeps]):
-    """Tells the model the name and tone the member gave their assistant, in a block of its own.
+    """Tells the model the name and tone the member gave their assistant, and the member's own name, in a
+    block of its own.
 
     The block is the same bytes for that member on every turn, so their prompt cache holds. When
-    the member renames their assistant, the model library adds the new block to the conversation as
+    one of them changes, such as the assistant's name, the model library adds the new block to the conversation as
     a line instead of changing what was already sent, the way the hour is announced.
     """
 
@@ -111,7 +146,7 @@ class AnnounceAssistant(AbstractCapability[MemberDeps]):
 
 
 def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
-    return InstructionPart(assistant_block(ctx.deps.assistant), on_change='append')
+    return InstructionPart(ctx.deps.block(), on_change='append')
 
 
 @dataclass(kw_only=True)
@@ -466,7 +501,7 @@ def build_agent(
             store=kept.spending or InMemorySpendStore(),
         ),
         *_summaries(settings),
-        # The member's name and tone for their assistant, right after the fixed text.
+        # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),
         # The fixed text above cannot say what day it is. This adds the day and the hour beside
         # it, and when the hour moves on it adds a line to the conversation instead of changing
