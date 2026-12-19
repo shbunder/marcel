@@ -70,6 +70,8 @@ struct QRScannerView: UIViewControllerRepresentable {
         private func showNote(_ text: String) {
             let label = UILabel()
             label.text = text
+            label.font = .preferredFont(forTextStyle: .body)
+            label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
             label.textAlignment = .center
             label.textColor = .secondaryLabel

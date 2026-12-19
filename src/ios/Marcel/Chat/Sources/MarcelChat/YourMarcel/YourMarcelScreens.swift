@@ -23,6 +23,8 @@ public struct CreateMarcelScreen: View {
             CreateStepContent(create: create)
                 .padding(ConnectionMetrics.inset)
         }
+        // A new scroll view for each step, so the next one opens at its top (MAR-105), not where the last was scrolled.
+        .id(create.part)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             CreateStepButtons(create: create)

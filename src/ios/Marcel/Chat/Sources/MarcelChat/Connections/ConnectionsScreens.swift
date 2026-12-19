@@ -13,12 +13,18 @@ public struct ConnectionsScreen: View {
     /// Back to the conversation.
     var close: () -> Void
 
-    @State private var path: [ConnectionRoute] = []
+    @State private var path: [ConnectionRoute]
     @Environment(\.colorScheme) private var scheme
 
     public init(model: ConnectionsModel, close: @escaping () -> Void) {
+        self.init(model: model, path: [], close: close)
+    }
+
+    /// Starts further in than the list, for the tests.
+    init(model: ConnectionsModel, path: [ConnectionRoute], close: @escaping () -> Void) {
         self.model = model
         self.close = close
+        _path = State(initialValue: path)
     }
 
     public var body: some View {
@@ -97,22 +103,17 @@ struct ConnectionRowView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 12) {
+        PairRow {
             Button { open(.connection(row.id)) } label: {
-                HStack(spacing: 12) {
+                SignedRow(chevron: row.trailing == .chevron) {
                     ConnectionIcon(icon: row.connection.icon)
+                } words: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.name)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(Neutral.text(scheme).color)
                         Text(row.secondLine)
                             .font(.subheadline)
-                            .foregroundStyle(Neutral.quiet(scheme).color)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if row.trailing == .chevron {
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(Neutral.quiet(scheme).color)
                     }
                 }
@@ -122,6 +123,7 @@ struct ConnectionRowView: View {
             .disabled(!row.isAvailable)
             .accessibilityElement(children: .combine)
             .accessibilityValue(row.isAvailable ? "" : "not available")
+        } second: {
             if row.trailing == .signIn {
                 Button { open(.form(row.id)) } label: {
                     Text("Sign in")
@@ -153,22 +155,18 @@ struct ConnectionDetailScreen: View {
 
     @State private var asking = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         Group {
             if let page = model.page(id) {
                 ScrollView {
                     ConnectionDetailContent(page: page).padding(ConnectionMetrics.inset)
+                    // Large buttons would cover most of the page, so they come after the text instead.
+                    if textSize.isAccessibilitySize { buttons(page) }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    ConnectionButtons(page: page) { action in
-                        switch action {
-                        case .openForm: openForm()
-                        case .switchOff: asking = true
-                        case .none: break
-                        }
-                    }
-                    .padding(ConnectionMetrics.inset)
+                    if !textSize.isAccessibilitySize { buttons(page) }
                 }
                 .sheet(isPresented: $asking, onDismiss: model.clearSwitchOffProblem) {
                     if let sheet = model.switchOffSheet(id) {
@@ -184,6 +182,17 @@ struct ConnectionDetailScreen: View {
                 .padding(.horizontal, ConnectionMetrics.inset)
         }
         .screenFrame(scheme)
+    }
+
+    private func buttons(_ page: ConnectionPage) -> some View {
+        ConnectionButtons(page: page) { action in
+            switch action {
+            case .openForm: openForm()
+            case .switchOff: asking = true
+            case .none: break
+            }
+        }
+        .padding(ConnectionMetrics.inset)
     }
 }
 
@@ -234,9 +243,9 @@ struct ConnectionDetailContent: View {
             VStack(alignment: .leading, spacing: 8) {
                 GroupLabel(text: label)
                 RowCard(items: rows.map(Identified.init)) { item in
-                    HStack {
+                    PairRow {
                         Text(item.value.label).foregroundStyle(Neutral.text(scheme).color)
-                        Spacer()
+                    } second: {
                         Text(item.value.value).font(.subheadline).foregroundStyle(Neutral.quiet(scheme).color)
                     }
                     .padding(.horizontal, 16)
@@ -255,18 +264,19 @@ private struct Identified<Value>: Identifiable {
     init(_ value: Value) { self.value = value }
 }
 
-/// The buttons at the bottom. A connection that is on has its two side by side.
+/// The buttons at the bottom. A connection that is on has its two side by side, unless the text is large.
 struct ConnectionButtons: View {
     var page: ConnectionPage
     var tap: (ConnectionPage.Button.Action) -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(spacing: 10) {
             if case .off(_, _, let note?) = page.body {
                 Text(note).font(.footnote).foregroundStyle(Neutral.quiet(scheme).color)
             }
-            if case .on = page.body {
+            if case .on = page.body, !textSize.isAccessibilitySize {
                 HStack(spacing: 10) { buttons }
             } else {
                 buttons
@@ -336,7 +346,8 @@ struct SignInFormScreen: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
+        // Not a Group: a Group hands `onAppear` to what is in it, so an empty one never makes the form (MAR-97).
+        ZStack {
             if let form, form.phase == .switchedOn {
                 SwitchedOnContent(form: form, close: close)
                     .padding(ConnectionMetrics.inset)
@@ -349,6 +360,11 @@ struct SignInFormScreen: View {
                 }
                 .safeAreaInset(edge: .bottom) {
                     SignInFormButton(form: form).padding(ConnectionMetrics.inset)
+                }
+            } else {
+                // The connection is no longer in the list: the way back, as on its own page.
+                Spacer().safeAreaInset(edge: .top) {
+                    HStack { BackButton(action: back); Spacer() }.padding(.horizontal, ConnectionMetrics.inset)
                 }
             }
         }
