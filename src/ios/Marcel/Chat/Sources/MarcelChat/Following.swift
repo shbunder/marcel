@@ -11,11 +11,14 @@ struct Following: Equatable {
         var below: CGFloat
         /// How much of it the screen shows at once: less while the keyboard is up.
         var shown: CGFloat
+        /// How much the avatar and the word under it cover at the top.
+        var covered: CGFloat
 
-        init(top: CGFloat, below: CGFloat, shown: CGFloat) {
+        init(top: CGFloat, below: CGFloat, shown: CGFloat, covered: CGFloat = 0) {
             self.top = top
             self.below = below
             self.shown = shown
+            self.covered = covered
         }
 
         init(_ geometry: ScrollGeometry) {
@@ -23,7 +26,7 @@ struct Following: Equatable {
                       below: geometry.contentSize.height + geometry.contentInsets.bottom
                           - geometry.visibleRect.maxY,
                       // Without what the avatar, the composer and the keyboard cover.
-                      shown: geometry.containerSize.height)
+                      shown: geometry.containerSize.height, covered: geometry.contentInsets.top)
         }
 
         /// Only the space under the last message may be below the screen.
@@ -38,7 +41,7 @@ struct Following: Equatable {
     /// Whether this is the member's finger, or the conversation rolling on after it. Not a move the app or iOS makes.
     static func isByTheMember(_ phase: ScrollPhase) -> Bool { phase.isScrolling && phase != .animating }
 
-    private var follows = true
+    private(set) var follows = true
     /// The member's finger is on the conversation, or it is still rolling on.
     private var isMoving = false
     private var missedSome = false

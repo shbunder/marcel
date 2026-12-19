@@ -24,9 +24,10 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// Opens the conversation, which loads the old messages, as when the app starts.
-    private func open() async throws {
+    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true) async throws {
+        window?.isHidden = true
         transport = HandTransport()
-        transport.conversationIs(old)
+        transport.conversationIs(messages ?? old)
         model = ChatModel(transport: transport)
         let yours = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
         let host = UIHostingController(rootView: ChatScreen(model: model, yours: yours))
@@ -37,7 +38,9 @@ final class ChatScrollTests: XCTestCase {
         await model.reload()
         await settle()
         feed = try XCTUnwrap(scrollViews(in: host.view).max { $0.contentSize.height < $1.contentSize.height })
-        XCTAssertGreaterThan(feed.contentSize.height, 1000, "the conversation is longer than the screen")
+        if isLong {
+            XCTAssertGreaterThan(feed.contentSize.height, 1000, "the conversation is longer than the screen")
+        }
     }
 
     private func scrollViews(in view: UIView) -> [UIScrollView] {
@@ -80,6 +83,47 @@ final class ChatScrollTests: XCTestCase {
         assertAtTheEnd("just opened")
     }
 
+    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree.
+    private func end(of message: String) async throws -> CGFloat {
+        for _ in 1...10 {
+            let found = VoiceOverTree.elements(in: window).first { $0.label.contains(message) }
+            await settle()
+            if let found { return found.object.accessibilityFrame.maxY }
+        }
+        throw XCTestError(.failureWhileWaiting, userInfo: [NSLocalizedDescriptionKey: "not on screen: \(message)"])
+    }
+
+    func testAConversationShorterThanTheScreenStandsAtTheBottomToo() async throws {
+        let last = ChatMessage(id: "last", author: .marcel, text: "You are welcome.")
+        try await open(old + [last])
+        // All of it fits, with the space under the last message.
+        let low = try await end(of: last.text) - FeedMetrics.inset
+        try await open([ChatMessage(id: "hi", author: .member, text: "Hi"), last], isLong: false)
+        var place = try await end(of: last.text)
+        XCTAssertEqual(place, low, accuracy: 1)
+        model.draft = "Tell me"
+        model.send()
+        await settle()
+        transport.start()
+        for count in 1...8 {
+            transport.say("Some words.\n\n")
+            await settle()
+            place = try await end(of: "Some words.")
+            XCTAssertEqual(place, low, accuracy: 2, "with \(count) lines of the answer")
+        }
+        transport.finish()
+        await settle()
+        place = try await end(of: "Some words.")
+        XCTAssertEqual(place, low, accuracy: 2, "at the end of the answer")
+        model.draft = "Tell me more"
+        model.send()
+        await settle()
+        transport.start()
+        for _ in 1...4 { await sayMore() }
+        XCTAssertGreaterThan(feed.contentSize.height, 1000, "longer than the screen by now")
+        assertAtTheEnd("grown past the screen")
+    }
+
     func testAtTheBottomNewWordsStayInView() async throws {
         try await open()
         let before = feed.contentSize.height
@@ -113,7 +157,9 @@ final class ChatScrollTests: XCTestCase {
         transport.finish()
         await settle()
         XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
-        XCTAssertGreaterThan(below, 600, "the answer is there, further down")
+        // The list knows how long the answer is once it was on screen: go there.
+        for _ in 1...5 { await scroll(to: feed.contentOffset.y + below) }
+        XCTAssertGreaterThan(feed.contentOffset.y - reading, 600, "the answer is there, further down")
     }
 
     /// A question and its answer come in below the screen: asked on another phone, or sent just before leaving the app.
@@ -169,6 +215,27 @@ final class ChatScrollTests: XCTestCase {
         await settle()
         XCTAssertEqual(model.unsent.count, 1)
         XCTAssertEqual(feed.contentOffset.y, 200, accuracy: 1)
+    }
+
+    /// A `List` told to go to a row that is just leaving stops the app.
+    func testMessagesThatLeaveAtTheBottomKeepTheEndInView() async throws {
+        try await open()
+        for _ in 1...3 {
+            await sendAndHearALongAnswer()
+            transport.fail("Something went wrong.")
+            await settle()
+            assertAtTheEnd("the message failed")
+            model.dismiss(try XCTUnwrap(model.unsent.last).id)
+            await settle()
+            assertAtTheEnd("dismissed")
+        }
+        for count in [4, 12, 1, 0, 12, 2] {
+            transport.conversationIs(Array(old.suffix(count)))
+            await model.reload()
+            await settle()
+            XCTAssertEqual(model.messages.count, count)
+            XCTAssertLessThanOrEqual(below, FeedMetrics.inset + 1, "\(count) messages")
+        }
     }
 
     func testScrolledUpOnlyALittleStaysPutToo() async throws {
