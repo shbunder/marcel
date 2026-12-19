@@ -86,6 +86,10 @@ If `make check` passes, your setup works. The checks never call a real model, so
      don't assume the connection is dead. Readers of server-sent events ignore such lines.
    - Before the member's first message, the response is an empty `204`.
    - A new message while Marcel is still answering is refused with `409`.
+   - A request that arrives twice, with the same message id or the same `runId`, is not carried out
+     twice, whatever became of the first. If it is the latest turn, the second gets that turn's reply
+     from its first event. Otherwise it is refused with `409`: load the conversation to see the
+     message, or send it under a new id to have it answered.
    - A turn that is still not finished after 15 minutes is ended, and nothing from that turn
      is kept.
    - A turn that ends in an error ends with a `RUN_ERROR` event holding one plain sentence for

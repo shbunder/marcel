@@ -1,0 +1,282 @@
+"""MAR-110: a request that reaches Marcel twice loses nothing already said, and is not carried out again."""
+
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from httpx2 import Response
+from pydantic_ai.models.test import TestModel
+
+from marcel_agent import sent_before
+from marcel_agent.config import Settings
+from marcel_agent.sent_before import FINGERPRINTS
+from tests.support import app_driver
+from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
+
+ANN = {'Authorization': 'Bearer ann-app-token'}
+MAIN = '/conversation', '/agent'
+
+# Claude keeps one copy of a conversation; any other provider keeps two, with Marcel's own summaries (TwoCopies).
+ONE_COPY = Settings(model='anthropic:claude-opus-5-5', fallback_model='none')
+TWO_COPIES = Settings(model='openai:gpt-5', fallback_model='none')
+
+
+@pytest.fixture(params=[ONE_COPY, TWO_COPIES], ids=['one copy', 'two copies'])
+def settings(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    """Every Marcel of the test has the same members' folders: starting a second one is a restart."""
+    monkeypatch.setattr(app_driver, 'members_folder', lambda: tmp_path)
+    return request.param
+
+
+@pytest.fixture
+def marcel(settings: Settings) -> Generator[AppDriver]:
+    with start_marcel(settings) as marcel:
+        yield marcel
+
+
+@pytest.fixture(params=['main conversation', 'side chat'])
+def place(request: pytest.FixtureRequest, marcel: AppDriver) -> tuple[str, str]:
+    """Where to load what was said, and where to post a turn."""
+    if request.param == 'main conversation':
+        return MAIN
+    side_chat = f'/side-chats/{marcel.start_side_chat("ann")}'
+    return side_chat, f'{side_chat}/agent'
+
+
+def _post(marcel: AppDriver, place: tuple[str, str], body: dict[str, Any]) -> Response:
+    return marcel.client.post(place[1], json=body, headers=ANN)
+
+
+def _said(marcel: AppDriver, place: tuple[str, str]) -> list[tuple[str, Any]]:
+    given = marcel.client.get(place[0], headers=ANN).json()
+    return [(message['role'], message['content']) for message in given['messages']]
+
+
+ALREADY_HERE = (
+    409,
+    {'detail': 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'},
+)
+
+SWIMMING_AND_OTHER = [
+    ('user', 'Swimming at five'),
+    ('assistant', 'Heard 1. Last: Swimming at five'),
+    ('user', 'Other'),
+    ('assistant', 'Heard 2. Last: Other'),
+]
+
+
+def test_a_message_sent_again_after_another_cuts_nothing_and_is_not_answered_again(
+    marcel: AppDriver, place: tuple[str, str]
+) -> None:
+    swimming = turn_body('Swimming at five')
+    _post(marcel, place, swimming)
+    _post(marcel, place, turn_body('Other'))
+    asked_of_the_model = len(marcel.model.sent)
+
+    again = _post(marcel, place, swimming)
+
+    assert (again.status_code, again.json()) == ALREADY_HERE
+    assert _said(marcel, place) == SWIMMING_AND_OTHER
+    assert len(marcel.model.sent) == asked_of_the_model
+
+
+def test_a_message_sent_again_after_a_restart_cuts_nothing_and_is_not_answered_again(
+    marcel: AppDriver, place: tuple[str, str], settings: Settings
+) -> None:
+    swimming = turn_body('Swimming at five')
+    _post(marcel, place, swimming)
+    _post(marcel, place, turn_body('Other'))
+
+    with start_marcel(settings) as restarted:
+        assert _post(restarted, place, swimming).status_code == 409
+        assert _said(restarted, place) == SWIMMING_AND_OTHER
+        assert restarted.model.sent == []
+
+
+def test_the_latest_message_sent_again_gets_the_reply_there_already_is(
+    marcel: AppDriver, place: tuple[str, str]
+) -> None:
+    swimming = turn_body('Swimming at five')
+    first = _post(marcel, place, swimming)
+
+    again = _post(marcel, place, swimming)
+
+    assert (again.status_code, again.text) == (200, first.text)
+    assert again.headers['content-type'] == first.headers['content-type']
+    assert len(marcel.model.sent) == 1
+    assert _said(marcel, place) == SWIMMING_AND_OTHER[:2]
+
+
+def test_a_message_sent_again_while_it_is_being_answered_gets_that_answer(
+    marcel: AppDriver, place: tuple[str, str]
+) -> None:
+    swimming = turn_body('Swimming at five')
+    marcel.model.hold()
+    with marcel.client.stream('POST', place[1], json=swimming, headers=ANN) as first:
+        next(first.iter_text())
+
+    with marcel.client.stream('POST', place[1], json=swimming, headers=ANN) as again:
+        assert again.status_code == 200
+        marcel.let_marcel_finish()
+        heard = reply_text(''.join(again.iter_text()))
+
+    assert heard == 'Heard 1. Last: Swimming at five'
+    assert len(marcel.model.sent) == 1
+    assert _said(marcel, place) == SWIMMING_AND_OTHER[:2]
+
+
+def test_an_earlier_message_sent_again_while_another_is_being_answered_is_refused(
+    marcel: AppDriver, place: tuple[str, str]
+) -> None:
+    swimming = turn_body('Swimming at five')
+    _post(marcel, place, swimming)
+    marcel.model.hold()
+    with marcel.client.stream('POST', place[1], json=turn_body('Other'), headers=ANN) as other:
+        next(other.iter_text())
+
+    again = _post(marcel, place, swimming)
+    marcel.let_marcel_finish()
+    marcel.client.get(place[1], headers=ANN)
+
+    assert (again.status_code, again.json()) == ALREADY_HERE
+    assert _said(marcel, place) == SWIMMING_AND_OTHER
+
+
+def test_a_message_whose_turn_failed_is_not_run_again_by_the_same_id(marcel: AppDriver, place: tuple[str, str]) -> None:
+    """Nothing of a failed turn is in the conversation, but it may have done something outside."""
+    swimming = turn_body('Swimming at five')
+    marcel.model.break_next_reply()
+    failed = _post(marcel, place, swimming)
+    at_once = _post(marcel, place, swimming)
+    _post(marcel, place, turn_body('Other'))
+
+    later = _post(marcel, place, swimming)
+
+    assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
+    assert at_once.text == failed.text
+    assert (later.status_code, later.json()) == ALREADY_HERE
+    assert len(marcel.model.sent) == 2
+    # What the app's "Try again" does: the same words as a new message.
+    assert reply_text(_post(marcel, place, turn_body('Swimming at five')).text) == 'Heard 2. Last: Swimming at five'
+
+
+def test_a_message_whose_turn_was_cut_off_by_a_restart_is_not_run_again_by_the_same_id(
+    marcel: AppDriver, place: tuple[str, str], settings: Settings
+) -> None:
+    swimming = turn_body('Swimming at five')
+    marcel.model.hold()
+    with marcel.client.stream('POST', place[1], json=swimming, headers=ANN) as first:
+        next(first.iter_text())
+
+    with start_marcel(settings) as restarted:
+        again = _post(restarted, place, swimming)
+
+        assert (again.status_code, again.json()) == ALREADY_HERE
+        assert restarted.model.sent == []
+        assert restarted.client.get(place[0], headers=ANN).json()['messages'] == []
+
+
+def test_a_message_refused_because_marcel_was_busy_can_be_sent_again_by_the_same_id(
+    marcel: AppDriver, place: tuple[str, str]
+) -> None:
+    """Its turn never began, so nothing was done."""
+    other = turn_body('Other')
+    marcel.model.hold()
+    with marcel.client.stream('POST', place[1], json=turn_body('Swimming at five'), headers=ANN) as first:
+        next(first.iter_text())
+    assert _post(marcel, place, other).json()['detail'].startswith('Marcel is still answering your last message')
+    marcel.let_marcel_finish()
+    marcel.client.get(place[1], headers=ANN)
+
+    _post(marcel, place, other)
+
+    assert _said(marcel, place) == SWIMMING_AND_OTHER
+
+
+def test_the_same_yes_twice_sends_one_mail(marcel: AppDriver) -> None:
+    """An answer to a question carries no message: the request is known by its run id."""
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    yes = turn_body('')
+    yes['messages'] = []
+    yes['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': True}}]
+    with marcel.agent.override(model=TestModel(call_tools=['send_mail'])):
+        first = _post(marcel, MAIN, yes)
+        again = _post(marcel, MAIN, yes)
+
+    assert len(marcel.outbox) == 1
+    assert again.text == first.text
+
+
+def test_a_message_from_before_the_fingerprints_is_known_too(marcel: AppDriver, tmp_path: Path) -> None:
+    swimming = turn_body('Swimming at five')
+    _post(marcel, MAIN, swimming)
+    _post(marcel, MAIN, turn_body('Other'))
+    (tmp_path / 'ann' / FINGERPRINTS).unlink()
+
+    again = _post(marcel, MAIN, swimming | {'runId': 'another-run'})
+
+    assert (again.status_code, again.json()) == ALREADY_HERE
+    assert _said(marcel, MAIN) == SWIMMING_AND_OTHER
+
+
+def test_the_same_id_is_another_message_for_another_member_and_in_another_chat(marcel: AppDriver) -> None:
+    side_chat = f'/side-chats/{marcel.start_side_chat("ann")}'
+    swimming = turn_body('Swimming at five')
+    ben = {'Authorization': 'Bearer ben-app-token'}
+
+    replies = [
+        _post(marcel, MAIN, swimming),
+        _post(marcel, (side_chat, f'{side_chat}/agent'), swimming),
+        marcel.client.post('/agent', json=swimming, headers=ben),
+    ]
+
+    assert [reply_text(reply.text) for reply in replies] == ['Heard 1. Last: Swimming at five'] * 3
+    assert len(marcel.model.sent) == 3
+
+
+def test_a_client_that_sends_all_it_has_gets_its_new_message_answered(marcel: AppDriver) -> None:
+    """As the protocol allows: only what comes after Marcel's last words is new."""
+    swimming, other = turn_body('Swimming at five'), turn_body('Other')
+    _post(marcel, MAIN, swimming)
+    said = {'id': 'shown-by-the-client', 'role': 'assistant', 'content': 'Heard 1. Last: Swimming at five'}
+
+    _post(marcel, MAIN, other | {'messages': [*_messages(swimming), said, *_messages(other)]})
+
+    assert _said(marcel, MAIN) == SWIMMING_AND_OTHER
+
+
+def test_a_known_message_with_empty_words_of_marcel_after_it_cuts_nothing(marcel: AppDriver) -> None:
+    """The model library passes over an answer without words, so the message before it counts as sent again."""
+    swimming = turn_body('Swimming at five')
+    _post(marcel, MAIN, swimming)
+    _post(marcel, MAIN, turn_body('Other'))
+    nothing_said = {'id': 'empty', 'role': 'assistant', 'content': ''}
+
+    again = _post(marcel, MAIN, turn_body('') | {'messages': [*_messages(swimming), nothing_said]})
+
+    assert again.status_code == 409
+    assert _said(marcel, MAIN) == SWIMMING_AND_OTHER
+
+
+def test_the_fingerprints_hold_no_words_and_no_ids_and_stay_few(
+    marcel: AppDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sent_before, 'KEPT', 3)
+    bodies = [turn_body('Swimming at five'), turn_body('Other'), turn_body('More')]
+    for body in bodies:
+        _post(marcel, MAIN, body)
+
+    kept = (tmp_path / 'ann' / FINGERPRINTS).read_text()
+
+    assert [len(line) for line in kept.splitlines()] == [64] * 3
+    assert 'Swimming' not in kept
+    assert not any(str(body['runId']) in kept for body in bodies)
+    # The newest are the ones kept: this one's turn is known without the conversation.
+    before = sent_before.SentBefore(marcel.conversations)
+    assert before.begun('ann', 'ann', {str(bodies[2]['runId'])})
+    assert not before.begun('ann', 'ann', {str(bodies[0]['runId'])})
+
+
+def _messages(body: dict[str, Any]) -> list[dict[str, object]]:
+    return body['messages']

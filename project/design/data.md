@@ -66,6 +66,7 @@ one member's data and nothing else.
 | Each member's conversation and side chats | `members/<id>/conversation.sqlite`, since DATA-2 (before: `conversations.sqlite`, one database for all members) | The model library's SQLite store | **Changed (DATA-2): one database per member, in their folder.** See below |
 | Memory notes | `members/<id>/memory/*.md` | Markdown | **Keep.** Add the note conventions below (MEM-3) |
 | Jobs | `members/<id>/jobs.json` | JSON | **Keep.** The job tools check every job before it is kept (at most 20, a valid time and repeat), a boundary worth a narrow tool |
+| Which requests were had before (MAR-110) | `members/<id>/.turns-begun` | One checksum a line, at most 1000 | **Keep.** Machine state nobody reads; no words in it, small, written whole |
 | Member files | `members/<id>/inbox/`, `work/`, `outputs/` | Ordinary files | **Keep** |
 | Phone addresses for notifications | `push.json` | JSON | **Keep.** Machine state nobody reads; small, written whole |
 | What the owner was told of the connections' background tasks | `tasks-told.json` | JSON | **Keep.** Machine state nobody reads; an error is in it only until it is in the owner's conversation |
