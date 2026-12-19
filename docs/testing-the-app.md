@@ -42,6 +42,8 @@ listens on `127.0.0.1:7466` (`--port` to change it), and prints the link that pa
 Pair the app with: http://127.0.0.1:7466/pair#<code>
 ```
 
+The folder goes when the backend stops. To keep its data, name an empty folder yourself with `--folder`.
+
 Copy the whole link, `http://` included. If you opened it in Safari in the simulator, copy it with Share, then Copy
 (Share is under the "More" button, the three dots). Safari's address bar leaves out `http://`, also in what you copy
 from it, and the app then refuses the link with "That is not a Marcel pairing link." A family's real link starts with

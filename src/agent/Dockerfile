@@ -22,6 +22,12 @@ COPY marcel_agent ./marcel_agent
 # User id 1000, stated so the folder mounted at /backup can be made writable for it on the server.
 RUN useradd --uid 1000 --create-home marcel && mkdir /data /backup && chown marcel /data /backup
 USER marcel
+
+# The commit this is built from, for the first line of the log. Only `make image` gives it. Near the end, so a
+# new commit does not build everything before it again.
+ARG MARCEL_COMMIT=
+ENV MARCEL_COMMIT=$MARCEL_COMMIT
+
 VOLUME /data
 EXPOSE 7420
 

@@ -159,12 +159,17 @@ def test_main_prints_the_link_and_serves_on_this_machine_only(
     assert (tmp_path / 'family.json').exists()
 
 
-def test_main_serves_on_7466_in_a_new_folder_unless_told(capsys: pytest.CaptureFixture[str]) -> None:
-    served: Served = []
-    main([], serve=serve_into(served))
-    [(_, _, port)] = served
-    assert port == 7466
-    folder = Path(capsys.readouterr().out.split('Its data is in ')[1].strip())
-    assert folder.name.startswith('marcel-stand-in-')
-    [member] = json.loads((folder / 'family.json').read_text())
-    assert member['name'] == 'Tess'
+def test_main_serves_on_7466_in_a_new_folder_that_goes_when_it_stops(capsys: pytest.CaptureFixture[str]) -> None:
+    folders: list[Path] = []
+
+    def serve(app: object, host: str, port: int) -> None:
+        assert port == 7466
+        folder = Path(capsys.readouterr().out.split('Its data is in ')[1].strip())
+        assert folder.name.startswith('marcel-stand-in-')
+        [member] = json.loads((folder / 'family.json').read_text())
+        assert member['name'] == 'Tess'
+        folders.append(folder)
+
+    main([], serve=serve)
+    [folder] = folders
+    assert not folder.exists()
