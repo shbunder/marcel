@@ -12,6 +12,7 @@ public struct CreateMarcelScreen: View {
     var finished: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     public init(create: CreateMarcel, finished: @escaping () -> Void) {
         self.create = create
@@ -36,6 +37,12 @@ public struct CreateMarcelScreen: View {
             .onChange(of: create.model.nameLine, initial: true) { _, line in
                 if line != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
             }
+            // A bigger text size can push the field under the buttons again (MAR-106).
+            .onChange(of: textSize) { _, _ in
+                if create.model.nameLine != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            // Typing into the name field brings the reason up too: the keyboard comes up with it.
+            .environment(\.revealNameReason) { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             // The screen already has the colours of the avatar on it.
             .memberAvatar(create.model.avatar)
@@ -194,6 +201,7 @@ struct SettingsPartScreen: View {
     var model: YourMarcelModel
     var back: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -217,6 +225,12 @@ struct SettingsPartScreen: View {
             .onChange(of: model.nameLine, initial: true) { _, line in
                 if line != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
             }
+            // A bigger text size can push the field under the buttons again (MAR-106).
+            .onChange(of: textSize) { _, _ in
+                if model.nameLine != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            // Typing into the name field brings the reason up too: the keyboard comes up with it.
+            .environment(\.revealNameReason) { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .memberAvatar(model.avatar)
@@ -352,6 +366,8 @@ struct NameChoice: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.fieldsDrawnStill) private var still
     @Environment(\.reportNameLayout) private var report
+    @Environment(\.revealNameReason) private var reveal
+    @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 16) {
@@ -365,6 +381,7 @@ struct NameChoice: View {
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
+                        .focused($typing)
                 }
             }
             .font(.title2.weight(.bold))
@@ -386,6 +403,7 @@ struct NameChoice: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .onChange(of: typing) { _, on in if on { reveal?() } }
     }
 }
 
@@ -440,4 +458,10 @@ extension EnvironmentValues {
     /// Tests only: told where a part of the name screen sits on the screen, in window points ("field", "reason",
     /// "buttons"). Nil in the app, so nothing is reported (MAR-106).
     @Entry var reportNameLayout: ((String, CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Brings the reason of a too-long name up above the buttons. The screen sets it; the name field calls it when it
+    /// gets the keyboard (MAR-106).
+    @Entry var revealNameReason: (() -> Void)? = nil
 }
