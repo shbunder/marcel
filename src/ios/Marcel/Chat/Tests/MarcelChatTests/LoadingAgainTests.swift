@@ -421,6 +421,8 @@ final class LoadingAgainTests: XCTestCase {
         await turn?.value
 
         await until("the first wait is stopped") { pause.cancelled == 1 }
+        await until("the second wait has started") { pause.asked.count == 2 }
+        await aMoment()
         XCTAssertEqual(pause.asked.count, 2)
         XCTAssertEqual(model.unsent.map(\.text), ["are you there", "hello?"])
     }
