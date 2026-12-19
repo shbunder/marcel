@@ -608,6 +608,19 @@ def test_a_job_cut_off_by_a_restart_is_noted_as_started_without_a_kept_answer(ma
     assert marcel.jobs.outcomes('ann') == []
 
 
+@pytest.mark.parametrize('member', ['ann', 'ben'])
+def test_a_job_cut_off_by_a_restart_says_may_not_have_been_done_to_its_own_member_only(
+    marcel: AppDriver, member: str
+) -> None:
+    both_phones(marcel)
+    marcel.jobs.start(member, marcel.jobs.add(member, BINS, NOW, 'once'))
+
+    marcel.run_due_jobs()
+
+    nothing: dict[str, list[str]] = {'ann': [], 'ben': []}
+    assert told_on(marcel) == nothing | {member: [JOB_UNSURE]}
+
+
 def test_what_a_job_did_before_a_restart_is_still_added_to_the_conversation(marcel: AppDriver) -> None:
     phone(marcel)
     job = marcel.jobs.add('ann', BINS, NOW, 'once')
