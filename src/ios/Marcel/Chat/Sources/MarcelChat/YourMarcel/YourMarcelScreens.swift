@@ -19,22 +19,28 @@ public struct CreateMarcelScreen: View {
     }
 
     public var body: some View {
-        ScrollView {
-            CreateStepContent(create: create)
-                .padding(ConnectionMetrics.inset)
+        ScrollViewReader { proxy in
+            ScrollView {
+                CreateStepContent(create: create)
+                    .padding(ConnectionMetrics.inset)
+            }
+            // A new scroll view for each step, so the next one opens at its top (MAR-105), not where the last was scrolled.
+            .id(create.part)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                CreateStepButtons(create: create)
+                    .padding(ConnectionMetrics.inset)
+                    .background(Neutral.background(scheme).color)
+            }
+            // A name too long for the backend: its reason is brought up above the buttons, with the field above it (MAR-106).
+            .onChange(of: create.model.nameLine, initial: true) { _, line in
+                if line != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            // The screen already has the colours of the avatar on it.
+            .memberAvatar(create.model.avatar)
+            .onChange(of: create.done) { _, done in if done { finished() } }
         }
-        // A new scroll view for each step, so the next one opens at its top (MAR-105), not where the last was scrolled.
-        .id(create.part)
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            CreateStepButtons(create: create)
-                .padding(ConnectionMetrics.inset)
-                .background(Neutral.background(scheme).color)
-        }
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        // The screen already has the colours of the avatar on it.
-        .memberAvatar(create.model.avatar)
-        .onChange(of: create.done) { _, done in if done { finished() } }
     }
 }
 
@@ -190,25 +196,31 @@ struct SettingsPartScreen: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                // "Back" waits for a save: the page closes by itself when it is done.
-                ScreenHeader(title: part.title(model), back: back).disabled(model.saving)
-                PartContent(part: part, model: model)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    // "Back" waits for a save: the page closes by itself when it is done.
+                    ScreenHeader(title: part.title(model), back: back).disabled(model.saving)
+                    PartContent(part: part, model: model)
+                }
+                .padding(ConnectionMetrics.inset)
             }
-            .padding(ConnectionMetrics.inset)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            PartButtons(part: part, model: model, title: part == .avatar ? "This is my Marcel" : "Save") {
-                Task { if await model.save(part) { back() } }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                PartButtons(part: part, model: model, title: part == .avatar ? "This is my Marcel" : "Save") {
+                    Task { if await model.save(part) { back() } }
+                }
+                .padding(ConnectionMetrics.inset)
+                .background(Neutral.background(scheme).color)
             }
-            .padding(ConnectionMetrics.inset)
-            .background(Neutral.background(scheme).color)
+            // A name too long for the backend: its reason is brought up above the buttons, with the field above it (MAR-106).
+            .onChange(of: model.nameLine, initial: true) { _, line in
+                if line != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .memberAvatar(model.avatar)
         }
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .memberAvatar(model.avatar)
     }
 }
 
@@ -330,6 +342,9 @@ struct KeepButton: View {
 }
 
 struct NameChoice: View {
+    /// The line under the name field, which the screens scroll to when a name is too long (MAR-106).
+    static let reasonID = "name-reason"
+
     @Bindable var model: YourMarcelModel
     var hint: String?
     @Environment(\.colorScheme) private var scheme
@@ -362,6 +377,7 @@ struct NameChoice: View {
                     .font(.footnote)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .multilineTextAlignment(.center)
+                    .id(Self.reasonID)
             }
         }
         .frame(maxWidth: .infinity)

@@ -144,4 +144,40 @@ final class LargeTextTests: XCTestCase {
                            "\(size): step 3 opened scrolled down")
         }
     }
+
+    /// The name field, in the window, if the view shown has one.
+    private func nameField() -> UITextField? {
+        func find(_ view: UIView) -> UITextField? {
+            (view as? UITextField) ?? view.subviews.lazy.compactMap(find).first
+        }
+        guard let root = window?.rootViewController?.view else { return nil }
+        return find(root)
+    }
+
+    /// With the keyboard up (MAR-106) the area above it is about 540 points on an iPhone 17. A name too long for the
+    /// backend shows its reason, and the name field must stay above the buttons, at every text size, on both screens.
+    func testWithTheKeyboardUpTheNameFieldIsAboveTheButtonsAtEveryTextSize() async throws {
+        let keyboardUp: CGFloat = 540
+        for size in DynamicTypeSize.allCases {
+            let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+            let create = CreateMarcel(model: model)
+            await create.next()
+            model.name = String(repeating: "a", count: 31)
+            let screens: [(String, AnyView)] = [
+                ("Create your Marcel", AnyView(CreateMarcelScreen(create: create) {}.dynamicTypeSize(size))),
+                ("Settings", AnyView(SettingsPartScreen(part: .name, model: model) {}.dynamicTypeSize(size))),
+            ]
+            for (label, screen) in screens {
+                let scroll = try XCTUnwrap(scrollView(of: screen, height: keyboardUp), "\(label) \(size): no scroll view")
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let field = try XCTUnwrap(nameField(), "\(label) \(size): no name field")
+                let window = try XCTUnwrap(self.window)
+                let shown = scroll.convert(scroll.bounds, to: window)
+                let above = shown.maxY - scroll.adjustedContentInset.bottom
+                let box = field.convert(field.bounds, to: window)
+                XCTAssertGreaterThanOrEqual(box.minY, shown.minY - 1, "\(label) \(size): the name field is above the screen")
+                XCTAssertLessThanOrEqual(box.maxY, above + 1, "\(label) \(size): the name field is behind the buttons")
+            }
+        }
+    }
 }
