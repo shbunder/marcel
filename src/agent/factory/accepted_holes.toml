@@ -1,0 +1,12 @@
+# Known security holes in the pinned libraries that we accept for now. `make audit` reads this file.
+# Each entry needs a package (as PyPI writes it), the id of the hole (or one of its other names),
+# a reason in plain words, and a review_by date. After review_by the hole fails the audit again,
+# so someone has to look at it. Remove the entry once the library is upgraded.
+#
+# [[accepted]]
+# package = "example-library"
+# id = "GHSA-xxxx-xxxx-xxxx"
+# reason = "Only reached through a feature Marcel does not use."
+# review_by = 2027-03-19
+#
+# None accepted yet: at 2026-12-19 the audit found no known hole in src/agent or src/kit.
