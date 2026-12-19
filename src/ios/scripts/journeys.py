@@ -267,9 +267,10 @@ class Tester:
         self.phone.simctl("install", self.phone.udid, hands.APP)
         self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS, *arguments)
 
-    def restart(self) -> None:
-        """The app closed and opened again."""
-        self.phone.simctl("launch", "--terminate-running-process", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS)
+    def restart(self, *arguments: str) -> None:
+        """The app closed and opened again, with these arguments."""
+        self.phone.simctl("launch", "--terminate-running-process", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS,
+                          *arguments)
 
     def asks_again(self, *permissions: str) -> None:
         """iOS forgets what it was told about these, which outlives a fresh install. The app is opened again: iOS
@@ -277,6 +278,11 @@ class Tester:
         for permission in permissions:
             self.phone.simctl("privacy", self.phone.udid, "reset", permission, hands.BUNDLE_ID)
         self.restart()
+
+    def location_is(self, allowed: bool) -> None:
+        """The member told iOS before whether the app may know where the phone is, so it does not ask. iOS closes the
+        app."""
+        self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "location", hands.BUNDLE_ID)
 
     def position(self, *place: str) -> None:
         """Where the simulator says it is, as "51.05,3.72"; without one it has no position."""
@@ -418,12 +424,9 @@ class Tester:
         self.phone.axe("key-combo", "--modifiers", COMMAND_A[0], "--key", COMMAND_A[1])
         self.phone.axe("key", BACKSPACE)
 
-    def write(self, message: str, to: str = "Marcel") -> None:
+    def send(self, message: str, to: str = "Marcel") -> None:
         self.tap(f"Message to {to}")
         self.type(message)
-
-    def send(self, message: str, to: str = "Marcel") -> None:
-        self.write(message, to)
         self.tap("Send")
 
     def see(self, words: str, timeout: float = 10.0) -> hands.Element:
@@ -844,28 +847,27 @@ NO_POSITION = "This phone could not tell where it is just now."
 
 
 def where_you_are(t: Tester) -> None:
+    """The app sends each question itself, as it opens, and iOS has its answer about the permission beforehand: on a
+    busy Mac a tap can come later than the phone's answer."""
+
+    def ask(question: str, *phone_says: str) -> None:
+        t.restart("-MarcelSay", question)
+        t.phone_answers(*phone_says)
+
     t.paired()
     t.position()
-    t.asks_again("location")
-    t.send("Is it dry where I am")
-    t.tap("Don't Allow")
-    t.phone_answers(REFUSED)
+    t.location_is(allowed=False)
+    ask("Is it dry where I am", REFUSED)
     t.see("Heard 1. Last: Is it dry where I am")
-    t.asks_again("location")
-    t.send("Is it warm where I am")
-    t.tap("Allow While Using App")
-    t.phone_answers(NO_POSITION)
+    t.location_is(allowed=True)
+    ask("Is it warm where I am", NO_POSITION)
     t.see("Heard 2. Last: Is it warm where I am")
-    t.write("Is it windy where I am")
     with t.stuck("locationd"):
-        t.tap("Send")
-        t.phone_answers(NO_POSITION)
+        ask("Is it windy where I am", NO_POSITION)
     t.see("Heard 3. Last: Is it windy where I am")
     t.position("51.05,3.72")
-    t.write("Is it dark where I am")
     with t.stuck("geod"):
-        t.tap("Send")
-        t.phone_answers('"latitude":51.05', '"unknown place"')
+        ask("Is it dark where I am", '"latitude":51.05', '"unknown place"')
     t.see("Heard 4. Last: Is it dark where I am")
 
 
@@ -956,7 +958,7 @@ JOURNEYS = [
     ),
     Journey(
         "where-you-are", "A question about the place is answered, whatever iOS does", "Paired, in the conversation",
-        'Say "Is it dry where I am" and refuse the location; ask again and allow it, without a position; ask while '
+        'Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while '
         "iOS's location service does not respond; ask with a position while iOS's service for town names does not "
         "respond",
         f"The phone tells Marcel within {IN_TIME:g} seconds: not allowed; no position, twice; the position with an unknown "

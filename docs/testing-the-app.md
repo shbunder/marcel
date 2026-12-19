@@ -183,7 +183,7 @@ journey failed. All fifteen take about nine minutes.
 | 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
 | 13 | left-during-an-answer | In the conversation | Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open the app; half the answer comes; to the home screen and back; the rest comes | "answering" and the message, once, every time; then the message above its answer |
 | 14 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
-| 15 | where-you-are | In the conversation | Say "Is it dry where I am" and refuse the location; ask again and allow it, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
+| 15 | where-you-are | In the conversation | Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
@@ -206,8 +206,5 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
 - The stand-in model uses no tool, except when the words above make it ask the phone for the calendar or the place. The
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
-- On a very busy Mac a tap can come more than 10 seconds after iOS asked about the location. The phone has then already
-  told Marcel that it could not tell where it is, and `where-you-are` fails on its first or second step with that
-  sentence. Run it again when the Mac is calmer.
 - `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a
   simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own).
