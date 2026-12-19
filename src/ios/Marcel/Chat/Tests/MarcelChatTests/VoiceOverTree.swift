@@ -17,6 +17,8 @@ enum VoiceOverTree {
         var traits: UIAccessibilityTraits
         /// The element itself, to activate it as a VoiceOver double tap does.
         var object: NSObject
+        /// The names of the element's custom actions, as the rotor and the actions menu list them.
+        var actions: [String] = []
 
         /// A VoiceOver double tap. False when the element has nothing to do.
         @MainActor @discardableResult func activate() -> Bool { object.accessibilityActivate() }
@@ -87,7 +89,7 @@ enum VoiceOverTree {
             if object.isAccessibilityElement {
                 found.append(Element(label: object.accessibilityLabel ?? "", value: object.accessibilityValue ?? "",
                                      hint: object.accessibilityHint ?? "", traits: object.accessibilityTraits,
-                                     object: object))
+                                     object: object, actions: (object.accessibilityCustomActions ?? []).map(\.name)))
             }
             if let children = object.accessibilityElements as? [NSObject], !children.isEmpty {
                 children.forEach { walk($0, depth: depth + 1) }

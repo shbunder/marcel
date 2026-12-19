@@ -33,6 +33,16 @@ final class ReplySpokenTextTests: XCTestCase {
         }
     }
 
+    /// A link in a reply is an action of the paragraph that holds it, named "Open <link>" (MAR-104 review), not of the
+    /// whole reply: the member finds it on the sentence it belongs to.
+    func testEachLinkIsAnActionOfTheParagraphThatHoldsIt() {
+        let text = "Read [the guide](https://example.com/guide) first.\n\nThen tidy up."
+        let found = VoiceOverTree.elements(of: MarcelReply(text: text, work: nil, jobLines: []))
+        let paragraph = found.first { $0.label.hasPrefix("Read the guide") }
+        XCTAssertEqual(paragraph?.actions, ["Open the guide"], "\(found)")
+        XCTAssertEqual(found.filter { !$0.actions.isEmpty }.count, 1, "\(found.map { ($0.label, $0.actions) })")
+    }
+
     /// The reply's heading is read as a heading of its own; the text after it is not part of that heading.
     func testAReplyStartingWithAHeadingIsNotOneHeading() {
         let found = spoken(at: .large)
