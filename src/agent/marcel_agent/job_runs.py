@@ -13,7 +13,7 @@ answer, and so does its note when it is done, so the note never comes between a 
 answer. What a job answered is added as another model's text: data, never an instruction to Marcel,
 because it may repeat what the job read. A job is moved on before it runs: a job that fails is not
 run again at once, and a restart in the middle does not run it twice, but a one-time job stopped by
-a restart is lost.
+a restart is lost. An answer that cannot be written down is kept in memory, and written in a later round.
 
 What the phone is to be told is kept in the job file with what the job did, until it was told: a file
 that cannot be written, or a restart, puts it off and does not lose it. Only a stop between telling the
@@ -54,6 +54,9 @@ NEEDS_YOU = 'Something you asked for needs you.'
 JOB_FAILED = 'Something you asked for could not be done.'
 """What the member's phone says when a job failed or ran out of time."""
 
+JOB_UNSURE = 'Something you asked for may not have been done.'
+"""What the member's phone says when a job was started, and the server stopped before its answer was kept."""
+
 LATEST = timedelta(hours=3)
 """How late a job may run. Later, after the server was down or a backup was put back, it is noted as missed."""
 
@@ -64,13 +67,14 @@ _PROMPT = (
     'anything, and you cannot change your notes about them. What you answer is added to your conversation with '
     'them, and their phone is told. Answer in a few lines, as a message to them.'
 )
-_PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_DONE)
+_PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
 
 _STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
 _FAILED = 'This job could not be done this time: {instruction}'
 _MISSED = 'This job was missed: it was due on {due}. {instruction}'
-_CUT_OFF = 'This job was stopped by a restart before it was done: {instruction}'
+# Nothing tells whether the server stopped before the job was done or just after, so it says neither.
+_NOT_KEPT = 'This job was started, but its answer could not be kept, so it may or may not have been done: {instruction}'
 
 
 @dataclass(kw_only=True)
@@ -114,6 +118,9 @@ class JobRuns:
     _phone_told: set[str] = field(default_factory=set, init=False)
     """Runs the phone was told of, until the job file says so too: while it cannot be written, they are not
     told again every round (MAR-73)."""
+    _unwritten: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict, init=False)
+    """By member and run: what the run answered and what the phone is to be told, until the job file says so.
+    While it cannot be written, each round tries again, and the job is not run again (MAR-74)."""
 
     async def run_due(self) -> None:
         """Runs every due job, and adds what jobs did to the conversations that are free, and waits until done."""
@@ -165,11 +172,12 @@ class JobRuns:
             _log.error('Running the due jobs failed; trying again later', exc_info=error)
 
     async def _all_of(self, member: Member, due: list[Job]) -> None:
-        # Started, but not finished, before this member's jobs were taken up here: a restart cut it off.
+        # Started, but not finished, before this member's jobs were taken up here: its answer could not be
+        # written down, or the server stopped before it was.
         for told in self.jobs.outcomes(member.id):
             if told.text is None:
-                cut_off = _CUT_OFF.format(instruction=told.instruction)
-                self.jobs.finish(member.id, told.id, cut_off, phone=JOB_FAILED)
+                not_kept = _NOT_KEPT.format(instruction=told.instruction), JOB_UNSURE
+                self._finish(member.id, told.id, self._unwritten.pop((member.id, told.id), not_kept))
         for job in due:
             await self._do(member, job)
         # The note first, so it is there when the member looks; then the phone, once for the round.
@@ -178,14 +186,21 @@ class JobRuns:
 
     async def _do(self, member: Member, job: Job) -> None:
         """Runs the job, unless it was cancelled meanwhile, and keeps what it did and what the phone is to be told."""
-        run = self.jobs.start(member.id, job)
-        if run is None:
-            return
         if self.jobs.now() - job.at > LATEST:
-            text, body = _MISSED.format(due=_said(job.at), instruction=job.instruction), JOB_FAILED
-        else:
-            text, body = await self._run(member, job)
-        self.jobs.finish(member.id, run, text, phone=body)
+            missed = _MISSED.format(due=_said(job.at), instruction=job.instruction)
+            self.jobs.skip(member.id, job, missed, phone=JOB_FAILED)
+            return
+        run = self.jobs.start(member.id, job)
+        if run is not None:
+            self._finish(member.id, run, await self._run(member, job))
+
+    def _finish(self, member_id: str, run: str, did: tuple[str, str]) -> None:
+        text, body = did
+        try:
+            self.jobs.finish(member_id, run, text, phone=body)
+        except Exception:
+            self._unwritten[member_id, run] = did
+            raise
 
     async def _tell_the_phone(self, member: Member) -> None:
         """One notification for every run it was not told of yet, also those of a round that was broken off."""

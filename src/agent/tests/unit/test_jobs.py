@@ -247,6 +247,23 @@ def test_a_job_cancelled_while_it_ran_stays_cancelled(members: Path) -> None:
     assert jobs.of('ann') == []
 
 
+def test_a_skipped_job_moves_on_like_one_that_runs_and_says_at_once_why_it_did_not(members: Path) -> None:
+    jobs = jobs_in(members)
+    once = jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once')
+    daily = jobs.add('ann', 'Daily.', datetime(2026, 12, 15, 10, 0), 'daily')
+
+    jobs.skip('ann', once, 'Once was missed.', phone='It is not done.')
+    jobs.skip('ann', daily, 'Daily was missed.', phone='Nor is this.')
+    # Cancelled meanwhile: there is nothing to say of it any more.
+    jobs.skip('ann', once, 'Once was missed again.', phone='It is not done.')
+
+    assert jobs.of('ann') == [Job(id=daily.id, instruction='Daily.', at=datetime(2026, 12, 16, 10, 0), repeat='daily')]
+    first, second = jobs.outcomes('ann')
+    assert first == Outcome(first.id, 'Once.', 'Once was missed.')
+    assert second == Outcome(second.id, 'Daily.', 'Daily was missed.')
+    assert jobs.phone_waits('ann') == {first.id: 'It is not done.', second.id: 'Nor is this.'}
+
+
 def test_a_folder_that_is_not_a_members_has_no_jobs(members: Path) -> None:
     jobs = jobs_in(members)
     (members / '.memory-operations.json').write_text('[]')
@@ -452,6 +469,7 @@ def test_each_thing_the_job_loop_keeps_is_one_write_with_no_other_change_in_betw
     jobs = jobs_in(members)
     run = jobs.start('ann', jobs.add('ann', 'Once.', datetime(2026, 12, 15, 10, 0), 'once'))
     assert run is not None
+    late = jobs.add('ann', 'Late.', datetime(2026, 12, 15, 10, 0), 'once')
     write = jobs_module.write_whole
     others_wait: list[bool] = []
 
@@ -465,5 +483,7 @@ def test_each_thing_the_job_loop_keeps_is_one_write_with_no_other_change_in_betw
     jobs.finish('ann', run, 'Done.', phone='It is done.')
     jobs.forget('ann', [run])
     jobs.phone_told('ann', [run])
+    # Nor may a job that is not run ever be kept as started (MAR-74).
+    jobs.skip('ann', late, 'Missed.', phone='It is not done.')
 
-    assert others_wait == [True, True, True]
+    assert others_wait == [True, True, True, True]
