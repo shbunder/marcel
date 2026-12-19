@@ -44,6 +44,8 @@ class Turn:
         self.media_type = media_type
         # The id the app gave the turn, which it names when it says it showed the turn's end.
         self.run_id = run_id
+        # What a repeat of its request is known by (MAR-110); `Turns.start` adds the ids of the messages it answers.
+        self.ids = frozenset({run_id})
         self._sign_of_life_after = sign_of_life_after
         self._pieces: list[Piece] = []
         self._news = asyncio.Event()
@@ -155,6 +157,7 @@ class Turns:
         *,
         media_type: str | None,
         run_id: str,
+        message_ids: frozenset[str],
         when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
     ) -> Turn:
         if (earlier := self.latest(member_id)) is not None:
@@ -164,6 +167,7 @@ class Turns:
         turn = self._latest[member_id] = Turn(
             reply, media_type=media_type, run_id=run_id, seen_within=self._seen_within, when_unheard=when_unheard
         )
+        turn.ids |= message_ids
         return turn
 
     def seen(self, member_id: str, run_id: str) -> None:

@@ -1,12 +1,12 @@
 """What the app talks to."""
 
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
-from ag_ui.core import RunAgentInput, TextInputContent, UserMessage
+from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
@@ -35,6 +35,7 @@ from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
+from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
@@ -311,10 +312,75 @@ def _deps(member: Member) -> MemberDeps:
     return MemberDeps.of(member)
 
 
-async def _run_id(request: Request) -> str:
-    """The id the app gave the turn. The adapter has read the request and found it a valid run, so this
-    reads it again as one."""
-    return RunAgentInput.model_validate(await request.json()).run_id
+_HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
+_CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
+
+
+@dataclass(frozen=True)
+class _Conversation:
+    """Where a turn is asked for: the member's one conversation or one of their side chats."""
+
+    id: str
+    member_id: str
+    turns: Turns
+    sent_before: SentBefore
+    # What a new message is refused with while the one before it is being answered.
+    still_answering: str
+
+    async def answer(
+        self,
+        request: Request,
+        response: StreamingResponse,
+        *,
+        when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
+    ) -> Response:
+        """Start the turn that `response` would stream, and listen to it. One that was had before is not started
+        again (MAR-110): of the latest turn the reply there already is is given, any other is refused."""
+        # The adapter has read the request and found it a valid run, so this reads it again as one.
+        run = RunAgentInput.model_validate(await request.json())
+        new = _new_messages(run)
+        ids = {run.run_id, *new}
+        # What says which turn this is. A client may send along an earlier message whose turn failed.
+        own = {run.run_id, *new[:1]}
+        # Any of them, not only the newest: the library goes back to the first one the conversation holds.
+        answered = await self.sent_before.answered(self.member_id, self.id, ids)
+        # Nothing waits from here to the start below, so two messages cannot both pass these checks.
+        latest = self.turns.latest(self.id)
+        if latest is not None and not latest.ids.isdisjoint(own):
+            return StreamingResponse(latest.follow(), media_type=latest.media_type)
+        try:
+            if answered or self.sent_before.begun(self.member_id, self.id, own):
+                raise HTTPException(status_code=409, detail=_HAD_BEFORE)
+            if self.turns.running(self.id):
+                raise HTTPException(status_code=409, detail=self.still_answering)
+            self.sent_before.begin(self.member_id, self.id, ids)
+        except CannotKeepError:
+            # Not answered rather than perhaps carried out twice.
+            raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
+        # The turn runs on the server and this connection only listens to it. If the connection
+        # drops, the turn still finishes and is saved, and the app can ask for it again.
+        turn = self.turns.start(
+            self.id,
+            response.body_iterator,
+            media_type=response.media_type,
+            run_id=run.run_id,
+            message_ids=frozenset(new),
+            when_unheard=when_unheard,
+        )
+        response.body_iterator = turn.follow()
+        return response
+
+
+def _new_messages(run: RunAgentInput) -> list[str]:
+    """The ids of the member's messages a turn answers, the newest first: those after Marcel's last words. An
+    answer without words does not count: the model library passes over it too."""
+    ids: list[str] = []
+    for message in reversed(run.messages):
+        if isinstance(message, AssistantMessage) and (message.content or message.tool_calls):
+            break
+        if isinstance(message, UserMessage):
+            ids.append(message.id)
+    return ids
 
 
 class _Seen(BaseModel):
@@ -349,6 +415,7 @@ def _conversation(
     answering: Answering, family: FamilyFile, conversations: MemberConversations, turns: Turns, push: Push
 ) -> APIRouter:
     door = APIRouter()
+    sent_before = SentBefore(conversations)
 
     def member_for(credentials: HTTPAuthorizationCredentials | None) -> Member:
         return _member_for(family, credentials)
@@ -377,21 +444,9 @@ def _conversation(
         if not isinstance(response, StreamingResponse):
             # The request was refused before a turn began; the answer says why.
             return response
-        # Nothing waits between this check and the start below, so two messages cannot both pass it.
-        if turns.running(member.id):
-            raise HTTPException(status_code=409, detail='Marcel is still answering your last message')
-        # The turn runs on the server and this connection only listens to it. If the connection
-        # drops, the turn still finishes and is saved, and the app can ask for it again below.
+        here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING)
         # A reply that ends after the app hung up is announced on the phone (PUSH-1).
-        turn = turns.start(
-            member.id,
-            response.body_iterator,
-            media_type=response.media_type,
-            run_id=await _run_id(request),
-            when_unheard=lambda: _announce(push, conversations, member),
-        )
-        response.body_iterator = turn.follow()
-        return response
+        return await here.answer(request, response, when_unheard=lambda: _announce(push, conversations, member))
 
     @door.post('/agent/seen', status_code=204)
     async def saw(seen: _Seen, credentials: _Credentials) -> Response:
@@ -548,6 +603,7 @@ def _side_chat_turns(
 ) -> APIRouter:
     """A side chat's turns, and "Send this to the conversation"."""
     door = APIRouter()
+    sent_before = SentBefore(conversations)
     side_chats, turns, found = side.side_chats, side.turns, side.found
 
     @door.post('/side-chats/{side_chat_id}/agent')
@@ -568,16 +624,11 @@ def _side_chat_turns(
         )
         if not isinstance(response, StreamingResponse):
             return response
-        # As for /agent: nothing waits between this check and the start below.
-        if turns.running(side_chat_id):
-            raise HTTPException(status_code=409, detail=_STILL_ANSWERING_ON_THE_SIDE)
-        turn = turns.start(
-            side_chat_id, response.body_iterator, media_type=response.media_type, run_id=await _run_id(request)
-        )
-        response.body_iterator = turn.follow()
+        here = _Conversation(side_chat_id, member.id, turns, sent_before, _STILL_ANSWERING_ON_THE_SIDE)
+        answer = await here.answer(request, response)
         if record.title is None and (typed := _first_words_typed(await request.body())):
             await side_chats.name_after(member.id, record, typed)
-        return response
+        return answer
 
     @door.get('/side-chats/{side_chat_id}/agent')
     async def latest_side_turn(side_chat_id: str, credentials: _Credentials) -> Response:
@@ -606,6 +657,7 @@ def _side_chat_turns(
     return door
 
 
+_STILL_ANSWERING = 'Marcel is still answering your last message'
 _STILL_ANSWERING_ON_THE_SIDE = 'Marcel is still answering your last message in this side chat'
 _MAIN_STILL_ANSWERING = 'Marcel is still answering in your conversation. Send it again when the answer is done.'
 _MAIN_WAITS_FOR_AN_ANSWER = (
