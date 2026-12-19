@@ -16,6 +16,9 @@ It goes on when the number goes up or the file is gone.
 
     echo 0 > <its folder>/held
 
+A message with "my calendar" in it makes it ask the phone for the member's calendar (MAR-113), as
+Marcel does. It answers as always once the phone has.
+
 Prints the pairing link, then serves until stopped. It refuses a folder that already holds a family, so it never
 runs on a real family's data.
 """
@@ -24,6 +27,7 @@ import argparse
 import asyncio
 import sys
 import tempfile
+import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,8 +35,8 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelSource
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelSource, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
@@ -51,6 +55,10 @@ HELD = 'held'
 """The file that holds an answer back. What is in it: how many pieces of the answer may come."""
 
 
+ASKS_THE_PHONE = 'my calendar'
+"""Words in a message that make the model ask the phone for the calendar before it answers."""
+
+
 class HeldBack(ScriptedModel):
     """The scripted model, whose answers wait while a file says so."""
 
@@ -65,6 +73,17 @@ class HeldBack(ScriptedModel):
                 await asyncio.sleep(0.05)
             yield piece
             said += 1
+
+    async def ask_or_reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        """Asks the phone first when the message just typed says so; its answer comes without a new message."""
+        if any(
+            isinstance(part, UserPromptPart) and isinstance(part.content, str) and ASKS_THE_PHONE in part.content
+            for part in messages[-1].parts
+        ):
+            yield {0: DeltaToolCall(name='phone_calendar', json_args='{}', tool_call_id=f'ask-{uuid.uuid4()}')}
+            return
+        async for piece in self.reply(messages, info):
+            yield piece
 
     def _held_after(self, said: int) -> bool:
         try:
@@ -93,7 +112,7 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
     )
     backend = assemble(settings)
     model = HeldBack(folder / HELD)
-    backend.agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL)
+    backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
 
 

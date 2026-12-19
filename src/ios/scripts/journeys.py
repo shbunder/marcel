@@ -1,10 +1,10 @@
-"""The thirteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The fourteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all thirteen
+    python3 src/ios/scripts/journeys.py                  all fourteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -253,6 +253,13 @@ class Tester:
         """The app closed and opened again."""
         self.phone.simctl("launch", "--terminate-running-process", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS)
 
+    def asks_again(self, *permissions: str) -> None:
+        """iOS forgets what it was told about these, which outlives a fresh install. The app is opened again: iOS
+        closes it."""
+        for permission in permissions:
+            self.phone.simctl("privacy", self.phone.udid, "reset", permission, hands.BUNDLE_ID)
+        self.restart()
+
     def go_home(self) -> None:
         """To the home screen. The app stays open in the background."""
         self.phone.axe("button", "home")
@@ -446,7 +453,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The thirteen journeys -------------------------------------------------------------------------------------------
+# --- The fourteen journeys -------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -732,6 +739,46 @@ def left_during_an_answer(t: Tester) -> None:
     t.see_once_above(question, answer)
 
 
+MAY_IT_LOOK = "full access to your Calendar"
+"""What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
+
+
+def phone_answer_lost(t: Tester) -> None:
+    def is_offered_once(question: str) -> None:
+        t.see("That didn't work.", timeout=OUT_OF_REACH)
+        t.see_once_above(question, "Try again")
+
+    def is_answered_once(question: str, answer: str) -> None:
+        t.see(answer)
+        t.not_see("That didn't work")
+        t.see_once_above(question, answer)
+
+    t.paired()
+    t.asks_again("calendar", "reminders")
+    t.send("What is in my calendar")
+    t.see(MAY_IT_LOOK)
+    t.out_of_reach()
+    t.tap("Don't Allow")
+    t.see("access your Reminders")
+    t.tap("Don't Allow")
+    is_offered_once("You said: What is in my calendar")
+    t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    is_offered_once("You said: What is in my calendar")
+    t.tap("Try again")
+    is_answered_once("You said: What is in my calendar", "Heard 1. Last: What is in my calendar")
+    t.asks_again("calendar")
+    t.send("And in my calendar tomorrow")
+    t.see(MAY_IT_LOOK)
+    t.restart()
+    t.tap("Don't Allow")
+    is_offered_once("You said: And in my calendar tomorrow")
+    t.tap("Try again")
+    is_answered_once("You said: And in my calendar tomorrow", "Heard 2. Last: And in my calendar tomorrow")
+    t.restart()
+    is_answered_once("You said: And in my calendar tomorrow", "Heard 2. Last: And in my calendar tomorrow")
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
@@ -808,6 +855,14 @@ JOURNEYS = [
         'Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open '
         "the app; half the answer comes; to the home screen and back; the rest comes",
         '"answering" and the message, once, every time; then the message above its answer', left_during_an_answer,
+    ),
+    Journey(
+        "phone-answer-lost", "The phone's own answer does not reach Marcel", "Paired, in the conversation",
+        'Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home '
+        'server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks '
+        'again; refuse it; tap "Try again"; close and open the app',
+        'Each message once, with "That didn\'t work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" '
+        'and "Heard 2. Last: And in my calendar tomorrow"', phone_answer_lost,
     ),
 ]
 
@@ -899,7 +954,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all thirteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all fourteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

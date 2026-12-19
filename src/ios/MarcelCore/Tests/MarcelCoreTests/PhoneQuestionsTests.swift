@@ -65,15 +65,17 @@ final class PhoneQuestionsTests: XCTestCase {
 /// A phone that answers every question it is asked with the same answer, and remembers what it was asked.
 final class FakePhone: PhoneAnswering, @unchecked Sendable {
     private let lock = NSLock()
-    private var asked: [String] = []
+    private var asked: [Reply.Step] = []
     let answer: PhoneAnswer
 
     init(answer: PhoneAnswer) { self.answer = answer }
 
-    var questions: [String] { lock.withLock { asked } }
+    var questions: [String] { lock.withLock { asked.map(\.name) } }
+    /// What each question asked, as JSON.
+    var arguments: [String] { lock.withLock { asked.map(\.arguments) } }
 
     func answer(_ question: Reply.Step) async -> PhoneAnswer {
-        lock.withLock { asked.append(question.name) }
+        lock.withLock { asked.append(question) }
         return answer
     }
 }

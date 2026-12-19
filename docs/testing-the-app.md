@@ -64,6 +64,9 @@ words ("Heard 1."). Remove the file to let them go on.
 echo 0 > <its folder>/held
 ```
 
+To see Marcel ask the phone something, put "my calendar" in a message: the stand-in then asks the phone for the calendar,
+and answers as always once it has heard.
+
 **3. Drive the app** with `hands.py`:
 
 | Command | What it does |
@@ -102,9 +105,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The thirteen fixed journeys
+## The fourteen fixed journeys
 
-Thirteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Fourteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -141,11 +144,11 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-12 of 13 journeys passed.
+13 of 14 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All thirteen take about nine minutes.
+journey failed. All fourteen take about eleven minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -178,6 +181,7 @@ journey failed. All thirteen take about nine minutes.
 | 11 | closed-while-sending | In the conversation | The home server goes out of reach; say "Nora has swimming at five"; close and open the app before it gives up; the home server comes back; tap "Try again". Then say "And bring a towel" while no answer gets back to the app; close and open the app | The message, "That didn't work…" and "Try again", then "Heard 1. …". The second message once, with "Heard 2. …" and without "That didn't work" |
 | 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
 | 13 | left-during-an-answer | In the conversation | Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open the app; half the answer comes; to the home screen and back; the rest comes | "answering" and the message, once, every time; then the message above its answer |
+| 14 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.

@@ -75,6 +75,25 @@ def test_a_note_added_from_outside_is_in_the_conversation_of_a_running_backend(t
     assert reply_text(after.text) == 'Heard 2. Last: And again'
 
 
+def test_it_asks_the_phone_for_the_calendar_and_takes_the_answer_later(tmp_path: Path) -> None:
+    """MAR-113: the app reads the open question from the conversation, and answers it when it can."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('What is in my calendar'), headers=headers)
+        message, waiting = client.get('/conversation', headers=headers).json()['messages']
+        [call] = waiting['toolCalls']
+        answer = turn_body('')
+        answer['messages'] = [{'id': 'a', 'role': 'tool', 'toolCallId': call['id'], 'content': '{"events": []}'}]
+        answered = client.post('/agent', json=answer, headers=headers)
+        after = client.get('/conversation', headers=headers).json()['messages']
+    assert call['function'] == {'name': 'phone_calendar', 'arguments': '{}'}
+    assert reply_text(answered.text) == 'Heard 1. Last: What is in my calendar'
+    assert [said['role'] for said in after] == ['user', 'assistant', 'tool', 'assistant']
+    assert after[0] == message
+
+
 def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None:
     app, link = start(tmp_path, port=7466)
     held = tmp_path / HELD

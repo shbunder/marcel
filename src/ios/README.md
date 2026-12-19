@@ -20,7 +20,7 @@ Config/             the app's Info.plist additions (the app icon)
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the thirteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the fourteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -40,7 +40,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The thirteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The fourteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios check` | `app`, `test-scripts`, then `test` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
@@ -120,7 +120,8 @@ here"). The turn ends with that question; the app asks iOS (the first time, iOS 
 sends the answer as the next turn, so the member sees one reply. The answer is the town, the position to about a
 kilometre and the time zone. It does not include the street. The app does not store the position or follow it in the
 background. Without permission, or without a position within 10 seconds, the answer says so. `PhoneLocator` asks iOS;
-`BackendTransport` answers and carries the reply on.
+`BackendTransport` answers and carries the reply on. When the answer does not reach the backend, "Try again" asks the
+phone afresh (see "When the phone's answer does not arrive" below).
 
 **The calendar on the phone (PHONE-1).** The same way, Marcel can ask for the member's calendar and reminders:
 from a day (today when left out), for 1 to 31 days, optionally only what contains some words. The phone reads every
@@ -217,6 +218,12 @@ All of it is in `MarcelCore`, with URLSession only.
 - **"Try again" never sends twice.** It first looks for the earlier tries in the newest 200 stored messages
   (`GET /conversation?limit=200`), and sends only when none is there and Marcel is not answering. Each try gets a new id:
   the backend takes an id it already holds for a message to answer again, and cuts everything said after it.
+- **When the phone's answer does not arrive** (MAR-113): Marcel asked the phone something, and the home server went out
+  of reach or the app closed before the answer was posted. The backend then holds the message with an open question
+  after it. The app shows the message as not answered, with "Try again", and not in the conversation as well. "Try
+  again" does not send the message. It asks the phone afresh and posts only that answer, so Marcel goes on where it
+  was and repeats no step. Nothing the phone looked up is kept. If the member says something else first, Marcel
+  no longer waits for the phone, and the message stays in the conversation as it is.
 - **A reply still being written** when the app starts or comes back (the backend says `"running": true`) is
   followed with `GET /agent` as it arrives; the conversation is loaded again once it is complete. The backend adds the
   question to the conversation only then, so until then the app shows its own kept copy above the reply. For a question
@@ -275,7 +282,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: thirteen fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: fourteen fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

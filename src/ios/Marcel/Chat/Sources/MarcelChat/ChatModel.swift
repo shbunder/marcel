@@ -15,6 +15,8 @@ import Observation
 ///   until it is sent again or dismissed. The backend keeps nothing of a failed turn (ADR-015).
 /// - It is kept from before the first try (`sending`), so it is there when the app closes meanwhile (MAR-98). The phone
 ///   lets go of it once its turn ended well, or the conversation the backend gives holds it.
+/// - One that still waits there for the phone's answer is not let go of: it shows as unsent, not in the conversation as
+///   well, and "Try again" asks the phone afresh and goes on with it (MAR-113).
 @MainActor
 @Observable
 public final class ChatModel {
@@ -345,10 +347,11 @@ public final class ChatModel {
     }
 
     /// The ids of the messages the backend has: those it just gave, and those of kept messages further back. A reply
-    /// with many tool steps can fill all it gives.
+    /// with many tool steps can fill all it gives. Not the one that waits for the phone's answer.
     private func arrived(with loaded: Conversation) async -> Set<String> {
-        let given = Set(loaded.messages.map(\.id))
+        var given = Set(loaded.messages.map(\.id))
         let missing = (unsent + sending).filter { given.isDisjoint(with: $0.ids) }.flatMap(\.ids)
+        if let waiting = loaded.waiting { given.remove(waiting.asked) }
         guard !missing.isEmpty, !loaded.running else { return given }
         // When it cannot be asked, they stay kept. "Try again" looks them up before it sends.
         return given.union((try? await transport.has(missing)) ?? [])
@@ -370,8 +373,17 @@ public final class ChatModel {
         if unsent.isEmpty, status == .problem { status = .here }
     }
 
+    /// Takes a kept message that waits for the phone's answer, and what Marcel said for it so far, out of the
+    /// conversation. While Marcel is answering, that can be what it works on: the message shows as being answered.
+    private func takeOut(_ waiting: WaitingForThePhone?, running: Bool) {
+        guard let waiting, (unsent + sending).contains(where: { $0.ids.contains(waiting.asked) }) else { return }
+        messages.removeAll { $0.id == waiting.asked || $0.id == waiting.row }
+        if running { recognise(waiting.asked) }
+    }
+
     /// When the turn by this id is that of a kept message, shows the message in the conversation, as one being
     /// answered: the backend adds it there only once the turn is over. Gives the message's id.
+    @discardableResult
     private func recognise(_ runId: String?) -> String? {
         guard let runId else { return nil }
         if let at = unsent.firstIndex(where: { $0.ids.contains(runId) }) { sending.append(unsent.remove(at: at)) }
@@ -453,6 +465,7 @@ public final class ChatModel {
             guard turnsBefore == turnsStarted else { return await reload() }
             missedALoad = false
             messages = loaded.messages
+            takeOut(loaded.waiting, running: loaded.running)
             settle(arrived, running: loaded.running)
             // A change saved while this load was on its way is newer than what the load says.
             if let assistant = loaded.assistant, timesHeard == heardBefore { take(assistant) }

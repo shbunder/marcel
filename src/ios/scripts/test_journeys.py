@@ -636,10 +636,10 @@ class HoldingAnswersBack(unittest.TestCase):
             self.assertEqual(os.listdir(backend.folder), [])
 
 
-class TheThirteen(unittest.TestCase):
-    def test_are_thirteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 13)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 13)
+class TheFourteen(unittest.TestCase):
+    def test_are_fourteen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 14)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 14)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

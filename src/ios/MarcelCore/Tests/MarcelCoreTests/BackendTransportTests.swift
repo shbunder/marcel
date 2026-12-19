@@ -304,6 +304,119 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 1, "only the member's own message")
     }
 
+    // MARK: The phone's answer did not arrive (MAR-113)
+
+    /// What the backend has stored once Marcel asked the phone something: the message, and the question after it.
+    private func waitingForThePhone(_ id: String, running: Bool = false, then more: String = "") -> StubServer.Answer {
+        .status(200, """
+        {"messages": [
+            {"id": "\(id)", "role": "user", "content": "What is the weather here?"},
+            {"id": "01.0", "role": "assistant", "content": "Let me look.", "toolCalls": [
+                {"id": "call-1", "type": "function", "function": {"name": "weather_sites", "arguments": "{}"}}]},
+            {"id": "02.0", "role": "tool", "toolCallId": "call-1", "content": "two"},
+            {"id": "03.0", "role": "assistant", "toolCalls": [{"id": "call-2", "type": "function",
+                "function": {"name": "phone_calendar", "arguments": "{\\"days\\": 2}"}}]}\(more)
+        ], "times": {}, "running": \(running)}
+        """)
+    }
+
+    private func answering(with phone: FakePhone) -> BackendTransport {
+        BackendTransport(address: address, tokens: tokens, session: server.session, retryDelays: [.zero], phone: phone)
+    }
+
+    private func messagesPosted() -> [[String: Any]] {
+        server.requests.filter { $0.method == "POST" }.flatMap { $0.json?["messages"] as? [[String: Any]] ?? [] }
+    }
+
+    func testWhenThePhonesAnswerDoesNotArriveTryingAgainAsksThePhoneAgainAndMarcelGoesOn() async throws {
+        let phone = FakePhone(answer: .notAllowed(to: "where this phone is"))
+        transport = answering(with: phone)
+        var inReach = true
+        server.on("POST /agent") { [unowned self] request in
+            guard inReach else { return .offline }
+            // The home server goes out of reach between Marcel's question and the phone's answer.
+            inReach = false
+            return .stream(try! recorded("phone-question.sse", runId: request.json?["runId"] as? String ?? "?"))
+        }
+        server.on("GET /agent", .offline)
+
+        let error = await failure(of: transport.send("What is the weather here?", id: "try-1", earlier: []))
+        XCTAssertEqual(error as? TransportError, .unreachable)
+
+        server.on("GET /conversation", waitingForThePhone("try-1"))
+        answerTurns(with: "phone-answered.sse")
+        let said = try await updates(transport.send("What is the weather here?", id: "try-2", earlier: ["try-1"]))
+
+        let posted = messagesPosted()
+        XCTAssertEqual(posted.map { $0["role"] as? String }, ["user", "tool", "tool"], "the question is asked once")
+        XCTAssertEqual(posted.last?["toolCallId"] as? String, "call-2")
+        XCTAssertEqual(posted.last?["content"] as? String, phone.answer.json, "the answer a refusal always gave")
+        XCTAssertEqual(phone.questions, ["phone_location", "phone_calendar"], "asked afresh: nothing is kept")
+        XCTAssertEqual(phone.arguments.last, #"{"days": 2}"#)
+        XCTAssertEqual(said.first, .askingThePhone, "so the app does not let go of it now")
+        let last = try XCTUnwrap(replies(said).last)
+        XCTAssertEqual(last.outcome, .finished)
+        XCTAssertEqual(last.text, "Let me look.\n\nIn Gent it is 6 degrees and dry.", "one reply, carried on")
+        XCTAssertEqual(last.steps.map(\.name), ["weather_sites", "phone_calendar"])
+        XCTAssertTrue(last.steps.allSatisfy(\.done))
+    }
+
+    func testAnAnswerOfThePhoneThatDidArriveIsNotPostedAgain() async {
+        let phone = FakePhone(answer: .unknown)
+        transport = answering(with: phone)
+        server.on("GET /conversation", waitingForThePhone("try-1", then: """
+        , {"id": "04.0", "role": "tool", "toolCallId": "call-2", "content": "{}"},
+          {"id": "05.0", "role": "assistant", "content": "It is dry."}
+        """))
+
+        let error = await failure(of: transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(error as? TransportError, .alreadyArrived)
+        XCTAssertEqual(phone.questions, [])
+        XCTAssertEqual(posts(), 0)
+    }
+
+    func testWhileMarcelIsAnsweringThePhonesAnswerMayHaveArrivedSoItIsNotPosted() async {
+        let phone = FakePhone(answer: .unknown)
+        transport = answering(with: phone)
+        server.on("GET /conversation", waitingForThePhone("try-1", running: true))
+
+        let error = await failure(of: transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(error as? TransportError, .busy)
+        XCTAssertEqual(phone.questions, [])
+        XCTAssertEqual(posts(), 0)
+    }
+
+    func testAQuestionForThePhoneThatAnotherMessageAskedIsNotAnsweredForThisOne() async throws {
+        let phone = FakePhone(answer: .unknown)
+        transport = answering(with: phone)
+        server.on("GET /conversation", waitingForThePhone("another"))
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(phone.questions, [])
+        XCTAssertEqual(messagesPosted().map { $0["role"] as? String }, ["user"])
+    }
+
+    func testWithoutAPhoneThatAnswersAMessageThatWaitsForOneHasArrived() async {
+        server.on("GET /conversation", waitingForThePhone("try-1"))
+
+        let error = await failure(of: transport.send("Hi", id: "try-2", earlier: ["try-1"]))
+
+        XCTAssertEqual(error as? TransportError, .alreadyArrived)
+        XCTAssertEqual(posts(), 0)
+    }
+
+    func testAMessageThatWaitsForThePhoneIsNotOneTheBackendIsDoneWith() async throws {
+        server.on("GET /conversation", waitingForThePhone("try-1"))
+
+        let there = try await transport.has(["try-1"])
+
+        XCTAssertEqual(there, [])
+    }
+
     func testWithoutAPhoneThatAnswersTheTurnEndsWithTheQuestion() async throws {
         answerTurns(with: "phone-question.sse")
 
