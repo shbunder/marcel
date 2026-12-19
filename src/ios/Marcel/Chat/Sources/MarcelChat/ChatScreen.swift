@@ -127,7 +127,7 @@ public struct ChatScreen: View {
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
-                if new.covered != old.covered {
+                if abs(new.covered - old.covered) >= 1 {
                     if !following.isFollowingNow { hold.stay(at: old.top) }
                 } else {
                     following.moved(from: old, to: new)
@@ -137,10 +137,8 @@ public struct ChatScreen: View {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }
-            // What is left counts the empty space as conversation, so it is added to. Never more than the screen: were it
-            // not counted, this would go on for ever.
             .onScrollGeometryChange(for: Room.self, of: { Room($0) }) { _, room in
-                emptySpace = min(max(0, emptySpace + room.left), room.shown)
+                emptySpace = room.emptySpace(now: emptySpace)
             }
             .onScrollPhaseChange { _, phase in
                 if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
@@ -164,14 +162,28 @@ public struct ChatScreen: View {
 }
 
 /// How much room there is for the conversation, and how much of it is left.
-private struct Room: Equatable {
+struct Room: Equatable {
     var shown: CGFloat
     var left: CGFloat
 
+    init(shown: CGFloat, left: CGFloat) {
+        self.shown = shown
+        self.left = left
+    }
+
     init(_ geometry: ScrollGeometry) {
         // Without what the avatar and the composer cover.
-        shown = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-        left = shown - geometry.contentSize.height
+        let shown = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+        self.init(shown: shown, left: shown - geometry.contentSize.height)
+    }
+
+    /// The empty space that puts a short conversation at the bottom. Each change lays the list out again, which asks this
+    /// again, so it has to come to rest:
+    /// - what is left counts the empty space of now as conversation, so it is added to;
+    /// - less than a point is nothing: rounding alone kept it changing for ever;
+    /// - never more than the screen, should an iOS version not count it.
+    func emptySpace(now: CGFloat) -> CGFloat {
+        abs(left) < 1 ? now : min(max(0, now + left), shown)
     }
 }
 

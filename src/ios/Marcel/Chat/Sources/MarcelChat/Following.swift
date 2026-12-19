@@ -64,7 +64,8 @@ struct Following: Equatable {
             follows = true
             bottom = new.top + new.below
         } else if let bottom, new.top < min(old.top, bottom - FeedMetrics.inset - 1),
-                  isMoving || new.isScrolled(from: old) || new.isScrolledUpAsItGrew(from: old) {
+                  isMoving || new.isScrolled(from: old)
+                      || new.isScrolledUpAsItGrew(from: old) {
             follows = false
         }
     }

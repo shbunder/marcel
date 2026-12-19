@@ -239,8 +239,7 @@ final class ChatScrollTests: XCTestCase {
         }
     }
 
-    /// A tap on the status bar or VoiceOver moves the conversation without a finger, over rows the list only guessed the
-    /// length of.
+    /// A tap on the status bar or VoiceOver moves the conversation without a finger, over rows whose length is a guess.
     func testJumpingUpOverUnseenLongAnswersIsNotUndone() async throws {
         for screens in 1...6 {
             let uneven = (1...16).map { number in
@@ -358,6 +357,18 @@ final class ChatScrollTests: XCTestCase {
         await model.cameBack()
         await settle()
         assertAtTheEnd("the note is in view")
+    }
+
+    /// Each new empty space lays the list out again, so one that keeps changing freezes the app.
+    func testTheEmptySpaceComesToRest() {
+        XCTAssertEqual(Room(shown: 300, left: 120).emptySpace(now: 0), 120, "a short conversation")
+        XCTAssertEqual(Room(shown: 300, left: -40).emptySpace(now: 120), 80, "it grew")
+        XCTAssertEqual(Room(shown: 300, left: -500).emptySpace(now: 80), 0, "longer than the screen")
+        XCTAssertEqual(Room(shown: 300, left: 300).emptySpace(now: 300), 300, "never more than the screen")
+        let now: CGFloat = 81.0 + 2.0 / 3
+        for rounding: CGFloat in [now.ulp, -now.ulp, 1.0 / 3, -1.0 / 3] {
+            XCTAssertEqual(Room(shown: 301, left: rounding).emptySpace(now: now), now, "rounding is no change")
+        }
     }
 
     /// Following as a finger moves the conversation, which a test cannot do to the real screen.
