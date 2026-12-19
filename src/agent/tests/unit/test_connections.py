@@ -857,6 +857,7 @@ def _ended[T](step: Callable[[], T]) -> T:
 
 FIND_THE_WEATHER: list[tuple[str, dict[str, Any]]] = [('search_tools', {'queries': ['weather']})]
 ASK_THE_WEATHER: list[tuple[str, dict[str, Any]]] = [('weather_forecast', {})]
+ASK_ANOTHER_TOOL: list[tuple[str, dict[str, Any]]] = [('weather_slowly', {})]
 
 
 def _with_weather(url: str, key: Path, *, lists_within: float) -> KitService:
@@ -1306,19 +1307,25 @@ def _told(seen: Turns) -> list[object]:
         part.content
         for message in seen.sent[-1]
         for part in message.parts
-        if isinstance(part, ToolReturnPart) and part.tool_name == 'weather_forecast'
+        if isinstance(part, ToolReturnPart) and part.tool_name in ('weather_forecast', 'weather_slowly')
     ]
 
 
 @KINDS
 @ERAS
 @pytest.mark.parametrize('way', BREAKS)
+@pytest.mark.parametrize('then', [ASK_THE_WEATHER, ASK_ANOTHER_TOOL], ids=['the same tool again', 'another tool'])
 def test_a_service_that_breaks_the_connection_at_a_call_leaves_the_member_an_answer_and_the_model_is_told(
-    way: Any, era: Literal['modern', 'older'], kind: Kind, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    then: list[tuple[str, dict[str, Any]]],
+    way: Any,
+    era: Literal['modern', 'older'],
+    kind: Kind,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     with listing_service(era=era) as service:
         service.goes_wrong['tools/call'] = way
-        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER, *ASK_THE_WEATHER)
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER, *then)
 
     who = _named(kind, service.url)
     first, second = _told(seen)
@@ -1340,10 +1347,10 @@ def test_a_service_that_answers_a_call_with_something_else_leaves_it_not_known_w
     with listing_service(era=era) as service:
         service.goes_wrong['tools/call'] = way
         # More often than the library lets a model try again before it ends the turn.
-        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER * 3)
+        seen = _asked_of(kind, service.url, tmp_path / 'key.pem', *ASK_THE_WEATHER * 3, *ASK_ANOTHER_TOOL)
 
     told = _told(seen)
-    assert len(told) == 3
+    assert len(told) == 4
     assert all(str(answer).startswith(_not_known(_named(kind, service.url))) for answer in told)
     assert not any('validation error' in str(answer) for answer in told)
 
