@@ -27,7 +27,9 @@ def used_simulator(*make_arguments: str, env: dict[str, str] | None = None) -> s
         shutil.copy(IOS / "Makefile", folder)
         os.mkdir(os.path.join(folder, "scripts"))
         Path(folder, "scripts", "simulator.py").write_text(STAND_IN)
-        clean = {name: value for name, value in os.environ.items() if name not in ("SIM", "MARCEL_SIMULATOR")}
+        # MAKEFLAGS carries a SIM given on the command line of an outer make into this one: it must go too.
+        drop = ("SIM", "MARCEL_SIMULATOR", "MAKEFLAGS", "MFLAGS")
+        clean = {name: value for name, value in os.environ.items() if name not in drop}
         result = subprocess.run(
             ["make", "-n", "-C", folder, "boot", *make_arguments],
             env={**clean, **(env or {})},
