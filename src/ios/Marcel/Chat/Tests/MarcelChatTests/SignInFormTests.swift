@@ -240,13 +240,28 @@ final class SignInFormTests: XCTestCase {
 private final class SlowConnections: ConnectionsClient, @unchecked Sendable {
     private let lock = NSLock()
     private var waiting: CheckedContinuation<Void, Never>?
+    /// An answer that came before the sign-in waits: the sign-in goes on at once, never waits for one that has gone.
+    private var answered = false
 
-    func answer() { lock.withLock { waiting }?.resume() }
+    func answer() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            answered = true
+            return waiting
+        }
+        continuation?.resume()
+    }
 
     func connections() async throws -> [Connection] { [Sample.vault] }
 
     func signIn(_ id: String, values: [String: String]) async throws -> Connection {
-        await withCheckedContinuation { continuation in lock.withLock { waiting = continuation } }
+        await withCheckedContinuation { continuation in
+            let goOn = lock.withLock { () -> Bool in
+                if answered { return true }
+                waiting = continuation
+                return false
+            }
+            if goOn { continuation.resume() }
+        }
         return Sample.make("vault", .on)
     }
 
