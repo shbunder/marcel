@@ -166,7 +166,7 @@ Contents:
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
-| `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
+| `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation and their phone is told. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
 | `members/<member id>/.turns-begun` | Fingerprints (checksums) of the ids of the member's last 1000 or so messages and turns, about 65 kB at most. With it a request that arrives twice is not carried out twice, not even after a restart. It holds nothing anyone said. Do not remove it: a message that was answered is still known by the conversation, but one whose turn failed or was cut off only by this file |
 
 Adding the first member creates `family.json`, and marcel-agent does not start without it. If the file
@@ -563,6 +563,7 @@ assistant's name and one of these texts:
 | "Did something you asked for." | A job ran |
 | "Something you asked for needs you." | A job is waiting for the member |
 | "Something you asked for could not be done." | A job failed |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.
