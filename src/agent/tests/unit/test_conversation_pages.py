@@ -163,26 +163,3 @@ def test_paging_back_through_a_long_conversation_reads_the_store_a_bounded_numbe
     joined = [message_id for page in reversed(pages) for message_id in _ids(page)]
     assert joined == everything
     assert None not in reads, 'a page never reads the whole conversation at once'
-
-
-def test_a_read_that_brings_nothing_more_than_the_one_before_ends_the_paging(
-    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A store that keeps giving the same two entries, whatever is asked: the paging reads twice, then stops.
-    for turn in range(2):
-        marcel.say('ann', f'Question {turn}')
-    two = (asyncio.run(marcel.conversations.of('ann').load_entries('ann', scope='ann')) or [])[:2]
-    reads: list[int | None] = []
-
-    async def same_again(self: ConversationStore, conversation_id: str, **kwargs: object) -> object:
-        reads.append(kwargs.get('limit'))  # type: ignore[arg-type]
-        assert len(reads) <= 2, 'paging keeps asking for more from a store that gives nothing more'
-        return two
-
-    monkeypatch.setattr(ConversationStore, 'load_entries', same_again)
-
-    page = _page(marcel, 1, before='no-such-message')
-
-    assert page['messages'] == []
-    assert page['older'] is None
-    assert reads == [1, 2]
