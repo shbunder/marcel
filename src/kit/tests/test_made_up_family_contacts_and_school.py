@@ -96,7 +96,7 @@ async def test_the_school_and_the_shopping_are_for_everyone_and_the_rest_for_adu
         'files': 'adults',
         'school': 'everyone',
         'shopping': 'everyone',
-        'home': 'adults',
+        'home': 'everyone',
         'bank': 'adults',
     }
 

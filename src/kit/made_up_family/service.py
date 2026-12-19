@@ -443,12 +443,12 @@ def shopping_remove(item_id: str) -> Purchase:
     return _unchanged(lambda: WORLD.take_off_the_list(item_id))
 
 
-# The home and the bank (EVAL-3d). For adults only for now: what Noor may do at home is for the owner to
-# decide, and she sees no bank, as the ticket says. Every change asks the member first.
+# The home and the bank (EVAL-3d). Noor reads the home and may switch any light; only the adults change
+# the heating and the front door, and she sees no bank. Every change asks the member first.
 home = Connector(
     'home',
     'The home: its lights, the heating, the front door lock and the sensors. Change a light, the heating or the lock',
-    for_='adults',
+    for_='everyone',
     png=HERE / 'home.png',
     icon='house',
 )
@@ -502,8 +502,9 @@ def home_light(light_id: str, state: str) -> Light:
     idempotent=True,
     open_world=False,
 )
-def home_heating(heating_id: str, degrees: int) -> Heating:
+def home_heating(heating_id: str, degrees: int, caller: Caller) -> Heating:
     """Set the heating of one room to a number of degrees, by its id from home_status. Between 5 and 30."""
+    _only_adults(caller, 'the heating')
     return _unchanged(lambda: WORLD.set_heating(heating_id, degrees))
 
 
@@ -514,8 +515,9 @@ def home_heating(heating_id: str, degrees: int) -> Heating:
     button='Set it',
     open_world=False,
 )
-def home_door(state: str) -> FrontDoor:
+def home_door(state: str, caller: Caller) -> FrontDoor:
     """Lock or unlock the front door: `state` is locked or unlocked. Always asks the member first."""
+    _only_adults(caller, 'the front door')
     return _unchanged(lambda: WORLD.set_door(state))
 
 
@@ -557,6 +559,12 @@ def _unchanged[T](change: Callable[[], T]) -> T:
         return change()
     except RefusedError as refused:
         raise RefusedError(f'{refused} Nothing was changed.') from None
+
+
+def _only_adults(caller: Caller, what: str) -> None:
+    """Only a parent or the owner changes the heating and the front door; a child may not."""
+    if caller.role == 'child':
+        raise RefusedError(f'Only the adults change {what}. Nothing was changed.')
 
 
 def _day(text: str) -> date:

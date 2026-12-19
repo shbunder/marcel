@@ -302,3 +302,34 @@ def test_the_status_given_out_is_a_copy_that_cannot_change_the_world(family: Mod
 
     assert family.WORLD.state()['home']['lights'][0]['on'] is False
     assert family.WORLD.state()['home']['door']['locked'] is True
+
+
+@pytest.mark.anyio
+async def test_noor_reads_the_home_and_switches_any_light(family: ModuleType) -> None:
+    status = await call(family, 'home_status', {}, caller=NOOR)
+    assert status['door']['locked'] is True
+
+    await call(family, 'home_light', {'light_id': 'light-hallway', 'state': 'on'}, caller=NOOR)
+    await call(family, 'home_light', {'light_id': 'lamp-living-room', 'state': 'on'}, caller=NOOR)
+
+    lights = {light['id']: light['on'] for light in family.WORLD.state()['home']['lights']}
+    assert lights['light-hallway'] is True
+    assert lights['lamp-living-room'] is True
+
+
+@pytest.mark.anyio
+async def test_noor_may_not_set_the_heating_and_nothing_changes(family: ModuleType) -> None:
+    before = family.WORLD.state()['home']
+
+    said = await refused(family, 'home_heating', {'heating_id': 'heating-noors-room', 'degrees': 21}, caller=NOOR)
+
+    assert said == "Error calling tool 'home_heating': Only the adults change the heating. Nothing was changed."
+    assert family.WORLD.state()['home'] == before
+
+
+@pytest.mark.anyio
+async def test_noor_may_not_lock_or_unlock_the_front_door(family: ModuleType) -> None:
+    said = await refused(family, 'home_door', {'state': 'unlocked'}, caller=NOOR)
+
+    assert said == "Error calling tool 'home_door': Only the adults change the front door. Nothing was changed."
+    assert family.WORLD.state()['home']['door']['locked'] is True
