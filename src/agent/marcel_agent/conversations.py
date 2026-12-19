@@ -77,22 +77,28 @@ async def page_of(
     """MAR-107: up to about `limit` entries that end just before the entry `before` (the newest when None), and the
     id of the entry the page begins with, when there are older ones. A page begins where a row begins, so it can
     hold a little more than `limit`. An unknown `before` in a whole conversation gives nothing."""
-    window = max(4 * limit, 100)
+    window = limit
+    entries = await store.load_entries(conversation_id, limit=window, scope=scope) or []
+    # A read shorter than its window is the whole conversation: nothing is read again (MAR-107).
+    whole = len(entries) < window
     while True:
-        entries = await store.load_entries(conversation_id, limit=window, scope=scope) or []
-        whole = len(entries) < window
         end = _end_of_page(entries, before)
         if end is None:
             if whole:
                 return [], None
-            window *= PAGE_WINDOW
-            continue
-        start = _start_of_page(entries, end, limit)
-        if start == 0 and not whole:
-            # The page may start further back than what was read: read more.
-            window *= PAGE_WINDOW
-            continue
-        return entries[start:end], (entries[start].id if start > 0 else None)
+        else:
+            start = _start_of_page(entries, end, limit)
+            if start > 0 or whole:
+                return entries[start:end], (entries[start].id if start > 0 else None)
+        # The page is not in what was read yet: read twice as much. A read that brings no more than the one before
+        # means nothing lies further back.
+        window += window
+        more = await store.load_entries(conversation_id, limit=window, scope=scope) or []
+        if len(more) == len(entries):
+            whole = True
+        else:
+            entries = more
+            whole = len(more) < window
 
 
 MODELS_COPY = '/for-the-model'
