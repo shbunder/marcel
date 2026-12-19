@@ -531,6 +531,32 @@ def test_the_real_backend_writes_marcels_own_log_lines_once_with_their_level_and
     assert capsys.readouterr().err == 'INFO marcel_agent.agent: model answered: test\n'
 
 
+@pytest.mark.parametrize(('commit', 'says'), [('1a2b3c4d5e', '1a2b3c4d5e'), ('', 'not known'), (None, 'not known')])
+def test_the_first_line_of_the_log_names_the_commit_also_of_a_start_that_is_refused(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    commit: str | None,
+    says: str,
+) -> None:
+    monkeypatch.delenv('MARCEL_COMMIT', raising=False)
+    if commit is not None:
+        monkeypatch.setenv('MARCEL_COMMIT', commit)
+    first = f'INFO marcel_agent.main: marcel-agent starts, commit {says}'
+
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    health = TestClient(build()).get('/health')
+    assert capsys.readouterr().err.splitlines()[0] == first
+    # That address answers anyone on the internet, so it says nothing of the version (MAR-78).
+    assert health.json() == {'status': 'ok'}
+    assert '1a2b3c4d5e' not in str(health.headers)
+
+    monkeypatch.setenv('MARCEL_MODEL', 'anthropic:no-such-model')
+    with pytest.raises(RuntimeError):
+        build()
+    assert capsys.readouterr().err.splitlines()[0] == first
+
+
 def _apple_key(folder: Path) -> ec.EllipticCurvePrivateKey:
     key = ec.generate_private_key(ec.SECP256R1())
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())

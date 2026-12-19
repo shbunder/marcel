@@ -1,6 +1,7 @@
 """Puts the pieces together. Start with: uvicorn marcel_agent.main:build --factory"""
 
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -43,10 +44,17 @@ class Backend:
 
 def build() -> FastAPI:
     show_marcels_log()
+    say_the_commit()
     settings = Settings()
     refuse_to_start_without_a_key(settings)
     refuse_to_start_with_an_unpriced_model(settings)
     return build_backend().app
+
+
+def say_the_commit() -> None:
+    """The first line of the log, also of a start that is then refused: which commit this is. The image holds
+    it (`make image`). Only in the log: `/health` answers anyone on the internet (MAR-78)."""
+    logger.info('marcel-agent starts, commit %s', os.environ.get('MARCEL_COMMIT') or 'not known')
 
 
 def refuse_to_start_without_a_key(settings: Settings) -> None:

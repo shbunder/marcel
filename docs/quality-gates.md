@@ -42,6 +42,9 @@ kit, or both, the app's checks, or nothing when only words changed. If it passes
 goes to main. If it fails, each branch is checked again alone: the good ones land, the bad one is named. The
 script is `src/agent/factory/land.py`.
 
+On the home server, `make land` then builds marcel-agent's image if its code or the kit's changed, named by the
+commit (`src/agent/factory/image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+
 ### Why mutation testing as well as coverage
 
 Coverage shows which lines the tests run, but a test can run a line without checking its result. On
