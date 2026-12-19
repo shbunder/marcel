@@ -65,15 +65,35 @@ final class PhoneQuestionsTests: XCTestCase {
 /// A phone that answers every question it is asked with the same answer, and remembers what it was asked.
 final class FakePhone: PhoneAnswering, @unchecked Sendable {
     private let lock = NSLock()
-    private var asked: [String] = []
+    private var asked: [Reply.Step] = []
     let answer: PhoneAnswer
 
     init(answer: PhoneAnswer) { self.answer = answer }
 
-    var questions: [String] { lock.withLock { asked } }
+    var questions: [String] { lock.withLock { asked.map(\.name) } }
+    /// What each question asked, as JSON.
+    var arguments: [String] { lock.withLock { asked.map(\.arguments) } }
 
     func answer(_ question: Reply.Step) async -> PhoneAnswer {
-        lock.withLock { asked.append(question.name) }
+        lock.withLock { asked.append(question) }
         return answer
+    }
+}
+
+/// A phone that takes as long to answer as the test says, also when nobody waits for it any more.
+final class SlowPhone: PhoneAnswering, @unchecked Sendable {
+    private let (asked, ask) = AsyncStream<Void>.makeStream()
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func isAsked() async { for await _ in asked { return } }
+    func answers() { lock.withLock { waiting }?.resume() }
+
+    func answer(_ question: Reply.Step) async -> PhoneAnswer {
+        await withCheckedContinuation { one in
+            lock.withLock { waiting = one }
+            ask.yield()
+        }
+        return .unknown
     }
 }

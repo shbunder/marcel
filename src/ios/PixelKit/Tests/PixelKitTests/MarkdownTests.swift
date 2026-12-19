@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import XCTest
 
 @testable import PixelKit
@@ -148,5 +149,48 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(table.shown.count, MarkdownLimits.tableRows)
         XCTAssertEqual(table.more, 5)
         XCTAssertEqual(table.spoken(["Current", ""]), "Name: Current, Value: empty")
+    }
+
+    /// What VoiceOver reads of a document's table (MAR-130): each row once, at the normal and the largest text size.
+    /// Read from the accessibility tree SwiftUI builds in a real window, as `AccessibilityAuditTests` does.
+    @MainActor
+    func testATableRowIsReadOnceInADocumentAtEveryTextSize() {
+        let table = ItemMarkdown.parse("| Who | How many | Topping |\n|---|---|---|\n"
+            + "| Nora | 3 | sugar and a little lemon |\n| Grandpa Jos | 2 | honey |")
+        let row = "Who: Nora, How many: 3, Topping: sugar and a little lemon"
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let labels = spokenLabels(MarkdownView(parts: table).environment(\.dynamicTypeSize, size))
+            XCTAssertEqual(labels.filter { $0 == row }.count, 1, "\(size): \(labels)")
+            XCTAssertFalse(labels.contains { $0.components(separatedBy: "Who:").count > 2 }, "\(size): \(labels)")
+        }
+    }
+
+    /// The labels VoiceOver reads of a view shown in a window, in reading order.
+    @MainActor
+    private func spokenLabels<V: View>(_ view: V) -> [String] {
+        let handle = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        typealias Enable = @convention(c) (Bool) -> Void
+        if let symbol = dlsym(handle, "_AXSApplicationAccessibilitySetEnabled") {
+            unsafeBitCast(symbol, to: Enable.self)(true)
+        }
+        let host = UIHostingController(rootView: view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 4000))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        var labels: [String] = []
+        func walk(_ object: NSObject, depth: Int) {
+            guard depth < 40 else { return }
+            if object.isAccessibilityElement { labels.append(object.accessibilityLabel ?? "") }
+            if let children = object.accessibilityElements as? [NSObject], !children.isEmpty {
+                children.forEach { walk($0, depth: depth + 1) }
+            } else if let view = object as? UIView {
+                view.subviews.forEach { walk($0, depth: depth + 1) }
+            }
+        }
+        walk(host.view, depth: 0)
+        window.isHidden = true
+        return labels
     }
 }

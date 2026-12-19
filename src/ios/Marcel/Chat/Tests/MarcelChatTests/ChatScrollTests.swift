@@ -24,10 +24,10 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// Opens the conversation, which loads the old messages, as when the app starts.
-    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true) async throws {
+    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true, older: String? = nil) async throws {
         window?.isHidden = true
         transport = HandTransport()
-        transport.conversationIs(messages ?? old)
+        transport.conversationIs(messages ?? old, older: older)
         model = ChatModel(transport: transport)
         let yours = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
         let host = UIHostingController(rootView: ChatScreen(model: model, yours: yours))
@@ -92,10 +92,11 @@ final class ChatScrollTests: XCTestCase {
         assertAtTheEnd("just opened")
     }
 
-    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree.
+    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree. A reply is read a
+    /// paragraph at a time (MAR-104), so the text is looked for last: the newest paragraph is at the foot of the answer.
     private func end(of message: String) async throws -> CGFloat {
         for _ in 1...10 {
-            let found = VoiceOverTree.elements(in: window).first { $0.label.contains(message) }
+            let found = VoiceOverTree.elements(in: window).last { $0.label.contains(message) }
             await settle()
             if let found { return found.object.accessibilityFrame.maxY }
         }
@@ -154,6 +155,35 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// The whole answer then comes in below the screen.
+    /// MAR-107: scrolling to the very top asks for the messages before the newest page. What the member reads stays
+    /// where it was, and nothing shows twice.
+    func testScrollingToTheTopLoadsTheOlderMessagesAndTheReaderStaysPut() async throws {
+        let earlier = (1...12).map {
+            ChatMessage(id: "early\($0)", author: $0.isMultiple(of: 2) ? .marcel : .member,
+                        text: "Earlier \($0). " + String(repeating: "Some words to fill the line. ", count: 6))
+        }
+        try await open(older: "cursor-1")
+        transport.earlierPagesAre([(earlier, nil)])
+        transport.holdsEarlier = true
+
+        // The top comes into view: the older page is asked for, and held until the test lets it in.
+        await scroll(to: -feed.adjustedContentInset.top)
+        XCTAssertEqual(transport.earlierCursors, ["cursor-1"], "asked once, when the top came into view")
+        let (offsetBefore, heightBefore) = (feed.contentOffset.y, feed.contentSize.height)
+
+        transport.releaseEarlier()
+        await settle()
+        await settle()
+
+        XCTAssertEqual(model.messages.count, 24, "the twelve earlier messages and the twelve shown")
+        XCTAssertEqual(Set(model.messages.map(\.id)).count, 24, "nothing shows twice")
+        XCTAssertNil(model.olderCursor, "the very first message is shown")
+        // The reader was at the top: the messages that came in above it move it down by exactly what they add.
+        let added = feed.contentSize.height - heightBefore
+        XCTAssertGreaterThan(added, 600, "the twelve earlier messages are long")
+        XCTAssertEqual(feed.contentOffset.y, offsetBefore + added, accuracy: 1, "the reader stayed where they were")
+    }
+
     func testScrolledUpBeforeTheFirstWordsTheConversationStaysPut() async throws {
         try await open()
         model.draft = "Tell me"
@@ -242,7 +272,9 @@ final class ChatScrollTests: XCTestCase {
             transport.conversationIs(Array(old.suffix(count)))
             await model.reload()
             await settle()
-            XCTAssertEqual(model.messages.count, count)
+            // Older messages already shown stay above the newest ones (MAR-107), so the newest ones are checked, not the count.
+            XCTAssertEqual(model.messages.suffix(count).map(\.id), old.suffix(count).map(\.id))
+            XCTAssertEqual(model.messages.map(\.id), old.suffix(model.messages.count).map(\.id))
             await settledAtTheEnd("\(count) messages")
         }
     }

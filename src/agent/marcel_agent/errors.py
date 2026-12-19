@@ -48,6 +48,13 @@ def plainly(error: Exception) -> tuple[str, str]:
 
 
 class _PlainEventStream(AGUIEventStream):
+    async def before_stream(self) -> AsyncIterator[BaseEvent]:
+        # The turn says what it answers, in the protocol's own place for it: a question is in the conversation
+        # only once its turn is over, and another phone can open the app meanwhile (MAR-103).
+        # The library gives one event here, RUN_STARTED.
+        async for event in super().before_stream():
+            yield event.model_copy(update={'input': self.run_input})
+
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         code, sentence = plainly(error)
         if code == 'failed':
@@ -86,8 +93,8 @@ def _asked(interrupt: Interrupt) -> Interrupt:
 
 class PlainAdapter(AGUIAdapter):
     """The model library's AG-UI handling, except that errors reach the app in plain words, a
-    question in its tool's own words, and a search result whose search the stream did not see is
-    left out (LIB-1)."""
+    question in its tool's own words, a turn says first what it answers (MAR-103), and a search
+    result whose search the stream did not see is left out (LIB-1)."""
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()

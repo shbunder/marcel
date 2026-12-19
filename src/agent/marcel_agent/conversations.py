@@ -26,7 +26,7 @@ from pydantic_ai.conversation_store import (
     ConversationRecord,
     ConversationStore,
 )
-from pydantic_ai.messages import CompactionPart, ModelMessage, ToolReturnPart
+from pydantic_ai.messages import CompactionPart, ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
@@ -41,6 +41,57 @@ SHARED = 'conversations.sqlite'
 
 SPLIT = 'conversations.sqlite.split'
 """Its name once split. Kept, so nothing is lost; removed by the owner once checked (DATA-5)."""
+
+
+PAGE_WINDOW = 4
+"""MAR-107: how much more of the conversation a page is read from, each time the page is not yet in what was read."""
+
+
+def _starts_a_row(entry: ConversationEntry) -> bool:
+    """Whether a page may begin with this entry: a request from the member or a note, never a tool's answer
+    (a reply's words and tool calls are one row with its answers, so a page cut between them would split it)."""
+    message = entry.message
+    return isinstance(message, ModelRequest) and not any(isinstance(part, ToolReturnPart) for part in message.parts)
+
+
+def _end_of_page(entries: list[ConversationEntry], before: str | None) -> int | None:
+    """Where a page ends: the newest entry's place past it when `before` is None, else the place of `before`. None when
+    `before` is not among the entries read."""
+    if before is None:
+        return len(entries)
+    return next((at for at, entry in enumerate(entries) if entry.id == before), None)
+
+
+def _start_of_page(entries: list[ConversationEntry], end: int, limit: int) -> int:
+    """Where a page starts: `limit` entries before its end, moved back to where a row begins."""
+    start = max(0, end - limit)
+    while start > 0 and not _starts_a_row(entries[start]):
+        start -= 1
+    return start
+
+
+async def page_of(
+    store: ConversationStore, conversation_id: str, *, scope: str, limit: int, before: str | None
+) -> tuple[list[ConversationEntry], str | None]:
+    """MAR-107: up to about `limit` entries that end just before the entry `before` (the newest when None), and the
+    id of the entry the page begins with, when there are older ones. A page begins where a row begins, so it can
+    hold a little more than `limit`. An unknown `before` in a whole conversation gives nothing."""
+    window = max(4 * limit, 100)
+    while True:
+        entries = await store.load_entries(conversation_id, limit=window, scope=scope) or []
+        whole = len(entries) < window
+        end = _end_of_page(entries, before)
+        if end is None:
+            if whole:
+                return [], None
+            window *= PAGE_WINDOW
+            continue
+        start = _start_of_page(entries, end, limit)
+        if start == 0 and not whole:
+            # The page may start further back than what was read: read more.
+            window *= PAGE_WINDOW
+            continue
+        return entries[start:end], (entries[start].id if start > 0 else None)
 
 
 MODELS_COPY = '/for-the-model'

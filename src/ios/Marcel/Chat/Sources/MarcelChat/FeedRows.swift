@@ -45,10 +45,15 @@ struct MarcelReply: View {
         let parts = ItemMarkdown.parse(text)
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty {
-                // One element for VoiceOver; the reply's web links stay reachable as named actions.
-                MarkdownView(parts: parts, style: .chat)
-                    .accessibilityElement(children: .combine)
-                    .modifier(LinkActions(links: parts.flatMap(\.links), open: { openURL($0) }))
+                // Not combined into one element: each paragraph, heading and table row is read on its own, so a
+                // heading is only the heading. Each part's web links are named actions of that part alone, so the
+                // "Open" action sits on the sentence that holds the link (MAR-104).
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                        MarkdownView(parts: [part], style: .chat)
+                            .modifier(LinkActions(links: part.links, open: { openURL($0) }))
+                    }
+                }
             }
             ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
             if let work, !work.steps.isEmpty { WorkLine(work: work) }

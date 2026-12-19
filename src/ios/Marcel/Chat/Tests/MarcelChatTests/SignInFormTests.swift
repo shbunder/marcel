@@ -96,13 +96,24 @@ final class SignInFormTests: XCTestCase {
 
         await form.send()
 
-        XCTAssertEqual(form.warning, .init(bold: "the vault did not accept that.",
+        XCTAssertEqual(form.warning, .init(bold: "The vault did not accept that.",
                                            text: "Check what you filled in and try again."))
         XCTAssertEqual(form.values, ["username": "ben", "password": ""])
         XCTAssertTrue(form.isOutlined(Sample.password))
         XCTAssertFalse(form.isOutlined(Sample.username))
         XCTAssertEqual(form.buttonTitle, "Try again")
         XCTAssertEqual(form.phase, .refused)
+    }
+
+    /// The first letter becomes a capital, but a name keeps its own spelling.
+    func testARefusalThatStartsWithANameKeepsTheName() async throws {
+        let form = try await form(Sample.vault)
+        client.changeAnswers(.failure(.refused("iCloud did not accept that password")))
+        form.values = ["username": "ben", "password": secret]
+
+        await form.send()
+
+        XCTAssertEqual(form.warning?.bold, "iCloud did not accept that password.")
     }
 
     func testAnotherRefusalShowsTheAnswersSentence() async throws {
