@@ -194,4 +194,90 @@ final class LargeTextTests: XCTestCase {
                                         "\(size): the sheet's text or buttons are squeezed")
         }
     }
+
+
+    /// Scrolls the step down, moves on, and checks the next step opens at its top (MAR-105): the position of the step
+    /// before must not carry over.
+    func testEachStepOfCreatingOpensAtItsTopAtEveryTextSize() async throws {
+        for size in DynamicTypeSize.allCases {
+            let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+            let create = CreateMarcel(model: model)
+            let screen = CreateMarcelScreen(create: create) {}.dynamicTypeSize(size)
+            _ = try XCTUnwrap(scrollView(of: screen, height: 400), "\(size): no scroll view")
+            // The scroll view on screen now: a step may replace it, so it is looked up again each time.
+            func onScreen() throws -> UIScrollView {
+                func find(_ view: UIView) -> UIScrollView? {
+                    (view as? UIScrollView) ?? view.subviews.lazy.compactMap(find).first
+                }
+                let root = try XCTUnwrap(window?.rootViewController?.view)
+                return try XCTUnwrap(find(root), "\(size): no scroll view")
+            }
+            func scrollToBottom() throws {
+                let scroll = try onScreen()
+                scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height), animated: false)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            }
+            func settle() {
+                window?.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            }
+
+            try scrollToBottom()
+            await create.next()
+            settle()
+            XCTAssertEqual(create.part, .name, "\(size)")
+            var scroll = try onScreen()
+            XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1,
+                           "\(size): step 2 opened scrolled down")
+
+            try scrollToBottom()
+            model.name = "Juno"
+            await create.next()
+            settle()
+            XCTAssertEqual(create.part, .tone, "\(size)")
+            scroll = try onScreen()
+            XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1,
+                           "\(size): step 3 opened scrolled down")
+        }
+    }
+
+    /// Where the screen reports its parts, in window points: "field", "reason" and "buttons" (MAR-106).
+    private final class Layout {
+        var boxes: [String: CGRect] = [:]
+    }
+
+    /// With the keyboard up (MAR-106) the area above it is about 540 points on an iPhone 17. A name too long for the
+    /// backend shows its reason. At every text size, on both screens, the name field and the whole reason must be on
+    /// the screen above the buttons, not behind them.
+    func testWithTheKeyboardUpTheNameAndItsReasonAreAboveTheButtonsAtEveryTextSize() async throws {
+        let keyboardUp: CGFloat = 540
+        for size in DynamicTypeSize.allCases {
+            let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+            let create = CreateMarcel(model: model)
+            await create.next()
+            model.name = String(repeating: "a", count: 31)
+            let layout = Layout()
+            let report: (String, CGRect) -> Void = { layout.boxes[$0] = $1 }
+            let screens: [(String, AnyView)] = [
+                ("Create your Marcel", AnyView(CreateMarcelScreen(create: create) {}
+                    .dynamicTypeSize(size).environment(\.reportNameLayout, report))),
+                ("Settings", AnyView(SettingsPartScreen(part: .name, model: model) {}
+                    .dynamicTypeSize(size).environment(\.reportNameLayout, report))),
+            ]
+            for (label, screen) in screens {
+                layout.boxes = [:]
+                let scroll = try XCTUnwrap(scrollView(of: screen, height: keyboardUp), "\(label) \(size): no scroll view")
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let host = try XCTUnwrap(self.window)
+                let shown = scroll.convert(scroll.bounds, to: host)
+                let buttons = try XCTUnwrap(layout.boxes["buttons"], "\(label) \(size): the buttons were not reported")
+                // What the buttons cover starts at their top: nothing of the content may reach below it.
+                for part in ["field", "reason"] {
+                    let box = try XCTUnwrap(layout.boxes[part], "\(label) \(size): the \(part) was not reported")
+                    XCTAssertGreaterThanOrEqual(box.minY, shown.minY - 1, "\(label) \(size): the \(part) is above the screen")
+                    XCTAssertLessThanOrEqual(box.maxY, buttons.minY + 1, "\(label) \(size): the \(part) is behind the buttons")
+                }
+            }
+        }
+    }
 }
