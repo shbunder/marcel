@@ -361,26 +361,9 @@ class Provider:
         return conversation
 
 
-async def _answer_after_thinking(fallback: str, model: Model) -> str:
-    """The fallback's answer to a message after the stored thinking, which must stay stored as it was."""
-    stored = _thought_before()
-    before = ModelMessagesTypeAdapter.dump_json(stored)
-    agent = build_agent(
-        Settings(model=MAIN, fallback_model=fallback),
-        memory_store=InMemoryMemoryStore(),
-        toolsets=[],
-        connections=[_resolving({MAIN: StandIn(MAIN, CANNOT_ANSWER_NOW['overloaded']).model, fallback: model})],
-    )
-    # The real model class, with a stand-in for the provider behind it: nothing leaves this computer.
-    with models.override_allow_model_requests(True):
-        result = await agent.run('And dessert?', deps=ANN, message_history=stored)
-    assert ModelMessagesTypeAdapter.dump_json(stored) == before
-    assert ModelMessagesTypeAdapter.dump_json(result.all_messages()[:2]) == before
-    return str(result.output)
-
-
-async def test_a_fallback_at_another_provider_is_sent_stored_thinking_without_its_signatures() -> None:
-    text = {'type': 'output_text', 'text': 'Ice cream.', 'annotations': []}
+def openai_says(words: str) -> httpx2.Response:
+    """OpenAI's answer to one request, as it comes over the wire."""
+    text = {'type': 'output_text', 'text': words, 'annotations': []}
     said = {'type': 'message', 'id': 'said-1', 'role': 'assistant', 'status': 'completed', 'content': [text]}
     reply = {
         'id': 'answer-1',
@@ -400,7 +383,44 @@ async def test_a_fallback_at_another_provider_is_sent_stored_thinking_without_it
             'total_tokens': 13,
         },
     }
-    openai = Provider(httpx2.Response(200, json=reply))
+    return httpx2.Response(200, json=reply)
+
+
+def anthropic_says(words: str) -> httpx2.Response:
+    """Claude's answer to one request, streamed, as it comes over the wire."""
+    message = {'id': '1', 'type': 'message', 'role': 'assistant', 'model': _name(SAME_PROVIDER), 'content': []}
+    events: list[dict[str, object]] = [
+        {'type': 'message_start', 'message': {**message, 'usage': {'input_tokens': 10, 'output_tokens': 1}}},
+        {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
+        {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': words}},
+        {'type': 'content_block_stop', 'index': 0},
+        {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': {'output_tokens': 3}},
+        {'type': 'message_stop'},
+    ]
+    stream = ''.join(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n' for event in events)
+    return httpx2.Response(200, text=stream, headers={'content-type': 'text/event-stream'})
+
+
+async def _answer_after_thinking(fallback: str, model: Model) -> str:
+    """The fallback's answer to a message after the stored thinking, which must stay stored as it was."""
+    stored = _thought_before()
+    before = ModelMessagesTypeAdapter.dump_json(stored)
+    agent = build_agent(
+        Settings(model=MAIN, fallback_model=fallback),
+        memory_store=InMemoryMemoryStore(),
+        toolsets=[],
+        connections=[_resolving({MAIN: StandIn(MAIN, CANNOT_ANSWER_NOW['overloaded']).model, fallback: model})],
+    )
+    # The real model class, with a stand-in for the provider behind it: nothing leaves this computer.
+    with models.override_allow_model_requests(True):
+        result = await agent.run('And dessert?', deps=ANN, message_history=stored)
+    assert ModelMessagesTypeAdapter.dump_json(stored) == before
+    assert ModelMessagesTypeAdapter.dump_json(result.all_messages()[:2]) == before
+    return str(result.output)
+
+
+async def test_a_fallback_at_another_provider_is_sent_stored_thinking_without_its_signatures() -> None:
+    openai = Provider(openai_says('Ice cream.'))
     client = AsyncOpenAI(api_key='not-a-real-key', http_client=openai.client())
 
     answer = await _answer_after_thinking(
@@ -418,17 +438,7 @@ async def test_a_fallback_at_another_provider_is_sent_stored_thinking_without_it
 async def test_a_claude_fallback_is_sent_the_stored_thinking_as_it_was_signed() -> None:
     """Anthropic drops a thinking block the model it is sent to cannot read, and never refuses it
     (platform.claude.com, Troubleshooting thinking). So it goes along unchanged, as the API asks."""
-    message = {'id': '1', 'type': 'message', 'role': 'assistant', 'model': _name(SAME_PROVIDER), 'content': []}
-    events: list[dict[str, object]] = [
-        {'type': 'message_start', 'message': {**message, 'usage': {'input_tokens': 10, 'output_tokens': 1}}},
-        {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
-        {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': 'Ice cream.'}},
-        {'type': 'content_block_stop', 'index': 0},
-        {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': {'output_tokens': 3}},
-        {'type': 'message_stop'},
-    ]
-    stream = ''.join(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n' for event in events)
-    anthropic = Provider(httpx2.Response(200, text=stream, headers={'content-type': 'text/event-stream'}))
+    anthropic = Provider(anthropic_says('Ice cream.'))
     client = AsyncAnthropic(api_key='not-a-real-key', http_client=anthropic.client())
 
     answer = await _answer_after_thinking(
