@@ -228,7 +228,7 @@ src/agent/
     main.py          puts the pieces together
     backup.py        copies the data folder, signing key and members' files included, into a dated folder; run nightly
     config.py        settings
-  factory/         tools that guard quality (CRAP score, mutation gate), land branches and run the test Marcel;
+  factory/         tools that guard quality (CRAP score, mutation gate, planting bugs in changed files), land branches and run the test Marcel;
                    not part of the product
   tests/
     acceptance/      what Marcel must do, seen from the phone. Owned by the project owner.

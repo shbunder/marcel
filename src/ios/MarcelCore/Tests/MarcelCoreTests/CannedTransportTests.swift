@@ -80,3 +80,10 @@ final class CannedTransportTests: XCTestCase {
         XCTAssertEqual(pieces, ["One "])
     }
 }
+
+extension ChatTransport {
+    /// Sends a new message under an id nobody looks at.
+    func send(_ text: String) -> AsyncThrowingStream<TurnUpdate, Error> {
+        send(text, id: UUID().uuidString, earlier: [])
+    }
+}

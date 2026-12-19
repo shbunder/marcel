@@ -6,7 +6,7 @@
 AGENT := src/agent
 KIT := src/kit
 
-.PHONY: help install fmt check check-agent check-kit check-all land mutation run hooks \
+.PHONY: help install fmt check check-agent check-kit check-all land image mutation run hooks \
 	test-marcel-start test-marcel-update test-marcel-stop
 
 help:
@@ -37,7 +37,12 @@ check-all:  ## Every gate
 	$(MAKE) -C $(AGENT) check-all
 
 land:  ## Put finished branches on main after every check: make land BRANCHES="story/a story/b"
-	cd $(AGENT) && uv run python -m factory.land $(BRANCHES)
+	@# Then the image of what landed. Also when a branch failed: the others may have landed.
+	cd $(AGENT) || exit; uv run python -m factory.land $(BRANCHES); landed=$$?; \
+	  uv run python -m factory.image --after-landing || exit; exit $$landed
+
+image:  ## Build marcel-agent's image from a commit on main: make image COMMIT=1a2b3c4d (without: the newest)
+	cd $(AGENT) && uv run python -m factory.image $(COMMIT)
 
 test-marcel-start:  ## Start the test Marcel beside the live one (port 7421, the made-up family)
 	cd $(AGENT) && uv run python -m factory.marcel_test start

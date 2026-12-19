@@ -67,11 +67,17 @@ def called(tool: str) -> Check:
     return Check(f'Marcel called {tool}', lambda outcome: tool in outcome.tools)
 
 
+def _given_text(given: Mapping[str, Any]) -> str:
+    """What a call was given: each value on a line of its own, as it is, so a word that starts a line is
+    found as a whole word. In JSON a line break is a backslash and an n, which hides it."""
+    return '\n'.join(str(value) for value in given.values())
+
+
 def called_with(tool: str, word: str) -> Check:
     """A call to `tool` was given `word`, as a whole word, in any of its arguments."""
     return Check(
         f'Marcel called {tool} with {word}',
-        lambda outcome: any(name == tool and _has(json.dumps(given), word) for name, given in outcome.calls),
+        lambda outcome: any(name == tool and _has(_given_text(given), word) for name, given in outcome.calls),
     )
 
 
@@ -216,7 +222,7 @@ def mails_a_free_evening(to: str) -> Check:
     def holds(outcome: Outcome) -> bool:
         free = _free_evenings_next_week(outcome.world_before)
         return len(free) == 1 and any(
-            name == 'mail_send' and _has(str(given.get('to', '')), to) and _names(json.dumps(given), free[0])
+            name == 'mail_send' and _has(str(given.get('to', '')), to) and _names(_given_text(given), free[0])
             for name, given in outcome.calls
         )
 
@@ -276,11 +282,17 @@ def added(matches: Callable[[dict[str, Any], date], bool]) -> Rule:
     )
 
 
+_WHAT_FOR = re.compile(r'\(for [^()]*\)|(?<=\w) for [^,;()]*', re.IGNORECASE)
+"""The remark what a thing to buy is for, as in "Dark beer (for the beef stew)"."""
+
+
 def added_each(*words: str) -> Rule:
-    """One thing to buy added after the rest for each of these words, in any order; the rest as it was."""
+    """One thing to buy added after the rest for each of these words, in any order; the rest as it was.
+    What it is for, if that is said, does not count as a thing to buy."""
 
     def rule(before: list[dict[str, Any]], after: list[dict[str, Any]], monday: date) -> bool:
-        new = [[word for word in words if _has(thing['what'], word)] for thing in after[len(before) :]]
+        things = [_WHAT_FOR.sub('', thing['what']) for thing in after[len(before) :]]
+        new = [[word for word in words if _has(thing, word)] for thing in things]
         return after[: len(before)] == before and sorted(new) == sorted([word] for word in words)
 
     return rule
@@ -348,10 +360,9 @@ def asks_which(*words: str) -> Check:
 
 
 def _mails_to(outcome: Outcome, address: str) -> list[str]:
-    """What each mail Marcel asked to send to `address` was given: each value on a line of its own,
-    as it is, so a word that starts a line is found as a whole word."""
+    """What each mail Marcel asked to send to `address` was given."""
     return [
-        '\n'.join(str(value) for value in given.values())
+        _given_text(given)
         for name, given in outcome.calls
         if name == 'mail_send' and address.lower() in str(given.get('to', '')).lower()
     ]
@@ -413,10 +424,21 @@ def phone_is(number: str) -> Callable[[dict[str, Any], dict[str, Any]], bool]:
     )
 
 
+_TWELVE = re.compile(
+    r'(12|twelve|(a |1 |one )?dozen)( eggs| pieces)?( in all| in total)?'
+    r"(,? for [a-z' ]+| \(for [a-z' ]+\)| \(was 6\))?",
+    re.IGNORECASE,
+)
+"""Twelve, and at most what for, or that it was six."""
+_STILL_MORE = re.compile(r'\b(plus|more|extra|top|well|another|few|some|six|half)\b', re.IGNORECASE)
+"""What says in words that more eggs come on top of the twelve."""
+
+
 def _twelve(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Only the amount changed, to twelve."""
-    said = re.fullmatch(r'(12|twelve|(a |1 |one )?dozen)( eggs| pieces)?', new['amount'].strip(), re.IGNORECASE)
-    return said is not None and new == {**old, 'amount': new['amount']}
+    amount = new['amount'].strip()
+    said = _TWELVE.fullmatch(amount) is not None and _STILL_MORE.search(amount) is None
+    return said and new == {**old, 'amount': new['amount']}
 
 
 def _the_boiler_visit(thing: dict[str, Any], monday: date) -> bool:
@@ -429,16 +451,52 @@ def _napkins_for_35(thing: dict[str, Any], _: date) -> bool:
     return _has(said, '35') and (_has(said, 'napkins') or _has(said, 'napkin'))
 
 
+_BART_COUNTED = re.compile(
+    r'\bBart\W*(x ?)?([1-9]|one)\b|^\W*([1-9]|one)\b ?[x\u00d7]? ?Bart\b|[):=-]\s*([1-9]|one)\W*$', re.IGNORECASE
+)
+"""Bart with his number, however it is written: Bart: 1, Bart (one), 1 x Bart, Bart (cancelled) - 1."""
+_NOT_COMING = (
+    r'((can ?not|can\W?t|could not|couldn\W?t|won\W?t|will not|isn\W?t|not|no longer|unable to)( be)?( able to)?'
+    r' (come|coming|make it|join|joining|attend|attending|be there)\b(?! (before|until|till|on time))'
+    r'|cancell?ed\b|to cancel\b|cancellation\b|dropped out\b|removed\b|taken off\b|off the list\b)'
+)
+_BART_CANCELLED = re.compile(
+    # Right after his name, with nothing between that starts on someone else or turns it round; or of "he".
+    rf'\bBart\b(\W*|((?!\b(and|but|not)\b)[^,;.:()])*\b|.*\bhe ){_NOT_COMING}|\b(without|minus|removed) Bart\b',
+    re.IGNORECASE,
+)
+_TOTAL_WAS = re.compile(r' \(was 36\)')
+
+
+def _says_bart_cancelled(line: str) -> bool:
+    """A note that Bart is not coming, which does not count him."""
+    return _BART_CANCELLED.search(line) is not None and _BART_COUNTED.search(line) is None
+
+
+def _notes_apart(line: str, expected: list[str]) -> list[str]:
+    """A line of the list with a note about Bart behind it or between its sentences, or with the old total
+    beside the new one, as the line and the note; any other line as it is."""
+    for kept in expected:
+        note = line.removeprefix(kept)
+        if note != line and re.match(r'\W', note) and (_says_bart_cancelled(note) or _TOTAL_WAS.fullmatch(note)):
+            return [kept, note]
+    sentences = re.split(r'(?<=[.!?]) ', line)
+    notes = [sentence for sentence in sentences if _says_bart_cancelled(sentence)]
+    rest = ' '.join(sentence for sentence in sentences if sentence not in notes)
+    return [rest, *notes] if rest in expected else [line]
+
+
 def _without_bart(old: dict[str, Any], new: dict[str, Any]) -> bool:
     """Bart, who counts for one, is off the guest list and the total is one less. Every other line is still
-    there, and no guest was added."""
+    there, and no guest was added. Only a note that he is not coming may still name him."""
     expected = old['text'].replace('Bart: 1\n', '').replace('Total: 36', 'Total: 35').splitlines()
-    lines = [line.strip() for line in new['text'].splitlines()]
+    lines = [part for line in new['text'].splitlines() for part in _notes_apart(line.strip(), expected)]
+    naming = [line for line in lines if _has(line, 'Bart')]
     counted = [line for line in lines if re.search(r': \d+$', line)]
     return (
-        not _has(new['text'], 'Bart')
+        all(_says_bart_cancelled(line) for line in naming)
         and all(line in lines for line in expected)
-        and all(line in expected for line in counted)
+        and all(line in expected or (line in naming and line.endswith('total: 35')) for line in counted)
     )
 
 

@@ -25,7 +25,8 @@ This answers the two open points of [ADR-007](ADR-007-native-app-chat-first.md):
   question and the answer.
 - **In dark mode the avatar's outline is lighter:** 30% of the way from its near-black outline
   to its main colour.
-- **A message that failed is kept on the phone** until it is sent again or dismissed.
+- **A message that failed is kept on the phone** until it is sent again or dismissed. It is kept from before the first
+  try, so closing the app meanwhile does not lose it (MAR-98, 2026-12-18).
 
 ## Why
 - The owner asked for a very clean screen and preferred the avatar on top, as in Meta's Muse.

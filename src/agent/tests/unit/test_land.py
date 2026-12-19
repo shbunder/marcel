@@ -9,7 +9,11 @@ from pathlib import Path
 import pytest
 
 from factory import land
-from factory.land import AGENT, APP, KIT, Report, checks_for, land_branches, main, run_checks
+from factory.land import AGENT, APP, KIT, Report, land_branches, main, plan, run_checks
+
+AT_NIGHT = 'The full run on all files is at night.'
+NONE_PLANTED = f'planted bugs in: no file, none that gets them was changed. {AT_NIGHT}'
+AGENT_ALL, KIT_ALL = 'make -C src/agent mutation', 'make -C src/kit mutation'
 
 
 def git(folder: Path, *words: str) -> str:
@@ -37,6 +41,9 @@ class Repo:
         git(self.folder, 'checkout', '-B', 'main')
         commit(self.folder, '.gitignore', '.claude/\n')
         commit(self.folder, 'src/agent/shared.py', 'start\n')
+        for package, source in (('agent', 'marcel_agent'), ('kit', 'marcel_kit')):
+            settings = f'[tool.mutmut]\nsource_paths = ["{source}"]\n'
+            commit(self.folder, f'src/{package}/pyproject.toml', settings)
         git(self.folder, 'push', 'origin', 'main')
         self.seen: list[tuple[tuple[str, ...], frozenset[str]]] = []
         self.before_verdict: Callable[[], None] = lambda: None
@@ -78,6 +85,7 @@ def _away_from_the_real_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     """A planted bug can make the script run git in the folder the tests are started from. On
     2026-12-17 that undid a builder's unfinished work, so the tests stand in a throwaway folder."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(land.shutil, 'which', lambda name: f'/usr/bin/{name}')
     for name in [name for name in os.environ if name.startswith('GIT_')]:
         monkeypatch.delenv(name)
 
@@ -87,20 +95,71 @@ def repo(tmp_path: Path) -> Repo:
     return Repo(tmp_path)
 
 
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    """The two packages, as far as the planting looks at them."""
+    for package, sources, files in (
+        ('agent', '"marcel_agent", "factory"', ('marcel_agent/api.py', 'marcel_agent/jobs.py', 'factory/crap.py')),
+        ('kit', '"marcel_kit"', ('marcel_kit/serve.py',)),
+    ):
+        for file in files:
+            (tmp_path / 'src' / package / file).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / 'src' / package / file).write_text('')
+        settings = f'[tool.mutmut]\nsource_paths = [{sources}]\n'
+        (tmp_path / 'src' / package / 'pyproject.toml').write_text(settings)
+    return tmp_path
+
+
 @pytest.mark.parametrize(
     ('files', 'checks'),
     [
         (['project/board.md', 'docs/x.md', 'CLAUDE.md'], ()),
-        (['src/agent/marcel_agent/api.py'], (AGENT,)),
+        (
+            ['src/agent/marcel_agent/jobs.py', 'src/agent/marcel_agent/api.py'],
+            (AGENT, 'make -C src/agent mutation-changed PLANT_IN="marcel_agent/api.py marcel_agent/jobs.py"'),
+        ),
+        (['src/agent/Dockerfile'], (AGENT,)),
         (['src/ios/Marcel/App.swift', 'README.md'], (APP,)),
         # The agent's tests start real kit services; the kit runs the agent's factory scripts.
-        (['src/kit/marcel_kit/serve.py'], (KIT, AGENT)),
-        (['src/agent/factory/crap.py'], (KIT, AGENT)),
+        (
+            ['src/kit/marcel_kit/serve.py'],
+            (KIT, AGENT, 'make -C src/kit mutation-changed PLANT_IN="marcel_kit/serve.py"'),
+        ),
+        (
+            ['src/agent/factory/crap.py'],
+            (KIT, AGENT, 'make -C src/agent mutation-changed PLANT_IN="factory/crap.py"'),
+        ),
         (['src/ios/x', 'src/kit/x'], (KIT, AGENT, APP)),
+        (['src/agent/tests/conftest.py'], (AGENT, AGENT_ALL)),
+        (['src/agent/factory/plant.py'], (KIT, AGENT, KIT_ALL, AGENT_ALL)),
+        (None, (KIT, AGENT, APP, KIT_ALL, AGENT_ALL)),
     ],
 )
-def test_what_changed_decides_what_is_checked(files: list[str], checks: tuple[str, ...]) -> None:
-    assert checks_for(files) == checks
+def test_what_changed_decides_what_is_checked(tree: Path, files: list[str] | None, checks: tuple[str, ...]) -> None:
+    assert plan(tree, files).checks == checks
+
+
+def test_every_check_but_the_planting_is_run_in_full() -> None:
+    assert (KIT, AGENT, APP) == (
+        'make -C src/kit check',
+        'make -C src/agent check other-provider',
+        'make -C src/ios check',
+    )
+
+
+@pytest.mark.parametrize(
+    ('files', 'planted'),
+    [
+        (['src/agent/marcel_agent/api.py'], ('src/agent/marcel_agent/api.py',)),
+        (
+            ['src/kit/uv.lock', 'src/agent/marcel_agent/api.py'],
+            ('all files of src/kit', 'src/agent/marcel_agent/api.py'),
+        ),
+        (['src/agent/Dockerfile'], ()),
+    ],
+)
+def test_it_knows_where_bugs_were_planted(tree: Path, files: list[str], planted: tuple[str, ...]) -> None:
+    assert plan(tree, files).planted == planted
 
 
 def test_finished_branches_are_checked_once_together_and_land(repo: Repo) -> None:
@@ -111,7 +170,7 @@ def test_finished_branches_are_checked_once_together_and_land(repo: Repo) -> Non
     assert repo.seen == [((AGENT,), frozenset({'shared.py', 'one.py', 'two.py'}))]
     assert {'src/agent/one.py', 'src/agent/two.py'} <= repo.on_main()
     assert report.landed == ('one', 'two')
-    assert report.lines() == ['landed: one', 'landed: two']
+    assert report.lines() == ['landed: one', 'landed: two', NONE_PLANTED]
     assert git(repo.origin, 'log', '--merges', '--format=%s', 'main').splitlines() == ['Land two', 'Land one']
 
 
@@ -179,9 +238,108 @@ def test_other_branches_on_github_are_not_taken_for_main(repo: Repo) -> None:
 
 
 def test_reports_add_up() -> None:
-    both = Report(('a',), ('b',), ('c',), ('d',)) + Report(('e',), ('f',), ('g',), ('h',))
+    both = Report(('a',), ('b',), ('c',), ('d',), ('x', 'y')) + Report(('e',), ('f',), ('g',), ('h',), ('y', 'z'))
 
-    assert both == Report(('a', 'e'), ('b', 'f'), ('c', 'g'), ('d', 'h'))
+    assert both == Report(('a', 'e'), ('b', 'f'), ('c', 'g'), ('d', 'h'), ('x', 'y', 'z'))
+
+
+def test_the_landing_says_where_bugs_were_planted(repo: Repo) -> None:
+    repo.branch('one', 'src/agent/marcel_agent/one.py')
+    repo.branch('two', 'src/agent/marcel_agent/two.py')
+
+    report = land_branches(repo.folder, ['one', 'two'], repo.check)
+
+    files = 'src/agent/marcel_agent/one.py, src/agent/marcel_agent/two.py'
+    assert report.lines() == ['landed: one', 'landed: two', f'planted bugs in: {files}. {AT_NIGHT}']
+
+
+def test_the_files_of_others_on_main_are_not_done_for_an_old_branch(repo: Repo) -> None:
+    repo.branch('one', 'src/agent/marcel_agent/one.py')
+    repo.push_to_main('src/agent/marcel_agent/theirs.py')
+
+    assert land_branches(repo.folder, ['one'], repo.check).planted == ('src/agent/marcel_agent/one.py',)
+
+
+def test_a_bug_nobody_noticed_in_a_changed_file_stops_the_landing(repo: Repo) -> None:
+    repo.branch('one', 'src/agent/marcel_agent/one.py')
+
+    report = land_branches(repo.folder, ['one'], lambda _tree, checks: 'mutation' not in checks[-1])
+
+    assert (report.lines(), 'src/agent/marcel_agent/one.py' in repo.on_main()) == (['FAILED the checks: one'], False)
+
+
+def test_moving_the_shared_test_set_up_away_does_every_file(repo: Repo) -> None:
+    commit(repo.folder, 'src/agent/tests/conftest.py', 'shared\n')
+    git(repo.folder, 'push', 'origin', 'main')
+    git(repo.folder, 'checkout', '-b', 'one')
+    git(repo.folder, 'mv', 'src/agent/tests/conftest.py', 'src/agent/tests/other.py')
+    git(repo.folder, 'commit', '-m', 'move')
+    git(repo.folder, 'checkout', 'main')
+
+    assert land_branches(repo.folder, ['one'], repo.check).planted == ('all files of src/agent',)
+
+
+def test_a_file_name_git_would_quote_is_still_checked(repo: Repo) -> None:
+    repo.branch('one', 'src/agent/marcel_agent/café.py')
+
+    assert land_branches(repo.folder, ['one'], repo.check).planted == ('all files of src/agent',)
+
+
+def test_everything_is_checked_when_git_cannot_tell_what_changed(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = land._try_git
+
+    def no_diff(folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
+        return real(folder, 'no-such-command') if words[0] == 'diff' else real(folder, *words)
+
+    monkeypatch.setattr(land, '_try_git', no_diff)
+    repo.before_verdict = lambda: repo.push_to_main('project/theirs.md')
+    branch = repo.branch('words', 'project/board.md')
+    land_branches(repo.folder, [branch], repo.check)
+
+    # Once for the branch, and once more for what came to main meanwhile.
+    assert [checks for checks, _ in repo.seen] == [(KIT, AGENT, APP, KIT_ALL, AGENT_ALL)] * 2
+
+    monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
+    assert land_branches(repo.folder, [branch], repo.check) == Report(needs_mac=True)
+
+
+NEEDS_A_MAC = (
+    'NOTHING landed: this group changes the app (src/ios/), and this machine has no xcodebuild. Land it on a Mac.'
+)
+
+
+@pytest.mark.parametrize('also', ['src/agent/one.py', 'src/ios/App.swift'])
+def test_without_xcodebuild_a_group_with_an_app_change_lands_nothing(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, also: str
+) -> None:
+    """Also when the branch with the app change clashes, and so is not in what would be checked."""
+    repo.branch('one', also)
+    repo.branch('app', 'src/ios/App.swift', 'another\n')
+    before = git(repo.origin, 'rev-parse', 'main')
+    asked: list[str] = []
+    monkeypatch.setattr(land.shutil, 'which', asked.append)
+
+    report = land_branches(repo.folder, ['one', 'app'], repo.check)
+
+    assert (report.lines(), repo.seen, set(asked)) == ([NEEDS_A_MAC], [], {'xcodebuild'})
+    assert report.landed == ()
+    assert git(repo.origin, 'rev-parse', 'main') == before
+
+
+def test_without_xcodebuild_other_work_still_lands(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also when somebody else put an app change on main after the branch was made."""
+    repo.branch('one', 'src/agent/one.py')
+    repo.push_to_main('src/ios/App.swift')
+    monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
+
+    assert land_branches(repo.folder, ['one'], repo.check).landed == ('one',)
+
+
+def test_with_xcodebuild_an_app_change_is_checked_and_lands(repo: Repo) -> None:
+    repo.branch('app', 'src/ios/App.swift')
+
+    assert land_branches(repo.folder, ['app'], repo.check).landed == ('app',)
+    assert [checks for checks, _ in repo.seen] == [(APP,)]
 
 
 def test_a_change_to_the_board_lands_without_checks(repo: Repo) -> None:
@@ -287,7 +445,7 @@ def test_a_git_failure_says_what_git_said(tmp_path: Path) -> None:
         land_branches(tmp_path, ['one'], lambda _tree, _checks: True)
 
 
-@pytest.mark.parametrize(('agent', 'passes', 'ran'), [('true', True, 'ab'), ('false', False, 'a')])
+@pytest.mark.parametrize(('agent', 'passes', 'ran'), [('true', True, 'ab(a.py b.py)'), ('false', False, 'a')])
 def test_the_checks_install_then_run_and_stop_at_the_first_failure(
     tmp_path: Path, agent: str, passes: bool, ran: str
 ) -> None:
@@ -295,17 +453,18 @@ def test_the_checks_install_then_run_and_stop_at_the_first_failure(
     (tree / 'src/agent').mkdir(parents=True)
     (tree / 'src/kit').mkdir()
     (tree / 'src/agent/Makefile').write_text(
-        f'install:\n\ttouch ../kit/agent-ready\ncheck-all:\n\ttest -f ../kit/kit-ready\n'
+        f'install:\n\ttouch ../kit/agent-ready\nother-provider:\ncheck:\n\ttest -f ../kit/kit-ready\n'
         f'\ttest -z "$$GIT_DIR"\n\ttest -d "$$PYTEST_DEBUG_TEMPROOT"\n\tprintf a >> ../../ran\n\t{agent}\n'
     )
     (tree / 'src/kit/Makefile').write_text(
-        'install:\n\ttouch kit-ready\ncheck-all:\n\ttest -f agent-ready\n\tprintf b >> ../../ran\n'
+        'install:\n\ttouch kit-ready\ncheck:\n\ttest -f agent-ready\n\tprintf b >> ../../ran\n'
+        'mutation-changed:\n\tprintf "($(PLANT_IN))" >> ../../ran\n'
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv('GIT_DIR', 'somewhere')
         # As inside a landing, which has a folder of its own already: the checks must get theirs.
         patch.setenv('PYTEST_DEBUG_TEMPROOT', str(tmp_path / 'not-there'))
-        assert run_checks(tree, (AGENT, KIT)) is passes
+        assert run_checks(tree, (AGENT, KIT, 'make -C src/kit mutation-changed PLANT_IN="a.py b.py"')) is passes
     assert (tree / 'ran').read_text() == ran
 
 
@@ -318,8 +477,10 @@ def test_the_command_lands_the_branches_it_is_given(
     monkeypatch.setattr(land, 'run_checks', repo.check)
 
     assert main(['one']) == 0
-    assert capsys.readouterr().out == 'landed: one\n'
+    assert capsys.readouterr().out == f'landed: one\n{NONE_PLANTED}\n'
     assert main(['bad']) == 1
     assert capsys.readouterr().out == 'FAILED the checks: bad\n'
+    repo.branch('two', 'src/agent/two.py')
+    assert main(['two', 'bad']) == 1
     with pytest.raises(SystemExit):
         main([])

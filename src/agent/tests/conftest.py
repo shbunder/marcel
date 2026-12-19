@@ -13,6 +13,9 @@ from pydantic_ai import models
 
 from tests.support.app_driver import AppDriver, start_marcel
 
+# What a test run writes goes with it, also when it is killed.
+pytest_plugins = ['tests.support.own_folder']
+
 # No test may reach a real model. A test that tries fails at once instead of costing money.
 models.ALLOW_MODEL_REQUESTS = False  # pyrefly: ignore[bad-assignment]  (the library types this flag as always-True)
 

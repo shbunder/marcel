@@ -6,10 +6,13 @@ the AI), work/ and outputs/. The tools are the model library's own; this module 
 at the right folder and keeps them from starting programs on the server.
 """
 
+import fcntl
 import os
 import posixpath
+import re
 import uuid
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -218,22 +221,59 @@ STAGED = '.memory-tmp-'
 the library names its own staged files the same way."""
 
 
+_STAGED_NAME = re.compile(re.escape(STAGED) + r'[0-9a-f]{32}-.+', re.DOTALL)
+"""A whole name as write_whole makes it. A name that only starts the same is someone's own file."""
+
+_NEVER_STAGED = (*PARTS, posixpath.dirname(LONG_RESULTS))
+"""What in a member's folder write_whole never writes in: there any name is the member's or the library's own."""
+
+
 def write_whole(path: Path, data: bytes) -> None:
     """Writes `data` to a new file beside `path`, which then takes its place: `path` is never half
-    written, not even after a power cut. Closed to everyone but the service user."""
+    written, not even after a power cut. Closed to everyone but the service user. When it fails, the
+    new file is removed again: on a full disk, one would otherwise stay behind at every try (MAR-95)."""
     staged = path.with_name(f'{STAGED}{uuid.uuid4().hex}-{path.name}')
-    with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as file:
-        file.write(data)
-        # On disk before it takes the note's place. No test can cut the power, so none can tell (MEM-1).
-        file.flush()  # pragma: no mutate
-        # The same: without it a power cut could leave the note's name on an empty file (MEM-1).
-        os.fsync(file.fileno())  # pragma: no mutate
-    os.replace(staged, path)
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, 'wb') as file:
+            # Held until the file has its place, so that another server's start leaves it alone (clear_staged).
+            fcntl.flock(file, fcntl.LOCK_EX)
+            if not os.fstat(descriptor).st_nlink:
+                # That start came just before the lock and removed the file: once more, with a new one.
+                return write_whole(path, data)
+            file.write(data)
+            # On disk before it takes the old one's place: a power cut or a full disk leaves the old one whole.
+            file.flush()
+            os.fsync(descriptor)
+            os.replace(staged, path)
+    finally:
+        # Gone already when all went well. The caller is told why the write failed, not this.
+        with suppress(OSError):
+            staged.unlink()
 
 
 def clear_staged(members_dir: Path) -> None:
-    """Removes the files a crash left half made in memory, at start: nothing else would."""
-    for staged in (*members_dir.glob(f'{STAGED}*'), *members_dir.glob(f'*/memory/**/{STAGED}*')):
+    """Removes the files a stopped server left half made, at start: nothing else would. Wherever
+    write_whole can write in the members folder, and only files it named itself. No link is followed."""
+    for folder, inside, names in os.walk(members_dir):
+        if Path(folder).parent == members_dir:
+            inside[:] = [name for name in inside if name not in _NEVER_STAGED]
+        for name in names:
+            if _STAGED_NAME.fullmatch(name):
+                _clear(Path(folder, name))
+
+
+def _clear(staged: Path) -> None:
+    """Removes one half-made file, unless it is still being written: its writer then holds its lock,
+    which ends with the writer, however that stops."""
+    if staged.is_symlink():
+        return  # write_whole makes none.
+    # Gone by now: its writer just finished, or another server starts too.
+    with suppress(FileNotFoundError), open(staged) as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
         staged.unlink()
 
 
