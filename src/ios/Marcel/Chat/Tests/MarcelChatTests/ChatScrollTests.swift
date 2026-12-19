@@ -262,6 +262,31 @@ final class ChatScrollTests: XCTestCase {
         }
     }
 
+    /// The same for "Try again": the failed row goes when the message is sent again, so the conversation changes length too.
+    func testTryingAgainWhileScrolledUpALittleKeepsTheEndInView() async throws {
+        let texts = ["Short.", String(repeating: "A long message of several lines. ", count: 20)]
+        for text in texts {
+            for up in [60, 120] as [CGFloat] {
+                try await open()
+                model.draft = text
+                model.send()
+                transport.start()
+                await sayMore()
+                transport.fail("Something went wrong.")
+                await settle()
+                XCTAssertEqual(model.unsent.count, 1, "the message failed")
+                await scroll(to: feed.contentOffset.y - up)
+                XCTAssertNotNil(model.tryAgain(try XCTUnwrap(model.unsent.last).id), "the message can be tried again")
+                transport.start()
+                await sayMore()
+                transport.fail("Something went wrong again.")
+                await settle()
+                XCTAssertGreaterThanOrEqual(below, -1,
+                    "\(text.count) characters, \(up) points up, tried again: not past the end")
+            }
+        }
+    }
+
     /// A tap on the status bar or VoiceOver moves the conversation without a finger, over rows whose length is a guess.
     func testJumpingUpOverUnseenLongAnswersIsNotUndone() async throws {
         for screens in 1...6 {
