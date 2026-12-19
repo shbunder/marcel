@@ -104,7 +104,7 @@ soft tint of your Marcel's main colour (the pink giraffe's is `#e57fab`); the se
 button and "Try again" take its second colour (the giraffe's is `#49d1ae`). Marcel's
 replies as plain text on the left, appearing word by word. When Marcel used a tool, one small grey line at the
 foot of the reply says so: "Working · 5 s · 1 step" while it lasts, "Worked 6 s · 1 step" after; tap it to see the
-steps. A small grey status under the avatar appears only for "answering", "out of reach" and "ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
+steps. A small grey status under the avatar appears only for "answering", "out of reach" and "ran into a problem". It stands on a plate in the screen's background colour, so it reads over a line of text (MAR-108). "Today", "Yesterday" or the date stands small and grey above the first message of each
 day. Both are in the pixel font (Silkscreen), in capitals; VoiceOver reads them as normal words. Older messages scroll
 up behind the avatar and go blurry there: a band over the top 112 points (counted from below the status bar, and on
 behind it) blurs what is behind it and fades out over its last 48 points. The avatar and its word stay sharp. The band
