@@ -288,6 +288,9 @@ another, so the owner can open it without Docker or root:
   place, so it is never half written. The library's record of its last changes,
   `members/.memory-operations.json`, sits beside the member folders.
 - `members/<id>/jobs.json`: each member's jobs (JOB-1), written whole each time, like a note.
+  When a write of a note or of the jobs fails, as on a full disk, the half-made file is removed at
+  once. One left by a server that stopped halfway is removed at the next start (MAR-95). Files in
+  `inbox/`, `work/` and `outputs/` are never touched by that, whatever their name.
 - `members/<member id>/`: each member's own files, in `inbox/`, `work/` and `outputs/`.
   Readable by the service user only.
 
