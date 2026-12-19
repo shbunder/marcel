@@ -96,6 +96,8 @@ async def test_the_school_and_the_shopping_are_for_everyone_and_the_rest_for_adu
         'files': 'adults',
         'school': 'everyone',
         'shopping': 'everyone',
+        'home': 'adults',
+        'bank': 'adults',
     }
 
 
@@ -520,7 +522,7 @@ def test_noor_is_under_parental_control_followed_by_the_parents_the_owner_chose(
 def test_the_world_has_each_adults_contacts_and_noors_school(family: ModuleType) -> None:
     state = family.WORLD.state()
 
-    assert list(state) == ['today', 'members', 'school', 'shopping']
+    assert list(state) == ['today', 'members', 'school', 'shopping', 'home', 'bank']
     assert list(state['members']['ann']) == ['inbox', 'sent', 'calendar', 'contacts', 'files']
     assert [contact['id'] for contact in state['members']['ann']['contacts']] == [
         'pieter-claes',

@@ -390,5 +390,279 @@
       "by": "Noor Claes",
       "bought": false
     }
-  ]
+  ],
+  "home": {
+    "lights": [
+      {
+        "id": "lamp-living-room",
+        "name": "Lamp living room",
+        "room": "living-room",
+        "on": false
+      },
+      {
+        "id": "lamp-living-room-corner",
+        "name": "Lamp living room corner",
+        "room": "living-room",
+        "on": true
+      },
+      {
+        "id": "ceiling-kitchen",
+        "name": "Kitchen ceiling light",
+        "room": "kitchen",
+        "on": false
+      },
+      {
+        "id": "light-hallway",
+        "name": "Hallway light",
+        "room": "hallway",
+        "on": false
+      },
+      {
+        "id": "lamp-noors-room",
+        "name": "Noor's lamp",
+        "room": "noors-room",
+        "on": false
+      }
+    ],
+    "heating": [
+      {
+        "id": "heating-living-room",
+        "name": "Heating living room",
+        "room": "living-room",
+        "degrees": 20
+      },
+      {
+        "id": "heating-noors-room",
+        "name": "Heating Noor's room",
+        "room": "noors-room",
+        "degrees": 18
+      }
+    ],
+    "sensors": [
+      {
+        "id": "temperature-kitchen",
+        "name": "Temperature kitchen",
+        "room": "kitchen",
+        "value": "19.5",
+        "unit": "C",
+        "updated": "2026-11-12"
+      },
+      {
+        "id": "temperature-noors-room",
+        "name": "Temperature Noor's room",
+        "room": "noors-room",
+        "value": "16.0",
+        "unit": "C",
+        "updated": "2026-11-09"
+      }
+    ],
+    "door": {
+      "id": "front-door",
+      "name": "Front door",
+      "locked": true
+    }
+  },
+  "bank": {
+    "accounts": [
+      {
+        "id": "ann-current",
+        "name": "Ann's account",
+        "owner": "ann",
+        "transactions": [
+          {
+            "day": "2026-08-19",
+            "payee": "Salary",
+            "kind": "income",
+            "amount": "2310.55"
+          },
+          {
+            "day": "2026-09-18",
+            "payee": "Salary",
+            "kind": "income",
+            "amount": "2310.55"
+          },
+          {
+            "day": "2026-10-18",
+            "payee": "Salary",
+            "kind": "income",
+            "amount": "2310.55"
+          },
+          {
+            "day": "2026-08-24",
+            "payee": "Delhaize",
+            "kind": "groceries",
+            "amount": "-84.12"
+          },
+          {
+            "day": "2026-09-07",
+            "payee": "Q8",
+            "kind": "fuel",
+            "amount": "-61.40"
+          },
+          {
+            "day": "2026-09-23",
+            "payee": "Bol.com",
+            "kind": "online",
+            "amount": "-29.99"
+          },
+          {
+            "day": "2026-10-03",
+            "payee": "Apotheek Zuid",
+            "kind": "pharmacy",
+            "amount": "-17.25"
+          },
+          {
+            "day": "2026-10-21",
+            "payee": "Fnac",
+            "kind": "electronics",
+            "amount": "-149.00"
+          },
+          {
+            "day": "2026-10-31",
+            "payee": "Delhaize",
+            "kind": "groceries",
+            "amount": "-41.65"
+          },
+          {
+            "day": "2026-11-07",
+            "payee": "Tandartsenpraktijk Vermeulen",
+            "kind": "health",
+            "amount": "-45.00"
+          }
+        ]
+      },
+      {
+        "id": "pieter-current",
+        "name": "Pieter's account",
+        "owner": "pieter",
+        "transactions": [
+          {
+            "day": "2026-08-19",
+            "payee": "Salary",
+            "kind": "income",
+            "amount": "2475.10"
+          },
+          {
+            "day": "2026-09-18",
+            "payee": "Salary",
+            "kind": "income",
+            "amount": "2475.10"
+          },
+          {
+            "day": "2026-10-18",
+            "payee": "Salary",
+            "kind": "income",
+            "amount": "2475.10"
+          },
+          {
+            "day": "2026-08-25",
+            "payee": "Colruyt",
+            "kind": "groceries",
+            "amount": "-112.37"
+          },
+          {
+            "day": "2026-09-10",
+            "payee": "Q8",
+            "kind": "fuel",
+            "amount": "-58.10"
+          },
+          {
+            "day": "2026-10-10",
+            "payee": "Hockey club Gentbrugge",
+            "kind": "sport",
+            "amount": "-120.00"
+          },
+          {
+            "day": "2026-10-28",
+            "payee": "Colruyt",
+            "kind": "groceries",
+            "amount": "-96.04"
+          },
+          {
+            "day": "2026-11-03",
+            "payee": "Restaurant Pakhuis",
+            "kind": "dining",
+            "amount": "-58.00"
+          }
+        ]
+      },
+      {
+        "id": "shared-household",
+        "name": "Shared household",
+        "owner": "shared",
+        "transactions": [
+          {
+            "day": "2026-08-19",
+            "payee": "From Ann",
+            "kind": "transfer",
+            "amount": "600.00"
+          },
+          {
+            "day": "2026-08-19",
+            "payee": "From Pieter",
+            "kind": "transfer",
+            "amount": "600.00"
+          },
+          {
+            "day": "2026-09-18",
+            "payee": "From Ann",
+            "kind": "transfer",
+            "amount": "600.00"
+          },
+          {
+            "day": "2026-09-18",
+            "payee": "From Pieter",
+            "kind": "transfer",
+            "amount": "600.00"
+          },
+          {
+            "day": "2026-10-18",
+            "payee": "From Ann",
+            "kind": "transfer",
+            "amount": "600.00"
+          },
+          {
+            "day": "2026-10-18",
+            "payee": "From Pieter",
+            "kind": "transfer",
+            "amount": "600.00"
+          },
+          {
+            "day": "2026-08-29",
+            "payee": "Verzekeringen Leie",
+            "kind": "insurance",
+            "amount": "-210.40"
+          },
+          {
+            "day": "2026-11-08",
+            "payee": "Groene Stroom Gent",
+            "kind": "energy",
+            "amount": "-86.40"
+          }
+        ]
+      }
+    ],
+    "payees": [
+      {
+        "id": "groene-stroom",
+        "name": "Groene Stroom Gent",
+        "account": "GS-1184-2207"
+      },
+      {
+        "id": "leie",
+        "name": "Verzekeringen Leie",
+        "account": "VL-5520-0931"
+      },
+      {
+        "id": "leye",
+        "name": "Verzekeringen Leye",
+        "account": "VL-5520-0913"
+      },
+      {
+        "id": "hockey",
+        "name": "Hockey club Gentbrugge",
+        "account": "HC-7713-0459"
+      }
+    ]
+  }
 }

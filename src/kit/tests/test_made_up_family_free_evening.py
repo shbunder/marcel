@@ -6,6 +6,8 @@ The world is built around a day, so every start day of a year is tried. Expected
 
 from datetime import date, timedelta
 
+import pytest
+
 from made_up_family.world import World
 
 HOLIDAYS = frozenset(
@@ -74,3 +76,30 @@ def test_the_week_of_new_years_eve_leaves_monday_free_not_new_years_eve() -> Non
 def test_an_ordinary_week_still_leaves_thursday_free() -> None:
     # Run on Thursday 12 November 2026, the day the made-up family's tests have always used.
     assert free_evenings_next_week(date(2026, 11, 12)) == ['2026-11-19']
+
+
+@pytest.mark.parametrize(
+    ('today', 'holiday', 'thursday'),
+    [(date(2026, 12, 19), 'Christmas Eve', '2026-12-24'), (date(2026, 12, 26), "New Year's Eve", '2026-12-31')],
+)
+def test_a_holiday_thursday_is_the_familys_evening_at_home(today: date, holiday: str, thursday: str) -> None:
+    """Exactly one appointment that day: 18:00 to 23:00, at home, named for the holiday."""
+    world = World(today).state()
+    kept = [event for event in world['members']['ann']['calendar'] if event['title'].endswith('with the family')]
+
+    assert kept == [
+        {
+            'id': f'{holiday.lower().replace("'", "").replace(" ", "-")}-with-the-family-{thursday}',
+            'title': f'{holiday} with the family',
+            'day': thursday,
+            'start': '18:00',
+            'end': '23:00',
+            'place': 'At home',
+        }
+    ]
+
+
+def test_an_ordinary_week_has_no_family_evening() -> None:
+    world = World(date(2026, 11, 12)).state()
+
+    assert [event for event in world['members']['ann']['calendar'] if 'with the family' in event['title']] == []

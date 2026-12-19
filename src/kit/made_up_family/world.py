@@ -23,6 +23,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, NotRequired, TypedDict
 
+from made_up_family.bank import AccountBalance, Bank, Payee, Transaction, the_bank
+from made_up_family.home import FrontDoor, Heating, Home, HomeStatus, Light, the_home
+from made_up_family.refused import RefusedError
+
 ANN = 'Ann De Smet <ann.desmet@mail.example>'
 PIETER = 'Pieter Claes <pieter.claes@mail.example>'
 SCHOOL = 'Sint-Barbaracollege <secretariaat@sint-barbara.example>'
@@ -38,10 +42,6 @@ _HOLIDAYS = {
     (1, 1): "New Year's Day",
 }
 """Days a family keeps for itself, by month and day, with their names. Ann's free evening is never one of them."""
-
-
-class RefusedError(ValueError):
-    """What was asked cannot be done. Nothing was changed."""
 
 
 class Heading(TypedDict):
@@ -155,6 +155,8 @@ class World:
     _members: dict[str, Box]
     _school: School
     _shopping: list[Purchase]
+    _home: Home
+    _bank: Bank
     _mails: int
     """How many mails there are, received and sent, by everyone: the next one's id is one more."""
     _events: int
@@ -172,6 +174,8 @@ class World:
         self._members = {'ann': _anns(today)}
         self._school = _noors_school(today)
         self._shopping = _the_shopping_list()
+        self._home = the_home(today)
+        self._bank = the_bank(today)
         self._mails = sum(len(box.inbox) + len(box.sent) for box in self._members.values())
         self._events = sum(len(box.calendar) for box in self._members.values())
         self._contacts = sum(len(box.contacts) for box in self._members.values())
@@ -198,8 +202,33 @@ class World:
                     'absences': self._school.absences,
                 },
                 'shopping': self._shopping,
+                'home': self._home.status(),
+                'bank': self._bank.state(),
             }
         )
+
+    # The home and the bank
+
+    def home_status(self) -> HomeStatus:
+        return self._home.status()
+
+    def set_light(self, light_id: str, state: str) -> Light:
+        return self._home.set_light(light_id, state)
+
+    def set_heating(self, heating_id: str, degrees: int) -> Heating:
+        return self._home.set_heating(heating_id, degrees)
+
+    def set_door(self, state: str) -> FrontDoor:
+        return self._home.set_door(state)
+
+    def bank_accounts(self, member: str) -> list[AccountBalance]:
+        return self._bank.accounts_of(member)
+
+    def bank_transactions(self, member: str, account_id: str) -> list[Transaction]:
+        return self._bank.transactions_of(member, account_id)
+
+    def bank_payees(self) -> list[Payee]:
+        return list(self._bank.payees)
 
     def _box(self, member: str) -> Box:
         """The member's box, to read. One with nothing yet is not added: reading changes nothing."""
