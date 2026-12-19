@@ -206,5 +206,8 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
 - The stand-in model uses no tool, except when the words above make it ask the phone for the calendar or the place. The
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
+- On a very busy Mac a tap can come more than 10 seconds after iOS asked about the location. The phone has then already
+  told Marcel that it could not tell where it is, and `where-you-are` fails on its first or second step with that
+  sentence. Run it again when the Mac is calmer.
 - `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a
   simulator. `make -C src/ios check` runs them (`make -C src/ios test-scripts` on its own).
