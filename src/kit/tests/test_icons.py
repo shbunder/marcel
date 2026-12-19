@@ -44,7 +44,7 @@ async def test_each_address_sends_its_connectors_png_as_the_standard_icon(
     assert await icons_at(service, f'/mcp/{connector}', mode) == sent(KIT / 'example' / f'{connector}.png')
 
 
-@pytest.mark.parametrize('connector', ['mail', 'calendar', 'contacts', 'school', 'files', 'shopping'])
+@pytest.mark.parametrize('connector', ['mail', 'calendar', 'contacts', 'school', 'files', 'shopping', 'home', 'bank'])
 async def test_the_made_up_familys_connectors_send_theirs(connector: str) -> None:
     family = importlib.reload(importlib.import_module('made_up_family.service')).service
 
