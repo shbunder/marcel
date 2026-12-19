@@ -16,9 +16,11 @@ SDK_VER := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun --sdk iphonesimulator --
 PLAT    := $(DEVELOPER_DIR)/Platforms/iPhoneSimulator.platform/Developer
 TRIPLE  := $(ARCH)-apple-ios18.0-simulator
 RUNNER  := $(BUILD)/runner/SimTestRunner
-# The simulator everything runs on: "Marcel Dev", made on first use. Looked up when a recipe needs it (recursive `=`),
-# so `make app` and `make clean` never create one. Pick another with `SIM=<udid> make test`.
-SIM      = $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) python3 scripts/simulator.py $(SDK_VER))
+# The simulator everything runs on. Pick one with `SIM=<udid>`, either exported in the shell or given on the command
+# line (`make -C src/ios test SIM=<udid>`); both work. Without it, "Marcel Dev" is used, made on first use.
+# `?=` keeps a SIM given from outside; a plain `=` here would overwrite it. Looked up when a recipe needs it
+# (recursive), so `make app` and `make clean` never create one. A name instead of an id: `MARCEL_SIMULATOR`.
+SIM     ?= $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) python3 scripts/simulator.py $(SDK_VER))
 APP_PATH := $(BUILD)/xcode/Debug-iphonesimulator/Marcel.app
 BUNDLE_ID := com.shbunder.marcel
 
@@ -102,7 +104,7 @@ test: $(addprefix test-,$(PACKAGES))
 # No simulator needed.
 test-scripts:
 	@echo "== scripts"
-	@cd scripts && python3 -m unittest --quiet test_hands test_journeys
+	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile
 
 # The fourteen fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
 # ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See
