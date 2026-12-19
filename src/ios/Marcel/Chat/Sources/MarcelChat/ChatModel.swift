@@ -495,9 +495,11 @@ public final class ChatModel {
             // A whole turn went by meanwhile, which this answer may not have.
             guard turnsBefore == turnsStarted else { return await reload() }
             missedALoad = false
-            messages = loaded.messages
-            // What was loaded before the newest messages starts over: the older messages are asked for again as needed.
-            olderCursor = loaded.older
+            // The older pages already shown stay in front, so the place does not jump (MAR-107). Only when they do not
+            // join up with the newest messages (more arrived than one load brings) are they dropped, never a gap kept.
+            let kept = keptAbove(loaded.messages)
+            messages = kept + loaded.messages
+            if kept.isEmpty { olderCursor = loaded.older }
             earlierFailed = false
             takeOut(loaded.waiting, running: loaded.running)
             settle(arrived, running: loaded.running)
@@ -529,6 +531,14 @@ public final class ChatModel {
             statusIsOfALoad = true
             tryAgainLater()
         }
+    }
+
+    /// The messages shown before the newest load's first message, when they join up with it. Empty when the newest
+    /// load does not reach the messages shown (a gap would otherwise be hidden).
+    private func keptAbove(_ newest: [ChatMessage]) -> [ChatMessage] {
+        guard let first = newest.first, let at = messages.firstIndex(where: { $0.id == first.id }) else { return [] }
+        let newestIds = Set(newest.map(\.id))
+        return messages[..<at].filter { !newestIds.contains($0.id) }
     }
 
     /// After a load or a message that failed: loads again after a while, at the pace a broken reply is tried again, and
