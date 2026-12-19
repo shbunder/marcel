@@ -64,10 +64,11 @@ def _end_of_page(entries: list[ConversationEntry], before: str | None) -> int | 
 
 def _start_of_page(entries: list[ConversationEntry], end: int, limit: int) -> int:
     """Where a page starts: `limit` entries before its end, moved back to where a row begins."""
-    start = max(0, end - limit)
-    while start > 0 and not _starts_a_row(entries[start]):
-        start -= 1
-    return start
+    # A bounded search: it can never loop for ever, so a broken step fails at once (MAR-107).
+    for at in range(max(0, end - limit), 0, -1):
+        if _starts_a_row(entries[at]):
+            return at
+    return 0
 
 
 async def page_of(
