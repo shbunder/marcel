@@ -41,13 +41,13 @@ public enum ConnectionsError: Error, Equatable, Sendable {
 /// the default session is ephemeral, so nothing of a request or answer is written to disk.
 public struct BackendConnections: ConnectionsClient {
     public let address: URL
-    private let tokens: any TokenStore
+    private let tokens: any TokenSource
     private let session: URLSession
 
     /// marcel-agent gives the service 20 seconds, then answers 503 itself.
     static let wait: TimeInterval = 30
 
-    public init(address: URL, tokens: any TokenStore, session: URLSession = URLSession(configuration: .ephemeral)) {
+    public init(address: URL, tokens: any TokenSource, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.address = address
         self.tokens = tokens
         self.session = session

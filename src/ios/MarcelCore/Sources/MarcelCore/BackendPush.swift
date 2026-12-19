@@ -4,10 +4,10 @@ import Foundation
 /// announced on the phone. The notification says only that the assistant answered, never what.
 public struct BackendPush: Sendable {
     public let address: URL
-    private let tokens: any TokenStore
+    private let tokens: any TokenSource
     private let session: URLSession
 
-    public init(address: URL, tokens: any TokenStore, session: URLSession = URLSession(configuration: .ephemeral)) {
+    public init(address: URL, tokens: any TokenSource, session: URLSession = URLSession(configuration: .ephemeral)) {
         self.address = address
         self.tokens = tokens
         self.session = session

@@ -11,7 +11,7 @@ import Foundation
 /// - `conversation` loads `GET /conversation?limit=50`.
 public struct BackendTransport: ChatTransport {
     public let address: URL
-    private let tokens: any TokenStore
+    private let tokens: any TokenSource
     private let session: URLSession
     private let retryDelays: [Duration]
     /// Answers what Marcel asks the phone itself (LOC-1). Without it, a turn that asks ends with the question.
@@ -32,7 +32,7 @@ public struct BackendTransport: ChatTransport {
     /// How often one message may go back and forth with the phone's answers before the turn is left as it is.
     static let mostRoundsWithThePhone = 3
 
-    public init(address: URL, tokens: any TokenStore, session: URLSession = .shared,
+    public init(address: URL, tokens: any TokenSource, session: URLSession = .shared,
                 retryDelays: [Duration] = BackendTransport.retryDelays, phone: (any PhoneAnswering)? = nil) {
         self.address = address
         self.tokens = tokens

@@ -133,6 +133,7 @@ final class MemoryTokens: TokenStore, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: String?
     var failSave = false
+    var failDelete = false
 
     var value: String? { lock.withLock { stored } }
 
@@ -141,7 +142,10 @@ final class MemoryTokens: TokenStore, @unchecked Sendable {
         if failSave { throw KeychainError(status: -1) }
         lock.withLock { stored = token }
     }
-    func delete() throws { lock.withLock { stored = nil } }
+    func delete() throws {
+        if failDelete { throw KeychainError(status: -1) }
+        lock.withLock { stored = nil }
+    }
 }
 
 /// The backend's `POST /pair`, answering as told and remembering what it was asked.

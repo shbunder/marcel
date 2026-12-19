@@ -184,6 +184,9 @@ All of it is in `MarcelCore`, with URLSession only.
   the backend's address, the time of pairing and the member's assistant (`assistant: {name, tone, avatar}`) go to the app's
   settings. A backend that does not send `assistant` means Marcel. A used or old link shows "This link no
   longer works. Ask for a new one."
+- **One token, one home server.** Every request takes its token from its own pairing (`Pairing` makes everything that
+  sends one). Once the phone is disconnected or paired again, what was made for the earlier pairing gets no token and
+  sends nothing, so a token never reaches another home server than its own.
 - **The conversation so far.** `GET /conversation?limit=50` when the app starts and whenever it comes back from the
   background, with the icon, a notification or Face ID. A look at the notification centre loads nothing. A load that
   brings nothing new leaves the member where they were reading; something new scrolls into view. What it loads
