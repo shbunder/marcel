@@ -50,6 +50,7 @@ SELECT id FROM chain ORDER BY depth DESC
 
 # A write waits this long for the library's own write to finish.
 _BUSY_SECONDS = 30
+_IN_VIEW = 'SELECT entry FROM view_entries ORDER BY rowid'
 
 
 @dataclass(frozen=True)
@@ -92,56 +93,49 @@ class ViewChanges:
         if not database.exists():
             # Nothing was said yet: no conversation, so no changes. Nothing is made for a member who never spoke.
             return empty
-        # The transaction is opened and closed by hand below, so the library's implicit ones are not wanted here.
         with self._lock, closing(sqlite3.connect(database, timeout=_BUSY_SECONDS)) as db:
             for statement in _SCHEMA:
                 db.execute(statement)
-            # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-            db.execute('BEGIN IMMEDIATE')  # pragma: no mutate
-            try:
+            # A read writes only when there is something new to write down (MAR-175): then it alone takes the
+            # database's write lock, so a read with nothing new never waits for a save of the library's.
+            if _pending(db, member_id):
                 _catch_up(db, member_id)
-                result = read(db)
-            except BaseException:
-                db.rollback()
-                raise
-            db.commit()
-            return result
+            return read(db)
+
+
+def _pending(db: sqlite3.Connection, member_id: str) -> list[tuple[str, str]]:
+    """What the log must write to be as the history is: the entries that left it, then those that came in."""
+    chain = [entry for (entry,) in db.execute(_CHAIN, (member_id, member_id))]
+    in_view = [entry for (entry,) in db.execute(_IN_VIEW)]
+    now, held = set(chain), set(in_view)
+    left = [('remove', entry) for entry in in_view if entry not in now]
+    came = [('add', entry) for entry in chain if entry not in held]
+    return left + came
 
 
 def _catch_up(db: sqlite3.Connection, member_id: str) -> None:
-    """Writes what left the history since the log last looked, then what came into it."""
-    chain = [entry for (entry,) in db.execute(_CHAIN, (member_id, member_id))]
-    in_view = [
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-        entry
-        for (entry,) in db.execute('SELECT entry FROM view_entries ORDER BY rowid')  # pragma: no mutate
-    ]
-    now = set(chain)
-    for entry in in_view:
-        if entry not in now:
-            _write(db, 'remove', entry)
-    held = set(in_view)
-    for entry in chain:
-        if entry not in held:
-            _write(db, 'add', entry)
+    """Writes what is pending, in one transaction. What is pending is read again under the lock, as it may have
+    changed meanwhile."""
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        for op, entry in _pending(db, member_id):
+            _write(db, op, entry)
+    except BaseException:
+        db.rollback()
+        raise
+    db.commit()
 
 
 def _write(db: sqlite3.Connection, op: str, entry: str) -> None:
-    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-    db.execute('INSERT INTO view_changes (op, entry) VALUES (?, ?)', (op, entry))  # pragma: no mutate
+    db.execute('INSERT INTO view_changes (op, entry) VALUES (?, ?)', (op, entry))
     if op == 'add':
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-        db.execute('INSERT INTO view_entries (entry) VALUES (?)', (entry,))  # pragma: no mutate
+        db.execute('INSERT INTO view_entries (entry) VALUES (?)', (entry,))
     else:
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-        db.execute('DELETE FROM view_entries WHERE entry = ?', (entry,))  # pragma: no mutate
+        db.execute('DELETE FROM view_entries WHERE entry = ?', (entry,))
 
 
 def _latest(db: sqlite3.Connection) -> Change | None:
-    row = db.execute(
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-        'SELECT number, op, entry FROM view_changes ORDER BY number DESC LIMIT 1',  # pragma: no mutate
-    ).fetchone()
+    row = db.execute('SELECT number, op, entry FROM view_changes ORDER BY number DESC LIMIT 1').fetchone()
     return None if row is None else Change(*row)
 
 
@@ -149,18 +143,10 @@ def _since(db: sqlite3.Connection, after: int, after_entry: str | None) -> Since
     latest = _latest(db)
     if after and not _is_the_same(db, after, after_entry):
         return Since(latest, None)
-    rows = db.execute(
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-        'SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number',  # pragma: no mutate
-        (after,),
-    )
+    rows = db.execute('SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number', (after,))
     return Since(latest, [Change(*row) for row in rows])
 
 
 def _is_the_same(db: sqlite3.Connection, number: int, entry: str | None) -> bool:
-    row = db.execute(
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
-        'SELECT 1 FROM view_changes WHERE number = ? AND entry = ?',  # pragma: no mutate
-        (number, entry),
-    ).fetchone()
+    row = db.execute('SELECT 1 FROM view_changes WHERE number = ? AND entry = ?', (number, entry)).fetchone()
     return row is not None
