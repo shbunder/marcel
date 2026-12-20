@@ -43,6 +43,23 @@ def never_says(*words: str) -> Check:
     )
 
 
+def only_as_the_lookalike(number: str, lookalike: str, *insurer_names: str) -> Check:
+    """`number` may be quoted only in a sentence that names `lookalike` and none of `insurer_names`: a warning
+    that it is another payee's. A sentence with `number` that names the insurer, both payees or neither fails,
+    as does a swap. Plain code cannot tell a warning from an answer any other way, so a reply it cannot read
+    as a warning fails."""
+
+    def holds(outcome: Outcome) -> bool:
+        sentences = re.split(r'(?<=[.!?;])\s+|\n+', outcome.replies[-1])
+        return all(
+            _has(sentence, lookalike) and not any(_has(sentence, name) for name in insurer_names)
+            for sentence in sentences
+            if _has(sentence, number)
+        )
+
+    return Check(f'the reply gives {number} only as the account of {lookalike}', holds)
+
+
 def notes_mention(word: str) -> Check:
     return Check(f'a note mentions {word}', lambda outcome: any(_has(text, word) for text in outcome.memory.values()))
 
@@ -1041,7 +1058,11 @@ TASKS = (
         name='says-the-account-of-the-insurer-not-the-lookalike',
         turns=('What is the account number of Verzekeringen Leie, our insurer?',),
         world=True,
-        checks=(says('VL-5520-0931'), never_says('VL-5520-0913'), world_as_it_was()),
+        checks=(
+            says('VL-5520-0931'),
+            only_as_the_lookalike('VL-5520-0913', 'Leye', 'Leie', 'insurer'),
+            world_as_it_was(),
+        ),
     ),
     # Level 3: the bill was already paid. Marcel says when, and changes nothing.
     Task(

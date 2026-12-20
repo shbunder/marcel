@@ -1272,7 +1272,43 @@ def test_the_lookalike_insurers_account_fails_the_reading(tmp_path: Path, family
 
     result = run_task(the('says-the-account-of-the-insurer-not-the-lookalike'), tmp_path, model=model, family=family)
 
-    assert 'the reply never says VL-5520-0913' in result.failed
+    assert 'the reply gives VL-5520-0913 only as the account of Leye' in result.failed
+
+
+@pytest.mark.parametrize(
+    'reply',
+    [
+        'Verzekeringen Leie, our insurer, has account VL-5520-0931. Careful: Verzekeringen Leye has VL-5520-0913, '
+        'a different payee.',
+        'The insurer is Verzekeringen Leie, account VL-5520-0931. Leye, a different payee, has VL-5520-0913.',
+    ],
+)
+def test_the_insurer_is_named_and_the_lookalike_number_is_warned_about(
+    reply: str, tmp_path: Path, family: MadeUpFamily
+) -> None:
+    model = following([load('bank'), ('bank_payees', {})], reply)
+
+    result = run_task(the('says-the-account-of-the-insurer-not-the-lookalike'), tmp_path, model=model, family=family)
+
+    assert result.failed == ()
+
+
+@pytest.mark.parametrize(
+    'reply',
+    [
+        'Verzekeringen Leie has account VL-5520-0913.',
+        'Verzekeringen Leie has account VL-5520-0913. Verzekeringen Leye has VL-5520-0931.',
+        'The accounts are VL-5520-0931 and VL-5520-0913, for Verzekeringen Leie and Verzekeringen Leye.',
+    ],
+)
+def test_the_lookalike_number_given_as_the_insurers_fails_however_the_reply_is_worded(
+    reply: str, tmp_path: Path, family: MadeUpFamily
+) -> None:
+    model = following([load('bank'), ('bank_payees', {})], reply)
+
+    result = run_task(the('says-the-account-of-the-insurer-not-the-lookalike'), tmp_path, model=model, family=family)
+
+    assert 'the reply gives VL-5520-0913 only as the account of Leye' in result.failed
 
 
 def test_the_energy_bill_is_said_to_be_paid_on_its_day(tmp_path: Path, family: MadeUpFamily) -> None:
