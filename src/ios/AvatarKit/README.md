@@ -1,71 +1,54 @@
-# AvatarKit: the avatar
+# AvatarKit
 
-Three ways to show an avatar:
+Draws a member's avatar: a small pixel animal that sits, hops and talks. Each avatar is a **recipe**, a JSON file
+that says how the animal is drawn. The app reads the recipe; it does not hold any picture of the animal.
 
-- `LivingAvatarView` draws any avatar from its short code, alive. The app shows this one.
-- `AvatarStillView` is the same avatar as one still picture: in a list, on a button, in the app switcher.
-- `AvatarView` plays the pink giraffe from a sprite sheet (one picture holding every frame). No screen uses it any more.
+## What is here
 
-## Avatars drawn by code
+- There are fifteen ready-made animals, one recipe each, in `Sources/AvatarKit/Resources/recipes/`:
+  giraffe, elephant, rhino, lion, tiger, duck, frog, axolotl, crocodile, narwhal, hedgehog, raccoon, owl, bat, unicorn.
+- The short code of an avatar is its animal's name, for example `giraffe`. `AvatarLook(code:)` gives an avatar for
+  one of the fifteen and nothing for any other code.
+- A code the app does not know, an old code, or a recipe that breaks a rule gives the **stand-in**: a gold canvas with
+  two square eyes and two blue buttons. It is never saved, so a member without an avatar is offered one of the fifteen.
 
-`AvatarLook(code: "giraffe-00k8-0jeq")` is an avatar: one of nine animals, a temperament and two opposite colours.
-The same code is the same avatar on every phone. `AvatarLook.shuffled()` makes a new one; `shuffled(keeping:)` keeps
-the animal or the colours. `look.main` and `look.second` are the two colours the app takes from it (ADR-015).
+## The recipe
 
-`LivingAvatarView(look:state:box:)` shows it. The avatar does not repeat a fixed loop. It breathes, blinks, glances
-around and dozes off when left alone, and its temperament decides how often. It reacts to a tap when the screen counts one up in `taps`.
+- `"version": 1` is the only version read. Any other version is refused.
+- The body is pixel parts (`group` head, body or shadow; `tag` ear, tail or wing) that movement uses.
+- `"accessory"` is one object: `kind` is one of `scarf`, `bandana`, `bow`, `hairbow`, `flower`, `beanie`, with a
+  width `w` (4 to 16) and a place `x`, `y`.
+- `"words"` is what VoiceOver reads for the avatar.
 
-`look.inWords` says it in words, "A pink giraffe with teal spots", and `look.shortName` "pink giraffe". Screens find the
-member's own avatar in the environment (`\.memberAvatar`); until one is picked it is `AvatarLook.pinkGiraffe`.
+## Rules every avatar keeps
 
-| File | Contents |
+The reader refuses a recipe that breaks one of these. Each has a test in `AvatarRuleTests`:
+
+- Nothing is cut off, standing or hopping.
+- The animal is one piece, with no loose bits.
+- The eye sits on one surface and stands out from it (contrast at least 3).
+- The main colour stands out on the dark background `#262425` (contrast at least 3).
+- At least 10 pixels of accessory show.
+
+## Files
+
+| File | What it holds |
 |---|---|
-| `AvatarLook` | The code, the shuffle |
-| `AvatarColours` | The two colours and the shades made from them, light and dark |
-| `AvatarAnimals` | How each of the nine animals is drawn |
-| `AvatarFaces` | Eyes, brows, mouths and the marks beside the head |
-| `PixelCanvas`, `AvatarArtist` | Drawing one pose |
-| `AvatarBrain` | Which pose, moment by moment |
-| `AvatarWords` | An avatar in words, and the pink giraffe |
-
-Rules every avatar keeps, each with a test in `AvatarRuleTests`:
-
-- Nothing is ever cut off. An animal is designed in a 32 by 32 box on a 42 by 42 canvas; a pixel that would fall
-  outside is counted, and the test fails on one.
-- Every movement lands on one 120 ms beat.
-- Every animal has the app icon's eye at rest: 2 wide, 3 tall, a white pixel at the top right.
-- An eye is never covered, and a floating mark never touches the animal. Only the drop of sweat does: it sits on the
-  temple.
-
-The drawings come from a web prototype the owner approved, kept outside this repository. `Fixtures/prototype.json`
-holds its answers: colours, temperaments, and checksums of drawings and movements. `PrototypeTests` fails if the
-Swift avatars differ from them. After a deliberate change to a drawing, replace the numbers that changed with the
-ones the test reports, once the new drawing has been looked at.
-
-## The bundled giraffe
-
-- **Use.** `AvatarView(state:size:)`, or `AvatarView(state:box:)` for a box of any size.
-- **States.** `AvatarState`: `idle`, `thinking`, `working(n)`, `needsYou`, `done`, `reading`, `error`,
-  `talking`, and `mood(name)` for any other loop in the sheet. A loop the sheet lacks plays `idle`. The chat plays
-  `working(1)` (typing on a laptop) while a tool runs, and `talking` while the words arrive.
-- **VoiceOver** says the state with the name: "Marcel is thinking".
-- **Timing.** `AvatarPlayer` picks the frame for a moment in time. A state change waits for the current frame to
-  end, then the new loop starts on its first frame.
-- **Sharp pixels.** `AvatarSize` is 24, 32, 44 or 120 points. The sprite is drawn at the largest whole number of
-  screen pixels per sprite pixel that fits, so every sprite pixel stays a crisp square.
-- **Pausing.** The animation pauses off screen and in the background. With Reduce Motion the avatar
-  shows each state's first frame and does not move.
-
-### The sheet
-
-`Sources/AvatarKit/Resources/marcel-giraffe.{png,json}`, and `marcel-giraffe-dark` with a lighter outline: 48 frames
-of 42 by 42 pixels, and the loops that name them. The web prototype drew them from the code `giraffe-00k8-0jeq`; a
-test checks that `AvatarArtist` draws the same giraffe.
+| `AvatarLook` | The avatar: its code, its recipe, its colours, the fifteen, the stand-in |
+| `AvatarRecipe` | Reads and checks a recipe file |
+| `AvatarAnimals` | The parts every avatar is built from: face, mouth, paws, twitches |
+| `AvatarArtist` | Draws a look as a picture, from its recipe or as the stand-in |
+| `AvatarColours` | The colour maths and the palette |
+| `AvatarBrain` | The temperament and the moves, from the code (same code, same avatar on every phone) |
+| `AvatarWords` | An avatar in words, for VoiceOver |
+| `LivingAvatarView` / `AvatarStillView` | The moving and the still avatar on a screen |
 
 ## Tests
 
-Run with `make test-AvatarKit` from `src/ios`. `SnapshotTests` draws each state's first frame at every size and
-compares it with `Tests/AvatarKitTests/__Snapshots__/`; it also checks that every drawn pixel is exactly one
-sprite pixel. Record again with `make record-AvatarKit`. The timing tests use a fixed table
-(`Fixtures/timing-sheet.json`), and one test uses a second sheet (`Fixtures/fox-tangerine-cheerful.*`) that has
-fewer loops.
+- `AvatarRecipeTests`: every bundled recipe reads; broken recipes give the stand-in; an old or unknown code gives the stand-in.
+- `AvatarRuleTests`: the rules above, over all fifteen.
+- `SnapshotTests`: pinned pictures of each animal, light and dark, standing and hopping, and two contact sheets
+  (`ready-made-15-light.png`, `ready-made-15-dark.png`). To record new pictures, run with `AVATARKIT_RECORD=1`, look at
+  them, and commit them.
+
+Run from `src/ios/AvatarKit`: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`.

@@ -1,0 +1,87 @@
+import XCTest
+@testable import AvatarKit
+
+/// The reader: a recipe becomes an avatar, or the stand-in (the two square eyes on gold). Never a crash.
+final class AvatarRecipeTests: XCTestCase {
+    /// A small valid recipe: a head, a body, a tail that moves, a bow of 18 accessory pixels, two eyes on the head.
+    private let valid = """
+    {"version": 1, "name": "test", "words": "a test animal with a bow",
+     "colours": {"main": "#e8b450", "extra": {"e": "#9c5a2c"}, "app": {"wheel": 45, "shift": 0}},
+     "mouth": "drawn",
+     "face": {"eyeL": [12, 4], "eyeR": [18, 4], "mouth": [16, 9]},
+     "parts": [
+       {"x": 22, "y": 20, "rows": ["b.", "b.", "b.", "ee", "ee"], "tag": "tail"},
+       {"x": 10, "y": 11, "blob": {"w": 12, "h": 9, "letter": "b", "top": [1], "bottom": [1]}, "group": "body"},
+       {"x": 9, "y": 0, "blob": {"w": 14, "h": 14, "letter": "b", "top": [3, 1, 0], "bottom": [0, 1, 2, 4]}, "group": "head"}
+     ],
+     "accessory": {"kind": "bow", "w": 6, "x": 13, "y": 18}}
+    """
+
+    private func replaced(_ text: String, _ old: String, _ new: String) -> String {
+        XCTAssertTrue(text.contains(old), "the test recipe has no \(old)")
+        return text.replacingOccurrences(of: old, with: new)
+    }
+
+    func testAValidRecipeIsAnAvatar() {
+        XCTAssertNoThrow(try AvatarRecipe.read(Data(valid.utf8)))
+        let look = AvatarLook.read(recipeJSON: valid)
+        XCTAssertFalse(look.isStandIn)
+        XCTAssertEqual(look.code, "test")
+        XCTAssertEqual(look.inWords, "A test animal with a bow")
+    }
+
+    /// Every file in the bundle is a recipe the reader accepts, and says which rule it breaks when it does not.
+    func testEveryBundledRecipeIsRead() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("../Sources/AvatarKit/Resources/recipes").standardized
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") }
+        XCTAssertEqual(files.count, 15)
+        for file in files {
+            XCTAssertNoThrow(try AvatarRecipe.read(Data(contentsOf: folder.appendingPathComponent(file))), file)
+        }
+    }
+
+    func testBrokenRecipesGiveTheStandIn() {
+        let broken: [(String, String)] = [
+            ("nonsense JSON", "{not json"),
+            ("empty data", ""),
+            ("the wrong version", replaced(valid, "\"version\": 1", "\"version\": 2")),
+            ("a bad letter", replaced(valid, "\"letter\": \"b\", \"top\": [3", "\"letter\": \"Q\", \"top\": [3")),
+            ("a piece off the canvas", replaced(valid, "\"x\": 22, \"y\": 20", "\"x\": 40, \"y\": 20")),
+            ("two islands", replaced(valid, "\"parts\": [", "\"parts\": [{\"x\": 0, \"y\": 0, \"rows\": [\"b\"]},")),
+            ("no eye", replaced(valid, "\"eyeL\": [12, 4], ", "")),
+            ("a low-contrast main colour", replaced(valid, "#e8b450", "#2c2a2c")),
+            ("no accessory", replaced(valid, "\"kind\": \"bow\"", "\"kind\": \"fishing rod\"")),
+        ]
+        for (what, json) in broken {
+            let look = AvatarLook.read(recipeJSON: json)
+            XCTAssertTrue(look.isStandIn, "\(what) should give the stand-in")
+        }
+    }
+
+    func testTheStandInIsGoldWithBlueButtons() {
+        XCTAssertEqual(AvatarLook.standIn.main.hex, "#ebc141")
+        XCTAssertEqual(AvatarLook.standIn.second.hex, "#8faffc")
+    }
+
+    func testAnOldCodeAndAnUnknownOneGiveTheStandIn() {
+        XCTAssertNil(AvatarLook(code: "giraffe-00k8-0jeq"))
+        XCTAssertNil(AvatarLook(code: "unicorn-00k8-0jeq"))
+        XCTAssertNil(AvatarLook(code: ""))
+        XCTAssertTrue(AvatarLook.forCode("giraffe-00k8-0jeq").isStandIn)
+        XCTAssertTrue(AvatarLook.forCode("no-such-animal").isStandIn)
+        XCTAssertTrue(AvatarLook.forCode(nil).isStandIn)
+    }
+
+    func testTheFifteenReadyMadeAvatarsAreAvatarsNotStandIns() {
+        let rows = AvatarLook.readyMade.map { $0.map(\.code) }
+        XCTAssertEqual(rows, [
+            ["giraffe", "elephant", "rhino", "lion", "tiger"],
+            ["duck", "frog", "axolotl", "crocodile", "narwhal"],
+            ["hedgehog", "raccoon", "owl", "bat", "unicorn"],
+        ])
+        for look in rows.flatMap({ $0 }).map({ AvatarLook.forCode($0) }) {
+            XCTAssertFalse(look.isStandIn, look.code)
+        }
+    }
+}

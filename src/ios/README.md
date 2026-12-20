@@ -93,8 +93,7 @@ machine (`127.0.0.1` or `localhost`). For any other link the app explains why it
 camera, so paste the link there. VoiceOver calls the field "Link to your family's Marcel".
 
 **Create your Marcel (AVATAR-3).** Shows once, straight after pairing, to a member who never picked an avatar. Three
-steps. The avatar: "Shuffle" draws another animal in other colours, "Keep this animal" or "Keep these colours" holds one
-of the two, and three others can be taken instead. The name, at most 30 letters. The tone (plain, warm or playful), each
+steps. The avatar: "Shuffle" draws another of the fifteen ready-made animals, and three others can be taken instead. The name, at most 30 letters. The tone (plain, warm or playful), each
 with the same answer said its way; VoiceOver reads each as one button ("Plain. Short and to the point. For example: …"),
 and says "Selected" only for the chosen one. Each step is saved on the backend as it is left (`PATCH /assistant`), so an app
 closed halfway loses nothing. When a step cannot be saved, the reason shows and "Do this later" goes on to the
@@ -104,12 +103,12 @@ conversation. A second phone, or a backend that does not name the assistant, goe
 choice as above, with "Back" to leave it as it was. Notifications and Face ID (in the wireframe) are not there yet.
 
 **The member's avatar is everywhere:** the conversation, the sheet, the lock, and the cover in the app switcher. Its two
-colours are the app's colours. `.memberAvatar(_:)` in `RootView` sets both, once. Until one is picked, and for an animal this
-version cannot draw, it is the pink giraffe.
+colours are the app's colours. `.memberAvatar(_:)` in `RootView` sets both, once. Until one is picked, and for an avatar this
+version cannot read, it is the stand-in: two square eyes on gold.
 
 **The conversation.** A plain background, and the avatar centred at the top. Your messages on the right, in a
-soft tint of your Marcel's main colour (the pink giraffe's is `#e57fab`); the send
-button and "Try again" take its second colour (the giraffe's is `#49d1ae`). Marcel's
+soft tint of your Marcel's main colour; the send
+button and "Try again" take its second colour. Marcel's
 replies as plain text on the left, appearing word by word. When Marcel used a tool, one small grey line at the
 foot of the reply says so: "Working · 5 s · 1 step" while it lasts, "Worked 6 s · 1 step" after; tap it to see the
 steps. A small grey status under the avatar appears only for "answering", "out of reach" and "ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
@@ -294,7 +293,7 @@ accepted only for a backend on the same machine.
 | Package | Tests | What they cover |
 |---|---|---|
 | PixelKit | 49 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
-| AvatarKit | 66 | The nine animals against the prototype's recording, colours, the shuffle, an avatar in words, the live avatar on a screen; for the bundled giraffe: animation timing, states, sharp pixels |
+| AvatarKit | 32 | The fifteen ready-made animals as pictures (light and dark, standing and hopping), the rules every avatar keeps, reading a recipe (broken ones give the stand-in), an avatar in words, the live avatar on a screen, animation timing and states |
 | MarcelCore | 205 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far and its older pages (`before`), reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests |
 | MarcelChat | 303 | Sending, where the conversation stands as it grows (follows new words at the bottom, stays put further up), scrolling long and many answers without freezing (a screen that stands still for 20 s ends the run), scrolling up to the very first message page by page, the reader staying in place, a failed page tried again, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them |
 | MarcelWelcome | 20 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, and the look of each welcome step and the lock screen |
@@ -317,7 +316,7 @@ The October 2026 app (its code is in git history, about 42,000 lines) was the so
 **Brought over**
 
 - `PixelKit`, as it was, minus three components (see below). Fonts and their licence texts included.
-- `AvatarKit`: the view, the animation timing, the bundled giraffe.
+- `AvatarKit`: the view, the animation timing, the fifteen ready-made animals.
 - From the old welcome package: the welcome screen, the QR scanner, the Face ID lock.
 - From the old chat package: only small view pieces (the bubble row, the reply row).
 - The Keychain token store, the test runner, and the project file, trimmed to one target.
@@ -344,7 +343,6 @@ The October 2026 app (its code is in git history, about 42,000 lines) was the so
   with dark text. Every screen reads these from one setting (`memberLook`, set in `Marcel/App/RootView.swift`). Links in Marcel's replies are
   underlined in the text colour. The app icon is the same for every
   member: the two square eyes on gold.
-- The avatar thinks, works on its laptop while a tool runs, and talks while the words arrive. The giraffe's old bundled
-  picture sheet (`AvatarKit/Sources/AvatarKit/Resources/marcel-giraffe*.png`) is no longer shown by any screen.
+- The avatar thinks, works on its laptop while a tool runs, and talks while the words arrive.
 - The first conversation does not greet the new member or offer to connect a calendar (wireframe "Create: first").
 - The home-screen icon is a set of loose PNGs, so there is no dark or tinted icon.

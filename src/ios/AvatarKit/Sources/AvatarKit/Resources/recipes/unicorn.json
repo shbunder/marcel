@@ -1,0 +1,239 @@
+{
+ "version": 1,
+ "name": "unicorn",
+ "words": "a white unicorn with a lilac and pink mane, a golden horn and a flower",
+ "colours": {
+  "main": "#f5f0f9",
+  "extra": {
+   "e": "#c3a6ef",
+   "f": "#f2a9cf"
+  },
+  "app": {
+   "wheel": 330,
+   "shift": 15
+  }
+ },
+ "mouth": "drawn",
+ "face": {
+  "eyeL": [
+   12,
+   9
+  ],
+  "eyeR": [
+   18,
+   9
+  ],
+  "mouth": [
+   16,
+   15
+  ]
+ },
+ "accessory": {
+  "kind": "flower",
+  "w": 6,
+  "x": 21,
+  "y": 6
+ },
+ "parts": [
+  {
+   "x": 7,
+   "y": 29,
+   "blob": {
+    "w": 18,
+    "h": 3,
+    "letter": "S",
+    "top": [
+     3
+    ],
+    "bottom": [
+     3
+    ]
+   },
+   "outline": "none"
+  },
+  {
+   "x": 24,
+   "y": 18,
+   "rows": [
+    ".e.",
+    "ee.",
+    "efe",
+    "efe",
+    "eee",
+    ".ee",
+    ".e."
+   ],
+   "tag": "tail"
+  },
+  {
+   "x": 9,
+   "y": 18,
+   "blob": {
+    "w": 14,
+    "h": 11,
+    "letter": "b",
+    "top": [
+     3,
+     1
+    ],
+    "bottom": [
+     1
+    ]
+   },
+   "group": "body"
+  },
+  {
+   "x": 10,
+   "y": 22,
+   "blob": {
+    "w": 4,
+    "h": 8,
+    "letter": "b"
+   }
+  },
+  {
+   "x": 18,
+   "y": 22,
+   "blob": {
+    "w": 4,
+    "h": 8,
+    "letter": "b"
+   }
+  },
+  {
+   "x": 10,
+   "y": 29,
+   "rows": [
+    "EEEE"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 18,
+   "y": 29,
+   "rows": [
+    "EEEE"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 6,
+   "y": 6,
+   "rows": [
+    "...e",
+    "..ee",
+    ".eee",
+    ".eee",
+    ".efe",
+    "eefe",
+    "eefe",
+    "eeee",
+    "efee",
+    "efee",
+    "eeee",
+    ".eee",
+    ".ee.",
+    "..e."
+   ],
+   "mirror": true,
+   "group": "head"
+  },
+  {
+   "x": 15,
+   "y": -1,
+   "rows": [
+    ".y",
+    "yy",
+    "wy",
+    "yy",
+    "yw",
+    "yy"
+   ],
+   "group": "head"
+  },
+  {
+   "x": 9,
+   "y": 1,
+   "rows": [
+    ".b.",
+    "bbb",
+    "bib",
+    "bib",
+    "bbb",
+    "bbb"
+   ],
+   "mirror": true,
+   "group": "head",
+   "tag": "ear"
+  },
+  {
+   "x": 9,
+   "y": 5,
+   "blob": {
+    "w": 14,
+    "h": 14,
+    "letter": "b",
+    "top": [
+     3,
+     1,
+     0
+    ],
+    "bottom": [
+     0,
+     1,
+     2,
+     4
+    ]
+   },
+   "group": "head"
+  },
+  {
+   "x": 10,
+   "y": 5,
+   "rows": [
+    "........ee..",
+    ".....eeeeeee",
+    "..eeeeeeefee",
+    "eeeeee......",
+    "ee.........."
+   ],
+   "outline": "none",
+   "group": "head"
+  },
+  {
+   "x": 11,
+   "y": 12,
+   "blob": {
+    "w": 10,
+    "h": 6,
+    "letter": "c",
+    "top": [
+     1
+    ],
+    "bottom": [
+     0,
+     1,
+     3
+    ]
+   },
+   "outline": "none",
+   "group": "head"
+  },
+  {
+   "x": 10,
+   "y": 12,
+   "rows": [
+    "i..........i"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 13,
+   "y": 13,
+   "rows": [
+    "d....d"
+   ],
+   "outline": "none"
+  }
+ ]
+}
