@@ -1,0 +1,210 @@
+"""MAR-161: the app can ask for a member's conversation in pages, and for what changed after a number.
+
+`GET /conversation` gives the newest page with `latest`: the newest change's number and the entry it put in the
+conversation. `GET /conversation?after=<number>&after_entry=<entry>` gives what came after that number, each change
+with its messages, or `fits: false` when the phone's copy does not match the server's log (a restore from an older
+backup, or a conversation that was given another history since).
+"""
+
+import asyncio
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from pydantic_ai.conversation import Conversation
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
+from marcel_agent.conversations import CONVERSATION
+from marcel_agent.view_changes import Change
+from tests.support.app_driver import AppDriver
+
+ANN = {'Authorization': 'Bearer ann-app-token'}
+BEN = {'Authorization': 'Bearer ben-app-token'}
+
+
+def _get(marcel: AppDriver, query: str, headers: dict[str, str] = ANN) -> dict:
+    return marcel.client.get(f'/conversation?{query}', headers=headers).json()
+
+
+def _latest(page: dict) -> tuple[int, str | None]:
+    return page['latest']['number'], page['latest']['entry']
+
+
+def _exchange(said: str, answered: str) -> list:
+    return [ModelRequest(parts=[UserPromptPart(content=said)]), ModelResponse(parts=[TextPart(content=answered)])]
+
+
+def _keep(marcel: AppDriver, member: str, messages: list, scope: str | None = None) -> list:
+    store = marcel.conversations.of(member)
+    return asyncio.run(store.save(Conversation(conversation_id=member, messages=messages), scope=scope or member))
+
+
+def _first_message_id(marcel: AppDriver) -> str:
+    return _get(marcel, 'limit=200')['messages'][0]['id']
+
+
+def _texts(changes: list[dict]) -> list[str]:
+    return [str(change['messages']) for change in changes]
+
+
+def test_the_newest_page_says_the_number_and_entry_of_the_latest_change(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+
+    page = _get(marcel, 'limit=50')
+
+    number, entry = _latest(page)
+    assert number > 0
+    assert entry is not None
+
+
+def test_several_hundred_messages_page_back_to_the_very_first_message(marcel: AppDriver) -> None:
+    _keep(marcel, 'ann', [m for turn in range(300) for m in _exchange(f'Question {turn}', f'Answer {turn}')])
+
+    ids: list[str] = []
+    page = _get(marcel, 'limit=50')
+    ids[:0] = [message['id'] for message in page['messages']]
+    while page['older'] is not None:
+        page = _get(marcel, f'limit=50&before={page["older"]}')
+        ids[:0] = [message['id'] for message in page['messages']]
+
+    assert len(ids) == 600
+    assert len(set(ids)) == 600
+    assert page['messages'][0]['content'] == 'Question 0'
+
+
+def test_after_a_number_only_what_was_added_since_comes_back(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Before the phone looked')
+    number, entry = _latest(_get(marcel, 'limit=50'))
+
+    marcel.say('ann', 'Said since')
+    since = _get(marcel, f'after={number}&after_entry={entry}')
+
+    assert since['fits'] is True
+    assert since['latest']['number'] > number
+    assert [change['op'] for change in since['changes']] == ['add', 'add']
+    assert 'Said since' in _texts(since['changes'])[0]
+    assert 'Before the phone looked' not in str(since['changes'])
+
+
+def test_a_replaced_answer_is_removed_and_its_replacement_added(marcel: AppDriver) -> None:
+    saved = _keep(marcel, 'ann', _exchange('Tell me a joke', 'The first one'))
+    number, entry = _latest(_get(marcel, 'limit=50'))
+    store = marcel.conversations.of('ann')
+    record = asyncio.run(store.read_record('ann'))
+    assert record is not None
+    branched = asyncio.run(store.branch('ann', from_entry=saved[0].id, expected_revision=record.revision, scope='ann'))
+    branched.messages.append(ModelResponse(parts=[TextPart(content='The second one')]))
+    asyncio.run(store.save(branched, scope='ann'))
+
+    since = _get(marcel, f'after={number}&after_entry={entry}')
+
+    assert since['fits'] is True
+    removed, added = since['changes']
+    # The first answer left the history: its entry, and the one message it showed, are named.
+    assert (removed['op'], removed['entry'], removed['messages']) == ('remove', saved[1].id, [f'{saved[1].id}.0'])
+    # The second answer came in, with its text.
+    assert added['op'] == 'add'
+    assert [message['content'] for message in added['messages']] == ['The second one']
+
+
+def test_a_restore_from_an_older_backup_does_not_fit_a_copy_made_after_it(marcel: AppDriver, tmp_path: Path) -> None:
+    marcel.say('ann', 'Said before the backup')
+    database = marcel.conversations.members_dir / 'ann' / CONVERSATION
+    backup = tmp_path / 'backup.sqlite'
+    _copy(database, backup)
+    backup_number, backup_entry = _latest(_get(marcel, 'limit=50'))
+    marcel.say('ann', 'Said after the backup')
+    phone_number, phone_entry = _latest(_get(marcel, 'limit=50'))
+
+    _copy(backup, database)
+    since = _get(marcel, f'after={phone_number}&after_entry={phone_entry}')
+
+    assert since['fits'] is False
+    assert since['changes'] == []
+    assert _get(marcel, f'after={backup_number}&after_entry={backup_entry}')['fits'] is True
+
+
+def test_a_restore_that_was_said_past_does_not_fit_either(marcel: AppDriver, tmp_path: Path) -> None:
+    marcel.say('ann', 'Said before the backup')
+    database = marcel.conversations.members_dir / 'ann' / CONVERSATION
+    backup = tmp_path / 'backup.sqlite'
+    _copy(database, backup)
+    marcel.say('ann', 'Said after the backup')
+    phone_number, phone_entry = _latest(_get(marcel, 'limit=50'))
+
+    _copy(backup, database)
+    for turn in range(5):
+        marcel.say('ann', f'Said after the restore {turn}')
+    since = _get(marcel, f'after={phone_number}&after_entry={phone_entry}')
+
+    assert since['latest']['number'] > phone_number
+    assert since['fits'] is False
+    assert since['changes'] == []
+
+
+def test_a_copy_asking_for_a_number_the_server_never_gave_does_not_fit(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    number, _ = _latest(_get(marcel, 'limit=50'))
+
+    since = _get(marcel, f'after={number + 1000}&after_entry=made-up')
+
+    assert since['fits'] is False
+
+
+def test_from_number_zero_every_change_comes_back(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+
+    since = _get(marcel, 'after=0')
+
+    assert since['fits'] is True
+    assert len(since['changes']) >= 2
+    assert all(change['op'] == 'add' for change in since['changes'])
+
+
+def test_one_member_never_gets_anothers_changes(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Ann only')
+    number, entry = _latest(_get(marcel, 'limit=50'))
+    marcel.say('ben', 'Ben only')
+
+    since = _get(marcel, f'after={number}&after_entry={entry}', headers=ANN)
+    ben_page = _get(marcel, 'limit=50', headers=BEN)
+
+    assert 'Ben only' not in str(since)
+    assert 'Ann only' not in str(ben_page)
+    assert _get(marcel, f'after={number}&after_entry={entry}', headers=BEN)['fits'] is False
+
+
+def _copy(source: Path, target: Path) -> None:
+    """Copies a database whole, as SQLite's own backup does, so a write-ahead log is not left behind."""
+    with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(target)) as dst:
+        src.backup(dst)
+
+
+def _add_exchange(marcel: AppDriver, member: str, said: str, answered: str) -> None:
+    """Adds an exchange to the end of a member's conversation, as a turn does when it is saved."""
+    store = marcel.conversations.of(member)
+    conversation = asyncio.run(store.load(member, scope=member))
+    assert conversation is not None
+    conversation.messages.extend(_exchange(said, answered))
+    asyncio.run(store.save(conversation, scope=member))
+
+
+def test_a_message_saved_while_the_newest_page_is_read_is_not_lost(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The number is read first and the page after it, so what was saved in between is on the page or after the number.
+    marcel.say('ann', 'Before')
+    real_latest = marcel.conversations.changes.latest
+
+    def saved_between_the_two(member_id: str) -> Change | None:
+        _add_exchange(marcel, member_id, 'Saved meanwhile', 'Answer meanwhile')
+        return real_latest(member_id)
+
+    monkeypatch.setattr(marcel.conversations.changes, 'latest', saved_between_the_two)
+    page = _get(marcel, 'limit=50')
+    monkeypatch.undo()
+
+    number, entry = _latest(page)
+    since = _get(marcel, f'after={number}&after_entry={entry}')
+    assert 'Saved meanwhile' in str(page['messages']) or 'Saved meanwhile' in str(since['changes'])

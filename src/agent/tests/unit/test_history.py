@@ -46,6 +46,7 @@ def test_before_the_first_message_there_is_nothing_to_show(marcel: AppDriver) ->
         'running': False,
         'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
         'older': None,  # MAR-107: nothing before the first message
+        'latest': {'number': 0, 'entry': None},  # MAR-161: no change to the conversation yet
     }
 
 

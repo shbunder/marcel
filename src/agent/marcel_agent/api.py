@@ -1,10 +1,11 @@
 """What the app talks to."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
@@ -40,6 +41,7 @@ from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
+from marcel_agent.view_changes import Change
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -65,11 +67,20 @@ class _AssistantChange(BaseModel):
     avatar: str | None = None
 
 
+class _Latest(TypedDict):
+    # The number of the newest change to the conversation the app is shown, and the entry it put in (MAR-161).
+    # Number 0 and no entry when there has been no change yet.
+    number: int
+    entry: str | None
+
+
 class _ConversationSoFar(history.SoFar):
     # The member's own assistant as it is now, which the app shows wherever it speaks of it.
     assistant: _AssistantShown
     # Where the next older part begins (its `before`), or None when this is the very first message (MAR-107).
     older: str | None
+    # The newest page says it (MAR-161); the older pages leave it out.
+    latest: NotRequired[_Latest]
 
 
 def _assistant(member: Member) -> _AssistantShown:
@@ -414,12 +425,20 @@ async def _so_far(
 
 
 async def _newest_so_far(
-    answering: Answering, conversations: MemberConversations, turns: Turns, member: Member, *, limit: int
+    answering: Answering,
+    conversations: MemberConversations,
+    turns: Turns,
+    member: Member,
+    *,
+    limit: int,
 ) -> _ConversationSoFar:
     """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
     # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
     # both, never in neither (JOB-2b).
     waiting = _waiting(answering.jobs, member)
+    # The newest change is read before the page: what is saved meanwhile is then on the page or after the number,
+    # never in neither (MAR-161).
+    latest = await asyncio.to_thread(conversations.changes.latest, member.id)
     # Also before it: of a turn that ends meanwhile the app then hears "still answering", never "not there, and not
     # answering", after which it would send the message again (MAR-98).
     running = turns.running(member.id)
@@ -429,7 +448,7 @@ async def _newest_so_far(
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
-    return {**so_far, 'older': older, 'assistant': _assistant(member)}
+    return {**so_far, 'older': older, 'assistant': _assistant(member), 'latest': _latest_shown(latest)}
 
 
 async def _earlier_so_far(
@@ -440,6 +459,45 @@ async def _earlier_so_far(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
     return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member)}
+
+
+def _latest_shown(change: Change | None) -> _Latest:
+    return {'number': 0, 'entry': None} if change is None else {'number': change.number, 'entry': change.entry}
+
+
+class _ChangesSince(TypedDict):
+    # Whether the app's copy is the server's (MAR-161). When not, `changes` is empty and the app fills its copy again.
+    fits: bool
+    latest: _Latest
+    changes: list[dict[str, object]]
+
+
+async def _changes_since(
+    conversations: MemberConversations, member: Member, *, after: int, after_entry: str | None
+) -> _ChangesSince:
+    """What came after the number `after` (MAR-161). `fits` is false when the phone's copy is not the server's: it
+    then drops the copy and fills it again from the newest page."""
+    since = await asyncio.to_thread(conversations.changes.since, member.id, after, after_entry)
+    latest = _latest_shown(since.latest)
+    if since.changes is None:
+        return {'fits': False, 'latest': latest, 'changes': []}
+    store = conversations.of(member.id)
+    shown = [await _change_shown(store, change) for change in since.changes]
+    return {'fits': True, 'latest': latest, 'changes': shown}
+
+
+async def _change_shown(store: Any, change: Change) -> dict[str, object]:
+    """One change as the app is given it: an entry that came in with its messages, one that left with the ids of
+    the messages it showed. An entry the store no longer holds has no messages to name."""
+    try:
+        entry = await store.read_entry(change.entry)
+    except KeyError:
+        entry = None
+    shown = history.for_the_app([] if entry is None else [entry])
+    base: dict[str, object] = {'number': change.number, 'op': change.op, 'entry': change.entry}
+    if change.op == 'add':
+        return {**base, 'messages': shown['messages'], 'times': shown['times']}
+    return {**base, 'messages': [message['id'] for message in shown['messages']]}
 
 
 def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
@@ -526,14 +584,25 @@ def _conversation(
         credentials: _Credentials,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         before: Annotated[str | None, Query(max_length=64)] = None,
-    ) -> _ConversationSoFar:
+        after: Annotated[int | None, Query(ge=0)] = None,
+        after_entry: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> _ConversationSoFar | _ChangesSince:
         """The newest part of the member's conversation, for an app that is starting or has been away.
 
         Nothing is asked of the model. `limit` counts stored messages, newest last. With `before` (an `older` of an
         earlier answer), the part just before it, so the app can scroll back to the very first message (MAR-107).
-        `older` is where the next older part begins, or null when there is nothing older.
+        `older` is where the next older part begins, or null when there is nothing older. `latest` is the number of
+        the newest change and its entry (MAR-161).
+
+        With `after` (a number, and `after_entry`, the entry that number put in the app's copy), only what came
+        after it: each change, added (`add`, with its messages) or left (`remove`, with the ids of its messages).
+        `fits` is false when the app's copy is not the server's (a restore from an older backup); then the app
+        drops its copy and fills it again. `limit` and `before` are not used then.
         """
-        return await _so_far(answering, conversations, turns, member_for(credentials), limit=limit, before=before)
+        member = member_for(credentials)
+        if after is not None:
+            return await _changes_since(conversations, member, after=after, after_entry=after_entry)
+        return await _so_far(answering, conversations, turns, member, limit=limit, before=before)
 
     return door
 
