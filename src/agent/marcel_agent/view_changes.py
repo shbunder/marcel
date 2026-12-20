@@ -137,10 +137,18 @@ def _since(db: sqlite3.Connection, after: int, after_entry: str | None) -> Since
     latest = _latest(db)
     if after and not _is_the_same(db, after, after_entry):
         return Since(latest, None)
-    rows = db.execute('SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number', (after,))
+    rows = db.execute(
+        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
+        'SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number',  # pragma: no mutate
+        (after,),
+    )
     return Since(latest, [Change(*row) for row in rows])
 
 
 def _is_the_same(db: sqlite3.Connection, number: int, entry: str | None) -> bool:
-    row = db.execute('SELECT 1 FROM view_changes WHERE number = ? AND entry = ?', (number, entry)).fetchone()
+    row = db.execute(
+        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161).
+        'SELECT 1 FROM view_changes WHERE number = ? AND entry = ?',  # pragma: no mutate
+        (number, entry),
+    ).fetchone()
     return row is not None

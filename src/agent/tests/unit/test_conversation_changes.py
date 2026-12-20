@@ -8,13 +8,17 @@ backup, or a conversation that was given another history since).
 
 import asyncio
 import sqlite3
+import threading
+import time
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 
 import pytest
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
+from marcel_agent.backup import back_up
 from marcel_agent.conversations import CONVERSATION
 from marcel_agent.view_changes import Change
 from tests.support.app_driver import AppDriver
@@ -208,3 +212,128 @@ def test_a_message_saved_while_the_newest_page_is_read_is_not_lost(
     number, entry = _latest(page)
     since = _get(marcel, f'after={number}&after_entry={entry}')
     assert 'Saved meanwhile' in str(page['messages']) or 'Saved meanwhile' in str(since['changes'])
+
+
+def test_the_nightly_backup_takes_the_change_log_along_and_a_restore_does_not_fit_a_newer_copy(
+    marcel: AppDriver, tmp_path: Path
+) -> None:
+    # ADR-026, point 7: the backup holds the change log with the conversation, so a restore brings back the old numbers.
+    marcel.say('ann', 'Said before the backup')
+    # The data folder keeps the members' folders under members/, as the server does; the fixture's are elsewhere.
+    data = tmp_path / 'data'
+    data.mkdir()
+    (data / 'members').symlink_to(marcel.conversations.members_dir, target_is_directory=True)
+    back_up(data, tmp_path / 'backups', day=date(2026, 12, 19), keep=14)
+    backup_number, backup_entry = _latest(_get(marcel, 'limit=50'))
+    marcel.say('ann', 'Said after the backup')
+    phone_number, phone_entry = _latest(_get(marcel, 'limit=50'))
+    marcel.say('ann', 'And more, so the server is past the phone')
+    assert _latest(_get(marcel, 'limit=50'))[0] > phone_number
+
+    # The owner puts the backup's conversation back.
+    restored = tmp_path / 'backups' / '2026-12-19' / 'members' / 'ann' / CONVERSATION
+    _copy(restored, marcel.conversations.members_dir / 'ann' / CONVERSATION)
+
+    assert _get(marcel, f'after={phone_number}&after_entry={phone_entry}')['fits'] is False
+    assert _get(marcel, f'after={backup_number}&after_entry={backup_entry}')['fits'] is True
+
+
+def test_a_read_waits_for_another_writer_and_gives_the_right_number(marcel: AppDriver) -> None:
+    # A save by the library holds the database for a moment; the read waits for it and is not refused as locked.
+    marcel.say('ann', 'Before the lock')
+    database = marcel.conversations.members_dir / 'ann' / CONVERSATION
+    holder = sqlite3.connect(database, isolation_level=None, timeout=5)
+    holder.execute('BEGIN IMMEDIATE')
+    result: list[dict] = []
+    reader = threading.Thread(target=lambda: result.append(_get(marcel, 'limit=50')))
+    reader.start()
+    time.sleep(0.5)
+    holder.execute('COMMIT')
+    holder.close()
+    reader.join(timeout=20)
+
+    assert len(result) == 1
+    assert _latest(result[0])[0] > 0
+    assert len(result[0]['messages']) == 2
+
+
+def test_reads_and_saves_at_the_same_time_leave_the_log_whole(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Before the threads')
+    store = marcel.conversations.of('ann')
+    errors: list[BaseException] = []
+
+    def save(turn: int) -> None:
+        try:
+            _add_exchange(marcel, 'ann', f'Said at once {turn}', f'Answer at once {turn}')
+        except BaseException as error:  # pragma: no mutate  # the test reports what escaped
+            errors.append(error)
+
+    def read() -> None:
+        try:
+            for _ in range(5):
+                _get(marcel, 'limit=50')
+        except BaseException as error:  # pragma: no mutate  # the test reports what escaped
+            errors.append(error)
+
+    # The app's turns for one member come one after the other, so one writer; the readers run beside it.
+    threads = [threading.Thread(target=lambda: [save(turn) for turn in range(10)])]
+    threads += [threading.Thread(target=read) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert errors == []
+
+    # Everything the store holds is in the log exactly once: a read from the start gives each message once.
+    everything = _get(marcel, 'after=0')
+    added = [change['entry'] for change in everything['changes'] if change['op'] == 'add']
+    assert len(added) == len(set(added))
+    assert everything['latest']['number'] == len(everything['changes'])
+    kept = asyncio.run(store.load_entries('ann', scope='ann'))
+    assert kept is not None
+    assert len(added) == len(kept)
+
+
+def test_a_member_who_never_spoke_has_no_changes_and_a_copy_from_zero_fits(marcel: AppDriver) -> None:
+    # Nothing is kept for Ben yet: from number 0 his copy fits and is given nothing; from any other number it does not.
+    assert _get(marcel, 'after=0', headers=BEN) == {
+        'fits': True,
+        'latest': {'number': 0, 'entry': None},
+        'changes': [],
+    }
+    assert _get(marcel, 'after=3&after_entry=made-up', headers=BEN)['fits'] is False
+
+
+def test_each_change_says_its_number_operation_entry_messages_and_times(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+
+    changes = _get(marcel, 'after=0')['changes']
+
+    assert [change['number'] for change in changes] == [1, 2]
+    assert [change['op'] for change in changes] == ['add', 'add']
+    assert set(changes[0]) == {'number', 'op', 'entry', 'messages', 'times'}
+    assert [message['content'] for message in changes[0]['messages']] == ['Hello']
+    assert list(changes[0]['times']) == [changes[0]['messages'][0]['id']]
+
+
+def test_a_change_whose_entry_the_store_no_longer_holds_names_no_messages(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = _keep(marcel, 'ann', _exchange('Tell me a joke', 'The first one'))
+    number, entry = _latest(_get(marcel, 'limit=50'))
+    store = marcel.conversations.of('ann')
+    record = asyncio.run(store.read_record('ann'))
+    assert record is not None
+    branched = asyncio.run(store.branch('ann', from_entry=saved[0].id, expected_revision=record.revision, scope='ann'))
+    branched.messages.append(ModelResponse(parts=[TextPart(content='The second one')]))
+    asyncio.run(store.save(branched, scope='ann'))
+
+    async def gone(entry_id: str) -> None:
+        raise KeyError(entry_id)
+
+    monkeypatch.setattr(store, 'read_entry', gone)
+    since = _get(marcel, f'after={number}&after_entry={entry}')
+
+    assert since['fits'] is True
+    removed = since['changes'][0]
+    assert (removed['op'], removed['entry'], removed['messages']) == ('remove', saved[1].id, [])

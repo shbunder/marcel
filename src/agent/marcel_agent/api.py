@@ -482,17 +482,21 @@ async def _changes_since(
     if since.changes is None:
         return {'fits': False, 'latest': latest, 'changes': []}
     store = conversations.of(member.id)
-    shown = [await _change_shown(store, change) for change in since.changes]
+    # The conversation is read once, not an entry at a time: a store call per change is slow for a long one.
+    current = {entry.id: entry for entry in await store.load_entries(member.id, scope=member.id) or []}
+    shown = [await _change_shown(store, change, current) for change in since.changes]
     return {'fits': True, 'latest': latest, 'changes': shown}
 
 
-async def _change_shown(store: Any, change: Change) -> dict[str, object]:
+async def _change_shown(store: Any, change: Change, current: dict[str, Any]) -> dict[str, object]:
     """One change as the app is given it: an entry that came in with its messages, one that left with the ids of
     the messages it showed. An entry the store no longer holds has no messages to name."""
-    try:
-        entry = await store.read_entry(change.entry)
-    except KeyError:
-        entry = None
+    entry = current.get(change.entry)
+    if entry is None:
+        try:
+            entry = await store.read_entry(change.entry)
+        except KeyError:
+            entry = None
     shown = history.for_the_app([] if entry is None else [entry])
     base: dict[str, object] = {'number': change.number, 'op': change.op, 'entry': change.entry}
     if change.op == 'add':
