@@ -47,6 +47,9 @@ class MadeUpFamily:
         self._started = self._start()
         try:
             self._wait_until_up()
+            # Built around its day before anything reads it: until a reset, the service holds the real day's
+            # world, and a task that reads the world first (next_monday) would read the wrong week.
+            self.reset()
         except BaseException:
             self.stop()
             raise
