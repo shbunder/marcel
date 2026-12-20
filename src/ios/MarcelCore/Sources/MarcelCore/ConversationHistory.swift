@@ -139,7 +139,8 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
-    var waiting: Set<String> = []
+    /// The tool calls nobody answered yet, by call id, with the tool's name.
+    var waiting: [String: String] = [:]
     var last: Date?
 
     init(id: String, time: Date?, asked: Date?) {
@@ -152,19 +153,25 @@ private struct ReplySoFar {
         if let text = message.content, !text.isEmpty { paragraphs.append(text) }
         for call in message.toolCalls ?? [] {
             steps.append(call.function.name)
-            waiting.insert(call.id)
+            waiting[call.id] = call.function.name
         }
         last = time ?? last
     }
 
     mutating func answered(_ call: String?, at time: Date?) {
-        if let call { waiting.remove(call) }
+        if let call { waiting[call] = nil }
         last = time ?? last
     }
 
     func row(assistant: String) -> ChatMessage {
-        // A tool call nobody answered is one that waits for the member's say-so.
-        let shown = waiting.isEmpty ? paragraphs : paragraphs + [Reply.approvalsComeLater(assistant: assistant)]
+        // A tool call nobody answered waits for the member's say-so, or else for the phone (MAR-120). An open
+        // approval is what the member must answer, so its sentence alone shows (MAR-121 review).
+        var shown = paragraphs
+        if waiting.values.contains(where: { !PhoneAnswer.tools.contains($0) }) {
+            shown.append(Reply.approvalsComeLater(assistant: assistant))
+        } else if waiting.values.contains(where: PhoneAnswer.tools.contains) {
+            shown.append(Reply.waitingForThePhone)
+        }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
                            jobLines: jobLines)

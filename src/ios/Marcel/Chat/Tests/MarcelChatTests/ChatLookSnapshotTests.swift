@@ -5,7 +5,7 @@ import XCTest
 
 @testable import MarcelChat
 
-/// The look of the conversation's small labels and of the sheet behind the avatar, light and dark, compared with the
+/// The look of the conversation's small labels and of the sheet behind the avatar, compared with the
 /// PNGs in `__Snapshots__`.
 @MainActor
 final class ChatLookSnapshotTests: XCTestCase {
@@ -29,6 +29,21 @@ final class ChatLookSnapshotTests: XCTestCase {
         }.padding(16)), named: "ChatLabels", variants: [.light, .dark], padding: 0)
     }
 
+    /// MAR-108: the status word under the avatar stays readable with a full line of text behind it, as the blur band
+    /// leaves it at its foot. The text here is sharp, which is the case that failed.
+    func testTheStatusWordReadsOverAFullLineOfText() {
+        Snapshot.assert(Ground(content: ZStack {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(0..<5, id: \.self) { _ in
+                    Text("Your message is here, a full line of text that runs right across the place the word stands.")
+                        .font(.body)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            StatusWord(text: "out of reach")
+        }.padding(16)), named: "ChatStatusOverText", padding: 0)
+    }
+
     func testTheSheetBehindTheAvatar() {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!,
                                   pairedAt: Date(timeIntervalSince1970: 1_797_066_000))
@@ -36,6 +51,7 @@ final class ChatLookSnapshotTests: XCTestCase {
                                       locale: Locale(identifier: "en_GB"),
                                       timeZone: TimeZone(identifier: "Europe/Brussels")!)
         Snapshot.assert(Ground(content: PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in })),
-                        named: "PhoneSheet", variants: [.light, .dark], padding: 0)
+                        named: "PhoneSheet", variants: Snapshot.Variant.allCases + [.largestOrdinaryText, .firstLargeText],
+                        padding: 0)
     }
 }
