@@ -735,7 +735,7 @@ TRIES_AGAIN = 25.0
 every 15 seconds."""
 
 
-REFUSED = 2.0
+RELAY_CLOSED_WAIT = 2.0
 """Seconds after which a message has surely met the closed relay."""
 
 
@@ -754,7 +754,7 @@ def opened_out_of_reach(t: Tester) -> None:
     t.restart()
     t.see("Marcel, out of reach")
     t.send("Are you back")
-    t.phone.sleep(REFUSED)
+    t.phone.sleep(RELAY_CLOSED_WAIT)
     t.back_in_reach()
     t.see("That didn't work.", timeout=OUT_OF_REACH)
     t.see("Heard 1. Last: Nora has swimming at five", timeout=TRIES_AGAIN)
@@ -842,7 +842,7 @@ def phone_answer_lost(t: Tester) -> None:
 
 IN_TIME = 15.0
 """Seconds the phone may take to answer a question about the place, whatever iOS does."""
-REFUSED = "The member has not allowed Marcel to see where this phone is."
+LOCATION_REFUSED = "The member has not allowed Marcel to see where this phone is."
 NO_POSITION = "This phone could not tell where it is just now."
 
 
@@ -857,7 +857,7 @@ def where_you_are(t: Tester) -> None:
     t.paired()
     t.position()
     t.location_is(allowed=False)
-    ask("Is it dry where I am", REFUSED)
+    ask("Is it dry where I am", LOCATION_REFUSED)
     t.see("Heard 1. Last: Is it dry where I am")
     t.location_is(allowed=True)
     ask("Is it warm where I am", NO_POSITION)
