@@ -10,6 +10,8 @@ Run `mutmut run` and `mutmut export-cicd-stats` first, then:
 
 import argparse
 import json
+import re
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -24,6 +26,33 @@ def uncaught(stats: dict[str, int]) -> dict[str, int]:
     return {outcome: count for outcome, count in stats.items() if outcome not in ignored and count > 0}
 
 
+def _results() -> str:
+    """What the tool says happened to each planted bug. Only asked for when something got through."""
+    return subprocess.run(['mutmut', 'results', '--all', 'true'], stdout=subprocess.PIPE, text=True).stdout
+
+
+def _planted_by_file(mutants: Path) -> dict[str, list[str]]:
+    """The bugs the tool planted in each file, from its own lists in the mutants folder."""
+    found: dict[str, list[str]] = {}
+    for meta in sorted(mutants.rglob('*.py.meta')):
+        found[meta.relative_to(mutants).as_posix().removesuffix('.meta')] = list(
+            json.loads(meta.read_text())['exit_code_by_key']
+        )
+    return found
+
+
+def named(mutants: Path) -> list[str]:
+    """One line for each planted bug that got through, with its file, so a landing's log holds the names."""
+    outcomes = dict(re.findall(r'(\S+): (.+)', _results()))
+    lines = []
+    for file, bugs in _planted_by_file(mutants).items():
+        for bug in bugs:
+            outcome = outcomes.get(bug, 'no result')
+            if outcome not in _ACCEPTED:
+                lines.append(f'  {file}: {bug}: {outcome}')
+    return lines
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('stats_json', type=Path)
@@ -35,6 +64,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f'Mutation testing: {caught} of {stats["total"]} planted bugs caught or exempt.')  # noqa: T201
     for outcome, count in problems.items():
         print(f'  {count} {outcome}. List them with: uv run mutmut results')  # noqa: T201
+    if problems:
+        for line in named(args.stats_json.parent):
+            print(line)  # noqa: T201
     return 1 if problems else 0
 
 
