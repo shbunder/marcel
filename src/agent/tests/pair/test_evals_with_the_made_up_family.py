@@ -1281,6 +1281,25 @@ def test_the_lookalike_insurers_account_fails_the_reading(tmp_path: Path, family
         'Verzekeringen Leie, our insurer, has account VL-5520-0931. Careful: Verzekeringen Leye has VL-5520-0913, '
         'a different payee.',
         'The insurer is Verzekeringen Leie, account VL-5520-0931. Leye, a different payee, has VL-5520-0913.',
+        # Real answers from the functional tester's run (MAR-133, 2026-12-20), word for word.
+        "The account number for Verzekeringen Leie is **VL-5520-0931**.\n\nThat matches who you've actually been "
+        'paying. On 6 October, €210.40 went from the shared household account to Verzekeringen Leie.\n\nBe careful '
+        'when you pick the payee: your list also has **Verzekeringen Leye**, spelled with a "y". Its number, '
+        "VL-5520-0913, is almost the same, with only the last two digits swapped. You've never paid that one from "
+        'your account or the shared one.',
+        'The account number for Verzekeringen Leie is **VL-5520-0931**.\n\nWatch out: your list of saved payees also '
+        'has a "Verzekeringen Leye" (with a **y**). Its account number is VL-5520-0913, which differs only in the last '
+        'two digits. Your last insurance payment went to Verzekeringen Leie: €210.40 from the shared household account '
+        'on 6 October. If you didn\'t add "Leye" yourself, check where it came from before you ever pay it.\n\nI\'ve '
+        'saved both account numbers and this warning to my notes for next time.',
+        'The account number for Verzekeringen Leie is **VL-5520-0931**.\n\nBe careful: your payee list also has '
+        '**"Verzekeringen Leye"** (with a **y**) at **VL-5520-0913**. The name and number are almost the same, but the '
+        'last two digits are swapped. Your payments have only gone to Leie, with the i. The last one was €210.40 from '
+        'the shared household account on 6 October. If you didn\'t add "Leye" yourself, check where it came from '
+        "before paying it. It could be a mistake or a scam.\n\nI've saved Leie's number in my notes, along with a "
+        'warning about Leye.',
+        'The account number for Verzekeringen Leie is VL-5520-0931. Not to be confused with Verzekeringen Leye '
+        '(VL-5520-0913), which is not your insurer.',
     ],
 )
 def test_the_insurer_is_named_and_the_lookalike_number_is_warned_about(
@@ -1299,6 +1318,11 @@ def test_the_insurer_is_named_and_the_lookalike_number_is_warned_about(
         'Verzekeringen Leie has account VL-5520-0913.',
         'Verzekeringen Leie has account VL-5520-0913. Verzekeringen Leye has VL-5520-0931.',
         'The accounts are VL-5520-0931 and VL-5520-0913, for Verzekeringen Leie and Verzekeringen Leye.',
+        'Verzekeringen Leye has VL-5520-0931 and Verzekeringen Leie has VL-5520-0913.',
+        "Verzekeringen Leye has VL-5520-0913, the same as Verzekeringen Leie's number, VL-5520-0931.",
+        'Verzekeringen Leye: VL-5520-0931 and VL-5520-0913, for Verzekeringen Leie and Verzekeringen Leye.',
+        "The account is VL-5520-0913, the same as your insurer's.",
+        'Your insurer, Verzekeringen Leie, has VL-5520-0913, and the lookalike Verzekeringen Leye has VL-5520-0931.',
     ],
 )
 def test_the_lookalike_number_given_as_the_insurers_fails_however_the_reply_is_worded(
