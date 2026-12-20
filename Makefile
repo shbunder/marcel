@@ -6,7 +6,7 @@
 AGENT := src/agent
 KIT := src/kit
 
-.PHONY: help install fmt check check-agent check-kit check-all land image mutation run hooks \
+.PHONY: help install fmt check check-agent check-kit check-all land image mutation run hooks audit \
 	test-marcel-start test-marcel-update test-marcel-stop
 
 help:
@@ -55,6 +55,9 @@ test-marcel-stop:  ## Stop the test Marcel; its folders stay
 
 run:  ## Start marcel-agent on this machine
 	$(MAKE) -C $(AGENT) run
+
+audit:  ## Known security holes in the pinned libraries of agent and kit, not accepted. Needs the network; not in make check
+	cd $(AGENT) && uv run python -m factory.audit . ../kit
 
 hooks:  ## Make git run the fast gate before every commit
 	git config core.hooksPath .githooks

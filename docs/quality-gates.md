@@ -94,6 +94,16 @@ Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 3. Marcel may not import libraries for outside services (Google, Microsoft, Slack, mail, calendar) or
    for starting programs. That code belongs in the connection service.
 
+### Known security holes in the pinned libraries
+
+`make audit` asks pip-audit, which asks osv.dev, a public list of known holes, about every library
+pinned in `src/agent/uv.lock` and `src/kit/uv.lock` (155 and 84 packages today, all checked). It sends
+only library names and versions, and needs the network, so it is not part of `make check`. It fails on
+any known hole that is not accepted. Accepted holes are listed in `src/agent/factory/accepted_holes.toml`,
+each with a package, the hole's id, a reason, and a `review_by` date. `review_by` is the last day the
+hole is accepted: on that day it still passes, and from the day after it fails again. Today nothing is accepted: at 2026-12-19 no hole was known. Its code is `src/agent/factory/audit.py`.
+If the network is down, `make audit` says it could not run and exits with 2; that is not a clean result.
+
 ## When a gate fails
 
 | Gate | What to do |

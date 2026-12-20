@@ -33,6 +33,7 @@ dev = [
     "types-pyyaml>=6.0.12.20261217",
     "zxing-cpp>=2.3",
     "types-qrcode>=8.3.0.20261218",
+    "pip-audit>=2.10.1",
 ]
 
 [tool.pytest.ini_options]
