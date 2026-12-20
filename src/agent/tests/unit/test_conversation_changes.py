@@ -239,9 +239,29 @@ def test_the_nightly_backup_takes_the_change_log_along_and_a_restore_does_not_fi
     assert _get(marcel, f'after={backup_number}&after_entry={backup_entry}')['fits'] is True
 
 
-def test_a_read_waits_for_another_writer_and_gives_the_right_number(marcel: AppDriver) -> None:
-    # A save by the library holds the database for a moment; the read waits for it and is not refused as locked.
+def test_a_read_with_nothing_new_does_not_wait_for_another_writer(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MAR-175: a read writes only when something is new to write down, so it takes no write lock when nothing is.
     marcel.say('ann', 'Before the lock')
+    _get(marcel, 'limit=50')
+    monkeypatch.setattr(view_changes, '_BUSY_SECONDS', 0.1)
+    database = marcel.conversations.members_dir / 'ann' / CONVERSATION
+    holder = sqlite3.connect(database, isolation_level=None)
+    holder.execute('BEGIN IMMEDIATE')
+    try:
+        page = _get(marcel, 'limit=50')
+    finally:
+        holder.execute('ROLLBACK')
+        holder.close()
+
+    assert len(page['messages']) == 2
+
+
+def test_a_read_with_something_new_waits_for_another_writer_and_gives_the_right_number(marcel: AppDriver) -> None:
+    # A save by the library holds the database for a moment; a read that must write waits for it and is not refused.
+    marcel.say('ann', 'Before the lock')
+    _add_exchange(marcel, 'ann', 'Not yet in the log', 'Answer not yet in the log')
     database = marcel.conversations.members_dir / 'ann' / CONVERSATION
     holder = sqlite3.connect(database, isolation_level=None, timeout=5)
     holder.execute('BEGIN IMMEDIATE')
@@ -255,7 +275,7 @@ def test_a_read_waits_for_another_writer_and_gives_the_right_number(marcel: AppD
 
     assert len(result) == 1
     assert _latest(result[0])[0] > 0
-    assert len(result[0]['messages']) == 2
+    assert len(result[0]['messages']) == 4
 
 
 def test_reads_and_saves_at_the_same_time_leave_the_log_whole(marcel: AppDriver) -> None:
@@ -266,14 +286,14 @@ def test_reads_and_saves_at_the_same_time_leave_the_log_whole(marcel: AppDriver)
     def save(turn: int) -> None:
         try:
             _add_exchange(marcel, 'ann', f'Said at once {turn}', f'Answer at once {turn}')
-        except BaseException as error:  # pragma: no mutate  # the test reports what escaped
+        except BaseException as error:
             errors.append(error)
 
     def read() -> None:
         try:
             for _ in range(5):
                 _get(marcel, 'limit=50')
-        except BaseException as error:  # pragma: no mutate  # the test reports what escaped
+        except BaseException as error:
             errors.append(error)
 
     # The app's turns for one member come one after the other, so one writer; the readers run beside it.
@@ -376,3 +396,27 @@ def test_a_read_gives_up_when_another_writer_keeps_the_database_longer_than_the_
 def test_a_member_who_never_spoke_does_not_fit_any_number_but_zero(marcel: AppDriver) -> None:
     # Asked first, before anything else creates the member's database: the copy does not fit, whatever number it says.
     assert _get(marcel, 'after=3&after_entry=made-up', headers=BEN)['fits'] is False
+
+
+def test_a_write_that_fails_halfway_is_rolled_back_and_the_next_read_writes_all_of_it(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MAR-161: a failed write leaves the log as it was, with no number used up, and the next read writes it whole.
+    _keep(marcel, 'ann', _exchange('Hello there', 'Hi'))
+    real_write = view_changes._write
+    calls: list[str] = []
+
+    def fail_on_the_second(db: sqlite3.Connection, op: str, entry: str) -> None:
+        calls.append(entry)
+        if len(calls) == 2:
+            raise RuntimeError('disk full')
+        real_write(db, op, entry)
+
+    monkeypatch.setattr(view_changes, '_write', fail_on_the_second)
+    with pytest.raises(RuntimeError, match='disk full'):
+        _get(marcel, 'limit=50')
+    monkeypatch.undo()
+
+    changes = _get(marcel, 'after=0')['changes']
+
+    assert [change['number'] for change in changes] == [1, 2]
