@@ -194,12 +194,24 @@ class _Landing:
         done = _try_git(self.tree, 'diff', '--name-only', '--no-renames', '-z', *between)
         return done.stdout.split('\0')[:-1] if done.returncode == 0 else None
 
+    def _brought(self, main: str, branch: str) -> list[str] | None:
+        """The files the branch brings to main: the branch merged onto main, compared with main. Not
+        `main...branch`, which picks one of several common points and so counts main's own changes
+        since then as the branch's. A clash still gives a tree, with the clashing files in it, so the
+        app files that clash are seen too. None when git cannot merge at all."""
+        # Not mutated (MAR-155): git 2.43 prints the same tree without --write-tree, for a clean merge
+        # and for a clash alike, so no test can tell the two apart.
+        written = _try_git(self.tree, 'merge-tree', '--write-tree', main, branch).stdout.split()  # pragma: no mutate
+        if not written:
+            return None
+        return self._changed(main, written[0])
+
     def _needs_a_mac(self, branches: Sequence[str]) -> bool:
-        """Looks at each branch on its own: one that clashes would not be in the merged folder."""
+        """Looks at each branch on its own: a clash is not in the merged folder, so only what it brings decides."""
         if shutil.which('xcodebuild'):
             return False
         main = self._newest_main()
-        return any(_touches(self._changed(f'{main}...{branch}'), 'src/ios/') for branch in branches)
+        return any(_touches(self._brought(main, branch), 'src/ios/') for branch in branches)
 
     def _push(self, base: str) -> bool:
         """What was checked goes to main. Words that came to main meanwhile are taken in first."""
