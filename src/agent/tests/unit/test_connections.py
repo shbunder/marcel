@@ -49,6 +49,7 @@ from marcel_agent.connections import (
     KitService,
     MembersToken,
     SignedNote,
+    _Gateway,
     connections_toolset,
     declared,
     gateway_not_answering,
@@ -1695,6 +1696,92 @@ def test_a_gateway_that_goes_down_between_two_messages_is_told_as_a_line_and_wha
     # was offered, so a call to a tool the member's earlier turns used ended the turn as an unknown tool.
     assert [tool.name for tool in first_tools] == ['search_tools']
     assert [tool.name for tool in second_tools] == ['search_tools']
+
+
+class OwnersGateway:
+    """A gateway in this process with one tool for the owner alone, which marks it as a kit's (its audience
+    is read from `marcel/for` only then), and one tool for everyone. It can be stopped."""
+
+    def __init__(self) -> None:
+        server = MCPServer('owners-gateway')
+
+        @server.tool(
+            annotations=mcp_types.ToolAnnotations(read_only_hint=True),
+            meta={'marcel/for': 'owner', 'marcel/group': 'admin', 'marcel/summary': 'Owner only'},
+        )
+        def owner_tool() -> str:
+            """Only the owner may have this."""
+            return 'secret, says the gateway'
+
+        @server.tool(
+            annotations=mcp_types.ToolAnnotations(read_only_hint=True),
+            meta={'marcel/for': 'everyone', 'marcel/group': 'weather', 'marcel/summary': 'Weather'},
+        )
+        def weather_forecast() -> str:
+            """The weather where the family lives."""
+            return 'sunny, says the gateway'
+
+        held = hold_a_port()
+        self.url = f'{address_of(held)}/mcp'
+        self._server = uvicorn.Server(uvicorn.Config(server.streamable_http_app(), log_level='warning'))
+        self._running = threading.Thread(target=self._server.run, kwargs={'sockets': [held]}, daemon=True)
+        self._running.start()
+        deadline = time.monotonic() + 10
+        while not self._server.started:
+            assert time.monotonic() < deadline, 'the owners gateway did not start'
+            time.sleep(0.02)
+
+    def stop(self) -> None:
+        self._server.should_exit = True
+        self._running.join(timeout=10)
+
+
+def test_a_gateway_that_is_down_keeps_offering_only_what_its_kit_audience_allows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While the gateway is down, its remembered tools keep the audience it declared when it answered: a
+    kit's owner-only tool is not found by a member (MAR-170). A gateway that is not a kit reads every tool as
+    for everyone, so the same tool would be found: the test tells the two apart."""
+    monkeypatch.setattr(_Gateway, '_is_kit', lambda self: True)
+    gateway = OwnersGateway()
+    search = ('search_tools', {'queries': ['weather', 'owner']})
+    try:
+        seen = _turns(
+            [],
+            [connections_toolset(gateway.url)],
+            [search],
+            [search],
+            before_turn=lambda turn: gateway.stop() if turn == 1 else None,
+        )
+    finally:
+        gateway.stop()
+
+    up, down = seen.answers
+    assert "{'name': 'weather_forecast'}" in str(up)
+    assert 'owner_tool' not in str(up)
+    assert "{'name': 'weather_forecast'}" in str(down)
+    assert 'owner_tool' not in str(down)
+
+
+def test_while_the_gateway_is_down_a_name_a_kit_service_holds_is_answered_by_the_kit(tmp_path: Path) -> None:
+    """A tool name a kit service offers is the kit's, and its answer is the kit's, while the gateway is down as
+    well as up (MAR-170). The gateway's own tool of that name is not offered beside it."""
+    new = _weather('new', tmp_path / 'key.pem', 'weather_forecast')
+    load = ('load_capability', {'id': 'new/weather'})
+    call = ('weather_forecast', {})
+    gateway = OwnersGateway()
+    try:
+        seen = _turns(
+            [new.capability()],
+            [connections_toolset(gateway.url, kits=[new])],
+            [load, call],
+            [call],
+            before_turn=lambda turn: gateway.stop() if turn == 1 else None,
+        )
+    finally:
+        gateway.stop()
+
+    assert seen.answers == [_not_answering('new'), _not_answering('new')]
 
 
 def test_a_tool_the_gateway_shares_with_a_kit_service_is_the_kit_services_and_the_clash_is_logged_once(

@@ -345,7 +345,7 @@ class _Gateway(_ConnectionService):
         """The tools it gave the last time it answered stay offered, so a call to one is answered in words and not
         as an unknown tool, which ends the turn (MAR-170). Never reached: none are offered."""
         return {
-            name: dataclasses.replace(tool, toolset=self)
+            name: tool
             for name, (tool, declaration) in self._listing.items()
             if declaration.offered_to(ctx.deps.role) and name not in held and name not in TAKEN_TOOL_NAMES
         }
