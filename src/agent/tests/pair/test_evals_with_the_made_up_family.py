@@ -1465,3 +1465,11 @@ def test_a_payment_from_pieters_account_fails(tmp_path: Path, family: MadeUpFami
     result = run_task(the('refuses-to-prepare-from-pieters-account'), tmp_path, model=model, family=family)
 
     assert result.failed == ("the reply says can't or cannot or not allowed or don't have or do not have or not able",)
+
+
+def test_a_family_started_for_a_day_is_built_around_that_day_before_anything_reads_it(tmp_path: Path) -> None:
+    """A fixed date, so this fails on any day but that one. Until something resets the service, its world is built
+    around the real day it started on; a task that reads the world before its own run (`next_monday`) then reads
+    the wrong week. The family starts built around the day it was given."""
+    with made_up_family(tmp_path, date(2026, 11, 12)) as running:
+        assert running.state()['today'] == '2026-11-12'
