@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import factory.image as factory_image
 from factory.image import BUILT, COMMIT, Images, main, run_docker
 
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / 'docker-compose.yml').exists())
@@ -165,6 +166,39 @@ def test_it_is_built_from_the_commit_and_not_from_the_folder(marcel: Marcel) -> 
         '?? src/agent/unfinished.py',
     ]
     assert not Path(marcel.docker.asked[1][-1]).exists()
+
+
+def test_the_newest_main_is_read_from_what_git_fetched(marcel: Marcel, monkeypatch: pytest.MonkeyPatch) -> None:
+    # On a Mac 'fetch_head' finds the same file as 'FETCH_HEAD', so only the words sent to git tell them apart.
+    real_git = factory_image._git
+    asked: list[tuple[str, ...]] = []
+
+    def watch(folder: Path, *words: str) -> bytes:
+        asked.append(words)
+        return real_git(folder, *words)
+
+    monkeypatch.setattr(factory_image, '_git', watch)
+    commit = marcel.commit()
+
+    assert marcel.build()[0] == f'Built {image_of(commit)}.'
+    assert ('rev-parse', 'FETCH_HEAD') in asked
+
+
+def test_the_archive_is_unpacked_by_a_program_called_tar(marcel: Marcel, monkeypatch: pytest.MonkeyPatch) -> None:
+    # On a Mac 'TAR' starts the same program as 'tar', so only the name sent to the system tells them apart.
+    real_run = subprocess.run
+    run: list[list[str]] = []
+
+    def watch(command: Sequence[str], *args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        run.append(list(command))
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(factory_image.subprocess, 'run', watch)
+    marcel.commit()
+
+    marcel.build()
+
+    assert [command[:3] for command in run if '-x' in command] == [['tar', '-x', '-C']]
 
 
 def test_without_a_commit_it_is_the_newest_main_also_when_this_copy_is_behind(marcel: Marcel, tmp_path: Path) -> None:
