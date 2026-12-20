@@ -486,10 +486,11 @@ def _program(folder: Path, name: str, script: str) -> None:
 def test_the_real_one_gives_what_docker_prints_and_stops_when_it_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    _program(tmp_path / 'bin', 'docker', 'echo "asked: $*"; echo progress >&2; [ "$1" != fail ]')
+    # The stand-in tells the name it was called by too: on a Mac 'DOCKER' finds this same file (MAR-172).
+    _program(tmp_path / 'bin', 'docker', 'echo "asked: $(basename "$0") $*"; echo progress >&2; [ "$1" != fail ]')
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
 
-    assert run_docker(['images', 'one']) == 'asked: images one\n'
+    assert run_docker(['images', 'one']) == 'asked: docker images one\n'
     assert capfd.readouterr().err == 'progress\n'
     with pytest.raises(subprocess.CalledProcessError):
         run_docker(['fail'])

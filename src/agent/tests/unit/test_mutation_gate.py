@@ -98,11 +98,20 @@ def test_a_clean_run_asks_for_no_names(
 
 
 def test_the_names_come_from_the_tools_results_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The stand-in tool echoes its arguments, so the exact command is pinned: `mutmut results --all true`."""
+    """The stand-in tool echoes the name it was called by and its arguments, so the exact command is pinned:
+    `mutmut results --all true`, called by that name. A planted bug that calls `MUTMUT` finds the same file on a
+    Mac (its disk ignores letter case), so a second stand-in named MUTMUT sits beside the first here: on such a disk
+    the two are one file, and only the name sent tells them apart (MAR-172).
+
+    Other stand-ins in factory/ tests, looked at for the same gap (MAR-172): plant.py's mutmut stand-in echoes its
+    name (test_plant.py) and is fine; image.py's tar is checked by the name sent (test_image.py) and its FETCH_HEAD
+    by the words sent (test_image.py); image.py's docker stand-in echoed only its arguments and now echoes its name
+    (test_image.py); land.py's FETCH_HEAD had no such check and now has one (test_land.py)."""
     bin_folder = tmp_path / 'bin'
     bin_folder.mkdir()
-    (bin_folder / 'mutmut').write_text('#!/bin/sh\necho "$*"\n')
-    (bin_folder / 'mutmut').chmod(0o755)
+    for name in ('mutmut', 'MUTMUT'):
+        (bin_folder / name).write_text('#!/bin/sh\necho "$(basename "$0") $*"\n')
+        (bin_folder / name).chmod(0o755)
     monkeypatch.setenv('PATH', f'{bin_folder}{os.pathsep}{os.environ["PATH"]}')
 
-    assert mutation_gate._results() == 'results --all true\n'
+    assert mutation_gate._results() == 'mutmut results --all true\n'

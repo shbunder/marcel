@@ -174,6 +174,24 @@ def test_finished_branches_are_checked_once_together_and_land(repo: Repo) -> Non
     assert git(repo.origin, 'log', '--merges', '--format=%s', 'main').splitlines() == ['Land two', 'Land one']
 
 
+def test_the_newest_main_is_read_from_what_git_fetched(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MAR-172 (as MAR-134 in image.py): on a Mac 'fetch_head' finds the same file as 'FETCH_HEAD', and git reads
+    it without complaint, so only the words sent to git tell them apart. Checked here, not by the landing's result."""
+    real_git = land._git
+    asked: list[tuple[str, ...]] = []
+
+    def watch(folder: Path, *words: str) -> str:
+        asked.append(words)
+        return real_git(folder, *words)
+
+    monkeypatch.setattr(land, '_git', watch)
+    one = repo.branch('one', 'src/agent/one.py')
+
+    land_branches(repo.folder, [one], repo.check)
+
+    assert ('rev-parse', 'FETCH_HEAD') in asked
+
+
 def test_a_branch_that_fails_is_found_and_the_others_land(repo: Repo) -> None:
     names = [repo.branch(name, f'src/agent/{name}.py') for name in ('one', 'bad', 'two')]
 
