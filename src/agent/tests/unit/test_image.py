@@ -486,8 +486,11 @@ def _program(folder: Path, name: str, script: str) -> None:
 def test_the_real_one_gives_what_docker_prints_and_stops_when_it_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    # The stand-in tells the name it was called by too: on a Mac 'DOCKER' finds this same file (MAR-172).
-    _program(tmp_path / 'bin', 'docker', 'echo "asked: $(basename "$0") $*"; echo progress >&2; [ "$1" != fail ]')
+    # The stand-in tells the name it was called by too. A planted bug that calls DOCKER finds this same file on a
+    # Mac, so a second stand-in named DOCKER sits beside the first: only the name sent tells them apart (MAR-172).
+    script = 'echo "asked: $(basename "$0") $*"; echo progress >&2; [ "$1" != fail ]'
+    _program(tmp_path / 'bin', 'docker', script)
+    _program(tmp_path / 'bin', 'DOCKER', script)
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
 
     assert run_docker(['images', 'one']) == 'asked: docker images one\n'
