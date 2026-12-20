@@ -2,8 +2,8 @@ import asyncio
 import inspect
 import threading
 import time
-from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -36,6 +36,7 @@ from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolAnn
 from pydantic_ai.toolsets import AbstractToolset, DeferredLoadingToolset, WrapperToolset
 from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.memory import InMemoryMemoryStore
+from starlette.applications import Starlette
 
 from marcel_agent.agent import MemberDeps, build_agent
 from marcel_agent.config import Settings
@@ -605,10 +606,13 @@ def _turns(
     toolsets: list[Any],
     *turns: list[tuple[str, dict[str, Any]]],
     member: str = 'ben',
+    members: tuple[str, ...] = (),
     before_turn: Callable[[int], None] = lambda _: None,
 ) -> Turns:
-    """Runs these turns one after another in one conversation. In each, the model makes its calls in
-    order, then ends. `before_turn` is called with each turn's number before it starts."""
+    """Runs these turns one after another. In each, the model makes its calls in order, then ends. `members`,
+    when given, is who makes each turn: each member has their own conversation, and their own connections token,
+    `<member>-gateway`. Otherwise every turn is `member`'s, in one conversation. `before_turn` is called with each
+    turn's number before it starts."""
     seen = Turns()
     script: list[tuple[str, dict[str, Any]]] = []
 
@@ -630,14 +634,19 @@ def _turns(
         capabilities=capabilities,
         toolsets=toolsets,
     )
-    deps = MemberDeps(
-        member_id=member, role='member', connections_token='ben-gateway', daily_budget_usd=None, assistant=Assistant()
-    )
-    history: list[ModelMessage] = []
+    histories: dict[str, list[ModelMessage]] = {}
     for number, calls in enumerate(turns):
+        who = members[number] if members else member
+        deps = MemberDeps(
+            member_id=who,
+            role='member',
+            connections_token=f'{who}-gateway',
+            daily_budget_usd=None,
+            assistant=Assistant(),
+        )
         before_turn(number)
         script.extend(calls)
-        history = agent.run_sync('hello', deps=deps, message_history=history).all_messages()
+        histories[who] = agent.run_sync('hello', deps=deps, message_history=histories.get(who, [])).all_messages()
     return seen
 
 
@@ -1782,6 +1791,122 @@ def test_while_the_gateway_is_down_a_name_a_kit_service_holds_is_answered_by_the
         gateway.stop()
 
     assert seen.answers == [_not_answering('new'), _not_answering('new')]
+
+
+class ListsByMember:
+    """A gateway in this process that gives each member's own token its own list of tools, as a real one does: the
+    list is picked by the bearer token of the request. Each list is (name, description, answer) per tool. It can be
+    stopped."""
+
+    def __init__(self, lists: dict[str, tuple[tuple[str, str, str], ...]]) -> None:
+        apps: dict[str, Starlette] = {}
+        for who, entries in lists.items():
+            server = MCPServer(f'gateway-for-{who}')
+            for tool_name, description, answer in entries:
+                server.tool(
+                    name=tool_name,
+                    description=description,
+                    annotations=mcp_types.ToolAnnotations(read_only_hint=True),
+                )(_answering(answer))
+            apps[f'{who}-gateway'] = server.streamable_http_app()
+        held = hold_a_port()
+        self.url = f'{address_of(held)}/mcp'
+        self._server = uvicorn.Server(uvicorn.Config(_ByToken(apps), log_level='warning'))
+        self._running = threading.Thread(target=self._server.run, kwargs={'sockets': [held]}, daemon=True)
+        self._running.start()
+        deadline = time.monotonic() + 10
+        while not self._server.started:
+            assert time.monotonic() < deadline, 'the gateway with a list for each member did not start'
+            time.sleep(0.02)
+
+    def stop(self) -> None:
+        self._server.should_exit = True
+        self._running.join(timeout=10)
+
+
+def _answering(answer: str) -> Callable[[], str]:
+    def tool() -> str:
+        return answer
+
+    return tool
+
+
+class _ByToken:
+    """Sends each request to the app of the token it carries, and starts every app's own lifespan."""
+
+    def __init__(self, apps: dict[str, Starlette]) -> None:
+        self._apps = apps
+        self._lifespan = Starlette(lifespan=self._started)
+
+    @asynccontextmanager
+    async def _started(self, _app: Starlette) -> AsyncGenerator[None]:
+        async with AsyncExitStack() as stack:
+            for app in self._apps.values():
+                await stack.enter_async_context(app.router.lifespan_context(app))
+            yield
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope['type'] == 'lifespan':
+            await self._lifespan(scope, receive, send)
+            return
+        authorization = dict(scope['headers']).get(b'authorization', b'').decode()
+        for token, app in self._apps.items():
+            if token in authorization:
+                await app(scope, receive, send)
+                return
+        raise AssertionError(f'no list for the token in {authorization!r}')
+
+
+_ANN_AND_BEN: dict[str, tuple[tuple[str, str, str], ...]] = {
+    # Each member has one tool of their own, and both lists share weather_forecast.
+    'ann': (
+        ('weather_forecast', 'The weather where the family lives.', 'sunny, says the gateway'),
+        ('ann_tool', 'Opens the garden gate for Ann.', 'the gate is open, says the gateway'),
+    ),
+    'ben': (
+        ('weather_forecast', 'The weather where the family lives.', 'sunny, says the gateway'),
+        ('ben_tool', 'Opens the shed for Ben.', 'the shed is open, says the gateway'),
+    ),
+}
+
+
+@pytest.mark.parametrize('order', [('ann', 'ben'), ('ben', 'ann')], ids=['ann-first', 'ben-first'])
+def test_a_gateway_that_gives_each_member_their_own_list_keeps_each_list_while_it_is_down(
+    order: tuple[str, str],
+) -> None:
+    """Each member's remembered tools are their own (MAR-170): after both members had a turn and the gateway goes
+    down, Ben does not find Ann's tool, by its name or by its description, and a call to Ben's own tool is
+    answered in words. The control search (for Ben's own tool, by its description) shows the search works."""
+    gateway = ListsByMember(_ANN_AND_BEN)
+
+    def own(who: str) -> list[tuple[str, dict[str, Any]]]:
+        return [('search_tools', {'queries': [f'{who}_tool']}), (f'{who}_tool', {})]
+
+    # Ann lists last before the gateway goes down, so the list it last gave is hers in both orders: that is
+    # what a shared list would keep, and Ben would then find Ann's tool and not his own.
+    try:
+        seen = _turns(
+            [],
+            [connections_toolset(gateway.url)],
+            own(order[0]),
+            own(order[1]),
+            [],
+            [
+                ('search_tools', {'queries': ['shed']}),
+                ('search_tools', {'queries': ['garden', 'ann_tool']}),
+                ('ben_tool', {}),
+            ],
+            members=(order[0], order[1], 'ann', 'ben'),
+            before_turn=lambda turn: gateway.stop() if turn == 3 else None,
+        )
+    finally:
+        gateway.stop()
+
+    shed, garden, own_call = seen.answers[-3:]
+    assert "{'name': 'ben_tool'}" in str(shed)
+    assert "{'name': 'ann_tool'}" not in str(garden)
+    # Not sent while the gateway is down: the answer is the words for that, not the tool's own answer.
+    assert own_call == gateway_not_answering(gateway.url)
 
 
 def test_a_tool_the_gateway_shares_with_a_kit_service_is_the_kit_services_and_the_clash_is_logged_once(

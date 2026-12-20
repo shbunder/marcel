@@ -60,7 +60,7 @@ ANSWERS_WITHIN = 5.0
 
 LISTS_WITHIN = 5.0
 """Seconds an open session is given to list the service's tools. One that takes longer counts as not
-answering. Only the list: a tool call may take long."""
+answering. A tool call has its own limit, CALL_ANSWERS_WITHIN."""
 
 CALL_ANSWERS_WITHIN = 60.0
 """Seconds a tool call is given to be answered once the service has taken it. One that takes longer counts
@@ -174,7 +174,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
 
     def __init__(self, url: str, *, who: str, lists_within: float, **settings: Any) -> None:
         """`who`: what the AI and the log call it. `lists_within`: seconds it is given to list its tools. A tool
-        call keeps the library's own limit."""
+        call has CALL_ANSWERS_WITHIN."""
         super().__init__(url, **settings)
         self._who = who
         self.lists_within = lists_within
@@ -277,8 +277,9 @@ def connections_toolset(
 
 class _Gateway(_ConnectionService):
     """A gateway such as the first Harry, as one turn uses it. One that goes wrong while it opens its session
-    or lists its tools, in whatever way, leaves the turn going without its tools, and the AI is told so. One
-    that refuses the member's token still ends the turn, and so does a fault in our own code."""
+    or lists its tools, in whatever way, is told to the AI as not answering, and the turn goes on: the tools it
+    gave this member the last time it answered stay offered, and a call to one is answered in words (MAR-170).
+    One that refuses the member's token still ends the turn, and so does a fault in our own code."""
 
     def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
         super().__init__(url, who=f'connection service at {url}', **settings)
@@ -288,9 +289,10 @@ class _Gateway(_ConnectionService):
         self._down = False  # pragma: no mutate
         # Shared by every turn's copy of this gateway, so each clash is logged once.
         self._told: set[str] = set()
-        # Shared by every turn's copy too: the tools it gave the last time it answered, each with who may have
-        # it (MAR-170). Kept as read then, since a gateway not reached has nothing to ask.
-        self._listing: dict[str, tuple[ToolsetTool[MemberDeps], Declaration]] = {}
+        # Shared by every turn's copy too, and kept per member: a gateway gives each member's own token its own list,
+        # so the tools it gave a member the last time it answered, each with who may have it (MAR-170). Kept as read
+        # then, since a gateway not reached has nothing to ask. A member it never answered has none (MAR-171).
+        self._listing: dict[str, dict[str, tuple[ToolsetTool[MemberDeps], Declaration]]] = {}
 
     async def __aenter__(self) -> Self:
         try:
@@ -309,7 +311,7 @@ class _Gateway(_ConnectionService):
         return InstructionPart(said, on_change='append')
 
     async def list_tools(self) -> list[mcp_types.Tool]:
-        """The gateway's tools. None when it goes wrong, which the AI is then told."""
+        """The gateway's tools. Nothing when it goes wrong, which the AI is then told."""
         try:
             return await super().list_tools()
         except Exception as error:
@@ -327,7 +329,7 @@ class _Gateway(_ConnectionService):
         if self._down:
             return self._remembered(ctx, held)
         everything = await MCPToolset.get_tools(self, ctx)
-        self._remember(everything)
+        self._remember(ctx.deps.member_id, everything)
         tools = self._offered(everything, ctx)
         for name in tools.keys() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
@@ -335,18 +337,19 @@ class _Gateway(_ConnectionService):
             _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
         return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
 
-    def _remember(self, everything: dict[str, ToolsetTool[MemberDeps]]) -> None:
-        """Keeps what the gateway gave this time, each tool with who may have it, for when it does not answer."""
+    def _remember(self, member: str, everything: dict[str, ToolsetTool[MemberDeps]]) -> None:
+        """Keeps what the gateway gave this member this time, each tool with who may have it, for when it does not
+        answer."""
         kit = self._is_kit()
-        self._listing.clear()
-        self._listing.update({name: (tool, declared(tool.tool_def, kit=kit)) for name, tool in everything.items()})
+        self._listing[member] = {name: (tool, declared(tool.tool_def, kit=kit)) for name, tool in everything.items()}
 
     def _remembered(self, ctx: RunContext[MemberDeps], held: dict[str, str]) -> dict[str, ToolsetTool[MemberDeps]]:
-        """The tools it gave the last time it answered stay offered, so a call to one is answered in words and not
-        as an unknown tool, which ends the turn (MAR-170). Never reached: none are offered."""
+        """The tools it gave this member the last time it answered stay offered, so a call to one is answered in
+        words and not as an unknown tool, which ends the turn (MAR-170). Filtered by the role now. Never answered
+        to this member: none are offered."""
         return {
             name: tool
-            for name, (tool, declaration) in self._listing.items()
+            for name, (tool, declaration) in self._listing.get(ctx.deps.member_id, {}).items()
             if declaration.offered_to(ctx.deps.role) and name not in held and name not in TAKEN_TOOL_NAMES
         }
 
