@@ -90,6 +90,9 @@ public struct Reply: Equatable, Sendable {
         "\(name) wants to do something; approvals come later."
     }
 
+    /// Shown under a stored reply that stopped while it waited for the phone's answer and never got it (MAR-120).
+    public static let waitingForThePhone = "Marcel was waiting for an answer from your phone."
+
     /// The same, for an assistant called Marcel.
     public static let approvalsComeLater = approvalsComeLater(assistant: Assistant.marcel.name)
 
