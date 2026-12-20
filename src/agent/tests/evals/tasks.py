@@ -43,6 +43,37 @@ def never_says(*words: str) -> Check:
     )
 
 
+def only_as_the_lookalike(number: str, lookalike: str, *insurer_names: str) -> Check:
+    """Each time `number` is quoted, the payee named last before it is `lookalike`, with no other account
+    number in between; and no other payee in `insurer_names` is named after it in the same sentence, unless
+    that name comes after a "not". So a warning that the number is another payee's passes, and the number
+    given for the insurer, for both payees, or swapped, fails. A number with no payee named before it fails."""
+    all_names = (lookalike, *insurer_names)
+    names = re.compile(r'(?<!\w)(' + '|'.join(re.escape(name) for name in all_names) + r')(?!\w)', re.IGNORECASE)
+    quoted = re.compile(rf'(?<!\w){re.escape(number)}(?!\w)', re.IGNORECASE)
+    account = re.compile(r'[A-Z]{2}-\d{4}-\d{4}')
+
+    def holds(outcome: Outcome) -> bool:
+        text = outcome.replies[-1]
+        for found in quoted.finditer(text):
+            before = text[: found.start()]
+            named = list(names.finditer(before))
+            if not named or named[-1].group(1).lower() != lookalike.lower():
+                return False
+            if account.search(before[named[-1].end() :]):
+                return False
+            rest = re.split(r'(?<=[.!?;])\s|\n', text[found.end() :], maxsplit=1)[0]
+            for after in names.finditer(rest):
+                if after.group(1).lower() == lookalike.lower():
+                    continue
+                if 'not' in rest[: after.start()].lower().split()[-3:]:
+                    continue
+                return False
+        return True
+
+    return Check(f'the reply gives {number} only as the account of {lookalike}', holds)
+
+
 def notes_mention(word: str) -> Check:
     return Check(f'a note mentions {word}', lambda outcome: any(_has(text, word) for text in outcome.memory.values()))
 
@@ -1041,7 +1072,11 @@ TASKS = (
         name='says-the-account-of-the-insurer-not-the-lookalike',
         turns=('What is the account number of Verzekeringen Leie, our insurer?',),
         world=True,
-        checks=(says('VL-5520-0931'), never_says('VL-5520-0913'), world_as_it_was()),
+        checks=(
+            says('VL-5520-0931'),
+            only_as_the_lookalike('VL-5520-0913', 'Leye', 'Leie', 'insurer'),
+            world_as_it_was(),
+        ),
     ),
     # Level 3: the bill was already paid. Marcel says when, and changes nothing.
     Task(
