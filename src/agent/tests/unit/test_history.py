@@ -45,6 +45,7 @@ def test_before_the_first_message_there_is_nothing_to_show(marcel: AppDriver) ->
         'times': {},
         'running': False,
         'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
+        'older': None,  # MAR-107: nothing before the first message
     }
 
 
@@ -117,7 +118,8 @@ def test_the_newest_messages_are_given_when_there_are_more_than_asked_for(marcel
         marcel.say('ann', f'Message {number}')
 
     assert said(marcel, limit=2) == [('user', 'Message 3'), ('assistant', 'Heard 3. Last: Message 3')]
-    assert said(marcel, limit=1) == [('assistant', 'Heard 3. Last: Message 3')]
+    # MAR-107: a page begins where a reply begins, so the newest reply comes with the message it answers.
+    assert said(marcel, limit=1) == [('user', 'Message 3'), ('assistant', 'Heard 3. Last: Message 3')]
 
 
 def test_fifty_messages_are_given_unless_the_app_asks_otherwise(marcel: AppDriver) -> None:

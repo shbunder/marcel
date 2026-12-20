@@ -127,8 +127,12 @@ final class BackendPairingTests: XCTestCase {
 final class MemoryBackends: PairedBackendStore, @unchecked Sendable {
     private let lock = NSLock()
     private var kept: PairedBackend?
+    var failSave = false
 
     func load() -> PairedBackend? { lock.withLock { kept } }
-    func save(_ backend: PairedBackend) throws { lock.withLock { kept = backend } }
+    func save(_ backend: PairedBackend) throws {
+        if failSave { throw CocoaError(.coderInvalidValue) }
+        lock.withLock { kept = backend }
+    }
     func clear() { lock.withLock { kept = nil } }
 }
