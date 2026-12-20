@@ -65,7 +65,7 @@ def _steps(action: str, home: Path) -> Iterator[tuple[tuple[str, ...], str | Non
     there = {member.id for member in FamilyFile(home / DATA / 'family.json').members()}
     for member in MEMBERS:
         if member.id not in there:
-            yield _adding(member), 'made-up\n'
+            yield _adding(member), None
     # An update replaces both containers, also when only the family's code changed: marcel-agent keeps
     # a copy of that service's tools from when it started, and would go on offering the old ones.
     replacing = ('--force-recreate',) if action == 'update' else ()
@@ -81,8 +81,8 @@ def _refuse_without_settings() -> None:
 
 
 def _adding(member: MadeUp) -> tuple[str, ...]:
-    """The owner's own command for a new member. It asks for a connections token, which is typed into
-    it: the made-up family's service takes marcel-agent's signed notes, so any word will do."""
+    """The owner's own command for a new member. Nothing is typed into it: the made-up family's service takes
+    marcel-agent's signed notes, and no member has a token of their own any more (ADR-024)."""
     add = ('/app/.venv/bin/python', '-m', 'marcel_agent.members', 'add')
     who = (member.name, '--id', member.id, '--role', member.role)
     return _compose('run', '--rm', '-T', '--no-deps', 'marcel-test', *add, *who)

@@ -363,16 +363,6 @@ def test_each_of_two_owners_is_told_once_when_their_conversation_is_free(marcel:
     assert sorted(to.address[0] for to, _, body in marcel.pushed if body == FAILS) == ['a', 'b']
 
 
-def test_two_services_that_change_at_once_are_both_told(harry: Harry) -> None:
-    home = Harry('home')
-    harry.rows = home.rows = [row(failed=3)]
-    with start_marcel(kits=[harry.service, home.service]) as marcel:
-        give_phones(marcel)
-        marcel.look_at_the_tasks()
-
-        assert told(marcel) == [FAILS, 'The background task bank_fetch of home keeps failing.']
-
-
 def test_the_note_carries_the_time_it_was_added(marcel: AppDriver, harry: Harry) -> None:
     harry.rows = [row(failed=3)]
     marcel.look_at_the_tasks()
@@ -425,17 +415,6 @@ def test_a_service_without_tasks_is_fine(marcel: AppDriver, harry: Harry, caplog
 
     assert caplog.messages == []
     assert told(marcel) == []
-
-
-def test_every_service_is_looked_at_also_after_one_that_is_silent() -> None:
-    silent, harry, home = Harry('silent'), Harry(), Harry('home')
-    silent.instead = httpx2.ConnectError('nobody there')
-    harry.rows = home.rows = [row(failed=3)]
-    with start_marcel(kits=[silent.service, harry.service, home.service]) as marcel:
-        marcel.look_at_the_tasks()
-        marcel.look_at_the_tasks()
-
-        assert [note['service'] for note in notes(marcel)] == ['harry', 'home']
 
 
 def test_a_service_taken_away_is_forgotten(marcel: AppDriver, harry: Harry) -> None:
@@ -597,16 +576,6 @@ def test_while_the_service_is_down_its_tasks_tell_nothing(marcel: AppDriver, har
     assert notes(marcel) == []
 
 
-def test_one_service_down_is_told_beside_one_that_answers(harry: Harry) -> None:
-    home = Harry('home')
-    with start_marcel(kits=[harry.service, home.service]) as marcel:
-        give_phones(marcel)
-        goes_down(marcel, home)
-        stays_so(marcel, minutes=60)
-
-        assert told(marcel) == ['The connection service home has not answered for an hour.']
-
-
 def test_a_service_back_with_an_answer_marcel_cannot_read_is_back(marcel: AppDriver, harry: Harry) -> None:
     goes_down(marcel, harry)
     stays_so(marcel, minutes=60)
@@ -630,20 +599,6 @@ def test_each_of_two_owners_is_told_that_a_service_is_down_and_back(marcel: AppD
         ('a', UP),
         ('b', UP),
     ]
-
-
-def test_two_services_down_at_once_are_both_told_each_way(harry: Harry) -> None:
-    home = Harry('home')
-    with start_marcel(kits=[harry.service, home.service]) as marcel:
-        give_phones(marcel)
-        harry.instead = home.instead = httpx2.ConnectError('nobody there')
-        stays_so(marcel, minutes=65)
-        assert told(marcel) == [DOWN, 'The connection service home has not answered for an hour.']
-
-        harry.instead = home.instead = None
-        marcel.look_at_the_tasks()
-
-        assert told(marcel)[2:] == [UP, 'The connection service home answers again.']
 
 
 def test_a_service_taken_away_while_it_was_down_starts_anew(marcel: AppDriver, harry: Harry) -> None:

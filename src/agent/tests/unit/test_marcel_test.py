@@ -87,7 +87,7 @@ def test_the_made_up_family_is_its_only_connection(monkeypatch: pytest.MonkeyPat
     for name, value in fixed.items():
         monkeypatch.setenv(name, value)
 
-    assert Settings().connection_services() == (ConnectionService('http://made-up-family:7430/mcp', 'made-up-family'),)
+    assert Settings().connection_service() == ConnectionService('http://made-up-family:7430/mcp', 'made-up-family')
 
 
 def test_the_setup_says_nothing_else() -> None:
@@ -159,9 +159,7 @@ class Docker:
             return 3
         if 'add' in rest:
             name, _, member_id = rest[rest.index('add') + 1 :][:3]
-            FamilyFile(self.home / '.marcel-test/family.json').add(
-                name=name, member_id=member_id, connections_token=(typed or '').strip()
-            )
+            FamilyFile(self.home / '.marcel-test/family.json').add(name=name, member_id=member_id)
         return 0
 
 
@@ -192,8 +190,7 @@ def test_the_first_start_makes_the_folders_and_the_members(home: Path) -> None:
     assert main(['start'], home=home, run=docker) == 0
 
     assert docker.asked == [*ADDED, UP]
-    # The command asks for a connections token. The made-up family's service takes signed notes, so any will do.
-    assert docker.typed == ['made-up\n', 'made-up\n', 'made-up\n', None]
+    assert docker.typed == [None, None, None, None]
     assert sorted(folder.name for folder in home.iterdir()) == ['.marcel-test', 'marcel-test-backups']
     assert {stat.S_IMODE(folder.stat().st_mode) for folder in home.iterdir()} == {0o700}
 

@@ -39,8 +39,8 @@ class Home:
         self.data.mkdir()
         self.clock = Clock()
         family = FamilyFile(self.data / 'family.json')
-        family.add(name='Ann', connections_token='a')
-        family.add(name='Ben', connections_token='b')
+        family.add(name='Ann')
+        family.add(name='Ben')
         self.family = family
         addresses = PushAddresses(self.data / 'push.json')
         for member, phone in (('ann', ANNS_PHONE), ('ben', BENS_PHONE)):

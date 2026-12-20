@@ -2,7 +2,7 @@
 closing (MAR-71), or at a tool call (MAR-91).
 
 A real MCP server in this process, with a thin layer in front that holds back or spoils the answer to a step.
-It answers at any path, so it can be a gateway, a kit service or one group of a kit service.
+It answers at any path, so it can be the family's connection service or one group of it.
 """
 
 import asyncio
@@ -70,7 +70,7 @@ class ListingService:
     caller gave up on a slow opening."""
 
     def __init__(self, *, era: Literal['modern', 'older'] = 'modern') -> None:
-        """`era`: the older one opens a session with a handshake and closes it at the end, as an older gateway does."""
+        """`era`: the older one opens a session with a handshake and closes it at the end."""
         self.goes_wrong: dict[str, Way | int] = {}
         self.opens_slowly = False
         self.asked: list[str] = []

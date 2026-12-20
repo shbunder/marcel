@@ -101,7 +101,7 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
     if family.exists():
         raise FileExistsError(f'{family} holds a family already. The stand-in backend starts in an empty folder.')
     address = f'http://{HOST}:{port}'
-    code = FamilyFile(family).add(name='Tess', connections_token='no-connection-service')
+    code = FamilyFile(family).add(name='Tess')
     settings = Settings(
         data_dir=folder,
         backup_dir=folder / 'backups',

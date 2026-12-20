@@ -21,7 +21,7 @@ from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agen
 from marcel_agent.api import Answering, create_app
 from marcel_agent.backup_watch import BackupWatch
 from marcel_agent.config import Settings
-from marcel_agent.connections import KitService, connections_toolset
+from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
@@ -138,20 +138,13 @@ def show_marcels_log() -> None:
 
 
 def build_backend(settings: Settings | None = None) -> Backend:
-    """The backend as the server starts it, with the connections at the configured address.
+    """The backend as the server starts it, with the family's connection service at the configured address.
     `settings`: left out, read from the environment, as the server does."""
     settings = settings or Settings()
-    listed = settings.connection_services()
+    service = settings.connection_service()
     # Signs with the key assemble() makes at the start, in the same folder.
     notes = Notes.in_folder(settings.data_dir)
-    # The AI sees every group as `<service>/<group>`, so groups never clash. A tool named the same
-    # in two kit services is taken from the one listed first.
-    services: list[KitService] = []
-    for kit in (entry for entry in listed if entry.service):
-        services.append(KitService(kit.url, service=kit.service, notes=notes, earlier=tuple(services)))
-    # At most one gateway, which connection_services() makes sure of. Its tools give way to the kit services'.
-    toolsets = [connections_toolset(entry.url, kits=services) for entry in listed if not entry.service]
-    return assemble(settings, toolsets=toolsets, services=services)
+    return assemble(settings, services=[KitService(service.url, service=service.service, notes=notes)])
 
 
 APPLE_PUSH_KEY = 'apple-push-key.p8'
@@ -179,7 +172,7 @@ def assemble(
     """Everything kept on disk lives in the data folder: the family, conversations, memory, and the
     key marcel-agent signs its notes to connection services with.
 
-    `services`: kit services. Each one's tools are read when the server starts."""
+    `services`: the family's connection service, built with the kit, or none. Its tools are read at the start."""
     data = settings.data_dir
     family_file = data / 'family.json'
     if not family_file.exists():
