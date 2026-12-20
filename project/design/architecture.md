@@ -142,6 +142,11 @@ What the tests prove today, through the same endpoint the app will use:
   (`tests/pair/test_with_a_gateway_and_a_kit_service.py`): the gateway's tools are found by search
   beside the kit's groups; `notes_add`, which both offer, is the kit service's (its own question
   reaches the app); a gateway that is down leaves the kit service answering and the AI is told.
+  A gateway that goes down keeps offering the tools it gave when it last answered, so a call to one is
+  answered in words; a tool call not answered within 60 seconds is told as "not known whether it was
+  done", and the turn goes on (`tests/pair/test_when_a_gateway_cannot_answer.py`, MAR-170). A gateway
+  never reached this process has no tools to offer, and a model that calls a name it cannot see still
+  ends the turn (open, see MAR-170).
 - A tool that needs approval pauses the turn instead of running. It runs once the member
   says yes and not when they say no. A yes for something Marcel never asked, a yes after a
   no, and one member's yes for another member's question are all refused.

@@ -62,6 +62,11 @@ LISTS_WITHIN = 5.0
 """Seconds an open session is given to list the service's tools. One that takes longer counts as not
 answering. Only the list: a tool call may take long."""
 
+CALL_ANSWERS_WITHIN = 60.0
+"""Seconds a tool call is given to be answered once the service has taken it. One that takes longer counts
+as not answering, and the AI is told nobody knows whether it was done (MAR-170). Without this, a service that
+stops in the middle of a call holds the whole turn until the library's five minutes or the turn's own limit."""
+
 _log = logging.getLogger(__name__)
 
 _ADULTS: frozenset[Role] = frozenset({'owner', 'parent', 'member'})
@@ -197,7 +202,11 @@ class _ConnectionService(MCPToolset[MemberDeps]):
 
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
         """Only the tools this member may have. The others are not offered, so not even found."""
-        tools = await super().get_tools(ctx)
+        return self._offered(await super().get_tools(ctx), ctx)
+
+    def _offered(
+        self, tools: dict[str, ToolsetTool[MemberDeps]], ctx: RunContext[MemberDeps]
+    ) -> dict[str, ToolsetTool[MemberDeps]]:
         kit = self._is_kit()
         return {
             name: tool for name, tool in tools.items() if declared(tool.tool_def, kit=kit).offered_to(ctx.deps.role)
@@ -216,7 +225,8 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         try:
             # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
             # connection service offers yet, so no test can tell it from None. KIT-1b.
-            return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
+            async with asyncio.timeout(CALL_ANSWERS_WITHIN):
+                return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
         except Exception as error:
             if not _by_the_service(error):
                 raise
@@ -278,6 +288,9 @@ class _Gateway(_ConnectionService):
         self._down = False  # pragma: no mutate
         # Shared by every turn's copy of this gateway, so each clash is logged once.
         self._told: set[str] = set()
+        # Shared by every turn's copy too: the tools it gave the last time it answered, each with who may have
+        # it (MAR-170). Kept as read then, since a gateway not reached has nothing to ask.
+        self._listing: dict[str, tuple[ToolsetTool[MemberDeps], Declaration]] = {}
 
     async def __aenter__(self) -> Self:
         try:
@@ -310,15 +323,40 @@ class _Gateway(_ConnectionService):
             return []
 
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
-        if self._down:
-            return {}
-        tools = await super().get_tools(ctx)
         held = _held_by(self._kits)
+        if self._down:
+            return self._remembered(ctx, held)
+        everything = await MCPToolset.get_tools(self, ctx)
+        self._remember(everything)
+        tools = self._offered(everything, ctx)
         for name in tools.keys() & held.keys():
             _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
         for name in tools.keys() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
         return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
+
+    def _remember(self, everything: dict[str, ToolsetTool[MemberDeps]]) -> None:
+        """Keeps what the gateway gave this time, each tool with who may have it, for when it does not answer."""
+        kit = self._is_kit()
+        self._listing.clear()
+        self._listing.update({name: (tool, declared(tool.tool_def, kit=kit)) for name, tool in everything.items()})
+
+    def _remembered(self, ctx: RunContext[MemberDeps], held: dict[str, str]) -> dict[str, ToolsetTool[MemberDeps]]:
+        """The tools it gave the last time it answered stay offered, so a call to one is answered in words and not
+        as an unknown tool, which ends the turn (MAR-170). Never reached: none are offered."""
+        return {
+            name: dataclasses.replace(tool, toolset=self)
+            for name, (tool, declaration) in self._listing.items()
+            if declaration.offered_to(ctx.deps.role) and name not in held and name not in TAKEN_TOOL_NAMES
+        }
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
+    ) -> Any:
+        if self._down:
+            # Not sent: this turn found the gateway not answering when it began, so nothing was done (MAR-170).
+            raise ToolFailed(gateway_not_answering(self._url))
+        return await super().call_tool(name, tool_args, ctx, tool)
 
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)

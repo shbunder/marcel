@@ -1690,9 +1690,11 @@ def test_a_gateway_that_goes_down_between_two_messages_is_told_as_a_line_and_wha
     assert first_instructions == second_instructions == ''
     assert down not in _lines_said(seen.sent[0])
     assert down in _lines_said(seen.sent[1])
-    # While it is down there is nothing of it to search, so the library's search tool is not offered.
+    # The search tool is offered before and after: while it is down, the tools it gave the last time it
+    # answered are still there to be found, and a call to one is answered in words (MAR-170). Before, nothing
+    # was offered, so a call to a tool the member's earlier turns used ended the turn as an unknown tool.
     assert [tool.name for tool in first_tools] == ['search_tools']
-    assert [tool.name for tool in second_tools] == []
+    assert [tool.name for tool in second_tools] == ['search_tools']
 
 
 def test_a_tool_the_gateway_shares_with_a_kit_service_is_the_kit_services_and_the_clash_is_logged_once(
