@@ -52,6 +52,15 @@ final class AvatarRecipeTests: XCTestCase {
             ("no eye", replaced(valid, "\"eyeL\": [12, 4], ", "")),
             ("a low-contrast main colour", replaced(valid, "#e8b450", "#2c2a2c")),
             ("no accessory", replaced(valid, "\"kind\": \"bow\"", "\"kind\": \"fishing rod\"")),
+            ("a negative top", replaced(valid, "\"top\": [3, 1, 0]", "\"top\": [-1, 1, 0]")),
+            ("a negative bottom", replaced(valid, "\"bottom\": [0, 1, 2, 4]", "\"bottom\": [-3, 1, 2, 4]")),
+            ("a huge x", replaced(valid, "\"x\": 22, \"y\": 20", "\"x\": 9223372036854775807, \"y\": 20")),
+            ("a huge negative y", replaced(valid, "\"x\": 22, \"y\": 20", "\"x\": 22, \"y\": -9223372036854775808")),
+            ("a huge accessory x", replaced(valid, "\"x\": 13, \"y\": 18", "\"x\": 9223372036854775807, \"y\": 18")),
+            ("a huge eye", replaced(valid, "\"eyeL\": [12, 4]", "\"eyeL\": [9223372036854775807, 4]")),
+            ("a huge block width", replaced(valid, "\"w\": 14, \"h\": 14", "\"w\": 9223372036854775807, \"h\": 14")),
+            ("a part with nothing drawn", replaced(valid, "\"rows\": [\"b.\", \"b.\", \"b.\", \"ee\", \"ee\"]", "\"rows\": [\"..\", \"..\"]")),
+            ("a minus sign in a colour", replaced(valid, "#e8b450", "#-fffff")),
         ]
         for (what, json) in broken {
             let look = AvatarLook.read(recipeJSON: json)

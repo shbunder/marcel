@@ -93,7 +93,7 @@ machine (`127.0.0.1` or `localhost`). For any other link the app explains why it
 camera, so paste the link there. VoiceOver calls the field "Link to your family's Marcel".
 
 **Create your Marcel (AVATAR-3).** Shows once, straight after pairing, to a member who never picked an avatar. Three
-steps. The avatar: "Shuffle" draws another of the fifteen ready-made animals, and three others can be taken instead. The name, at most 30 letters. The tone (plain, warm or playful), each
+steps. The avatar: "Shuffle" draws another of the fifteen ready-made animals. The name, at most 30 letters. The tone (plain, warm or playful), each
 with the same answer said its way; VoiceOver reads each as one button ("Plain. Short and to the point. For example: …"),
 and says "Selected" only for the chosen one. Each step is saved on the backend as it is left (`PATCH /assistant`), so an app
 closed halfway loses nothing. When a step cannot be saved, the reason shows and "Do this later" goes on to the

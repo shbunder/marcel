@@ -29,6 +29,10 @@ enum RecipeError: Error, Equatable {
 /// own inks; `w` (white) and `S` (the shadow on the ground) are the app's. `a` and `A` are the accessory's colour only.
 private let recipeLetters = Array("bBcdefxEFXgiykr")
 
+/// Where a part or the accessory may start, in design-box units. Far beyond the canvas, so a bad number is refused
+/// before any drawing arithmetic can overflow; a piece that still falls off the canvas is counted and refused by the rules.
+private let reach = -64...64
+
 func recipeInk(_ letter: Character) -> Ink? {
     if letter == "." { return empty }
     if letter == "w" || letter == "S" || letter == "a" || letter == "A" { return ink(letter.unicodeScalars.first!) }
@@ -47,7 +51,8 @@ private func recipePixels(_ rows: [String], allowAccessory: Bool) -> Pixels? {
         }
         out.append(line)
     }
-    return out.isEmpty || out.contains(where: { $0.isEmpty }) ? nil : out
+    let drawn = out.contains { line in line.contains { $0 != empty } }
+    return out.isEmpty || out.contains(where: { $0.isEmpty }) || !drawn ? nil : out
 }
 
 /// A filled block with rounded corners, the way `AvatarAnimal.blob` draws one, as rows of letters.
@@ -208,11 +213,14 @@ extension AvatarRecipe {
     }
 
     private static func place(_ json: [String: Any], _ xKey: String, _ yKey: String) throws -> AvatarAnimal.Place {
-        .init(try integer(json, xKey), try integer(json, yKey))
+        let x = try integer(json, xKey), y = try integer(json, yKey)
+        guard reach.contains(x), reach.contains(y) else { throw RecipeError.badField(xKey) }
+        return .init(x, y)
     }
 
     private static func colour(_ hex: String) throws -> AvatarColour {
-        guard hex.count == 7, hex.first == "#", let value = Int(hex.dropFirst(), radix: 16) else {
+        guard hex.count == 7, hex.first == "#", hex.dropFirst().allSatisfy(\.isHexDigit),
+              let value = Int(hex.dropFirst(), radix: 16) else {
             throw RecipeError.badField("colour")
         }
         return AvatarColour(hex: value)
@@ -239,6 +247,7 @@ extension AvatarRecipe {
     /// One part, and its mirror image across the centre line when it says so.
     private static func part(_ json: [String: Any]) throws -> [PixelPart] {
         let x = try integer(json, "x"), y = try integer(json, "y")
+        guard reach.contains(x), reach.contains(y) else { throw RecipeError.badField("place") }
         let rows: [String]
         if let given = json["rows"] as? [String] {
             rows = given
@@ -248,6 +257,8 @@ extension AvatarRecipe {
                   (1...32).contains(width), (1...32).contains(height)
             else { throw RecipeError.badField("blob") }
             let top = (block["top"] as? [Int]) ?? [], bottom = block["bottom"] as? [Int]
+            // each inset is a count of empty pixels on one side of one row, so it lies from 0 to the block's width
+            guard (top + (bottom ?? [])).allSatisfy({ (0...width).contains($0) }) else { throw RecipeError.badField("blob") }
             rows = blobRows(width, height, letter.first!, top, bottom)
         } else {
             throw RecipeError.badField("part")

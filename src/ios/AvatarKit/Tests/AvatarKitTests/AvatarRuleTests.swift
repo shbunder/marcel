@@ -109,6 +109,10 @@ final class AvatarRuleTests: XCTestCase {
                                 XCTAssertEqual(on.count, 1, "\(look.code) \(pose): an eye lies on \(on)")
                             }
                             XCTAssertFalse(on.contains("."), "\(look.code) \(pose): an eye lies on nothing")
+                            // never on the outline or the shadow either; a heart is drawn larger on purpose, as above
+                            if mood.eyes != .heart {
+                                XCTAssertFalse(on.contains("o") || on.contains("S"), "\(look.code) \(pose): an eye lies on \(on)")
+                            }
                         }
                     }
                 }
@@ -134,6 +138,14 @@ final class AvatarRuleTests: XCTestCase {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: Rule 4, every avatar moves at least one part (owner, 2026-12-17)
+
+    func testEveryAvatarMovesAtLeastOnePart() {
+        for look in oneOfEach {
+            XCTAssertTrue(look.recipe!.animal.parts.contains { $0.tag != nil }, "\(look.code) has no moving part")
         }
     }
 

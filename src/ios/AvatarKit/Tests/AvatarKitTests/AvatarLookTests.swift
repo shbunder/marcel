@@ -8,7 +8,7 @@ final class AvatarLookTests: XCTestCase {
     }
 
     func testOnlyTheFifteenAreKnown() {
-        for code in ["giraffe-00k8-0jeq", "rabbit", "octopus", "pink-giraffe", "", "dragon"] {
+        for code in ["giraffe-00k8-0jeq", "rabbit", "octopus", "", "dragon"] {
             XCTAssertNil(AvatarLook(code: code), code)
         }
     }

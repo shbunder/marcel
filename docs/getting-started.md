@@ -120,7 +120,7 @@ If `make check` passes, your setup works. The checks never call a real model, so
      ```sh
      curl -s -X PATCH http://127.0.0.1:7420/assistant \
        -H "Authorization: Bearer <the app token>" -H "Content-Type: application/json" \
-       -d '{"name":"Juno","tone":"warm","avatar":"giraffe-00k8-0jeq"}'
+       -d '{"name":"Juno","tone":"warm","avatar":"giraffe"}'
      ```
 
      Leave out what stays as it was. The answer is the assistant as it is now; a value that is
