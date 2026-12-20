@@ -413,6 +413,18 @@ def test_without_xcodebuild_a_backend_change_that_clashes_with_main_is_named_as_
     assert land_branches(repo.folder, ['one'], repo.check) == Report(clashed=('one',))
 
 
+def test_without_xcodebuild_a_branch_git_cannot_merge_is_refused(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = land._try_git
+
+    def no_merge(folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
+        return real(folder, 'no-such-command') if words[0] == 'merge-tree' else real(folder, *words)
+
+    monkeypatch.setattr(land, '_try_git', no_merge)
+    monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
+
+    assert land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check) == Report(needs_mac=True)
+
+
 def test_without_xcodebuild_an_app_change_that_clashes_with_main_is_refused(
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
