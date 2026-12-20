@@ -136,8 +136,9 @@ forbidden_modules = ["marcel_agent"]
 # tool: it keeps its tests and its coverage, but planting bugs in it cost landings (MAR-134, MAR-149).
 source_paths = ["marcel_kit"]
 # The kit's tests run against the example service, so it is copied beside the planted bugs. The
-# template is copied too, for the tests that read its files (KIT-5).
-also_copy = ["example", "template"]
+# template is copied too, for the tests that read its files (KIT-5). The made-up family is copied too: the
+# tests import it, and it is not planted in (MAR-149).
+also_copy = ["example", "template", "made_up_family"]
 # One test is left out of these runs: it installs the template, in a separate program, against the
 # kit's own folder. Beside the planted bugs that folder holds the planted copy, which cannot be
 # installed, and a separate program could never see a planted bug anyway. `make check` runs it (KIT-5).
