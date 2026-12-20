@@ -824,3 +824,36 @@ def test_while_the_server_runs_it_keeps_looking_and_logs_a_look_that_fails(
 def test_the_server_looks_every_five_minutes_unless_told_otherwise(marcel: AppDriver) -> None:
     told_in = watch(marcel).told
     assert Answering(marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in).look_at_tasks_every == 300
+
+
+WAITING = 'A notice kept from before a restart.'
+
+
+def keep_a_notice_waiting(marcel: AppDriver) -> None:
+    """A notice kept in the file but not yet told, as marcel-agent leaves it when it stops in between."""
+    path = watch(marcel).told
+    kept = json.loads(path.read_text())
+    kept['notices'].append({'owner': 'ann', 'body': WAITING})
+    path.write_text(json.dumps(kept))
+
+
+def test_a_notice_waiting_is_told_too_when_a_service_goes_silent_for_an_hour(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=55)
+    keep_a_notice_waiting(marcel)
+
+    stays_so(marcel, minutes=5)
+
+    assert told(marcel) == [WAITING, DOWN]
+
+
+def test_a_notice_waiting_is_told_too_when_a_service_answers_again(marcel: AppDriver, harry: Harry) -> None:
+    goes_down(marcel, harry)
+    stays_so(marcel, minutes=60)
+    assert told(marcel) == [DOWN]
+    keep_a_notice_waiting(marcel)
+
+    harry.instead = None
+    marcel.look_at_the_tasks()
+
+    assert told(marcel) == [DOWN, WAITING, UP]

@@ -148,13 +148,11 @@ class Docker:
         self.home = home
         self.fails_at = fails_at
         self.asked: list[str] = []
-        self.typed: list[str | None] = []
 
-    def __call__(self, command: Sequence[str], typed: str | None = None) -> int:
+    def __call__(self, command: Sequence[str]) -> int:
         assert command[:6] == ('docker', 'compose', '-p', 'marcel-test', '-f', str(marcel_test.SETUP / 'compose.yml'))
         rest = command[6:]
         self.asked.append(' '.join(rest))
-        self.typed.append(typed)
         if self.fails_at and self.fails_at in rest:
             return 3
         if 'add' in rest:
@@ -190,7 +188,6 @@ def test_the_first_start_makes_the_folders_and_the_members(home: Path) -> None:
     assert main(['start'], home=home, run=docker) == 0
 
     assert docker.asked == [*ADDED, UP]
-    assert docker.typed == [None, None, None, None]
     assert sorted(folder.name for folder in home.iterdir()) == ['.marcel-test', 'marcel-test-backups']
     assert {stat.S_IMODE(folder.stat().st_mode) for folder in home.iterdir()} == {0o700}
 
@@ -289,8 +286,8 @@ def test_an_unknown_command_is_refused(home: Path) -> None:
     assert docker.asked == []
 
 
-def test_a_command_gets_what_is_typed_and_gives_its_exit_code() -> None:
-    assert marcel_test.run_command(['sh', '-c', 'read word && [ "$word" = hello ] && exit 7'], 'hello\n') == 7
+def test_a_command_gives_its_exit_code() -> None:
+    assert marcel_test.run_command(['sh', '-c', 'exit 7']) == 7
     assert marcel_test.run_command(['true']) == 0
 
 

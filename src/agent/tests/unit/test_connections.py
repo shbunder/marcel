@@ -26,6 +26,7 @@ from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolAnnotations, ToolDefinition
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
+from marcel_agent import connections
 from marcel_agent.agent import MemberDeps, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.connections import (
@@ -977,13 +978,53 @@ def test_a_tool_named_like_one_of_marcels_own_is_left_out_and_the_rest_of_the_se
     agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[], connections=[kit.capability()])
     with agent.override(model=FunctionModel(model, profile=ModelProfile(supported_native_tools=frozenset()))):
         agent.run_sync('hello', deps=_ctx(member='ben', role='member').deps)
+        agent.run_sync('hello again', deps=_ctx(member='ben', role='member').deps)
 
-    assert shown[-1].count('read_file') == 1
-    assert 'weather_forecast' in shown[-1]
+    # The first turn, once the group is loaded: the tool is there once, Marcel's own name wins. Then the second turn.
+    assert shown[1].count('read_file') == 1
+    assert 'weather_forecast' in shown[1]
     left_out = [record.getMessage() for record in caplog.records if 'one of Marcel' in record.getMessage()]
     assert left_out == [
         "The connection service harry offers a tool named read_file, like one of Marcel's own: that tool is left out."
     ]
+
+
+def test_a_writing_tool_of_the_service_asks_in_its_declared_words_with_the_blanks_of_the_call_filled(
+    tmp_path: Path,
+) -> None:
+    writing = _kit_tool('weather_change', 'weather', starts_loaded=True)
+    writing = writing.model_copy(
+        update={
+            'annotations': None,
+            'meta': {**(writing.meta or {}), 'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'},
+        }
+    )
+    kit = _with_weather(NOBODY, tmp_path / 'key.pem', lists_within=AMPLY)
+    kit.copy = Copy.of(_described(_entry('weather')), [writing])
+    agent = Agent(
+        FunctionModel(lambda _, __: ModelResponse(parts=[ToolCallPart('weather_change', {'town': 'Gent'})])),
+        deps_type=MemberDeps,
+        output_type=[str, DeferredToolRequests],
+        capabilities=[kit.capability()],
+    )
+
+    output = _ended(lambda: agent.run_sync('hello', deps=_ctx().deps).output)
+
+    assert isinstance(output, DeferredToolRequests)
+    [call] = output.approvals
+    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in Gent?', 'button': 'Change'}
+
+
+def test_a_call_the_service_never_answers_is_given_up_on_after_the_call_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connections, 'CALL_ANSWERS_WITHIN', 0.3)
+    with listing_service() as service:
+        service.goes_wrong['tools/call'] = 'hangs'
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        seen = _ended(lambda: _turns([kit.capability()], [], [('weather_forecast', {})]))
+
+    assert _told(seen) == [_not_known('fam service')]
 
 
 @pytest.mark.parametrize('name', ['read_tool_result', 'grep_tool_result'])

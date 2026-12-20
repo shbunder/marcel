@@ -83,7 +83,7 @@ class Settings(BaseSettings):
         """The family's one connection service. Refused with one sentence when a setting is left over
         from before one service only, or when it has no name."""
         # Not a setting any more (ADR-024): read here only to refuse a file that still has it.
-        if os.environ.get('MARCEL_CONNECTIONS', ''):
+        if os.environ.get('MARCEL_CONNECTIONS'):
             raise ValueError(ONE_SERVICE)
         if not self.connections_service.strip():
             raise ValueError(
