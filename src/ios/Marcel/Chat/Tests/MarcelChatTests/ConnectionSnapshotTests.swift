@@ -46,7 +46,21 @@ final class ConnectionSnapshotTests: XCTestCase {
         ])
 
         Snapshot.assert(screen(ConnectionsListContent(model: model, back: {}, open: { _ in })), named: "ConnectionsList",
-                        variants: [.light, .dark], padding: 0)
+                        padding: 0)
+    }
+
+    /// One connection's page with its buttons, off and on.
+    func testOneConnectionsPage() async throws {
+        for (name, connection) in [("ConnectionOff", Sample.vault),
+                                   ("ConnectionOn", Sample.make("vault", .on, fields: [Sample.username, Sample.password],
+                                                                reads: Sample.vault.reads))] {
+            let model = await model([connection])
+            let page = try XCTUnwrap(model.page("vault"))
+            Snapshot.assert(screen(VStack(spacing: 24) {
+                ConnectionDetailContent(page: page)
+                ConnectionButtons(page: page) { _ in }
+            }), named: name, variants: [.light, .largestOrdinaryText, .firstLargeText, .largestText], padding: 0)
+        }
     }
 
     func testTheForm() async throws {

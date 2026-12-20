@@ -107,7 +107,7 @@ public final class SignInForm {
             phase = .switchedOn
         } catch ConnectionsError.refused(let why) {
             for field in fields where field.secret { values[field.name] = "" }
-            warning = Warning(bold: ConnectionPage.sentence(why), text: "Check what you filled in and try again.")
+            warning = Warning(bold: ConnectionPage.wholeSentence(why), text: "Check what you filled in and try again.")
             phase = .refused
         } catch ConnectionsError.signedOut {
             values = [:]

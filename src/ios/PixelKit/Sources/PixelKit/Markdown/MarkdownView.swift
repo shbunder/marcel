@@ -232,10 +232,11 @@ struct MarkdownTable: View {
                         PixelText(cell(shown[index], column), role: .detail)
                             .foregroundStyle(theme.text.color)
                             .fixedSize()
+                            // The row is read once: the first cell speaks the whole row, the other cells are skipped.
+                            .accessibilityLabel(spoken(shown[index]))
+                            .accessibilityHidden(column > 0)
                     }
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spoken(shown[index]))
             }
         }
         .padding(PixelMetrics.steps(5))
