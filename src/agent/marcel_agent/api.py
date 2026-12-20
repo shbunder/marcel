@@ -482,8 +482,9 @@ async def _changes_since(
     if since.changes is None:
         return {'fits': False, 'latest': latest, 'changes': []}
     store = conversations.of(member.id)
-    # The conversation is read once, not an entry at a time: a store call per change is slow for a long one.
-    current = {entry.id: entry for entry in await store.load_entries(member.id, scope=member.id) or []}
+    # The conversation is read once, not an entry at a time: a store call per change is slow for a long one. No scope
+    # is needed here: a change whose entry is not in this read is read on its own, by id.
+    current = {entry.id: entry for entry in await store.load_entries(member.id) or []}
     shown = [await _change_shown(store, change, current) for change in since.changes]
     return {'fits': True, 'latest': latest, 'changes': shown}
 

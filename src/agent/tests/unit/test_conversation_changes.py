@@ -18,6 +18,7 @@ import pytest
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
+from marcel_agent import view_changes
 from marcel_agent.backup import back_up
 from marcel_agent.conversations import CONVERSATION
 from marcel_agent.view_changes import Change
@@ -337,3 +338,41 @@ def test_a_change_whose_entry_the_store_no_longer_holds_names_no_messages(
     assert since['fits'] is True
     removed = since['changes'][0]
     assert (removed['op'], removed['entry'], removed['messages']) == ('remove', saved[1].id, [])
+
+
+def test_an_entry_still_in_the_conversation_is_given_without_reading_it_again(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep(marcel, 'ann', _exchange('Hello there', 'Hi'))
+    store = marcel.conversations.of('ann')
+
+    async def not_again(entry_id: str) -> None:
+        raise KeyError(entry_id)
+
+    monkeypatch.setattr(store, 'read_entry', not_again)
+    changes = _get(marcel, 'after=0')['changes']
+
+    assert [change['messages'][0]['content'] for change in changes] == ['Hello there', 'Hi']
+
+
+def test_a_read_gives_up_when_another_writer_keeps_the_database_longer_than_the_wait(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marcel.say('ann', 'Before the lock')
+    monkeypatch.setattr(view_changes, '_BUSY_SECONDS', 0.1)
+    database = marcel.conversations.members_dir / 'ann' / CONVERSATION
+    holder = sqlite3.connect(database, isolation_level=None, check_same_thread=False)
+    holder.execute('BEGIN IMMEDIATE')
+    # Closing the holder rolls its transaction back, which lets the read go on after one second.
+    release = threading.Timer(1.0, holder.close)
+    release.start()
+    try:
+        with pytest.raises(sqlite3.OperationalError, match='locked'):
+            _get(marcel, 'limit=50')
+    finally:
+        release.join()
+
+
+def test_a_member_who_never_spoke_does_not_fit_any_number_but_zero(marcel: AppDriver) -> None:
+    # Asked first, before anything else creates the member's database: the copy does not fit, whatever number it says.
+    assert _get(marcel, 'after=3&after_entry=made-up', headers=BEN)['fits'] is False
