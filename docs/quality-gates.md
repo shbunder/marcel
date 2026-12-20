@@ -16,7 +16,10 @@ The decision record ADR-008 (quality gates, in Kairos) explains how the set was 
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all`; in changed files only, `make land` |
 
 This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute.
-`make check-all` adds mutation testing on every file, which takes an hour or more.
+`make check-all` adds mutation testing on every file of the product (`marcel_agent`, and the kit below),
+which takes an hour or more. Planted bugs go only into the product: the landing scripts in
+`src/agent/factory` and the made-up family in `src/kit/made_up_family` are tools, so no bug is planted
+in them. Their tests still run, and they still count in the coverage floor of 95%.
 
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
 (`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
@@ -54,14 +57,17 @@ Everything is checked in full, the tests as another provider included, except mu
 | A test file | The product files named in its name: `test_job_runs.py` stands for `job_runs.py` and `jobs.py`. For a few names that tell nothing, such as `test_fallback.py`, `plant.py` says which file; any other, such as `test_phone.py`, adds no file |
 | `conftest.py`, `tests/support/`, `pyproject.toml`, `uv.lock` or the package's `Makefile` | Every file of that package |
 | The kit's example service, `src/kit/example/`: the kit's tests run on it | Every file of the kit |
-| The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every file of both packages |
-| Something git cannot tell | Every file of both packages |
+| The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every product file of both packages |
+| Something git cannot tell | Every product file of both packages |
+
+A file outside the product (the landing scripts, the made-up family) gets no bugs planted in it, so a
+change to it plants nothing there.
 
 The bar is the same: one planted bug that is not caught stops the landing. After the names of what landed, the
 line `planted bugs in:` says which files were done. What happened to the image comes after it.
 `src/agent/factory/plant.py` chooses the files and plants the bugs.
 
-The full run on every file is done every night on GitHub (`.github/workflows/check.yml`), and by
+The full run on every product file is done every night on GitHub (`.github/workflows/check.yml`), and by
 `make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
 not at the landing. So update the family's live Marcel only from a commit on which a full run has passed.
 
@@ -186,8 +192,9 @@ Also in `.claude/`:
 
 - `rules/`: six short rule files in "never / always / why" form. Some load only when Claude
   works on matching files.
-- `agents/reviewer.md` and `agents/test-critic.md`: two reviewers that can read but not edit.
-  They check a finished story without having seen how it was made.
+- `agents/reviewer.md`: a reviewer that can read but not edit. It checks each group of branches
+  before it lands, without having seen how the code was made. The planted bugs stand in for a second
+  reviewer of the tests: they show whether a test would catch a mistake.
 - `skills/`: `/story` to build a ticket test-first, `/finish-story` to hand it over, `/adr` to record a decision
   (a Kairos document). The coordinating is Kairos's (`how-we-work`).
 
