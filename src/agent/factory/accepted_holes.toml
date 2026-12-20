@@ -1,6 +1,7 @@
 # Known security holes in the pinned libraries that we accept for now. `make audit` reads this file.
 # Each entry needs a package (as PyPI writes it), the id of the hole (or one of its other names),
-# a reason in plain words, and a review_by date. After review_by the hole fails the audit again,
+# a reason in plain words, and a review_by date. review_by is the last day the hole is accepted: on that day
+# it still passes, and from the day after it fails the audit again,
 # so someone has to look at it. Remove the entry once the library is upgraded.
 #
 # [[accepted]]

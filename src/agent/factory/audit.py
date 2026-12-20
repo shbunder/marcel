@@ -2,7 +2,8 @@
 
 Exports the pinned requirements of each folder from its uv.lock, asks pip-audit about them (pip-audit
 asks osv.dev, a public list of known holes), and fails on any known hole that is not accepted in
-accepted_holes.toml. An accepted hole has a reason and a date to look again; after that date it fails.
+accepted_holes.toml. An accepted hole has a reason and a date to look again. It passes up to and including
+that date (review_by is the last day it is accepted), and from the day after it fails again.
 
 It needs the network, so it is not part of the fast gate. Run it with `make audit`.
 
@@ -114,7 +115,7 @@ def judge(holes: list[Hole], accepted: list[Accepted], today: date) -> tuple[lis
 
 
 def load_accepted(path: Path) -> list[Accepted]:
-    entries = tomllib.loads(path.read_text(encoding='utf-8')).get('accepted', [])
+    entries = tomllib.loads(path.read_bytes().decode()).get('accepted', [])
     return [_accepted(entry) for entry in entries]
 
 
@@ -143,7 +144,6 @@ def export_requirements(folder: Path) -> str:
         cwd=folder,
         capture_output=True,
         text=True,
-        check=False,
     )
     if done.returncode != 0:
         raise AuditError(f'uv export failed in {folder}: {done.stderr.strip()}')
@@ -151,7 +151,7 @@ def export_requirements(folder: Path) -> str:
 
 
 def scan(requirements: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([*PIP_AUDIT, str(requirements)], capture_output=True, text=True, check=False)
+    return subprocess.run([*PIP_AUDIT, str(requirements)], capture_output=True, text=True)
 
 
 def main(argv: list[str], today: date | None = None) -> int:
@@ -160,7 +160,7 @@ def main(argv: list[str], today: date | None = None) -> int:
         return EXIT_CANNOT
     try:
         accepted = load_accepted(ACCEPTED)
-    except (AuditError, tomllib.TOMLDecodeError) as error:
+    except (AuditError, OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         print(f'could not run: {ACCEPTED.name}: {error}', file=sys.stderr)  # noqa: T201
         return EXIT_CANNOT
     today = today or date.today()
@@ -171,7 +171,7 @@ def _check(folder: Path, accepted: list[Accepted], today: date) -> int:
     try:
         with tempfile.TemporaryDirectory() as tmp:
             requirements = Path(tmp) / 'requirements.txt'
-            requirements.write_text(export_requirements(folder), encoding='utf-8')
+            requirements.write_bytes(export_requirements(folder).encode())
             done = scan(requirements)
         holes = parse_report(done.stdout, done.stderr)
     except AuditError as error:
