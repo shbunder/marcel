@@ -160,7 +160,7 @@ side; the entitlement is in `Marcel/Marcel.entitlements`.
 **Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
 signing in again" when a sign-in stopped. Tapping it closes the sheet and opens Connections as a full screen. The app
 has no code for any one connection: every screen is drawn from the backend's `GET /connections` answer, so a
-connection added on the home server shows up without an app update. The screens follow `project/design/experience.md`,
+connection added on the home server shows up without an app update. The screens follow Kairos's design page `design/experience`,
 "Building the connection screens (KIT-4b)", word for word:
 
 - **The list**, grouped: Needs you, On, Switch on, Waiting for the owner, Only for the owner, Not for children. Each
@@ -312,7 +312,7 @@ and a session can tap through it by hand from the terminal. See
 
 ## Where it came from
 
-The October 2026 app (linked at `refs/marcel-src/ios`, about 42,000 lines) was the source.
+The October 2026 app (its code is in git history, about 42,000 lines) was the source.
 
 **Brought over**
 

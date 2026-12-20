@@ -2,7 +2,7 @@
 
 members/<member id>/conversation.sqlite, through the model library's store, which replays Claude's
 messages exactly as they were kept and refuses a save made from a stale copy. What is a member's
-lives in their folder (project/design/data.md): taking a member along or removing them is their
+lives in their folder (Kairos, design/data): taking a member along or removing them is their
 folder, and a key can lock one folder (PRIV-1).
 
 Before DATA-2 all members shared conversations.sqlite at the top of the data folder.

@@ -2,7 +2,7 @@
 
 Almost all code in this repository is written by AI coding agents (Claude Code), and the owner does
 not read every line. Work therefore only counts as done when a set of automatic checks passes.
-[ADR-008](../project/decisions/ADR-008-quality-gates.md) explains how the set was chosen.
+The decision record ADR-008 (quality gates, in Kairos) explains how the set was chosen.
 
 ## The six gates
 
@@ -120,7 +120,7 @@ failed. `make mutation` runs those again separately and reports that it did. If 
 twice, the gate fails.
 
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
-above and a story id from the board.
+above and a ticket key from Kairos.
 
 ## The three kinds of test
 
@@ -177,7 +177,7 @@ automatically:
 
 | When | Script | What it does |
 |---|---|---|
-| Before any file edit | `protect-files.sh` | Blocks edits to the hooks, the Claude Code settings, CI and the git hooks. Blocks any edit under `refs/`. Since 2026-12-17 the acceptance tests, `pyproject.toml` and the Makefiles are open to edit; the rules still forbid lowering a gate or loosening an acceptance test. |
+| Before any file edit | `protect-files.sh` | Blocks edits to the hooks, the Claude Code settings, CI and the git hooks. Since 2026-12-17 the acceptance tests, `pyproject.toml` and the Makefiles are open to edit; the rules still forbid lowering a gate or loosening an acceptance test. |
 | Before any shell command | `guard-bash.sh` | Blocks staging everything at once, committing past the gate, and force pushes. |
 | After any file edit | `format-and-lint.sh` | Formats the file and sends lint problems straight back. |
 | When Claude wants to finish | `definition-of-done.sh` | In the copy of the code this session works in, runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
@@ -188,8 +188,8 @@ Also in `.claude/`:
   works on matching files.
 - `agents/reviewer.md` and `agents/test-critic.md`: two reviewers that can read but not edit.
   They check a finished story without having seen how it was made.
-- `skills/`: `/story` to build a story test-first, `/finish-story` to hand it over, `/coordinate` to run
-  the builders, the landing and the testers, `/adr` to record a decision.
+- `skills/`: `/story` to build a ticket test-first, `/finish-story` to hand it over, `/adr` to record a decision
+  (a Kairos document). The coordinating is Kairos's (`how-we-work`).
 
 ### Lifting the lock, as the owner
 

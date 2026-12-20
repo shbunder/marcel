@@ -1,7 +1,3 @@
-# Links to other projects on the owner's machine. Keep the folder, not the links.
-refs/*
-!refs/README.md
-
 # Secrets and local data
 .env
 # Except Marcel's own settings at the top, which hold defaults only (secrets go in .env.local).
@@ -43,10 +39,6 @@ CLAUDE.local.md
 DerivedData/
 *.xcuserstate
 xcuserdata/
-
-# Research notes that describe how the owner's home server is set up. Kept on the laptop only.
-project/research/notes/harry_connections_gateway.md
-project/research/notes/earlier_marcel_attempts.md
 
 # Apple APN Key
 *.p8

@@ -6,7 +6,7 @@ Run from the repository root. Needs Pillow.
   the giraffe's moods, from the app's sprite sheets; run it after the sheets change
 - python3 src/ios/AvatarKit/Scripts/readme_images.py <engine.js>
   also the nine characters in the header. They are drawn by the avatar prototype's engine.js, which is kept
-  outside this repository (project/board.md, "Avatar generator"). Needs Node as well
+  outside this repository (in Kairos, the board: "Avatar generator"). Needs Node as well
 
 Light and dark differ in the outline only, so the README can show the one matching the reader's theme. WebP and
 not GIF: a GIF cannot hold the soft shadow under the feet, and the header would be about five times larger.
