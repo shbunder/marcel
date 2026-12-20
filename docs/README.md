@@ -50,10 +50,7 @@ src/        all code          src/agent    the AI service (Docker service: marce
                               src/kit      the connection kit: what a family builds its own connection service with
                               src/ios      the iPhone app (SwiftUI)
 docs/       for developers who install, run or change Marcel
-project/    working material: research, design, decisions, the board
-refs/       read-only links to earlier attempts and to Harry's own repository (not in git)
 ```
 
-For the reasons behind the design, see [`project/`](../project/README.md). It has the
-[product description](../project/design/product.md), the [decisions](../project/decisions/README.md)
-and the [board](../project/board.md).
+For the reasons behind the design, see Kairos, the project's home for its board, design pages and
+decisions. Nothing of that is in this repository any more.
