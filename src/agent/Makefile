@@ -39,10 +39,10 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 	rm -rf mutants
 	uv run mutmut run
 	@# "Suspicious" means the tool's own helper process failed, not that a test missed the bug.
-	@# It happens to about one planted bug in 400, a different one each run. Those are run once
-	@# more, on their own. One that is suspicious twice still fails the gate.
-	@again=$$(uv run mutmut results | awk -F': ' '$$2 == "suspicious" { gsub(/ /, "", $$1); print $$1 }'); \
-	  if [ -n "$$again" ]; then echo "Suspicious, run once more: $$again"; uv run mutmut run $$again; fi
+	@# It happens to about one planted bug in 400, a different one each run. "Timeout" means the run
+	@# ran out of time on a busy machine (MAR-123). Both are named, and run once more, on their own.
+	@# One that is suspicious or out of time twice still fails the gate.
+	uv run python -m factory.plant --again
 	uv run mutmut export-cicd-stats
 	uv run python -m factory.mutation_gate mutants/mutmut-cicd-stats.json
 
