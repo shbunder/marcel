@@ -113,7 +113,7 @@ def tree(tmp_path: Path) -> Path:
 @pytest.mark.parametrize(
     ('files', 'checks'),
     [
-        (['project/board.md', 'docs/x.md', 'CLAUDE.md'], ()),
+        (['docs/board.md', 'docs/x.md', 'CLAUDE.md'], ()),
         (
             ['src/agent/marcel_agent/jobs.py', 'src/agent/marcel_agent/api.py'],
             (AGENT, 'make -C src/agent mutation-changed PLANT_IN="marcel_agent/api.py marcel_agent/jobs.py"'),
@@ -172,6 +172,24 @@ def test_finished_branches_are_checked_once_together_and_land(repo: Repo) -> Non
     assert report.landed == ('one', 'two')
     assert report.lines() == ['landed: one', 'landed: two', NONE_PLANTED]
     assert git(repo.origin, 'log', '--merges', '--format=%s', 'main').splitlines() == ['Land two', 'Land one']
+
+
+def test_the_newest_main_is_read_from_what_git_fetched(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MAR-172 (as MAR-134 in image.py): on a Mac 'fetch_head' finds the same file as 'FETCH_HEAD', and git reads
+    it without complaint, so only the words sent to git tell them apart. Checked here, not by the landing's result."""
+    real_git = land._git
+    asked: list[tuple[str, ...]] = []
+
+    def watch(folder: Path, *words: str) -> str:
+        asked.append(words)
+        return real_git(folder, *words)
+
+    monkeypatch.setattr(land, '_git', watch)
+    one = repo.branch('one', 'src/agent/one.py')
+
+    land_branches(repo.folder, [one], repo.check)
+
+    assert ('rev-parse', 'FETCH_HEAD') in asked
 
 
 def test_a_branch_that_fails_is_found_and_the_others_land(repo: Repo) -> None:
@@ -292,8 +310,8 @@ def test_everything_is_checked_when_git_cannot_tell_what_changed(repo: Repo, mon
         return real(folder, 'no-such-command') if words[0] == 'diff' else real(folder, *words)
 
     monkeypatch.setattr(land, '_try_git', no_diff)
-    repo.before_verdict = lambda: repo.push_to_main('project/theirs.md')
-    branch = repo.branch('words', 'project/board.md')
+    repo.before_verdict = lambda: repo.push_to_main('docs/theirs.md')
+    branch = repo.branch('words', 'docs/board.md')
     land_branches(repo.folder, [branch], repo.check)
 
     # Once for the branch, and once more for what came to main meanwhile.
@@ -343,19 +361,19 @@ def test_with_xcodebuild_an_app_change_is_checked_and_lands(repo: Repo) -> None:
 
 
 def test_a_change_to_the_board_lands_without_checks(repo: Repo) -> None:
-    report = land_branches(repo.folder, [repo.branch('words', 'project/board.md')], repo.check)
+    report = land_branches(repo.folder, [repo.branch('words', 'docs/board.md')], repo.check)
 
     assert (repo.seen, report.landed) == ([], ('words',))
 
 
 def test_words_added_to_main_meanwhile_do_not_undo_a_passed_check(repo: Repo) -> None:
     repo.branch('one', 'src/agent/one.py')
-    repo.before_verdict = lambda: repo.push_to_main('project/board.md')
+    repo.before_verdict = lambda: repo.push_to_main('docs/board.md')
 
     report = land_branches(repo.folder, ['one'], repo.check)
 
     assert (len(repo.seen), report.landed) == (1, ('one',))
-    assert {'project/board.md', 'src/agent/one.py'} <= repo.on_main()
+    assert {'docs/board.md', 'src/agent/one.py'} <= repo.on_main()
     assert git(repo.origin, 'log', '-1', '--format=%s', 'main') == 'Land on the newest main'
 
 

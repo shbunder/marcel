@@ -9,7 +9,7 @@ No dependencies.
 - **Colours.** `PixelColor` holds the six base colours (cream `#f6efe4`, ink `#2a1d24`, rose `#d87990`,
   deep `#9c3e5a`, teal `#3f6b6a`, gold `#e2a43a`). `PixelTheme.light` and `.dark` give each a role (background,
   card, text, muted, line, accent and so on). These are the October app's colours. They differ from the brand set
-  in `project/design/palette.json`; bringing them in line is a later decision.
+  in Kairos (`design/palette`); bringing them in line is a later decision.
 - **Grid.** `PixelMetrics`: a 2-point grid, 2- and 3-point borders, 2- and 4-point hard shadows, 44-point tap
   targets. `.pixelBox(fill:line:shadow:)` draws a hard-edged box.
 - **Type.** `PixelText(text, role:)`. Labels and headings use **Silkscreen**, in capitals, and grow with the

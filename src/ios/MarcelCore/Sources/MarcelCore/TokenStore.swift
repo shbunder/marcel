@@ -1,9 +1,13 @@
 import Foundation
 import Security
 
-/// Where the app token lives. The token is a password: the app keeps it in the Keychain only.
-public protocol TokenStore: Sendable {
+/// Gives the app token to what sends requests with it. Nil when there is none to send.
+public protocol TokenSource: Sendable {
     func token() throws -> String?
+}
+
+/// Where the app token lives. The token is a password: the app keeps it in the Keychain only.
+public protocol TokenStore: TokenSource {
     func save(_ token: String) throws
     func delete() throws
 }

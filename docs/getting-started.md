@@ -112,7 +112,8 @@ If `make check` passes, your setup works. The checks never call a real model, so
      messages, oldest first: what the member typed, Marcel's replies, and its tool steps. `times`
      gives the time each was said, by message id. `running` says whether Marcel is still
      answering; if so, follow the reply with `GET /agent`. A reply still being written is not
-     in `messages` yet.
+     in `messages` yet, nor is the message it answers. That message is in the first event
+     `GET /agent` gives: `RUN_STARTED`, under `input.messages`.
    - A paired phone can change its own member's assistant, name, tone or avatar, with
      `PATCH /assistant`. The app does this from "Create your Marcel" and from Settings.
 

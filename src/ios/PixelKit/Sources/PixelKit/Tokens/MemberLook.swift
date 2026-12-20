@@ -40,7 +40,7 @@ public struct MemberLook: Equatable, Sendable {
     public var buttonText: PixelColor { Neutral.shadowGrey }
 }
 
-/// The neutral colours of the brand set (`project/design/palette.json`): a plain background and its text.
+/// The neutral colours of the brand set (Kairos, `design/palette`): a plain background and its text.
 public enum Neutral {
     /// Background in light mode; text in dark mode.
     public static let snow = PixelColor(0xFAF5F8)

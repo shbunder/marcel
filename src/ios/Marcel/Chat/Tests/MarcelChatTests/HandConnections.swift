@@ -21,8 +21,12 @@ final class HandConnections: ConnectionsClient, @unchecked Sendable {
     /// What the next sign-in or switch-off answers. Without it, the connection comes back as it was sent.
     func changeAnswers(_ answer: Result<Connection, ConnectionsError>) { lock.withLock { changeAnswer = answer } }
 
+    /// Happens after the list was asked and before its answer arrives.
+    var whileListing: (@Sendable () async -> Void)?
+
     func connections() async throws -> [Connection] {
-        try lock.withLock {
+        await whileListing?()
+        return try lock.withLock {
             log.append(.list)
             return try listAnswer.get()
         }

@@ -1,7 +1,7 @@
 /* The nine characters at the top of the README: which colours each one has, and what each does in the loop.
  *
  * Called by readme_images.py:  node readme_characters.js <engine.js>
- * engine.js is the drawing code of the avatar prototype, a private page outside this repository (project/board.md,
+ * engine.js is the drawing code of the avatar prototype, a private page outside this repository (in Kairos, the board:
  * "Avatar generator"). Prints JSON: every picture of every character, as base64 RGBA bytes, light and dark.
  */
 "use strict";

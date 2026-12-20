@@ -337,6 +337,8 @@ final class LoadingAgainTests: XCTestCase {
         await turn?.value
         XCTAssertEqual(model.status, .outOfReach)
         await until("it waits again") { pause.asked.count == 2 }
+        await aMoment()
+        XCTAssertEqual(pause.asked, [.seconds(1), .seconds(2)], "one wait, not one for the message as well")
         transport.conversationIs(earlier)
 
         pause.isOver()
@@ -359,6 +361,86 @@ final class LoadingAgainTests: XCTestCase {
         await until("the conversation shows") { model.messages == earlier }
         XCTAssertEqual(model.unsent, [])
         XCTAssertEqual(unsent.load(), [])
+    }
+
+    // MARK: After a message that could not be sent (MAR-116)
+
+    /// The conversation is there, the home server goes out of reach, and a message cannot be sent.
+    private func failToSend() async {
+        transport.conversationIs(earlier)
+        await model.reload()
+        transport.conversationFails(TransportError.unreachable)
+        let turn = await send("are you there")
+        transport.breakOff(TransportError.unreachable)
+        await turn?.value
+        await until("it waits for the next try") { pause.asked.count == 1 }
+    }
+
+    func testOutOfReachGoesAwayByItselfAfterAMessageThatCouldNotBeSentAndTheMessageStays() async {
+        await failToSend()
+        XCTAssertEqual(model.status, .outOfReach)
+        XCTAssertEqual(model.messages, earlier)
+        transport.conversationIs(earlier)
+
+        pause.isOver()
+
+        await until("back in reach") { model.status == .here }
+        XCTAssertEqual(model.messages, earlier)
+        XCTAssertEqual(model.unsent.map(\.text), ["are you there"])
+        XCTAssertEqual(model.unsent.map(\.canTryAgain), [true])
+        XCTAssertEqual(unsent.load(), model.unsent)
+        XCTAssertEqual(transport.sent, ["are you there"], "sending again is for the member to decide")
+        await aMoment()
+        XCTAssertEqual(pause.asked.count, 1, "loaded, so no more tries")
+    }
+
+    func testAfterAMessageThatCouldNotBeSentItTriesAtTheSameCalmPace() async {
+        await failToSend()
+        for _ in 0..<5 { await failsAgain() }
+
+        XCTAssertEqual(pause.asked, [1, 2, 4, 8, 15, 15].map { .seconds($0) })
+        XCTAssertEqual(model.status, .outOfReach)
+    }
+
+    func testAMessageThatFailedForAnotherReasonIsNotFollowedByTries() async {
+        transport.conversationIs(earlier)
+        await model.reload()
+        let turn = await send("are you there")
+        transport.breakOff(TransportError.lost)
+        await turn?.value
+        await aMoment()
+
+        XCTAssertEqual(pause.asked, [])
+        XCTAssertEqual(model.status, .problem)
+    }
+
+    func testASecondMessageThatFailsDoesNotMakeItTryTwiceAsOften() async {
+        await failToSend()
+        let turn = await send("hello?")
+        transport.breakOff(TransportError.unreachable)
+        await turn?.value
+
+        await until("the first wait is stopped") { pause.cancelled == 1 }
+        await until("the second wait has started") { pause.asked.count == 2 }
+        await aMoment()
+        XCTAssertEqual(pause.asked.count, 2)
+        XCTAssertEqual(model.unsent.map(\.text), ["are you there", "hello?"])
+    }
+
+    func testAMessageThatFailsInTheBackgroundIsNotFollowedByTriesThere() async {
+        transport.conversationIs(earlier)
+        await model.reload()
+        let turn = await send("are you there")
+        model.wentAway()
+        transport.breakOff(TransportError.unreachable)
+        await turn?.value
+        await aMoment()
+        XCTAssertEqual(pause.asked, [])
+        XCTAssertEqual(transport.conversationLoads, 1)
+
+        await model.cameBack()
+        XCTAssertEqual(model.status, .here)
+        XCTAssertEqual(model.unsent.map(\.text), ["are you there"])
     }
 
     // MARK: For someone reading

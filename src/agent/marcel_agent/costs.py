@@ -7,7 +7,7 @@ Reads the usage line logged for every model answer (`LogUsage` in agent.py: coun
 content) and prints one line per member and day (UTC): the answers, the tokens by how they are
 billed, the dollars, how often the cache had gone cold, the pauses longer than the cache lives,
 and the largest prompt. These numbers set when to compact and how long the cache should live
-(`project/design/context-and-memory.md`).
+(Kairos, design/context-and-memory).
 """
 
 import re

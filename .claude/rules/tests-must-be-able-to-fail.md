@@ -11,6 +11,6 @@ paths:
 **Always** use `tests/support/app_driver.py` for anything that goes through the app's endpoint.
 **Always** state the expected value exactly.
 **Always** kill a surviving planted bug with a better test. A `# pragma: no mutate` needs a
-reason on the line above and a story id from the board.
+reason on the line above and a ticket key from Kairos.
 
 **Why:** a test that cannot fail is worse than no test, because it looks like safety.

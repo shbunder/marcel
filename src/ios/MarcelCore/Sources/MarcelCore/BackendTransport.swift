@@ -6,11 +6,12 @@ import Foundation
 /// - When the connection breaks before the turn is over, it asks for the turn again with `GET /agent`, which replays
 ///   it from its first event, and follows it to its end. The replay is checked to be this turn (same run id): when
 ///   the latest turn is an earlier one, the message never arrived.
-/// - A message sent before is looked up in the conversation first (`makeSureItIsNew`).
-/// - `conversation` loads `GET /conversation?limit=50`.
+/// - A message sent before is looked up in the conversation first (`lookUp`). When it waits there for the phone's
+///   answer, the phone is asked again and only that answer is posted (MAR-113).
+/// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107).
 public struct BackendTransport: ChatTransport {
     public let address: URL
-    private let tokens: any TokenStore
+    private let tokens: any TokenSource
     private let session: URLSession
     private let retryDelays: [Duration]
     /// Answers what Marcel asks the phone itself (LOC-1). Without it, a turn that asks ends with the question.
@@ -31,7 +32,7 @@ public struct BackendTransport: ChatTransport {
     /// How often one message may go back and forth with the phone's answers before the turn is left as it is.
     static let mostRoundsWithThePhone = 3
 
-    public init(address: URL, tokens: any TokenStore, session: URLSession = .shared,
+    public init(address: URL, tokens: any TokenSource, session: URLSession = .shared,
                 retryDelays: [Duration] = BackendTransport.retryDelays, phone: (any PhoneAnswering)? = nil) {
         self.address = address
         self.tokens = tokens
@@ -44,13 +45,20 @@ public struct BackendTransport: ChatTransport {
 
     public func conversation() async throws -> Conversation { try await conversation(newest: Self.shownMessages) }
 
-    public func has(_ ids: [String]) async throws -> Set<String> {
-        Set(try await conversation(newest: Self.searchedMessages).messages.map(\.id)).intersection(ids)
+    public func earlier(before cursor: String) async throws -> Conversation {
+        try await conversation(newest: Self.shownMessages, before: cursor)
     }
 
-    private func conversation(newest limit: Int) async throws -> Conversation {
+    public func has(_ ids: [String]) async throws -> Set<String> {
+        let soFar = try await conversation(newest: Self.searchedMessages)
+        return Set(soFar.messages.map(\.id)).intersection(ids).subtracting([soFar.waiting?.asked].compactMap(\.self))
+    }
+
+    private func conversation(newest limit: Int, before cursor: String? = nil) async throws -> Conversation {
         var request = try request("conversation")
-        request.url = request.url?.appending(queryItems: [URLQueryItem(name: "limit", value: String(limit))])
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+        request.url = request.url?.appending(queryItems: query)
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -58,7 +66,8 @@ public struct BackendTransport: ChatTransport {
             throw TransportError.unreachable
         }
         switch Self.status(response) {
-        case 200: return try ConversationHistory.conversation(from: data)
+        case 200:
+            return cursor == nil ? try ConversationHistory.conversation(from: data) : try ConversationHistory.earlier(from: data)
         case 401: throw TransportError.signedOut
         case let status: throw TransportError.refused(status)
         }
@@ -68,15 +77,20 @@ public struct BackendTransport: ChatTransport {
 
     public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
         stream { yield in
-            if !earlier.isEmpty { try await makeSureItIsNew(earlier, yield) }
-            try await turn(text, id: id, yield)
+            if !earlier.isEmpty, let waiting = try await lookUp(earlier, yield) {
+                try await answerThePhonesQuestions(in: waiting.reply, yield)
+            } else {
+                let reply = try await post([["id": id, "role": "user", "content": text]], runId: id, after: Reply(), yield)
+                try await answerThePhonesQuestions(in: reply, yield)
+            }
         }
     }
 
-    /// Throws when the backend has a message by one of these ids, or is still answering one that may be it. Tries as
-    /// often as for a broken turn. Asked first, because the backend takes a message it holds for one to answer again,
-    /// and cuts everything said after it from the conversation.
-    private func makeSureItIsNew(_ ids: [String], _ yield: Yield) async throws {
+    /// Gives the message by one of these ids when it waits for the phone's answer, and nil when the backend has none by
+    /// them. Throws when it has one that does not wait, or is still answering one that may be it. Tries as often as for
+    /// a broken turn. Asked first, because the backend takes a message it holds for one to answer again, and cuts
+    /// everything said after it from the conversation.
+    private func lookUp(_ ids: [String], _ yield: Yield) async throws -> WaitingForThePhone? {
         for delay in [nil] + retryDelays.map(Optional.some) {
             if let delay {
                 yield(.reconnecting)
@@ -85,9 +99,12 @@ public struct BackendTransport: ChatTransport {
             guard let soFar = try await reachable({ try await conversation(newest: Self.searchedMessages) }) else {
                 continue
             }
-            if soFar.messages.contains(where: { ids.contains($0.id) }) { throw TransportError.alreadyArrived }
+            let waiting = phone == nil ? nil : soFar.waiting.flatMap { ids.contains($0.asked) ? $0 : nil }
+            if waiting == nil, soFar.messages.contains(where: { ids.contains($0.id) }) {
+                throw TransportError.alreadyArrived
+            }
             if soFar.running { throw TransportError.busy }
-            return
+            return waiting
         }
         throw TransportError.unreachable
     }
@@ -99,7 +116,8 @@ public struct BackendTransport: ChatTransport {
 
     public func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
         stream { yield in
-            guard try await catchUp(runId: nil, yield).0 == .ended else { return }
+            // Only a turn that broke is asked for again: one that ended, or none, is done here (MAR-112).
+            guard try await catchUp(runId: nil, yield).0 == .broken else { return }
             try await reconnect(runId: nil, yield)
         }
     }
@@ -122,28 +140,27 @@ public struct BackendTransport: ChatTransport {
         case nothing
     }
 
-    private func turn(_ text: String, id: String, _ yield: Yield) async throws {
-        var runId = id
-        var messages: [[String: Any]] = [["id": id, "role": "user", "content": text]]
-        var reply = Reply()
+    /// While the turn that ended with `ended` left Marcel waiting for the phone: asks the phone, and posts its answers
+    /// as the next turn, which carries the reply on.
+    private func answerThePhonesQuestions(in ended: Reply, _ yield: Yield) async throws {
+        guard let phone else { return }
+        var reply = ended
         var rounds = 0
-        while true {
-            reply = try await post(messages, runId: runId, after: reply, yield)
-            let questions = reply.questionsForThePhone
-            guard let phone, !questions.isEmpty else { return }
+        while !reply.questionsForThePhone.isEmpty {
             // Held back while the phone was to answer; past the last round, the turn is left as it ended.
             guard rounds < Self.mostRoundsWithThePhone else { return yield(.reply(reply)) }
             rounds += 1
             yield(.askingThePhone)
-            // Marcel asked the phone: answer, and post the answers as the next turn, which carries the reply on.
-            runId = UUID().uuidString
-            messages = []
-            for question in questions {
+            var messages: [[String: Any]] = []
+            for question in reply.questionsForThePhone {
                 let answer = await phone.answer(question)
                 messages.append(["id": UUID().uuidString, "role": "tool", "toolCallId": question.id,
                                  "content": answer.json])
             }
+            // Nobody listens any more: the phone may be another member's by now, and so its token (MAR-117).
+            try Task.checkCancellation()
             reply.carryingOn()
+            reply = try await post(messages, runId: UUID().uuidString, after: reply, yield)
         }
     }
 

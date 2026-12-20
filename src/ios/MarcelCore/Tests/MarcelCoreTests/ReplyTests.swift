@@ -13,6 +13,32 @@ final class ReplyTests: XCTestCase {
         return text.components(separatedBy: "\n")
     }
 
+    // MARK: What the turn answers (MAR-103)
+
+    private func started(_ messages: String) -> Reply {
+        Reply.reading([#"data: {"type":"RUN_STARTED","runId":"r","input":{"runId":"r","messages":"# + messages + "}}"])
+    }
+
+    func testTheFirstEventSaysWhatTheMemberAsked() {
+        let reply = started(#"[{"id":"q","role":"user","content":"Count slowly"}]"#)
+
+        XCTAssertEqual(reply.asked, ChatMessage(id: "q", author: .member, text: "Count slowly"))
+        XCTAssertFalse(reply.hasContent)
+    }
+
+    func testATurnThatCarriesThePhonesAnswerAsksNothingNew() {
+        let question = #"{"id":"q","role":"user","content":"Where am I?"}"#
+        let answer = #"{"id":"a","role":"tool","toolCallId":"t","content":"{}"}"#
+
+        XCTAssertNil(started("[\(answer)]").asked)
+        XCTAssertNil(started("[\(question),\(answer)]").asked, "in the conversation already")
+        XCTAssertNil(started("[]").asked)
+    }
+
+    func testAnOlderBackendDoesNotSayWhatWasAsked() throws {
+        XCTAssertNil(Reply.reading(try Self.lines("plain-reply.sse")).asked)
+    }
+
     func testANormalReplyAddsUpToItsTextAndFinishes() throws {
         let reply = Reply.reading(try Self.lines("plain-reply.sse"))
 
