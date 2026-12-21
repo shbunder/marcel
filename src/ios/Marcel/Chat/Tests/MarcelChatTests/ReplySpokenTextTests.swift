@@ -39,8 +39,10 @@ final class ReplySpokenTextTests: XCTestCase {
         let text = "Read [the guide](https://example.com/guide) first.\n\nThen tidy up."
         let found = VoiceOverTree.elements(of: MarcelReply(text: text, work: nil, jobLines: []))
         let paragraph = found.first { $0.label.hasPrefix("Read the guide") }
-        XCTAssertEqual(paragraph?.actions, ["Open the guide"], "\(found)")
-        XCTAssertEqual(found.filter { !$0.actions.isEmpty }.count, 1, "\(found.map { ($0.label, $0.actions) })")
+        // Copy and Share (MAR-140) are on every part too; the link's own action is the one that names a link.
+        XCTAssertEqual(Set(paragraph?.actions ?? []), ["Open the guide", "Copy", "Share"], "\(found)")
+        XCTAssertEqual(found.filter { $0.actions.contains { $0.hasPrefix("Open") } }.count, 1,
+                       "\(found.map { ($0.label, $0.actions) })")
     }
 
     /// A link in a table cell is offered on its row, which is the one element VoiceOver reads for it (MAR-179: "Bins"
@@ -49,7 +51,8 @@ final class ReplySpokenTextTests: XCTestCase {
         let text = "| Day | Task |\n|---|---|\n| Monday | [Bins](https://example.com/bins) |"
         for size in [DynamicTypeSize.large, .accessibility3] {
             let found = VoiceOverTree.elements(of: MarcelReply(text: text, work: nil, jobLines: []).environment(\.dynamicTypeSize, size))
-            XCTAssertEqual(found.first { $0.label == "Day: Monday, Task: Bins" }?.actions, ["Open Bins"], "\(size): \(found)")
+            let bins = found.first { $0.label == "Day: Monday, Task: Bins" }
+            XCTAssertEqual(Set(bins?.actions ?? []), ["Open Bins", "Copy", "Share"], "\(size): \(found)")
         }
     }
 
