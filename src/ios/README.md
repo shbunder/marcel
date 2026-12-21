@@ -88,8 +88,8 @@ Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this 
 **The bar and side chats (BAR-1).** Under the message box, two icons: Conversation, and Side chats. The one you are in
 has a pill behind it. Side chats opens the list of your side chats; "New side chat" starts one. A side chat opens as a
 sheet over the conversation, with its own back button to the list. Pulling up past the end of the conversation opens
-the list too, unless a reply or older messages are still coming in. A downward drag puts the keyboard away, and the bar
-comes back. Each side chat keeps its own unsent messages on the phone; disconnecting forgets them all.
+the list too, unless a reply or older messages are still coming in. A downward drag, or a tap on a message's text, puts the
+keyboard away, and the bar comes back. A link or a button still does what it does. Each side chat keeps its own unsent messages on the phone; disconnecting forgets them all.
 
 **Welcome.** The first start shows two buttons, "Scan the code" and "Paste the link". The first opens the camera, and
 the second shows a field with a "Connect" button. "Back" returns to the two buttons. If pairing fails, the reason

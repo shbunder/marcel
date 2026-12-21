@@ -670,6 +670,14 @@ def side_chats(t: Tester) -> None:
     reply_after = t.see("Heard 1. Last: Think about Saturday").y
     if abs(reply_after - reply_at_rest) > 2:
         raise Failed(f"The conversation did not stay put: its reply rested at {reply_at_rest}, now {reply_after}.")
+    # A tap on the plain text of a message puts the keyboard away too (BAR-1), and the conversation does not jump.
+    t.tap("Message to Marcel")
+    t.gone("Side chats")
+    t.tap("Heard 1. Last: Think about Saturday")
+    t.see("Side chats")
+    tapped = t.see("Heard 1. Last: Think about Saturday").y
+    if abs(tapped - reply_after) > 2:
+        raise Failed(f"A tap moved the conversation: its reply rested at {reply_after}, now {tapped}.")
 
 
 def side_chat_delete_and_send(t: Tester) -> None:

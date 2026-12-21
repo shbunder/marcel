@@ -102,6 +102,9 @@ struct ConversationView: View {
             .simultaneousGesture(DragGesture().onEnded { drag in
                 if typing, KeyboardDrag.closes(drag.translation) { typing = false }
             })
+            // A tap on the plain text of a message, or beside it, puts the keyboard away too (BAR-1). A button or a link
+            // takes its own tap first, so it does what it did.
+            .onTapGesture { if typing { typing = false } }
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
                 if abs(new.covered - old.covered) >= 1 {
