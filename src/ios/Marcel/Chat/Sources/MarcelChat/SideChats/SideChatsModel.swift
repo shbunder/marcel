@@ -57,6 +57,11 @@ public final class SideChatsModel {
         return model
     }
 
+    /// The phone is disconnected: the open side chats forget what they kept unsent (`forgetUnsent`), as the conversation does.
+    func forget() {
+        for model in open.values { model.forgetUnsent() }
+    }
+
     /// The app is in front again: the side chats that are open catch up, as the main conversation does.
     public func cameBack() async {
         for model in open.values { await model.cameBack() }

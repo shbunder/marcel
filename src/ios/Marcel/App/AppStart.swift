@@ -16,6 +16,8 @@ struct AppStart {
     /// The conversation of one side chat, for the backend this phone is paired with.
     var sideTransport: (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() }
     var unsent: any UnsentStore
+    /// The unsent messages of each side chat, kept on the phone (ADR-025).
+    var sideUnsent: any SideUnsentStores = MemorySideUnsentStores()
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
     var locks = true
     /// A message the app sends by itself once the conversation has loaded.
@@ -40,6 +42,7 @@ struct AppStart {
             sideChats: { pairing.sideChats(for: $0) },
             sideTransport: { backend, id in pairing.transport(for: backend, phone: ThePhone()).sideChat(id) },
             unsent: UserDefaultsUnsentStore(),
+            sideUnsent: UserDefaultsSideUnsentStores(),
             push: { pairing.push(for: $0) })
     }
 

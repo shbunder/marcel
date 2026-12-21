@@ -26,7 +26,7 @@ struct RootView: View {
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
                                                 assistant: start.assistant, sideChats: start.sideChats,
-                                                sideTransport: start.sideTransport))
+                                                sideTransport: start.sideTransport, sideUnsent: start.sideUnsent))
     }
 
     var body: some View {

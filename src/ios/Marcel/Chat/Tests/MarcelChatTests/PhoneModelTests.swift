@@ -18,10 +18,12 @@ final class PhoneModelTests: XCTestCase {
     private var tokens: PhoneTokens!
     private var backends: PhoneBackends!
     private var unsent: MemoryUnsentStore!
+    private var sideUnsent: MemorySideUnsentStores!
 
     override func setUp() async throws {
         (transport, client, connections) = (HandTransport(), HandAssistant(), HandConnections())
         (tokens, backends, unsent) = (PhoneTokens(), PhoneBackends(), MemoryUnsentStore())
+        sideUnsent = MemorySideUnsentStores()
     }
 
     private func phone(answering assistant: Assistant? = .marcel, creates: Bool = false) -> PhoneModel {
@@ -29,7 +31,32 @@ final class PhoneModelTests: XCTestCase {
         let pairing = Pairing(service: service, tokens: tokens, backends: backends)
         return PhoneModel(pairing: pairing, unsent: unsent, creates: creates,
                           transport: { [transport] _ in transport! }, connections: { [connections] _ in connections! },
-                          assistant: { [client] _ in client! })
+                          assistant: { [client] _ in client! }, sideUnsent: sideUnsent)
+    }
+
+    // MARK: A side chat's kept messages belong to that side chat (ADR-025)
+
+    func testASideChatKeepsItsOwnUnsentMessagesAndDisconnectingForgetsThem() async throws {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        try await phone.pair(link)
+        let side = SideChat(id: "side-a", title: nil)
+        sideUnsent.store(for: side.id).save([UnsentMessage(text: "Side words", reason: "lost")])
+
+        XCTAssertEqual(phone.member?.sides.chat(side).unsent.map(\.text), ["Side words"])
+        XCTAssertEqual(phone.member?.sides.chat(SideChat(id: "side-b", title: nil)).unsent, [])
+
+        phone.forget()
+
+        XCTAssertEqual(sideUnsent.store(for: side.id).load(), [])
+    }
+
+    func testPairingForgetsTheSideChatMessagesOfAnEarlierPairing() async throws {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        sideUnsent.store(for: "side-a").save([UnsentMessage(text: "Earlier", reason: "lost")])
+
+        try await phone.pair(link)
+
+        XCTAssertEqual(sideUnsent.store(for: "side-a").load(), [])
     }
 
     func testBeforePairingThereIsNoMemberAndTheAvatarIsThePinkGiraffe() {

@@ -68,3 +68,70 @@ public final class MemoryUnsentStore: UnsentStore, @unchecked Sendable {
     public func load() -> [UnsentMessage] { lock.withLock { kept } }
     public func save(_ messages: [UnsentMessage]) { lock.withLock { kept = messages } }
 }
+
+/// The unsent messages of each side chat, by the side chat's id (ADR-025). Each side chat keeps its own, as the
+/// conversation does; disconnecting forgets them all.
+public protocol SideUnsentStores: Sendable {
+    func store(for id: String) -> any UnsentStore
+    /// Forgets the unsent messages of every side chat.
+    func forgetAll()
+}
+
+/// The side chats' unsent messages in one UserDefaults entry: a dictionary from the side chat's id to its messages.
+public struct UserDefaultsSideUnsentStores: SideUnsentStores, @unchecked Sendable {
+    public static let key = "marcel.unsent.sides"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func store(for id: String) -> any UnsentStore {
+        Side(id: id, owner: self)
+    }
+
+    public func forgetAll() {
+        defaults.removeObject(forKey: Self.key)
+    }
+
+    /// One side chat's messages, within the entry of all of them.
+    private struct Side: UnsentStore {
+        let id: String
+        let owner: UserDefaultsSideUnsentStores
+
+        func load() -> [UnsentMessage] { owner.all()[id] ?? [] }
+
+        func save(_ messages: [UnsentMessage]) {
+            var kept = owner.all()
+            kept[id] = messages.isEmpty ? nil : messages
+            guard let data = try? JSONEncoder().encode(kept) else { return }
+            owner.defaults.set(data, forKey: UserDefaultsSideUnsentStores.key)
+        }
+    }
+
+    fileprivate func all() -> [String: [UnsentMessage]] {
+        guard let data = defaults.data(forKey: Self.key) else { return [:] }
+        return (try? JSONDecoder().decode([String: [UnsentMessage]].self, from: data)) ?? [:]
+    }
+}
+
+/// The side chats' unsent messages in memory only, for the demo and for tests.
+public final class MemorySideUnsentStores: SideUnsentStores, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stores: [String: MemoryUnsentStore] = [:]
+
+    public init() {}
+
+    public func store(for id: String) -> any UnsentStore {
+        lock.withLock {
+            if let existing = stores[id] { return existing }
+            let made = MemoryUnsentStore()
+            stores[id] = made
+            return made
+        }
+    }
+
+    public func forgetAll() {
+        lock.withLock { stores = [:] }
+    }
+}

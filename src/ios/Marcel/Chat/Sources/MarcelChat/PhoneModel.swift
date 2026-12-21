@@ -11,6 +11,7 @@ public final class PhoneModel {
 
     @ObservationIgnored private let pairing: Pairing
     @ObservationIgnored private let unsent: any UnsentStore
+    @ObservationIgnored private let sideUnsent: any SideUnsentStores
     @ObservationIgnored private let transport: (PairedBackend) -> any ChatTransport
     @ObservationIgnored private let connections: (PairedBackend) -> any ConnectionsClient
     @ObservationIgnored private let assistant: (PairedBackend) -> any AssistantClient
@@ -20,14 +21,17 @@ public final class PhoneModel {
     /// The last three make what talks to the backend this phone is paired with. `creates` starts with "Create your
     /// Marcel" on a phone that is already paired, for a screenshot.
     /// `sideChats` and `sideTransport` make the side chats list and each side chat's conversation (ADR-025).
+    /// `sideUnsent` keeps each side chat's unsent messages on the phone, by the side chat's id (ADR-025).
     public init(pairing: Pairing, unsent: any UnsentStore, creates: Bool = false,
                 transport: @escaping (PairedBackend) -> any ChatTransport,
                 connections: @escaping (PairedBackend) -> any ConnectionsClient,
                 assistant: @escaping (PairedBackend) -> any AssistantClient,
                 sideChats: @escaping (PairedBackend) -> any SideChatsClient = { _ in MemorySideChats() },
-                sideTransport: @escaping (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() }) {
+                sideTransport: @escaping (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() },
+                sideUnsent: any SideUnsentStores = MemorySideUnsentStores()) {
         self.pairing = pairing
         self.unsent = unsent
+        self.sideUnsent = sideUnsent
         self.transport = transport
         self.connections = connections
         self.assistant = assistant
@@ -47,6 +51,7 @@ public final class PhoneModel {
         let backend = try await pairing.pair(text)
         // Whatever is still kept was written to the Marcel this phone belonged to before.
         unsent.save([])
+        sideUnsent.forgetAll()
         member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
     }
 
@@ -54,6 +59,8 @@ public final class PhoneModel {
     public func forget() {
         // First, so that a message still being sent is not kept for whoever pairs next.
         member?.chat.forgetUnsent()
+        member?.sides.forget()
+        sideUnsent.forgetAll()
         pairing.forget()
         member = nil
     }
@@ -75,8 +82,10 @@ public final class PhoneModel {
                              remember: { [pairing] in pairing.remember($0) })
         let sideTransport = sideTransport
         // A side chat speaks to the backend as the conversation does, and is told the member's assistant as it is.
+        let sideUnsent = sideUnsent
         let sides = SideChatsModel(client: sideChats(backend)) { side in
-            ChatModel(transport: sideTransport(backend, side.id), unsent: MemoryUnsentStore(), assistant: chat.assistant)
+            ChatModel(transport: sideTransport(backend, side.id), unsent: sideUnsent.store(for: side.id),
+                      assistant: chat.assistant)
         }
         return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend)),
                            assistant: assistant(backend), sides: sides, creates: creates)
