@@ -157,8 +157,16 @@ enum PullUp {
 
     /// How far the list is pulled past its end: negative or zero while it rests within its messages.
     static func past(_ geometry: ScrollGeometry) -> CGFloat {
-        let end = max(0, geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height)
-        return geometry.contentOffset.y - end
+        past(offset: geometry.contentOffset.y, contentHeight: geometry.contentSize.height,
+             containerHeight: geometry.containerSize.height, top: geometry.contentInsets.top,
+             bottom: geometry.contentInsets.bottom)
+    }
+
+    /// The same, from the numbers of a list. Where a list rests is its end: the bottom of its messages, or, for a short
+    /// conversation, the top margin it rests on (`-top`), whichever is further down.
+    static func past(offset: CGFloat, contentHeight: CGFloat, containerHeight: CGFloat, top: CGFloat, bottom: CGFloat) -> CGFloat {
+        let end = max(-top, contentHeight + bottom - containerHeight)
+        return offset - end
     }
 
     /// Whether a pull that ended at `past` opens the side chats: far enough, and nothing is still arriving or loading.

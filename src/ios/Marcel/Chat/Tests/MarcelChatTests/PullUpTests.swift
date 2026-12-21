@@ -18,4 +18,20 @@ final class PullUpTests: XCTestCase {
     func testAPullWaitsWhileOlderMessagesLoadOrAReplyArrives() {
         XCTAssertFalse(PullUp.opens(PullUp.distance * 3, busy: true))
     }
+
+    /// A short conversation rests with its top margin above the list's top: the list is not at 0 there, so the pull is
+    /// measured from where it rests, not from 0 (BAR-1, the journey's short conversation).
+    func testAShortConversationAtRestIsNotPulled() {
+        XCTAssertEqual(PullUp.past(offset: -121, contentHeight: 300, containerHeight: 852, top: 121, bottom: 90), 0)
+    }
+
+    func testAShortConversationPulledUpCountsFromWhereItRests() {
+        XCTAssertEqual(PullUp.past(offset: -41, contentHeight: 300, containerHeight: 852, top: 121, bottom: 90), 80)
+    }
+
+    func testALongConversationIsPulledFromItsEnd() {
+        // The end is content + bottom inset - container: 2000 + 90 - 800 = 1290.
+        XCTAssertEqual(PullUp.past(offset: 1290, contentHeight: 2000, containerHeight: 800, top: 121, bottom: 90), 0)
+        XCTAssertEqual(PullUp.past(offset: 1360, contentHeight: 2000, containerHeight: 800, top: 121, bottom: 90), 70)
+    }
 }

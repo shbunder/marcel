@@ -493,6 +493,12 @@ class Tester:
             self.phone.axe("swipe", "--start-x", "201", "--start-y", "300", "--end-x", "201", "--end-y", "700")
         raise Failed(f'"{words}" did not come into sight after scrolling up {tries} times.\n{self.on_screen()}')
 
+    def pull_up_past_the_end(self) -> None:
+        """Pulls the conversation up past its end, with a finger, and lets go (BAR-1): the side chats open, unless
+        something is still arriving. Starts above the keyboard, which may be up after typing."""
+        self.phone.axe("swipe", "--start-x", "201", "--start-y", "430", "--end-x", "201", "--end-y", "100",
+                       "--duration", "0.6")
+
     def on_screen(self) -> str:
         try:
             return "On screen:\n" + hands.describe(*self.phone.screen())
@@ -633,6 +639,21 @@ def side_chats(t: Tester) -> None:
     t.tap("Side chats")
     t.tap("Side note")
     t.see("Heard 1. Last: Side note")
+    # Pulling up past the end of the conversation opens the same list (BAR-1, ADR-025). Not while a reply is arriving:
+    # the pull does nothing then, and the list opens once the reply is in.
+    t.tap("Back to side chats")
+    t.tap("Conversation")
+    t.backend.hold_answers(after=0)
+    t.send("Think about Saturday")
+    t.see("Marcel, answering")
+    t.pull_up_past_the_end()
+    t.not_see("New side chat")
+    t.see("Marcel, answering")
+    t.backend.let_answers_go()
+    t.see("Heard 1. Last: Think about Saturday")
+    t.pull_up_past_the_end()
+    t.see("New side chat")
+    t.see("Side note")
 
 
 def out_of_reach(t: Tester) -> None:
@@ -930,8 +951,10 @@ JOURNEYS = [
         "side-chats", "A side chat is started from the bar, answered, and kept apart from the conversation",
         "Paired, in the conversation",
         'Tap Side chats, start a new side chat, say "Side note"; go back to the list, then to the conversation, '
-        'then open the side chat again',
-        '"Heard 1. Last: Side note" in the side chat; the list holds it; the conversation does not show it', side_chats,
+        'then open the side chat again. Then a message is sent and, while it is answered, the conversation is pulled up '
+        'past its end (the list must not open); once answered, pulled up again (the list opens)',
+        '"Heard 1. Last: Side note" in the side chat; the list holds it; the conversation does not show it; the list '
+        'opens by the pull once the answer is in', side_chats,
     ),
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
