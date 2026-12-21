@@ -210,7 +210,10 @@ class JobRuns:
         says = {body for run, body in waits.items() if run not in self._phone_told}
         if says:
             # The fixed words only, never what the file says: an earlier Marcel may have had other words.
-            await self.push.answered(member, body=next((body for body in _PRESSING if body in says), JOB_DONE))
+            # Not told unless Apple took it: then they are tried again at the next round.
+            body = next((body for body in _PRESSING if body in says), JOB_DONE)
+            if not await self.push.answered(member, body=body):
+                return
             self._phone_told.update(waits)
         self.jobs.phone_told(member.id, list(waits))
         self._phone_told.difference_update(waits)
