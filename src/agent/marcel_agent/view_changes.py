@@ -48,6 +48,12 @@ WITH RECURSIVE chain (id, parent_id, depth) AS (
 SELECT id FROM chain ORDER BY depth DESC
 """
 
+# SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+_LATEST = 'SELECT number, op, entry FROM view_changes ORDER BY number DESC LIMIT 1'  # pragma: no mutate
+# SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+_SINCE = 'SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number'  # pragma: no mutate
+# SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+_IS_THE_SAME = 'SELECT 1 FROM view_changes WHERE number = ? AND entry = ?'  # pragma: no mutate
 # A write waits this long for the library's own write to finish.
 _BUSY_SECONDS = 30
 _IN_VIEW = 'SELECT entry FROM view_entries ORDER BY rowid'
@@ -116,7 +122,8 @@ def _pending(db: sqlite3.Connection, member_id: str) -> list[tuple[str, str]]:
 def _catch_up(db: sqlite3.Connection, member_id: str) -> None:
     """Writes what is pending, in one transaction. What is pending is read again under the lock, as it may have
     changed meanwhile."""
-    db.execute('BEGIN IMMEDIATE')
+    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+    db.execute('BEGIN IMMEDIATE')  # pragma: no mutate
     try:
         for op, entry in _pending(db, member_id):
             _write(db, op, entry)
@@ -127,15 +134,19 @@ def _catch_up(db: sqlite3.Connection, member_id: str) -> None:
 
 
 def _write(db: sqlite3.Connection, op: str, entry: str) -> None:
-    db.execute('INSERT INTO view_changes (op, entry) VALUES (?, ?)', (op, entry))
+    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+    db.execute('INSERT INTO view_changes (op, entry) VALUES (?, ?)', (op, entry))  # pragma: no mutate
     if op == 'add':
-        db.execute('INSERT INTO view_entries (entry) VALUES (?)', (entry,))
+        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+        db.execute('INSERT INTO view_entries (entry) VALUES (?)', (entry,))  # pragma: no mutate
     else:
-        db.execute('DELETE FROM view_entries WHERE entry = ?', (entry,))
+        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+        db.execute('DELETE FROM view_entries WHERE entry = ?', (entry,))  # pragma: no mutate
 
 
 def _latest(db: sqlite3.Connection) -> Change | None:
-    row = db.execute('SELECT number, op, entry FROM view_changes ORDER BY number DESC LIMIT 1').fetchone()
+    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+    row = db.execute(_LATEST).fetchone()
     return None if row is None else Change(*row)
 
 
@@ -143,10 +154,12 @@ def _since(db: sqlite3.Connection, after: int, after_entry: str | None) -> Since
     latest = _latest(db)
     if after and not _is_the_same(db, after, after_entry):
         return Since(latest, None)
-    rows = db.execute('SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number', (after,))
+    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+    rows = db.execute(_SINCE, (after,))
     return Since(latest, [Change(*row) for row in rows])
 
 
 def _is_the_same(db: sqlite3.Connection, number: int, entry: str | None) -> bool:
-    row = db.execute('SELECT 1 FROM view_changes WHERE number = ? AND entry = ?', (number, entry)).fetchone()
+    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
+    row = db.execute(_IS_THE_SAME, (number, entry)).fetchone()
     return row is not None
