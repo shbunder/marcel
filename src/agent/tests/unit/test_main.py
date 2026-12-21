@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import closing
@@ -444,7 +446,7 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     assert 'Anthropic provider' in main_error
 
 
-# One connection service (ADR-024). Nothing listens at these addresses.
+# One connection service. Nothing listens at these addresses.
 
 KIT = 'http://127.0.0.1:19/mcp'
 ONE_SERVICE = (
@@ -490,18 +492,27 @@ def test_the_backend_can_be_built_from_settings_given_instead_of_the_environment
     assert not (tmp_path / 'not-this-one').exists()
 
 
-def test_marcel_connections_left_over_from_several_services_stops_the_start_with_one_sentence(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', KIT)
-    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'harry')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': 'http://127.0.0.1:29/mcp', 'service': 'films'}]))
+def test_marcel_connections_left_over_stops_the_start_with_one_sentence_and_no_traceback(data_dir: Path) -> None:
+    """The real start, in its own process: the server's factory must end with the sentence and an error code."""
+    env = {
+        **os.environ,
+        'MARCEL_DATA_DIR': str(data_dir),
+        'MARCEL_CONNECTIONS_URL': KIT,
+        'MARCEL_CONNECTIONS_SERVICE': 'harry',
+        'MARCEL_CONNECTIONS': json.dumps([{'url': 'http://127.0.0.1:29/mcp', 'service': 'films'}]),
+    }
 
-    with pytest.raises(ValueError) as stopped:
-        build()
+    started = subprocess.run(
+        [sys.executable, '-c', 'from marcel_agent.main import build; build()'],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
-    assert str(stopped.value) == ONE_SERVICE
+    assert started.returncode == 1
+    assert 'Traceback' not in started.stderr
+    assert started.stderr.splitlines()[-1] == ONE_SERVICE
     assert sorted(path.name for path in data_dir.iterdir()) == ['family.json']
 
 

@@ -20,7 +20,7 @@ from pydantic_ai.toolsets import AbstractToolset
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.backup_watch import BackupWatch
-from marcel_agent.config import Settings
+from marcel_agent.config import OneServiceOnlyError, Settings
 from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
@@ -48,7 +48,11 @@ def build() -> FastAPI:
     settings = Settings()
     refuse_to_start_without_a_key(settings)
     refuse_to_start_with_an_unpriced_model(settings)
-    return build_backend().app
+    try:
+        return build_backend(settings).app
+    except OneServiceOnlyError as refused:
+        # The sentence alone, and the start stops with an error code: no traceback.
+        raise SystemExit(str(refused)) from None
 
 
 def say_the_commit() -> None:

@@ -158,7 +158,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
 
-`MARCEL_CONNECTIONS` is no longer read: marcel-agent has one connection service (ADR-024). A settings file
+`MARCEL_CONNECTIONS` is no longer read: marcel-agent has one connection service. A settings file
 that still has it stops the start with one sentence saying what to change. Remove the line and start again.
 
 Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`

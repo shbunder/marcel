@@ -338,7 +338,7 @@ it), and leaves nothing behind when it fails halfway.
 ## The connection service
 
 Marcel reaches every outside service through the family's one connection service, built with the
-connection kit (`src/kit`, ADR-016 and ADR-024). Nothing of it is kept in `family.json`.
+connection kit (`src/kit`, ADR-016). Nothing of it is kept in `family.json`.
 
 `docker compose up` only starts marcel-agent. You run the connection service separately, and
 marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7430 on the server.

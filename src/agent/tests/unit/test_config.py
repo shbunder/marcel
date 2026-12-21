@@ -20,7 +20,7 @@ def test_defaults_point_at_claude_and_the_local_service() -> None:
     assert settings.fallback_model == 'anthropic:claude-opus-4-8'
     assert settings.data_dir == Path('data')
     assert settings.connections_url == 'http://localhost:7430/mcp'
-    # Empty until the family names its service: connection_service() refuses that (ADR-024).
+    # Empty until the family names its service: connection_service() refuses that.
     assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
     assert settings.max_tokens_per_turn == 400_000
@@ -97,7 +97,7 @@ def test_side_chats_use_the_main_model_unless_told_otherwise(monkeypatch: pytest
     assert Settings().model == 'anthropic:claude-opus-5-5'
 
 
-# The one connection service: its address and its name (ADR-024).
+# The one connection service: its address and its name.
 
 ONE_SERVICE = (
     'MARCEL_CONNECTIONS is no longer read: Marcel uses one connection service, named by MARCEL_CONNECTIONS_URL and '

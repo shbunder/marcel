@@ -81,7 +81,7 @@ def _refuse_without_settings() -> None:
 
 
 def _adding(member: MadeUp) -> tuple[str, ...]:
-    """The owner's own command for a new member. No token is typed: no member has one of their own (ADR-024)."""
+    """The owner's own command for a new member. No token is typed: no member has one of their own."""
     add = ('/app/.venv/bin/python', '-m', 'marcel_agent.members', 'add')
     who = (member.name, '--id', member.id, '--role', member.role)
     return _compose('run', '--rm', '-T', '--no-deps', 'marcel-test', *add, *who)

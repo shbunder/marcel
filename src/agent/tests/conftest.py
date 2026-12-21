@@ -6,7 +6,7 @@ os.environ.setdefault('PYDANTIC_AI_NO_BANNER', '1')
 os.environ.setdefault('PYDANTIC_AI_NO_VERSION_CHECK', '1')
 # marcel-agent refuses to start without a key (SETTINGS-1). This one is never sent: no test reaches a real model.
 os.environ.setdefault('ANTHROPIC_API_KEY', 'not-a-real-key')
-# The family's connection service has a name, which marcel-agent refuses to start without (ADR-024).
+# The family's connection service has a name, which marcel-agent refuses to start without.
 os.environ.setdefault('MARCEL_CONNECTIONS_SERVICE', 'family')
 
 import pytest

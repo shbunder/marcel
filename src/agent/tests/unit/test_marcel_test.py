@@ -83,7 +83,7 @@ def test_the_test_marcel_reads_settings_files_of_its_own() -> None:
 def test_the_made_up_family_is_its_only_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     # `environment` wins over both settings files, so a private file copied from the live Marcel's changes nothing.
     fixed = TEST['services']['marcel-test']['environment']
-    assert fixed.keys() == {'MARCEL_CONNECTIONS_URL', 'MARCEL_CONNECTIONS_SERVICE', 'MARCEL_CONNECTIONS'}
+    assert fixed.keys() == {'MARCEL_CONNECTIONS_URL', 'MARCEL_CONNECTIONS_SERVICE'}
     for name, value in fixed.items():
         monkeypatch.setenv(name, value)
 

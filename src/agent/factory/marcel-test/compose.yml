@@ -25,7 +25,6 @@ services:
     environment:
       MARCEL_CONNECTIONS_URL: http://made-up-family:7430/mcp
       MARCEL_CONNECTIONS_SERVICE: made-up-family
-      MARCEL_CONNECTIONS: ""
     volumes:
       - type: bind
         source: ${HOME}/.marcel-test

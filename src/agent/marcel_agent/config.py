@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 @dataclass(frozen=True)
 class ConnectionService:
-    """The family's one connection service: its MCP address, and the name it was built with (ADR-024)."""
+    """The family's one connection service: its MCP address, and the name it was built with."""
 
     url: str
     service: str
@@ -82,15 +82,19 @@ class Settings(BaseSettings):
     def connection_service(self) -> ConnectionService:
         """The family's one connection service. Refused with one sentence when a setting is left over
         from before one service only, or when it has no name."""
-        # Not a setting any more (ADR-024): read here only to refuse a file that still has it.
+        # Not a setting any more: read here only to refuse a file that still has it.
         if os.environ.get('MARCEL_CONNECTIONS'):
-            raise ValueError(ONE_SERVICE)
+            raise OneServiceOnlyError(ONE_SERVICE)
         if not self.connections_service.strip():
             raise ValueError(
                 "MARCEL_CONNECTIONS_SERVICE is empty. Name the family's connection service as it was built "
                 "(serve('<name>', ...)) in MARCEL_CONNECTIONS_SERVICE."
             )
         return ConnectionService(self.connections_url, self.connections_service)
+
+
+class OneServiceOnlyError(ValueError):
+    """A setting from before one connection service: the start stops with its sentence, no traceback."""
 
 
 ONE_SERVICE = (

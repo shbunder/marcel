@@ -1,7 +1,7 @@
 """The door to the outside world.
 
 Every connection (mail, calendar, ...) lives in the family's one connection service, built with the
-connection kit (`src/kit`, ADR-016, ADR-024). This module is the only place that knows such a service
+connection kit (`src/kit`, ADR-016). This module is the only place that knows such a service
 exists. The agent just receives a set of tools.
 
 Who is calling travels in each request's header, never through the model: the service gets a note
