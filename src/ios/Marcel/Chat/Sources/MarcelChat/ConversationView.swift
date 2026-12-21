@@ -24,6 +24,8 @@ struct ConversationView: View {
     @State private var earlierAnchor: Growth?
     /// How far past the end the member has pulled, as of the last change.
     @State private var pulled: CGFloat = 0
+    /// Whether the pull under way began while older messages or a reply were coming in (BAR-1).
+    @State private var pullStartedBusy = false
     @FocusState private var typing: Bool
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
@@ -131,8 +133,12 @@ struct ConversationView: View {
                 // The member moves the list: where they are is theirs now.
                 if Following.isByTheMember(phase) { earlierAnchor = nil }
                 if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
+                // A pull that begins while older messages or a reply come in does not count, even if they are done by
+                // the time it is let go.
+                if old != .interacting, phase == .interacting { pullStartedBusy = model.isBusy }
                 // Let go of the list pulled past its end: the side chats open, unless something is still going on.
-                if old == .interacting, phase != .interacting, PullUp.opens(pulled, busy: model.isBusy) {
+                if old == .interacting, phase != .interacting,
+                   PullUp.opens(pulled, busy: model.isBusy, startedBusy: pullStartedBusy) {
                     onPullUp?()
                 }
             }
@@ -173,9 +179,10 @@ enum PullUp {
         return offset - end
     }
 
-    /// Whether a pull that ended at `past` opens the side chats: far enough, and nothing is still arriving or loading.
-    static func opens(_ past: CGFloat, busy: Bool) -> Bool {
-        past >= distance && !busy
+    /// Whether a pull that ended at `past` opens the side chats: far enough, and nothing is still arriving or loading,
+    /// neither when the pull began (`startedBusy`) nor when it ends.
+    static func opens(_ past: CGFloat, busy: Bool, startedBusy: Bool = false) -> Bool {
+        past >= distance && !busy && !startedBusy
     }
 }
 

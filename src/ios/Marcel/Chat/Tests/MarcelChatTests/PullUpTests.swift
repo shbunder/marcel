@@ -19,6 +19,12 @@ final class PullUpTests: XCTestCase {
         XCTAssertFalse(PullUp.opens(PullUp.distance * 3, busy: true))
     }
 
+    /// A pull that began while older messages or a reply were coming in does not open the list, even if they are done
+    /// when it is let go: the pull never started (BAR-1).
+    func testAPullThatStartedWhileSomethingLoadedDoesNotOpenWhenItEnds() {
+        XCTAssertFalse(PullUp.opens(PullUp.distance * 3, busy: false, startedBusy: true))
+    }
+
     /// A short conversation rests with its top margin above the list's top: the list is not at 0 there, so the pull is
     /// measured from where it rests, not from 0 (BAR-1, the journey's short conversation).
     func testAShortConversationAtRestIsNotPulled() {
