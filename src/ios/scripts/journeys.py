@@ -672,6 +672,52 @@ def side_chats(t: Tester) -> None:
         raise Failed(f"The conversation did not stay put: its reply rested at {reply_at_rest}, now {reply_after}.")
 
 
+def side_chat_delete_and_send(t: Tester) -> None:
+    # The same permissions as the side chats journey: the member said no before the app starts.
+    t.location_is(allowed=False)
+    t.phone.simctl("privacy", t.phone.udid, "revoke", "calendar", hands.BUNDLE_ID)
+    t.paired()
+    t.tap("Side chats")
+    t.tap("New side chat")
+    t.send("Plan note")
+    for _ in range(3):
+        if t.look_for(lambda elements: hands.by_name(elements, "Don’t Allow"), 5.0) is None:
+            break
+        t.tap("Don’t Allow")
+    t.see("Heard 1. Last: Plan note")
+    # An answer goes to the conversation: once, under the side chat's title.
+    t.tap("Send this to the conversation")
+    t.see("Sent to the conversation")
+    t.tap("Back to side chats")
+    t.tap("Conversation")
+    t.see("From your side chat · Plan note")
+    t.see_once_above("From your side chat · Plan note", "Message to Marcel")
+    # Deleted with the bin, and "Undo" brings it back whole: the same answer is there when it is opened.
+    t.tap("Side chats")
+    t.tap("Plan note")
+    t.tap("Delete side chat")
+    t.gone("Plan note")
+    t.see("Side chat deleted")
+    t.tap("Undo")
+    t.see("Plan note")
+    t.tap("Plan note")
+    t.see("Heard 1. Last: Plan note")
+    t.tap("Back to side chats")
+    # Deleted for good: the undo window ends, and the list lets it go. The restart keeps it gone.
+    t.tap("Plan note")
+    t.tap("Delete side chat")
+    t.gone("Side chat deleted", timeout=20.0)
+    t.restart()
+    t.tap("Side chats")
+    t.gone("Plan note")
+    # The note stays in the conversation, and opens nothing now.
+    t.tap("Conversation")
+    t.see("From your side chat · Plan note")
+    t.tap("From your side chat · Plan note")
+    t.not_see("Back to side chats")
+    t.see("Message to Marcel")
+
+
 def out_of_reach(t: Tester) -> None:
     t.paired()
     t.out_of_reach()
@@ -973,6 +1019,17 @@ JOURNEYS = [
         '"Heard 1. Last: Side note" in the side chat; the list holds it; the conversation does not show it; the list '
         'opens by the pull once the answer is in; the bar goes with the keyboard and comes back by a drag down, the reply '
         'does not move', side_chats,
+    ),
+    Journey(
+        "side-chat-delete-and-send",
+        "A side chat is deleted with Undo, and an answer from it is sent to the conversation once",
+        "Paired, in the conversation",
+        'Tap Side chats, start a side chat, say "Plan note"; tap "Send this to the conversation" under the answer; '
+        'open the conversation. Then open the side chat, delete it with the bin and tap "Undo", open it again; '
+        'delete it again and wait for the undo window to end; restart the app; open the conversation and tap the note',
+        '"From your side chat · Plan note" once above the message box, "Sent to the conversation"; after Undo the side '
+        'chat is back with "Heard 1. Last: Plan note"; after the window and a restart it is not in the list; the note '
+        'is still there and tapping it opens nothing', side_chat_delete_and_send,
     ),
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",

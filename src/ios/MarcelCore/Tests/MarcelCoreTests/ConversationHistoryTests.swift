@@ -142,6 +142,25 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertNil(rows[2].work)
     }
 
+    func testAnAnswerSentFromASideChatShowsAsARowThatNamesItsSideChat() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Plan my week"},
+            {"id": "b", "role": "assistant", "content": "Here is a plan."},
+            {"id": "c", "role": "activity", "activityType": "side_chat_note",
+             "content": {"side_chat_id": "side-1", "title": "Plan the week", "text": "Use the blue plan."}},
+            {"id": "d", "role": "activity", "activityType": "side_chat_note",
+             "content": {"side_chat_id": "side-2", "title": null, "text": "Untitled one."}}
+        ], "times": {"c": "2026-12-21T09:00:00+00:00"}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["Plan my week", "Here is a plan.", "Use the blue plan.", "Untitled one."])
+        XCTAssertEqual(rows[2].fromSideChat, SideChatReference(id: "side-1", title: "Plan the week"))
+        XCTAssertEqual(rows[3].fromSideChat, SideChatReference(id: "side-2", title: nil))
+        XCTAssertNil(rows[1].fromSideChat)
+    }
+
     func testANoteAboutAFailingBackgroundTaskShowsAsAJobsNoteDoes() throws {
         let failing = "The background task bank_fetch of harry keeps failing. The last error: the bank did not answer"
         let json = """

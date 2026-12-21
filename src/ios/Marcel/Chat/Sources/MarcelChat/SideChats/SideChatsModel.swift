@@ -16,20 +16,104 @@ public final class SideChatsModel {
     /// The name the member gave their assistant, for the sentences that name it.
     public var assistantName = Assistant.marcel.name
 
+    /// Where an answer sent to the conversation stands: being sent, sent, or failed with the reason.
+    public enum NoteSend: Equatable, Sendable {
+        case sending
+        case sent
+        case failed(String)
+    }
+
+    /// The side chat just deleted, while "Undo" can still bring it back. Gone from `chats` until it is committed.
+    public private(set) var pendingDeletion: SideChat?
+    /// Where the pending side chat stood in the list, so "Undo" puts it back there.
+    @ObservationIgnored private var pendingIndex = 0
+    /// How each answer sent to the conversation stands, by the id of its row.
+    public private(set) var sendStates: [String: NoteSend] = [:]
+    /// Told when an answer is in the main conversation, so that it loads again and shows the note.
+    public var answerSent: () -> Void = {}
+
     @ObservationIgnored private let client: any SideChatsClient
     @ObservationIgnored private let makeChat: (SideChat) -> ChatModel
     @ObservationIgnored private var open: [String: ChatModel] = [:]
+    /// How long "Undo" is offered before the deletion is sent to the backend.
+    @ObservationIgnored private let undoWindow: Duration
+    @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
 
-    /// `makeChat` makes the conversation of one side chat, with its own transport to the backend.
-    public init(client: any SideChatsClient, makeChat: @escaping (SideChat) -> ChatModel) {
+    /// `makeChat` makes the conversation of one side chat, with its own transport to the backend. `pause` waits out the
+    /// "Undo" window; it is the same wait the conversation uses between tries.
+    public init(client: any SideChatsClient, undoWindow: Duration = .seconds(5),
+                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                makeChat: @escaping (SideChat) -> ChatModel) {
         self.client = client
         self.makeChat = makeChat
+        self.undoWindow = undoWindow
+        self.pause = pause
+    }
+
+    /// Deletes a side chat: it leaves the list now, and "Undo" can bring it back whole until the window ends. Then
+    /// the backend is asked. Another deletion asked meanwhile sends the one before it at once.
+    public func delete(_ chat: SideChat) async {
+        await commitDeletion()
+        guard let at = chats.firstIndex(of: chat) else { return }
+        pendingIndex = at
+        pendingDeletion = chats.remove(at: at)
+        problem = nil
+        let window = undoWindow
+        let pause = pause
+        Task { [weak self] in
+            try? await pause(window)
+            await self?.commitDeletion()
+        }
+    }
+
+    /// Brings the pending side chat back where it was, whole: its conversation was never let go of.
+    public func undoDelete() {
+        guard let chat = pendingDeletion else { return }
+        chats.insert(chat, at: min(pendingIndex, chats.count))
+        pendingDeletion = nil
+    }
+
+    /// Sends the pending deletion to the backend now. A refused one puts the chat back and says why.
+    public func commitDeletion() async {
+        guard let chat = pendingDeletion else { return }
+        pendingDeletion = nil
+        do {
+            try await client.delete(chat.id)
+            open[chat.id] = nil
+        } catch {
+            chats.insert(chat, at: min(pendingIndex, chats.count))
+            problem = sentence(error)
+        }
+    }
+
+    /// The app goes to the background: a deletion still waiting for Undo is made final, so a restart finds it as the
+    /// member left it.
+    public func wentAway() async {
+        await commitDeletion()
+    }
+
+    /// Sends an answer of a side chat to the main conversation, once. Before it is sent again (after a lost reply, or
+    /// "Try again") the main conversation is asked whether it already came, so it is never there twice.
+    public func sendAnswer(_ row: ChatMessage, from chat: SideChat) async {
+        if sendStates[row.id] == .sending || sendStates[row.id] == .sent { return }
+        sendStates[row.id] = .sending
+        do {
+            let there = try await client.sentToConversation(from: chat.id)
+            if !there.contains(row.text) {
+                try await client.sendToConversation(row.text, from: chat.id)
+            }
+            sendStates[row.id] = .sent
+            answerSent()
+        } catch {
+            sendStates[row.id] = .failed(sentence(error))
+        }
     }
 
     /// Loads the list. A failure keeps the list as it was and says why.
     public func reload() async {
         do {
-            chats = try await client.list()
+            // A chat waiting for "Undo" is not the backend's to show until its deletion is sent (SIDE-1b).
+            chats = try await client.list().filter { $0.id != pendingDeletion?.id }
             problem = nil
         } catch {
             problem = sentence(error)
@@ -47,6 +131,13 @@ public final class SideChatsModel {
             problem = sentence(error)
             return nil
         }
+    }
+
+    /// The side chat a note in the conversation names, as the backend has it now: nil when it was deleted (the note
+    /// then opens nothing). Asks the backend, so a chat deleted on another phone is not opened either.
+    public func sideChat(withId id: String) async -> SideChat? {
+        await reload()
+        return chats.first { $0.id == id }
     }
 
     /// The conversation of one side chat, the same one every time it is asked for.

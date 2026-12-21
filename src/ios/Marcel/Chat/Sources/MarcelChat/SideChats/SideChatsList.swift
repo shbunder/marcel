@@ -60,6 +60,27 @@ struct SideChatsList: View {
             .scrollContentBackground(.hidden)
             .refreshable { await sides.reload() }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { undoBar }
         .background(Neutral.background(scheme).color.ignoresSafeArea())
+    }
+
+    /// "Side chat deleted" and "Undo", while a deletion waits to be sent to the backend (SIDE-1b).
+    @ViewBuilder private var undoBar: some View {
+        if let gone = sides.pendingDeletion {
+            HStack {
+                Text("Side chat deleted")
+                    .font(.callout)
+                    .foregroundStyle(Neutral.text(scheme).color)
+                Spacer(minLength: 0)
+                Button("Undo") { sides.undoDelete() }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(look.button.color)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+                    .accessibilityHint("Brings back \(gone.title ?? "the side chat") as it was")
+            }
+            .padding(.horizontal, PixelMetrics.steps(3))
+            .padding(.vertical, PixelMetrics.steps(2))
+            .background(Neutral.background(scheme).color)
+        }
     }
 }

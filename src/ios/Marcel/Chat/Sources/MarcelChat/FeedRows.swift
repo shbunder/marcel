@@ -6,12 +6,111 @@ import SwiftUI
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
+    /// In a side chat: what its answers can do (SIDE-1b). Nil in the main conversation.
+    var answers: SideAnswers?
+    /// In the main conversation: tapping a note from a side chat opens that side chat.
+    var openNote: ((SideChatReference) -> Void)?
 
     var body: some View {
         switch message.author {
         case .member: UserBubble(text: message.text, look: look)
-        case .marcel: MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines)
+        case .marcel:
+            if let reference = message.fromSideChat {
+                SideNoteRow(text: message.text, reference: reference) { openNote?(reference) }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines)
+                    if let answers, !message.isArriving, !message.text.isEmpty {
+                        SendToConversationLine(state: answers.state(message)) { answers.send(message) }
+                    }
+                }
+            }
         }
+    }
+}
+
+/// What a side chat's answers can do (SIDE-1b): where each one stands in sending it to the conversation, and sending it.
+struct SideAnswers {
+    var state: (ChatMessage) -> SideChatsModel.NoteSend?
+    var send: (ChatMessage) -> Void
+}
+
+/// "Send this to the conversation" under an answer of a side chat, and how that goes: being sent, sent, or failed with
+/// the reason and "Try again" (SIDE-1b).
+struct SendToConversationLine: View {
+    var state: SideChatsModel.NoteSend?
+    var send: () -> Void
+
+    @Environment(\.memberLook) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        switch state {
+        case nil:
+            Button(action: send) {
+                Text("Send this to the conversation")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(look.buttonText.color)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+                    .background(look.button.color, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        case .sending?:
+            Text("Sending…")
+                .font(.footnote)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+        case .sent?:
+            Text("Sent to the conversation")
+                .font(.footnote)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+        case .failed(let why)?:
+            VStack(alignment: .leading, spacing: 8) {
+                Text(why)
+                    .font(.footnote)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: send) {
+                    Text("Try again")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(look.buttonText.color)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: PixelMetrics.minTapTarget)
+                        .background(look.button.color, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// An answer a side chat sent to this conversation: "From your side chat · <title>" over the text, small and grey on top.
+/// Tapping it opens the side chat (SIDE-1b).
+struct SideNoteRow: View {
+    var text: String
+    var reference: SideChatReference
+    var open: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let heading = reference.title.map { "From your side chat · \($0)" } ?? "From your side chat"
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: open) {
+                Text(heading)
+                    .font(.footnote)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .frame(minHeight: PixelMetrics.minTapTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the side chat")
+            Text(text)
+                .font(.body)
+                .foregroundStyle(Neutral.text(scheme).color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

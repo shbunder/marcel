@@ -13,6 +13,10 @@ struct ConversationView: View {
     var composing = true
     /// Whether the composer's field has the keyboard.
     var onTyping: (Bool) -> Void = { _ in }
+    /// In a side chat: sending an answer to the conversation (SIDE-1b). Nil in the main conversation.
+    var answers: SideAnswers?
+    /// In the main conversation: opens the side chat a note came from (SIDE-1b).
+    var openNote: ((SideChatReference) -> Void)?
 
     /// Whether new words are scrolled to: not while the member reads further up.
     @State private var following = Following()
@@ -64,7 +68,8 @@ struct ConversationView: View {
                     ForEach(Feed.items(model.messages)) { item in
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
-                        case .message(let message): FeedRow(message: message, look: look)
+                        case .message(let message):
+                            FeedRow(message: message, look: look, answers: answers, openNote: openNote)
                         }
                     }
                     ForEach(model.unsent) { message in

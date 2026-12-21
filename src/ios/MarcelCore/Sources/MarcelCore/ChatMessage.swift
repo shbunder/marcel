@@ -19,9 +19,12 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var work: Work?
     /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
     public var jobLines: [String]
+    /// The side chat this row was sent from, when it is an answer from a side chat (ADR-017). Nil for every other row.
+    public var fromSideChat: SideChatReference?
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = []) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [],
+                fromSideChat: SideChatReference? = nil) {
         self.id = id
         self.author = author
         self.text = text
@@ -29,6 +32,18 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         self.time = time
         self.work = work
         self.jobLines = jobLines
+        self.fromSideChat = fromSideChat
+    }
+}
+
+/// The side chat an answer was sent from. The title is the one it had when it was sent; nil when it had none.
+public struct SideChatReference: Equatable, Sendable {
+    public var id: String
+    public var title: String?
+
+    public init(id: String, title: String?) {
+        self.id = id
+        self.title = title
     }
 }
 

@@ -61,6 +61,65 @@ final class SideChatsTests: XCTestCase {
         }
     }
 
+    // MARK: Deleting one, and sending an answer to the conversation
+
+    func testDeletingASideChatAsksForItAndAcceptsTheNoContentAnswer() async throws {
+        server.on("DELETE /side-chats/side-1", .status(204))
+
+        try await clients.delete("side-1")
+
+        XCTAssertEqual(server.requests.first?.method, "DELETE")
+        XCTAssertEqual(server.requests.first?.path, "/side-chats/side-1")
+        XCTAssertEqual(server.requests.first?.headers["Authorization"], "Bearer the-app-token")
+    }
+
+    func testASideChatThatIsGoneSaysSoWhenDeleted() async {
+        server.on("DELETE /side-chats/side-1", .status(404))
+        do {
+            try await clients.delete("side-1")
+            XCTFail("a chat that is gone must throw")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .refused(404))
+        }
+    }
+
+    func testAnAnswerSentToTheConversationIsPostedWithItsText() async throws {
+        server.on("POST /side-chats/side-1/to-conversation", .status(201, "{}"))
+
+        try await clients.sendToConversation("Use the blue plan.", from: "side-1")
+
+        XCTAssertEqual(server.requests.first?.method, "POST")
+        XCTAssertEqual(server.requests.first?.path, "/side-chats/side-1/to-conversation")
+        XCTAssertEqual(server.requests.first?.json?["text"] as? String, "Use the blue plan.")
+    }
+
+    func testAnAnswerThatCannotBeSentSaysWhy() async {
+        server.on("POST /side-chats/side-1/to-conversation", .offline)
+        do {
+            try await clients.sendToConversation("x", from: "side-1")
+            XCTFail("no network must throw")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .unreachable)
+        }
+    }
+
+    func testTheAnswersAlreadySentFromASideChatAreReadFromTheMainConversation() async throws {
+        server.on("GET /conversation", .status(200, """
+            {"messages": [
+                {"id": "a", "role": "user", "content": "Plan my week"},
+                {"id": "c", "role": "activity", "activityType": "side_chat_note",
+                 "content": {"side_chat_id": "side-1", "title": "Plan", "text": "Use the blue plan."}},
+                {"id": "d", "role": "activity", "activityType": "side_chat_note",
+                 "content": {"side_chat_id": "side-2", "title": null, "text": "Another one."}}
+            ], "running": false, "times": {}}
+            """))
+
+        let sent = try await clients.sentToConversation(from: "side-1")
+
+        XCTAssertEqual(sent, ["Use the blue plan."])
+        XCTAssertEqual(server.requests.first?.path, "/conversation")
+    }
+
     // MARK: A side chat's own conversation and turns
 
     func testASideChatsConversationIsLoadedFromItsOwnAddress() async throws {

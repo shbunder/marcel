@@ -72,7 +72,11 @@ public final class PhoneModel {
         guard let member else { return nil }
         let chat = member.chat
         // Closing the connection tells the backend nobody is watching, so it announces the reply (PUSH-1).
-        if phase == .background { chat.wentAway() }
+        if phase == .background {
+            chat.wentAway()
+            // A deletion still waiting for "Undo" is sent now, so a restart finds the side chat as the member left it.
+            Task { await member.sides.wentAway() }
+        }
         return phase == .active ? Task { await chat.cameBack(); await member.sides.cameBack() } : nil
     }
 
@@ -87,6 +91,8 @@ public final class PhoneModel {
             ChatModel(transport: sideTransport(backend, side.id), unsent: sideUnsent.store(for: side.id),
                       assistant: chat.assistant)
         }
+        // The note shows in the conversation once it has loaded again (SIDE-1b).
+        sides.answerSent = { [weak chat] in Task { await chat?.reload() } }
         return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend)),
                            assistant: assistant(backend), sides: sides, creates: creates)
     }

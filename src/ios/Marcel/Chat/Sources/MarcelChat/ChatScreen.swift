@@ -59,7 +59,11 @@ public struct ChatScreen: View {
             // Kept on screen while the side chats list shows, so the conversation is as it was left when the member
             // comes back to it. Hidden from VoiceOver and touch meanwhile.
             ConversationView(model: model, onPullUp: sides == nil ? nil : { section = .sides },
-                             composing: section == .conversation, onTyping: { typing = $0 })
+                             composing: section == .conversation, onTyping: { typing = $0 },
+                             openNote: sides == nil ? nil : { reference in
+                                 // Opens the side chat only while the backend still has it (SIDE-1b).
+                                 Task { if let chat = await sides?.sideChat(withId: reference.id) { openSide = chat } }
+                             })
                 .opacity(section == .conversation ? 1 : 0)
                 .allowsHitTesting(section == .conversation)
                 .accessibilityHidden(section != .conversation)
@@ -107,7 +111,7 @@ public struct ChatScreen: View {
             if let sides { Task { await sides.reload() } }
         }) { side in
             if let sides {
-                SideChatSheet(chat: side, model: sides.chat(side)) { openSide = nil }
+                SideChatSheet(chat: side, model: sides.chat(side), sides: sides) { openSide = nil }
                     .presentationDetents([.fraction(0.85)])
                     .presentationDragIndicator(.hidden)
                     .memberAvatar(avatar)

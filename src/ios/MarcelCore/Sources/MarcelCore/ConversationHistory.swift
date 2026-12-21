@@ -110,6 +110,12 @@ public enum ConversationHistory {
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
+            case "activity" where message.activityType == "side_chat_note":
+                // An answer the member sent from a side chat to this conversation (ADR-017, ADR-025).
+                guard let note = message.sideChat else { continue }
+                endReply()
+                rows.append(ChatMessage(id: message.id, author: .marcel, text: note.text, time: time,
+                                        fromSideChat: SideChatReference(id: note.id, title: note.title)))
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -200,8 +206,18 @@ private struct SoFar: Decodable {
         var activityType: String?
         /// An activity's content, such as what a job did.
         var note: Note?
+        /// A side chat's answer sent to the conversation: its side chat, title and text.
+        var sideChat: SideChatNote?
 
         struct Note: Decodable { var text: String? }
+
+        struct SideChatNote: Decodable {
+            var id: String
+            var title: String?
+            var text: String
+
+            enum CodingKeys: String, CodingKey { case id = "side_chat_id", title, text }
+        }
 
         enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType }
 
@@ -214,6 +230,7 @@ private struct SoFar: Decodable {
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
+            sideChat = try? values.decodeIfPresent(SideChatNote.self, forKey: .content)
         }
     }
 

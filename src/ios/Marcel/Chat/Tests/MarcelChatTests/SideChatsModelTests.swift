@@ -26,6 +26,34 @@ final class SideChatsModelTests: XCTestCase {
             chats.insert(chat, at: 0)
             return chat
         }
+
+        /// The side chats the backend has deleted, in order.
+        var deleted: [String] = []
+        var failDelete: TransportError?
+        /// The answers that reached the main conversation: (text, side chat id).
+        var sent: [(text: String, from: String)] = []
+        /// When set, the next send reaches the backend but its answer is lost: the phone gets "unreachable".
+        var loseNextAnswer = false
+
+        func delete(_ id: String) async throws {
+            if let failDelete { throw failDelete }
+            deleted.append(id)
+            chats.removeAll { $0.id == id }
+        }
+
+        func sendToConversation(_ text: String, from id: String) async throws {
+            if let failure { throw failure }
+            sent.append((text, id))
+            if loseNextAnswer {
+                loseNextAnswer = false
+                throw TransportError.unreachable
+            }
+        }
+
+        func sentToConversation(from id: String) async throws -> [String] {
+            if let failure { throw failure }
+            return sent.filter { $0.from == id }.map(\.text)
+        }
     }
 
     private var client: FakeSideChats!
@@ -87,6 +115,134 @@ final class SideChatsModelTests: XCTestCase {
         XCTAssertTrue(first === again, "a side chat keeps what was said while the app runs")
         XCTAssertFalse(first === other)
         XCTAssertEqual(made, ["a", "b"], "each side chat is made once")
+    }
+
+    // MARK: Deleting, with "Undo"
+
+    func testDeletingHidesTheChatAndUndoBringsItBackWhereItWas() async {
+        client.chats = [SideChat(id: "a", title: "First"), SideChat(id: "b", title: "Second")]
+        await sides.reload()
+
+        await sides.delete(SideChat(id: "a", title: "First"))
+
+        XCTAssertEqual(sides.chats.map(\.id), ["b"], "gone from the list at once")
+        XCTAssertEqual(sides.pendingDeletion, SideChat(id: "a", title: "First"), "the Undo offer names it")
+        XCTAssertEqual(client.deleted, [], "the backend is not asked yet, so Undo can still undo it")
+
+        sides.undoDelete()
+
+        XCTAssertEqual(sides.chats, [SideChat(id: "a", title: "First"), SideChat(id: "b", title: "Second")])
+        XCTAssertNil(sides.pendingDeletion)
+        await sides.commitDeletion()
+        XCTAssertEqual(client.deleted, [], "an undone deletion is never sent")
+    }
+
+    func testReloadingTheListWhileADeletionWaitsDoesNotBringTheChatBack() async {
+        client.chats = [SideChat(id: "a", title: "First"), SideChat(id: "b", title: nil)]
+        await sides.reload()
+        await sides.delete(SideChat(id: "a", title: "First"))
+
+        await sides.reload()
+
+        XCTAssertEqual(sides.chats.map(\.id), ["b"], "the backend still has it until Undo has had its time")
+        XCTAssertEqual(sides.pendingDeletion?.id, "a")
+    }
+
+    func testTheDeletionReachesTheBackendWhenItIsCommitted() async {
+        client.chats = [SideChat(id: "a", title: "First")]
+        await sides.reload()
+        await sides.delete(SideChat(id: "a", title: "First"))
+
+        await sides.commitDeletion()
+
+        XCTAssertEqual(client.deleted, ["a"])
+        XCTAssertNil(sides.pendingDeletion)
+        XCTAssertEqual(sides.chats, [])
+    }
+
+    func testAnotherDeletionCommitsTheOneBeforeIt() async {
+        client.chats = [SideChat(id: "a", title: nil), SideChat(id: "b", title: nil)]
+        await sides.reload()
+        await sides.delete(SideChat(id: "a", title: nil))
+
+        await sides.delete(SideChat(id: "b", title: nil))
+
+        XCTAssertEqual(client.deleted, ["a"], "only one deletion waits for Undo at a time")
+        XCTAssertEqual(sides.pendingDeletion?.id, "b")
+    }
+
+    func testAFailedDeletionPutsTheChatBackAndSaysWhy() async {
+        client.chats = [SideChat(id: "a", title: "First")]
+        await sides.reload()
+        await sides.delete(SideChat(id: "a", title: "First"))
+        client.failDelete = .unreachable
+
+        await sides.commitDeletion()
+
+        XCTAssertEqual(sides.chats.map(\.id), ["a"], "a chat the backend kept is shown again")
+        XCTAssertEqual(sides.problem, TransportError.unreachable.sentence(assistant: Assistant.marcel.name))
+    }
+
+    func testGoingToTheBackgroundCommitsAPendingDeletion() async {
+        client.chats = [SideChat(id: "a", title: nil)]
+        await sides.reload()
+        await sides.delete(SideChat(id: "a", title: nil))
+
+        await sides.wentAway()
+
+        XCTAssertEqual(client.deleted, ["a"], "a restart after this finds the chat deleted, as the member left it")
+    }
+
+    // MARK: A note in the main conversation opens its side chat
+
+    func testANoteOpensItsSideChatOnlyWhileTheChatExists() async {
+        client.chats = [SideChat(id: "a", title: "Plan the week")]
+
+        let open = await sides.sideChat(withId: "a")
+        XCTAssertEqual(open, SideChat(id: "a", title: "Plan the week"))
+
+        await sides.delete(SideChat(id: "a", title: "Plan the week"))
+        await sides.commitDeletion()
+
+        let gone = await sides.sideChat(withId: "a")
+        XCTAssertNil(gone, "a deleted side chat is not opened; the note stays and opens nothing")
+    }
+
+    // MARK: Sending an answer to the conversation
+
+    func testAnAnswerIsSentOnceWithTheSideChatsIdEvenWhenTheReplyWasLost() async {
+        client.loseNextAnswer = true
+        let chat = SideChat(id: "a", title: "Plan the week")
+        let row = ChatMessage(id: "m1", author: .marcel, text: "Use the blue plan.")
+
+        await sides.sendAnswer(row, from: chat)
+        XCTAssertEqual(sides.sendStates["m1"], .failed(TransportError.unreachable.sentence(assistant: Assistant.marcel.name)))
+
+        await sides.sendAnswer(row, from: chat)
+
+        XCTAssertEqual(sides.sendStates["m1"], .sent)
+        XCTAssertEqual(client.sent.map(\.text), ["Use the blue plan."], "Try again finds it there and does not send it twice")
+    }
+
+    func testASentAnswerTellsTheConversationToLoadAgain() async {
+        var told = 0
+        sides.answerSent = { told += 1 }
+        let chat = SideChat(id: "a", title: nil)
+
+        await sides.sendAnswer(ChatMessage(id: "m1", author: .marcel, text: "Done."), from: chat)
+
+        XCTAssertEqual(told, 1, "the main conversation shows the note only once it has loaded again")
+    }
+
+    func testAnAnswerSentAgainAfterSuccessIsNotSentAgain() async {
+        let chat = SideChat(id: "a", title: nil)
+        let row = ChatMessage(id: "m1", author: .marcel, text: "Done.")
+
+        await sides.sendAnswer(row, from: chat)
+        await sides.sendAnswer(row, from: chat)
+
+        XCTAssertEqual(client.sent.count, 1)
+        XCTAssertEqual(sides.sendStates["m1"], .sent)
     }
 
     func testWhatIsSaidInASideChatDoesNotAppearInTheMainConversation() async throws {

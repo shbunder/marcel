@@ -7,6 +7,7 @@ import SwiftUI
 struct SideChatSheet: View {
     var chat: SideChat
     var model: ChatModel
+    var sides: SideChatsModel
     var back: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -25,12 +26,26 @@ struct SideChatSheet: View {
                     .font(.headline)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                // The bin deletes it; "Undo" is offered on the list the sheet goes back to (SIDE-1b).
+                Button {
+                    Task { await sides.delete(chat) }
+                    back()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.title3)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Delete side chat")
             }
             .foregroundStyle(Neutral.text(scheme).color)
             .padding(.horizontal, PixelMetrics.steps(2))
             .padding(.top, PixelMetrics.steps(2))
 
-            ConversationView(model: model)
+            ConversationView(model: model, answers: SideAnswers(state: { sides.sendStates[$0.id] }, send: { row in
+                Task { await sides.sendAnswer(row, from: chat) }
+            }))
         }
         .background(Neutral.background(scheme).color.ignoresSafeArea())
         .task { await model.reload() }

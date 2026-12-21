@@ -18,6 +18,13 @@ public protocol SideChatsClient: Sendable {
     func list() async throws -> [SideChat]
     /// A new, empty side chat.
     func start() async throws -> SideChat
+    /// Deletes a side chat for good. Its conversation goes with it.
+    func delete(_ id: String) async throws
+    /// Adds the text, as the member chose it, to the end of the main conversation, from the side chat it came from.
+    func sendToConversation(_ text: String, from id: String) async throws
+    /// The texts already sent to the main conversation from this side chat. Asked before a send is tried again, so an
+    /// answer whose reply was lost is not sent twice.
+    func sentToConversation(from id: String) async throws -> [String]
 }
 
 /// The real client: marcel-agent's `/side-chats` requests, with the phone's app token.
@@ -49,6 +56,35 @@ public struct BackendSideChats: SideChatsClient {
             throw TransportError.refused(status)
         }
         return try Self.chat(from: object)
+    }
+
+    public func delete(_ id: String) async throws {
+        var request = try request("side-chats/\(id)")
+        request.httpMethod = "DELETE"
+        let (_, status) = try await send(request)
+        guard status == 204 else { throw Self.failure(status) }
+    }
+
+    public func sendToConversation(_ text: String, from id: String) async throws {
+        var request = try request("side-chats/\(id)/to-conversation")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text])
+        let (_, status) = try await send(request)
+        guard status == 201 else { throw Self.failure(status) }
+    }
+
+    public func sentToConversation(from id: String) async throws -> [String] {
+        let (data, status) = try await send(request("conversation"))
+        guard status == 200 else { throw Self.failure(status) }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let messages = object["messages"] as? [[String: Any]] else { throw TransportError.refused(status) }
+        return messages.compactMap { message -> String? in
+            guard message["activityType"] as? String == "side_chat_note",
+                  let content = message["content"] as? [String: Any],
+                  content["side_chat_id"] as? String == id else { return nil }
+            return content["text"] as? String
+        }
     }
 
     private func request(_ path: String) throws -> URLRequest {
@@ -94,4 +130,12 @@ public actor MemorySideChats: SideChatsClient {
         chats.insert(chat, at: 0)
         return chat
     }
+
+    public func delete(_ id: String) async throws {
+        chats.removeAll { $0.id == id }
+    }
+
+    public func sendToConversation(_ text: String, from id: String) async throws {}
+
+    public func sentToConversation(from id: String) async throws -> [String] { [] }
 }
