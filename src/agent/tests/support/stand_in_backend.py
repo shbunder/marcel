@@ -47,7 +47,7 @@ from marcel_agent.job_runs import JobNotePart
 from marcel_agent.main import assemble
 from marcel_agent.members import pairing_link
 from marcel_agent.summaries import writes_its_own
-from tests.support.app_driver import MAIN_MODEL, ScriptedModel
+from tests.support.app_driver import MAIN_MODEL, SIDE_CHAT_MODEL, ScriptedModel
 from tests.support.own_folder import own_folder
 
 HOST = '127.0.0.1'
@@ -110,15 +110,16 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
     settings = Settings(
         data_dir=folder,
         backup_dir=folder / 'backups',
-        # Each model named here, so that none named in the shell is used. Side chats, which the app does not have,
-        # get the model library's own stand-in: it costs nothing, but it uses every tool, so it says nothing useful.
+        # Each model named here, so that none named in the shell is used. Side chats are given the scripted model below,
+        # not this name: the library's stand-in for a model calls every tool, which says nothing useful.
         model=MODEL,
-        side_chat_model='test',
+        side_chat_model=MODEL,
         fallback_model='none',
         public_url=address,
     )
-    backend = assemble(settings)
     model = HeldBack(folder)
+    side_chat = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    backend = assemble(settings, side_chat_model=side_chat)
     backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
 

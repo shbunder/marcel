@@ -61,6 +61,20 @@ def test_no_model_named_in_the_shell_is_ever_used(tmp_path: Path, monkeypatch: p
     assert reply_text(main_turn.text) == 'Heard 1. Last: Hello'
 
 
+def test_a_side_chat_answers_as_the_scripted_model_and_asks_the_phone_for_nothing(tmp_path: Path) -> None:
+    """BAR-1: a side chat is answered by the scripted model too, not by the library's stand-in that calls every tool."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        side_chat = client.post('/side-chats', headers=headers).json()['id']
+        on_the_side = client.post(
+            f'/side-chats/{side_chat}/agent', json=turn_body('Is it dry where I am'), headers=headers
+        )
+    assert reply_text(on_the_side.text) == 'Heard 1. Last: Is it dry where I am'
+    assert [event for event in events_in(on_the_side.text) if event['type'].startswith('TOOL_CALL')] == []
+
+
 def test_a_note_added_from_outside_is_in_the_conversation_of_a_running_backend(tmp_path: Path) -> None:
     app, link = start(tmp_path, port=7466)
     with TestClient(app) as client:

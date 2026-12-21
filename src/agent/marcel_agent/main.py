@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import httpx2
 from fastapi import FastAPI
 from pydantic_ai.messages import ModelResponse
-from pydantic_ai.models import infer_model, parse_model_id
+from pydantic_ai.models import Model, infer_model, parse_model_id
 from pydantic_ai.toolsets import AbstractToolset
 
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
@@ -174,12 +174,17 @@ def apple_push(settings: Settings) -> ApplePush | None:
 
 
 def assemble(
-    settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]] = (), services: Sequence[KitService] = ()
+    settings: Settings,
+    *,
+    toolsets: Sequence[AbstractToolset[MemberDeps]] = (),
+    services: Sequence[KitService] = (),
+    side_chat_model: Model | str | None = None,
 ) -> Backend:
     """Everything kept on disk lives in the data folder: the family, conversations, memory, and the
     key marcel-agent signs its notes to connection services with.
 
-    `services`: kit services. Each one's tools are read when the server starts."""
+    `services`: kit services. Each one's tools are read when the server starts.
+    `side_chat_model`: the model side chats are answered by, given as an object; left out, the one in settings."""
     data = settings.data_dir
     family_file = data / 'family.json'
     if not family_file.exists():
@@ -221,7 +226,7 @@ def assemble(
         answering=Answering(
             agent,
             settings.max_seconds_per_turn,
-            side_chat_model=settings.side_chat_model,
+            side_chat_model=settings.side_chat_model if side_chat_model is None else side_chat_model,
             jobs=jobs,
             backups=backups,
             tasks_told=data / TASKS_TOLD,
