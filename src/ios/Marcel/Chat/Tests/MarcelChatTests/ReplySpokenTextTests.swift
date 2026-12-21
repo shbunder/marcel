@@ -43,6 +43,16 @@ final class ReplySpokenTextTests: XCTestCase {
         XCTAssertEqual(found.filter { !$0.actions.isEmpty }.count, 1, "\(found.map { ($0.label, $0.actions) })")
     }
 
+    /// A link in a table cell is offered on its row, which is the one element VoiceOver reads for it (MAR-179: "Bins"
+    /// was not offered), at every text size.
+    func testALinkInATableCellIsOfferedOnItsRowAtEveryTextSize() {
+        let text = "| Day | Task |\n|---|---|\n| Monday | [Bins](https://example.com/bins) |"
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let found = VoiceOverTree.elements(of: MarcelReply(text: text, work: nil, jobLines: []).environment(\.dynamicTypeSize, size))
+            XCTAssertEqual(found.first { $0.label == "Day: Monday, Task: Bins" }?.actions, ["Open Bins"], "\(size): \(found)")
+        }
+    }
+
     /// The reply's heading is read as a heading of its own; the text after it is not part of that heading.
     func testAReplyStartingWithAHeadingIsNotOneHeading() {
         let found = spoken(at: .large)
