@@ -413,6 +413,12 @@ def test_without_xcodebuild_a_backend_change_that_clashes_with_main_is_named_as_
     assert land_branches(repo.folder, ['one'], repo.check) == Report(clashed=('one',))
 
 
+UNMERGEABLE = (
+    'NOTHING landed: one cannot be merged with main, so it cannot be told whether it changes the app (src/ios/), '
+    'and this machine has no xcodebuild. Fix the conflicts with main, or land it on a Mac.'
+)
+
+
 def test_without_xcodebuild_a_branch_git_cannot_merge_is_refused(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     real = land._try_git
 
@@ -422,7 +428,44 @@ def test_without_xcodebuild_a_branch_git_cannot_merge_is_refused(repo: Repo, mon
     monkeypatch.setattr(land, '_try_git', no_merge)
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
 
-    assert land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check) == Report(needs_mac=True)
+    report = land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check)
+
+    assert (report.lines(), repo.seen) == ([UNMERGEABLE], [])
+
+
+def _app_file_on_main(repo: Repo) -> None:
+    commit(repo.folder, 'src/ios/App.swift', 'app\n')
+    git(repo.folder, 'push', 'origin', 'main')
+
+
+def _branch_by(repo: Repo, name: str, *words: str) -> str:
+    """A branch off origin/main, with one commit made by running `git <words>` in the folder."""
+    git(repo.folder, 'checkout', '-b', name, 'origin/main')
+    git(repo.folder, *words)
+    git(repo.folder, 'commit', '-m', name)
+    git(repo.folder, 'checkout', 'main')
+    return name
+
+
+def test_without_xcodebuild_a_backend_branch_that_deletes_an_app_file_is_refused(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _app_file_on_main(repo)
+    branch = _branch_by(repo, 'drop', 'rm', 'src/ios/App.swift')
+    monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
+
+    assert land_branches(repo.folder, [branch], repo.check) == Report(needs_mac=True)
+
+
+def test_without_xcodebuild_a_backend_branch_that_moves_an_app_file_to_the_backend_is_refused(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git would call this a rename, and list only the new name. The old name is what the Mac must see."""
+    _app_file_on_main(repo)
+    branch = _branch_by(repo, 'move', 'mv', 'src/ios/App.swift', 'src/agent/app.py')
+    monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
+
+    assert land_branches(repo.folder, [branch], repo.check) == Report(needs_mac=True)
 
 
 def test_without_xcodebuild_an_app_change_that_clashes_with_main_is_refused(
