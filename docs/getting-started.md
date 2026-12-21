@@ -157,7 +157,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_CONNECTIONS_SERVICE` | For a kit service: its name, as written in `Service('<name>', ...)`. Then every call carries a note signed by marcel-agent naming the member and that service. Leave it empty for an older-style service, which gets each member's own connections token instead [empty] |
 | `MARCEL_CONNECTIONS` | Further connection services, used beside the one above, as a JSON list: `[{"url": "http://harry:7430/mcp", "service": "harry"}]`. Leave `"service"` out for one reached with each member's own token (at most one such service). See [running on a home server](running-on-a-home-server.md#two-connection-services-side-by-side) [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
-| `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
+| `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. Not the daily limit, which is per member and per day [2] |
 
 Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`
 when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for

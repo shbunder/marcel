@@ -1,5 +1,6 @@
 import json
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     # Empty: the service at that address is a gateway, which takes each member's own token.
     assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
-    assert settings.max_tokens_per_turn == 400_000
+    assert settings.max_usd_per_turn == Decimal('2')
     assert settings.backup_dir == Path('backups')
     assert settings.backups_to_keep == 14
     assert settings.public_url == ''
@@ -250,7 +251,7 @@ INTERNAL = {
     'backups_to_keep',
     'push_topic',
     'compaction_token_threshold',
-    'max_tokens_per_turn',
+    'max_usd_per_turn',
 }
 OWNERS_SETTINGS = {f'MARCEL_{name.upper()}' for name in Settings.model_fields if name not in INTERNAL}
 
