@@ -82,6 +82,24 @@ build for. The Makefile works around that:
 3. `Tools/SimTestRunner` runs the tests inside the simulator. Apple's own test runner has no access to the Keychain
    there and this one does, so the Keychain test uses the real Keychain.
 
+Tried on 2026-12-21 (MAR-148), on a Mac with Xcode 27.2 and the matching iOS 27.2 simulator installed. Apple's own
+`xcodebuild test` was run inside each package folder (`xcodebuild` takes no package path), on an iPhone 17 simulator
+on iOS 27.2:
+
+- **AvatarKit**: 66 tests, all passed.
+- **MarcelCore**: 221 tests, 2 failed, both `KeychainTokenTests.testTheKeychainStoreRoundTripsReplacesAndDeletes`,
+  with `KeychainError(status: -34018)`. Apple's test host has no Keychain entitlement, so the real Keychain is not
+  reachable this way. This is the reason `Tools/SimTestRunner` exists.
+- **PixelKit**: 53 tests, 6 failed, all picture comparisons (`ChatScreensTests.testThePieces`, the snapshot tests in
+  `ComponentSnapshotTests` and `SampleSheetSnapshotTests`). The references were drawn on iOS 26.4.1
+  (`__Snapshots__/runtime.txt`), and the snapshot helper refuses to compare on another iOS version. Re-recording them
+  on iOS 27.2 would change the reference pictures and needs a look at each one, so that is a separate decision.
+- **MarcelChat**, **MarcelWelcome**: not finished. The first attempt hung at "Resolve Package Graph", and
+  CoreSimulator then stopped answering `xcrun simctl` on that Mac.
+
+So the standard command does not replace the workaround yet. Nothing was removed: `Tools/SimTestRunner`, the Makefile
+and the rest of this README are as they were.
+
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
 
 ## The screens
