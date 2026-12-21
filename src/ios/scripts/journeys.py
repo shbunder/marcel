@@ -654,6 +654,11 @@ def side_chats(t: Tester) -> None:
     t.pull_up_past_the_end()
     t.see("New side chat")
     t.see("Side note")
+    # The bar goes while the keyboard is up (ADR-025). Not checked: that it comes back when the keyboard goes, and that
+    # the conversation stays put. A drag does not put the keyboard away on a short conversation (BAR-1, open).
+    t.tap("Conversation")
+    t.tap("Message to Marcel")
+    t.gone("Side chats")
 
 
 def out_of_reach(t: Tester) -> None:
