@@ -115,6 +115,9 @@ public final class ChatModel {
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
 
+    /// A reply is arriving, or older messages are loading: the conversation's own work, which a pull-up waits for (BAR-1).
+    public var isBusy: Bool { answering || loadingEarlier }
+
     public var statusWord: String? {
         switch status {
         case .here: nil

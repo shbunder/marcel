@@ -14,18 +14,25 @@ public final class PhoneModel {
     @ObservationIgnored private let transport: (PairedBackend) -> any ChatTransport
     @ObservationIgnored private let connections: (PairedBackend) -> any ConnectionsClient
     @ObservationIgnored private let assistant: (PairedBackend) -> any AssistantClient
+    @ObservationIgnored private let sideChats: (PairedBackend) -> any SideChatsClient
+    @ObservationIgnored private let sideTransport: (PairedBackend, String) -> any ChatTransport
 
     /// The last three make what talks to the backend this phone is paired with. `creates` starts with "Create your
     /// Marcel" on a phone that is already paired, for a screenshot.
+    /// `sideChats` and `sideTransport` make the side chats list and each side chat's conversation (ADR-025).
     public init(pairing: Pairing, unsent: any UnsentStore, creates: Bool = false,
                 transport: @escaping (PairedBackend) -> any ChatTransport,
                 connections: @escaping (PairedBackend) -> any ConnectionsClient,
-                assistant: @escaping (PairedBackend) -> any AssistantClient) {
+                assistant: @escaping (PairedBackend) -> any AssistantClient,
+                sideChats: @escaping (PairedBackend) -> any SideChatsClient = { _ in MemorySideChats() },
+                sideTransport: @escaping (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() }) {
         self.pairing = pairing
         self.unsent = unsent
         self.transport = transport
         self.connections = connections
         self.assistant = assistant
+        self.sideChats = sideChats
+        self.sideTransport = sideTransport
         member = pairing.backend.map { member(for: $0, creates: creates) }
     }
 
@@ -55,18 +62,24 @@ public final class PhoneModel {
     /// never comes straight from `.background`. The task it returns ends when the conversation is up to date.
     @discardableResult
     public func scene(_ phase: ScenePhase) -> Task<Void, Never>? {
-        guard let chat = member?.chat else { return nil }
+        guard let member else { return nil }
+        let chat = member.chat
         // Closing the connection tells the backend nobody is watching, so it announces the reply (PUSH-1).
         if phase == .background { chat.wentAway() }
-        return phase == .active ? Task { await chat.cameBack() } : nil
+        return phase == .active ? Task { await chat.cameBack(); await member.sides.cameBack() } : nil
     }
 
     private func member(for backend: PairedBackend, creates: Bool) -> MemberModel {
         // It starts with the assistant kept with the pairing, so its name and avatar show at once.
         let chat = ChatModel(transport: transport(backend), unsent: unsent, assistant: backend.assistant,
                              remember: { [pairing] in pairing.remember($0) })
+        let sideTransport = sideTransport
+        // A side chat speaks to the backend as the conversation does, and is told the member's assistant as it is.
+        let sides = SideChatsModel(client: sideChats(backend)) { side in
+            ChatModel(transport: sideTransport(backend, side.id), unsent: MemoryUnsentStore(), assistant: chat.assistant)
+        }
         return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend)),
-                           assistant: assistant(backend), creates: creates)
+                           assistant: assistant(backend), sides: sides, creates: creates)
     }
 }
 
@@ -81,12 +94,16 @@ public final class MemberModel {
     public let yours: YourMarcelModel
     /// "Create your Marcel", from pairing until it is done.
     public private(set) var create: CreateMarcel?
+    /// The side chats: the list under the bar, and each one's conversation (ADR-025).
+    public let sides: SideChatsModel
 
     init(backend: PairedBackend, chat: ChatModel, connections: ConnectionsModel, assistant: any AssistantClient,
-         creates: Bool) {
+         sides: SideChatsModel, creates: Bool) {
         self.backend = backend
         self.chat = chat
         self.connections = connections
+        self.sides = sides
+        sides.assistantName = chat.assistantName
         let yours = YourMarcelModel(assistant: chat.assistant, client: assistant) { chat.take($0) }
         self.yours = yours
         create = creates ? CreateMarcel(model: yours) : nil

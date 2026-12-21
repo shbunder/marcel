@@ -16,6 +16,8 @@ public struct BackendTransport: ChatTransport {
     private let retryDelays: [Duration]
     /// Answers what Marcel asks the phone itself (LOC-1). Without it, a turn that asks ends with the question.
     private let phone: (any PhoneAnswering)?
+    /// The side chat this transport speaks to, or nil for the member's one conversation (ADR-017).
+    private var sideChatId: String?
 
     /// How long to wait before each try to get a broken turn back: about half a minute in all.
     public static let retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
@@ -43,10 +45,19 @@ public struct BackendTransport: ChatTransport {
 
     // MARK: The conversation so far
 
+    /// The same transport for one of the member's side chats: its conversation and its turns go to its own addresses.
+    public func sideChat(_ id: String) -> BackendTransport {
+        var transport = self
+        transport.sideChatId = id
+        return transport
+    }
+
     public func conversation() async throws -> Conversation { try await conversation(newest: Self.shownMessages) }
 
     public func earlier(before cursor: String) async throws -> Conversation {
-        try await conversation(newest: Self.shownMessages, before: cursor)
+        // A side chat is shown whole from its newest messages: the backend gives no page before them.
+        if sideChatId != nil { return Conversation(messages: [], running: false) }
+        return try await conversation(newest: Self.shownMessages, before: cursor)
     }
 
     public func has(_ ids: [String]) async throws -> Set<String> {
@@ -55,7 +66,7 @@ public struct BackendTransport: ChatTransport {
     }
 
     private func conversation(newest limit: Int, before cursor: String? = nil) async throws -> Conversation {
-        var request = try request("conversation")
+        var request = try request(conversationPath)
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
         request.url = request.url?.appending(queryItems: query)
@@ -123,7 +134,8 @@ public struct BackendTransport: ChatTransport {
     }
 
     public func seen(_ runId: String) async {
-        guard var request = try? request("agent/seen", method: "POST") else { return }
+        // The backend announces nothing on the phone for a side chat, so there is nothing to tell it.
+        guard sideChatId == nil, var request = try? request("agent/seen", method: "POST") else { return }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["runId": runId])
         _ = try? await session.data(for: request)
@@ -167,7 +179,7 @@ public struct BackendTransport: ChatTransport {
     /// Posts one turn and follows it to its end, going on from `earlier`. Gives the reply as it ended.
     private func post(_ messages: [[String: Any]], runId: String, after earlier: Reply, _ yield: Yield)
         async throws -> Reply {
-        var request = try request("agent", method: "POST")
+        var request = try request(agentPath, method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "threadId": Self.thread,
@@ -211,7 +223,7 @@ public struct BackendTransport: ChatTransport {
     /// `GET /agent` once: the latest turn, from its first event.
     private func catchUp(runId: String?, _ yield: Yield) async throws -> (Heard, Reply) {
         do {
-            let (bytes, response) = try await session.bytes(for: request("agent"))
+            let (bytes, response) = try await session.bytes(for: request(agentPath))
             switch Self.status(response) {
             case 200: return try await read(bytes, runId: runId, from: Reply(), yield)
             case 204: return (.nothing, Reply())
@@ -244,6 +256,11 @@ public struct BackendTransport: ChatTransport {
     }
 
     // MARK: Requests
+
+    /// Where the conversation (or the side chat) is read from.
+    private var conversationPath: String { sideChatId.map { "side-chats/\($0)" } ?? "conversation" }
+    /// Where a turn is posted, and the latest one read again.
+    private var agentPath: String { sideChatId.map { "side-chats/\($0)/agent" } ?? "agent" }
 
     private func request(_ path: String, method: String = "GET") throws -> URLRequest {
         guard let token = try? tokens.token() else { throw TransportError.signedOut }

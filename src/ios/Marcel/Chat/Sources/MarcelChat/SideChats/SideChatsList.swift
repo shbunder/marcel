@@ -1,0 +1,65 @@
+import MarcelCore
+import PixelKit
+import SwiftUI
+
+/// The member's side chats, under the bar (ADR-025): a button to start one, then the list, the one changed last first.
+/// Tapping a side chat opens it as a sheet over the conversation; the list is where it was left when the sheet closes.
+struct SideChatsList: View {
+    var sides: SideChatsModel
+    var open: (SideChat) -> Void
+    @Environment(\.memberLook) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Task { if let chat = await sides.start() { open(chat) } }
+            } label: {
+                Label("New side chat", systemImage: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(look.buttonText.color)
+                    .padding(.vertical, PixelMetrics.steps(2))
+                    .padding(.horizontal, PixelMetrics.steps(3))
+                    .background(look.button.color, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Starts a new side chat and opens it")
+            .padding(.horizontal, PixelMetrics.steps(3))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            List {
+            ForEach(sides.chats) { chat in
+                Button { open(chat) } label: {
+                    Text(chat.title ?? "New side chat")
+                        .font(.body)
+                        .foregroundStyle(Neutral.text(scheme).color)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, PixelMetrics.steps(2))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens the side chat")
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+
+            if let problem = sides.problem {
+                Text(problem)
+                    .font(.callout)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } else if sides.chats.isEmpty {
+                Text("No side chats yet. Start one, and it stays here until you delete it.")
+                    .font(.callout)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await sides.reload() }
+        }
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
+    }
+}

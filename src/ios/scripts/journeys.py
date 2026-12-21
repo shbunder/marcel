@@ -1,10 +1,10 @@
-"""The fifteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The sixteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all fifteen
+    python3 src/ios/scripts/journeys.py                  all sixteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -604,6 +604,37 @@ def comes_back(t: Tester) -> None:
     t.see("Not sent yet")
 
 
+def side_chats(t: Tester) -> None:
+    # iOS would ask, at a side chat's first answer, whether Marcel may know where the phone is or read the calendar. This
+    # journey is not about that: the member has said no before. Said before the app starts, as iOS closes it otherwise.
+    t.location_is(allowed=False)
+    t.phone.simctl("privacy", t.phone.udid, "revoke", "calendar", hands.BUNDLE_ID)
+    t.paired()
+    # The bar under the message box: Side chats is the list, and a new side chat opens as a sheet over the conversation.
+    t.tap("Side chats")
+    t.see("No side chats yet")
+    t.tap("New side chat")
+    t.send("Side note")
+    # The answer may ask the phone for its location and calendar; iOS asks the member first, and the member says no.
+    for _ in range(3):
+        if t.look_for(lambda elements: hands.by_name(elements, "Don’t Allow"), 5.0) is None:
+            break
+        t.tap("Don’t Allow")
+    t.see("Heard 1. Last: Side note")
+    # Back to the list (the sheet's own back button), where the side chat is listed under the words it was started with.
+    t.tap("Back to side chats")
+    t.see("Side note")
+    # The conversation is where it was left, and has none of what was said in the side chat.
+    t.tap("Conversation")
+    t.see("Message to Marcel")
+    t.not_see("Side note")
+    t.not_see("Heard 1. Last: Side note")
+    # The side chat, as it was left: its answer is there.
+    t.tap("Side chats")
+    t.tap("Side note")
+    t.see("Heard 1. Last: Side note")
+
+
 def out_of_reach(t: Tester) -> None:
     t.paired()
     t.out_of_reach()
@@ -894,6 +925,13 @@ JOURNEYS = [
         "a job's note arrives, tap the icon",
         'Both earlier lines, then "Heard 2. Last: And this"; after the icon the note "The bins go out tonight.", and '
         '"Not sent yet" still in the field', comes_back,
+    ),
+    Journey(
+        "side-chats", "A side chat is started from the bar, answered, and kept apart from the conversation",
+        "Paired, in the conversation",
+        'Tap Side chats, start a new side chat, say "Side note"; go back to the list, then to the conversation, '
+        'then open the side chat again',
+        '"Heard 1. Last: Side note" in the side chat; the list holds it; the conversation does not show it', side_chats,
     ),
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",

@@ -144,6 +144,11 @@ extension Pairing {
         BackendConnections(address: backend.address, tokens: tokens(for: backend), session: session)
     }
 
+    public func sideChats(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral))
+        -> BackendSideChats {
+        BackendSideChats(address: backend.address, tokens: tokens(for: backend), session: session)
+    }
+
     public func assistant(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral))
         -> BackendAssistant {
         BackendAssistant(address: backend.address, tokens: tokens(for: backend), session: session)

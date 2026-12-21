@@ -5,6 +5,9 @@ import SwiftUI
 
 /// The conversation (ADR-015): the avatar centred at the top as the one button, the messages, and the composer.
 /// A plain background, no lines, one accent colour (the member's). Older messages run up under the avatar.
+///
+/// Under the composer, the bar holds the places (ADR-025): the conversation, and the side chats. The side chats list
+/// stands where the messages are; a side chat opens as a sheet over this screen, with the avatar still above it.
 public struct ChatScreen: View {
     @Bindable var model: ChatModel
     /// This phone's pairing, for the sheet behind the avatar.
@@ -13,6 +16,8 @@ public struct ChatScreen: View {
     var connections: ConnectionsModel?
     /// The member's own assistant, for Settings behind the avatar.
     var yours: YourMarcelModel
+    /// The member's side chats. Nil: no bar, and no side chats (previews).
+    var sides: SideChatsModel?
     var disconnect: () -> Void
 
     /// The full screens behind the sheet.
@@ -27,223 +32,98 @@ public struct ChatScreen: View {
     @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
-    /// Whether new words are scrolled to: not while the member reads further up.
-    @State private var following = Following()
-    @State private var hold = FeedHold()
-    /// The room above a conversation shorter than the screen.
-    @State private var emptySpace: CGFloat = 0
-    /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
-    @State private var grown: Growth?
-    @State private var earlierAnchor: Growth?
-    @FocusState private var typing: Bool
+    /// Which place the bar shows: the conversation, or the side chats list.
+    @State private var section: ChatSection = .conversation
+    /// The side chat open as a sheet over the screen.
+    @State private var openSide: SideChat?
+    /// The keyboard has the composer: the bar goes away while it does.
+    @State private var typing = false
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
 
-    /// The bottom of the feed, to scroll to as a reply grows.
-    private static let end = "chat.end"
-
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, showsSheet: Bool = false, sides: SideChatsModel? = nil,
+                disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.sides = sides
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
 
     public var body: some View {
-        feed
-            .safeAreaInset(edge: .top, spacing: 0) {
-                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
-                    // Under the avatar, over the messages: they blur as they scroll up behind it.
-                    .background(alignment: .top) { BlurBand(statusBar: statusBar) }
+        ZStack {
+            // Kept on screen while the side chats list shows, so the conversation is as it was left when the member
+            // comes back to it. Hidden from VoiceOver and touch meanwhile.
+            ConversationView(model: model, onPullUp: sides == nil ? nil : { section = .sides },
+                             composing: section == .conversation, onTyping: { typing = $0 })
+                .opacity(section == .conversation ? 1 : 0)
+                .allowsHitTesting(section == .conversation)
+                .accessibilityHidden(section != .conversation)
+            if let sides, section == .sides {
+                SideChatsList(sides: sides) { openSide = $0 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Never disabled for typing; only the send button waits for the reply to finish.
-                ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                  focused: $typing, sendEnabled: model.canSend, look: look) {
-                    if model.send() != nil { following.sent() }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
+                // Under the avatar, over the messages: they blur as they scroll up behind it.
+                .background(alignment: .top) { BlurBand(statusBar: statusBar) }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Gone while the keyboard is up: the keyboard has the room (ADR-025).
+            if let sides, !typing {
+                SectionBar(section: $section)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        // The list is always up to date when it shows: loaded again each time the member opens it.
+        .onChange(of: section) { _, now in
+            if now == .sides, let sides { Task { await sides.reload() } }
+        }
+        .animation(.easeOut(duration: 0.2), value: typing)
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
+        .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
+        .sheet(isPresented: $showsSheet, onDismiss: {
+            place = opens
+            opens = nil
+        }) {
+            PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
+                opens = .connections
+                showsSheet = false
+            }, openSettings: {
+                opens = .settings
+                showsSheet = false
+            }, close: { showsSheet = false }) {
+                showsSheet = false
+                disconnect()
+            }
+            .memberAvatar(avatar)
+        }
+        .sheet(item: $openSide, onDismiss: {
+            // Back on the list: it shows the side chat as it now is (its title may have come).
+            if let sides { Task { await sides.reload() } }
+        }) { side in
+            if let sides {
+                SideChatSheet(chat: side, model: sides.chat(side)) { openSide = nil }
+                    .presentationDetents([.fraction(0.85)])
+                    .presentationDragIndicator(.hidden)
+                    .memberAvatar(avatar)
+            }
+        }
+        .fullScreenCover(item: $place) { open in
+            switch open {
+            case .connections:
+                if let connections {
+                    ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
                 }
+            case .settings:
+                SettingsScreen(model: yours) { place = nil }
             }
-            .background(Neutral.background(scheme).color.ignoresSafeArea())
-            .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
-            .sheet(isPresented: $showsSheet, onDismiss: {
-                place = opens
-                opens = nil
-            }) {
-                PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
-                    opens = .connections
-                    showsSheet = false
-                }, openSettings: {
-                    opens = .settings
-                    showsSheet = false
-                }, close: { showsSheet = false }) {
-                    showsSheet = false
-                    disconnect()
-                }
-                .memberAvatar(avatar)
-            }
-            .fullScreenCover(item: $place) { open in
-                switch open {
-                case .connections:
-                    if let connections {
-                        ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
-                    }
-                case .settings:
-                    SettingsScreen(model: yours) { place = nil }
-                }
-            }
-    }
-
-    /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
-    /// stopped laying out a `LazyVStack` whose rows differ in height and in number of paragraphs (MAR-115).
-    private var feed: some View {
-        ScrollViewReader { proxy in
-            List {
-                Group {
-                    // Scrolled to the top, the messages before the newest page are asked for (MAR-107). Always here, so
-                    // the list keeps the same rows while they load: a row that comes and goes is not asked of the list.
-                    Color.clear.frame(height: 1)
-                        .onAppear {
-                            guard model.olderCursor != nil else { return }
-                            Task { await model.showEarlier() }
-                        }
-                    ForEach(Feed.items(model.messages)) { item in
-                        switch item {
-                        case .day(let text, _): DayLineView(text: text)
-                        case .message(let message): FeedRow(message: message, look: look)
-                        }
-                    }
-                    ForEach(model.unsent) { message in
-                        UnsentRow(message: message, look: look, canRetry: model.canRetry,
-                                  retry: { if model.tryAgain(message.id) != nil { following.sent() } },
-                                  dismiss: { model.dismiss(message.id) })
-                    }
-                }
-                .feedRow(EdgeInsets(top: 0, leading: FeedMetrics.inset, bottom: FeedMetrics.spacing,
-                                    trailing: FeedMetrics.inset))
-                Color.clear.frame(height: 1).id(Self.end).feedRow(EdgeInsets())
-            }
-            .listStyle(.plain)
-            .overlay(alignment: .top) {
-                if model.earlierFailed {
-                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: "Older messages did not load. Try again") }
-                        .buttonStyle(.plain)
-                        .padding(.top, FeedMetrics.avatar)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 0)
-            .contentMargins(.bottom, FeedMetrics.inset, for: .scrollContent)
-            // A short conversation stands at the bottom, above the composer.
-            .contentMargins(.top, FeedMetrics.inset + emptySpace, for: .scrollContent)
-            .defaultScrollAnchor(.bottom)
-            .background { FeedProbe(hold: hold) }
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
-                // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
-                if abs(new.covered - old.covered) >= 1 {
-                    // Never past the end: a conversation that became shorter (a dismissed message) keeps its end in view.
-                    if !following.isFollowingNow { hold.stay(at: min(old.top, new.top + new.below - FeedMetrics.inset)) }
-                } else {
-                    following.moved(from: old, to: new)
-                }
-                // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
-                    hold.stay(at: new.top + new.below - FeedMetrics.inset)
-                }
-            }
-            .onScrollGeometryChange(for: Room.self, of: { Room($0) }) { _, room in
-                emptySpace = room.emptySpace(now: emptySpace)
-            }
-            .onScrollGeometryChange(for: Growth.self, of: { Growth($0) }) { _, new in
-                // Older messages came in above the reader: where it was, now lower by what they add. The list works out
-                // how tall the rows above are in steps, so this follows every step until the member scrolls. Not inside
-                // this layout pass: the list is still adding the rows, and moving it there can fail.
-                if let anchor = earlierAnchor, new.height > anchor.height {
-                    let top = anchor.top + new.height - anchor.height
-                    Task { @MainActor in hold.stay(at: top) }
-                }
-                grown = new
-            }
-            // Where the list stood just before the rows came in: the last place it was seen, before this change.
-            .onChange(of: model.earlierArrivals) { _, _ in earlierAnchor = grown }
-            .onChange(of: model.earlierFailed) { _, failed in if failed { earlierAnchor = nil } }
-            .onScrollPhaseChange { _, phase in
-                // The member moves the list: where they are is theirs now.
-                if Following.isByTheMember(phase) { earlierAnchor = nil }
-                if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
-            }
-            // A new message, or a reply that grew: keep the newest words in view for a member at the bottom. No
-            // animation: the words arriving are the motion. A load that brings nothing new moves nothing.
-            .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
-            .onChange(of: model.unsent.count) { showNews(proxy) }
-            .onChange(of: emptySpace > 0) { showNews(proxy) }
         }
     }
-
-    /// A short conversation is all on screen, and a `List` would push it up past its end.
-    private func goToTheEnd(_ proxy: ScrollViewProxy) {
-        if emptySpace == 0 { proxy.scrollTo(Self.end, anchor: .bottom) }
-    }
-
-    private func showNews(_ proxy: ScrollViewProxy) {
-        if following.shouldShowNews() { goToTheEnd(proxy) }
-    }
-}
-
-/// Where a list is, and how tall its content is (MAR-107).
-struct Growth: Equatable {
-    var top: CGFloat
-    var height: CGFloat
-
-    init(_ geometry: ScrollGeometry) {
-        top = geometry.contentOffset.y
-        height = geometry.contentSize.height
-    }
-}
-
-/// How much room there is for the conversation, and how much of it is left.
-struct Room: Equatable {
-    var shown: CGFloat
-    var left: CGFloat
-
-    init(shown: CGFloat, left: CGFloat) {
-        self.shown = shown
-        self.left = left
-    }
-
-    init(_ geometry: ScrollGeometry) {
-        // Without what the avatar and the composer cover.
-        let shown = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-        self.init(shown: shown, left: shown - geometry.contentSize.height)
-    }
-
-    /// The empty space that puts a short conversation at the bottom. Each change lays the list out again, which asks this
-    /// again, so it has to come to rest:
-    /// - what is left counts the empty space of now as conversation, so it is added to;
-    /// - less than a point is nothing: rounding alone kept it changing for ever;
-    /// - never more than the screen, should an iOS version not count it.
-    func emptySpace(now: CGFloat) -> CGFloat {
-        abs(left) < 1 ? now : min(max(0, now + left), shown)
-    }
-}
-
-private extension View {
-    /// A row with nothing of the look of a list: no lines, no background, only the room around it.
-    func feedRow(_ room: EdgeInsets) -> some View {
-        listRowInsets(room).listRowSeparator(.hidden).listRowBackground(Color.clear)
-    }
-}
-
-enum FeedMetrics {
-    static let spacing: CGFloat = PixelMetrics.steps(6)
-    static let inset: CGFloat = PixelMetrics.steps(7)
-    /// The avatar's box at the top. The 42-pixel avatar zooms by whole numbers, so a 96 pt box draws it 84 pt wide
-    /// (ADR-015: about 84 points).
-    static let avatar: CGFloat = 96
 }
 
 /// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
