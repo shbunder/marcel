@@ -16,6 +16,7 @@ public struct WelcomeView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
+    @Environment(\.dynamicTypeSize) private var textSize
 
     public init(pair: @escaping (String) async throws -> Void) {
         _flow = State(initialValue: WelcomeFlow(pair: pair))
@@ -85,7 +86,9 @@ public struct WelcomeView: View {
                     QRScannerView { code in Task { await flow.scanned(code) } }
                 }
             }
-            .frame(width: 220, height: 220)
+            // With large text the box takes the full width and more height, for the note that there is no camera.
+            .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 220)
+            .frame(height: textSize.isAccessibilitySize ? 340 : 220)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))

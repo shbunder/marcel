@@ -167,10 +167,11 @@ struct ChatTable: View {
                             .font(.subheadline)
                             .foregroundStyle(palette.ink.color)
                             .fixedSize()
+                            // The row is read once: the first cell speaks the whole row, the other cells are skipped.
+                            .accessibilityLabel(spoken(shown[index]))
+                            .accessibilityHidden(column > 0)
                     }
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spoken(shown[index]))
                 Rectangle().fill(palette.line.color).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     .accessibilityHidden(true)
             }

@@ -92,10 +92,11 @@ final class ChatScrollTests: XCTestCase {
         assertAtTheEnd("just opened")
     }
 
-    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree.
+    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree. A reply is read a
+    /// paragraph at a time (MAR-104), so the text is looked for last: the newest paragraph is at the foot of the answer.
     private func end(of message: String) async throws -> CGFloat {
         for _ in 1...10 {
-            let found = VoiceOverTree.elements(in: window).first { $0.label.contains(message) }
+            let found = VoiceOverTree.elements(in: window).last { $0.label.contains(message) }
             await settle()
             if let found { return found.object.accessibilityFrame.maxY }
         }

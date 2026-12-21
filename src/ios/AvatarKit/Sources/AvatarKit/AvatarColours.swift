@@ -19,7 +19,7 @@ public struct AvatarColour: Hashable, Sendable {
         Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
     }
 
-    /// `#e57fab`
+    /// `#ebc141`
     public var hex: String { String(format: "#%02x%02x%02x", red, green, blue) }
 
     /// The amounts of light behind the three numbers, 0 to 1.

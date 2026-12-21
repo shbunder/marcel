@@ -282,5 +282,9 @@ struct StatusWord: View {
     var body: some View {
         PixelText(text, role: .smallLabel)
             .foregroundStyle(Neutral.quiet(scheme).color)
+            // A plate in the screen's own background, so the word reads over a line of text the blur band does not
+            // soften at its foot (MAR-108). With nothing behind it the plate cannot be seen.
+            .padding(.horizontal, PixelMetrics.steps(1))
+            .background(Neutral.background(scheme).color)
     }
 }

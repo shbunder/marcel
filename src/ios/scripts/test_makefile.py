@@ -36,7 +36,9 @@ def copy_of_the_makefile():
 
 def environment(env: dict[str, str] | None) -> dict[str, str]:
     """The environment without any simulator choice, plus what the test adds."""
-    clean = {name: value for name, value in os.environ.items() if name not in ("SIM", "MARCEL_SIMULATOR")}
+    # MAKEFLAGS carries a SIM given on the command line of an outer make into this one: it must go too.
+    drop = ("SIM", "MARCEL_SIMULATOR", "MAKEFLAGS", "MFLAGS")
+    clean = {name: value for name, value in os.environ.items() if name not in drop}
     return {**clean, **(env or {})}
 
 

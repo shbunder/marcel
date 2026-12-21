@@ -625,6 +625,39 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
+class WhatThePhoneSaid(Steps):
+    def expect(self, clock, *said):
+        """Looks at what the phone says at these moments, expecting that it could not tell where it is."""
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.backend = mock.Mock()
+        tester.backend.phone_said.side_effect = said
+        with mock.patch.object(journeys.time, "monotonic", side_effect=clock):
+            tester.phone_answers(journeys.NO_POSITION)
+
+    def test_in_time_and_as_expected_passes(self):
+        self.expect([100.0, 100.0 + journeys.IN_TIME], None, f'{{"error":"{journeys.NO_POSITION}"}}')
+
+    def test_nothing_in_time_by_the_clock_fails(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.expect([100.0, 100.1 + journeys.IN_TIME], None)
+        self.assertIn("had not answered Marcel after 15 s", str(failed.exception))
+
+    def test_something_else_fails_with_what_it_said(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.expect([100.0], '{"error":"Something else"}')
+        self.assertIn("Something else", str(failed.exception))
+
+    def test_is_read_once_from_the_backends_folder(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            self.assertIsNone(backend.phone_said())
+            for written, read in (("", None), ("Gent", "Gent")):
+                with open(os.path.join(backend.folder, "phone-said"), "w") as said:
+                    said.write(written)
+                self.assertEqual(backend.phone_said(), read)
+            self.assertIsNone(backend.phone_said())
+
+
 class HoldingAnswersBack(unittest.TestCase):
     def test_writes_how_many_pieces_may_come_in_the_backends_folder_until_they_may_go_on(self):
         backend = journeys.Backend.__new__(journeys.Backend)
@@ -636,10 +669,51 @@ class HoldingAnswersBack(unittest.TestCase):
             self.assertEqual(os.listdir(backend.folder), [])
 
 
-class TheFourteen(unittest.TestCase):
-    def test_are_fourteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 14)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 14)
+PROCESSES = f"""  405     1 /usr/libexec/locationd
+ 8000     1 launchd_sim /Devices/ANOTHER-UDID/data/var/run/launchd_bootstrap.plist
+ 8001  8000 /Runtimes/iOS 26.4.simruntime/RuntimeRoot/usr/libexec/locationd
+ 9000     1 launchd_sim /Devices/{UDID}/data/var/run/launchd_bootstrap.plist
+ 9001  9000 /Runtimes/iOS 26.4.simruntime/RuntimeRoot/usr/libexec/locationd
+ 9002  9000 /Runtimes/iOS 26.4.simruntime/RuntimeRoot/GeoServices.framework/geod
+"""
+
+
+class AnIosServiceThatIsStuck(Steps):
+    def stuck(self, service, then=lambda: None, processes=PROCESSES):
+        phone, _ = self.phone_and_tester(WELCOME)
+        answers = phone.run
+        phone.run = lambda command: (answers(command), processes if command[0] == "ps" else "")[1]
+        tester = journeys.Tester(hands.Phone(phone.run, phone.sleep), FakeBackend)
+        try:
+            with tester.stuck(service):
+                phone.commands.append(["meanwhile"])
+                then()
+        finally:
+            self.did = [command for command in phone.commands if command[0] in ("kill", "meanwhile")]
+
+    def test_is_the_one_of_this_simulator_and_goes_on_afterwards(self):
+        self.stuck("locationd")
+        self.assertEqual(self.did, [["kill", "-STOP", "9001"], ["meanwhile"], ["kill", "-CONT", "9001"]])
+
+    def test_goes_on_also_when_a_step_fails(self):
+        def fails():
+            raise journeys.Failed("not on screen")
+
+        with self.assertRaises(journeys.Failed):
+            self.stuck("geod", fails)
+        self.assertEqual(self.did, [["kill", "-STOP", "9002"], ["meanwhile"], ["kill", "-CONT", "9002"]])
+
+    def test_that_does_not_run_fails_the_step(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.stuck("geod", processes=PROCESSES.replace("/geod", "/other"))
+        self.assertIn("geod", str(failed.exception))
+        self.assertEqual(self.did, [])
+
+
+class TheFifteen(unittest.TestCase):
+    def test_are_fifteen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 15)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 15)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

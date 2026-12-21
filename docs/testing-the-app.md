@@ -67,7 +67,8 @@ echo 0 > <its folder>/held
 ```
 
 To see Marcel ask the phone something, put "my calendar" in a message: the stand-in then asks the phone for the calendar,
-and answers as always once it has heard.
+and answers as always once it has heard. With "where I am" it asks for the place.
+What the phone last answered is in `<its folder>/phone-said`.
 
 **3. Drive the app** with `hands.py`:
 
@@ -107,9 +108,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The fourteen fixed journeys
+## The fifteen fixed journeys
 
-Fourteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Fifteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -146,11 +147,11 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-13 of 14 journeys passed.
+14 of 15 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All fourteen take about eight minutes.
+journey failed. All fifteen take about nine minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -184,6 +185,7 @@ journey failed. All fourteen take about eight minutes.
 | 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
 | 13 | left-during-an-answer | In the conversation | Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open the app; half the answer comes; to the home screen and back; the rest comes | "answering" and the message, once, every time; then the message above its answer |
 | 14 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
+| 15 | where-you-are | In the conversation | Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
@@ -203,7 +205,7 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
 
 - A system question, such as notifications or location, belongs to iOS, not to the app. `screen` shows it, and
   `tap` answers it like any button.
-- The stand-in model never uses a tool, so the app is never asked where the phone is or for the calendar. The
+- The stand-in model uses no tool, except when the words above make it ask the phone for the calendar or the place. The
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
 - `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a
