@@ -60,7 +60,8 @@ chosen one. It may be paired with the live Marcel, so the tests never use it:
 To choose, do one of these:
 
 - `make -C src/ios test SIM=<its id>`, or `export SIM=<its id>` first. The id is the simulator's UDID.
-- `export MARCEL_SIMULATOR="Marcel App Test"`, or a name of your own. The first command makes that simulator.
+- `export MARCEL_SIMULATOR="Marcel App Test"`, or a name of your own, given in the shell or on the command line. The
+  simulator must already exist under that exact name; a name that does not exist stops the command, and nothing is made.
 
 Either form works for every command here, `test` included. A choice you make wins over "Marcel Dev".
 

@@ -24,7 +24,8 @@ Run these from the repo root.
 export MARCEL_SIMULATOR="Marcel App Test"
 ```
 
-It is made on first use. `hands.py` stops with a message when none is set, or when it is "Marcel Dev": that is the
+It must already exist: make it once in Xcode (Window > Devices and Simulators), under that exact name. A name that
+does not exist is refused, and nothing is made for it. `hands.py` stops with a message when none is set, or when it is "Marcel Dev": that is the
 simulator `make run` uses, and it may be paired with the live Marcel. Only one simulator at a time: the laptop is
 short on memory.
 
@@ -131,7 +132,7 @@ Before you run it:
   journeys at once get in each other's way. Tried: started together, the second stopped with "Unable to boot device in
   current state: Booted". Started a little later, the first failed because the app would not open, then shut the
   simulator down, and the second failed too, after three minutes. Wait for the other run to end. If you cannot wait, give yours a simulator of
-  its own, made on first use:
+  its own, which must already exist (see "Use a simulator of your own" above):
 
   ```sh
   MARCEL_SIMULATOR="Marcel MAR-57" make -C src/ios journeys
@@ -156,7 +157,7 @@ journey failed. All fifteen take about nine minutes.
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
   family's live Marcel, and no real model is used.
-- **Its own simulator.** "Marcel Journeys", made on first use, unless `MARCEL_SIMULATOR` names another. It refuses
+- **Its own simulator.** "Marcel Journeys", which must already exist (make it in Xcode once), unless `MARCEL_SIMULATOR` names another. It refuses
   "Marcel Dev". It shuts the simulator down at the end (`--keep` leaves it running).
 - **Out of reach on purpose.** Between the app and the backend sits a small relay. Closed, nothing answers on its port,
   as when the home server is unreachable. The backend keeps its data, so the message can be sent once it opens again.
