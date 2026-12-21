@@ -86,6 +86,8 @@ enum VoiceOverTree {
         var found: [Element] = []
         func walk(_ object: NSObject, depth: Int) {
             guard depth < 40 else { return }
+            // VoiceOver reads nothing under a view that is hidden or hidden from accessibility (SIDE-1b).
+            if let view = object as? UIView, view.isHidden || view.accessibilityElementsHidden { return }
             if object.isAccessibilityElement {
                 found.append(Element(label: object.accessibilityLabel ?? "", value: object.accessibilityValue ?? "",
                                      hint: object.accessibilityHint ?? "", traits: object.accessibilityTraits,

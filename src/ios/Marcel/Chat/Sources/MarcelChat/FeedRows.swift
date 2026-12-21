@@ -10,6 +10,10 @@ struct FeedRow: View {
     var answers: SideAnswers?
     /// In the main conversation: tapping a note from a side chat opens that side chat.
     var openNote: ((SideChatReference) -> Void)?
+    /// Whether the work line's steps are listed, and tapping the line. The conversation keeps this (not the row), since
+    /// the list drops a row that scrolls far away, and with it what the row held (SIDE-1b).
+    var workOpen = false
+    var toggleWork: () -> Void = {}
 
     var body: some View {
         switch message.author {
@@ -19,7 +23,8 @@ struct FeedRow: View {
                 SideNoteRow(text: message.text, reference: reference) { openNote?(reference) }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines)
+                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
+                                workOpen: workOpen, toggleWork: toggleWork)
                     if let answers, !message.isArriving, !message.text.isEmpty {
                         SendToConversationLine(state: answers.state(message)) { answers.send(message) }
                     }
@@ -137,6 +142,8 @@ struct MarcelReply: View {
     var work: Work?
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     var jobLines: [String]
+    var workOpen = false
+    var toggleWork: () -> Void = {}
 
     @Environment(\.openURL) private var openURL
 
@@ -155,7 +162,7 @@ struct MarcelReply: View {
                 }
             }
             ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
-            if let work, !work.steps.isEmpty { WorkLine(work: work) }
+            if let work, !work.steps.isEmpty { WorkLine(work: work, open: workOpen, toggle: toggleWork) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -180,13 +187,14 @@ struct JobLine: View {
 /// the seconds. Tapping it lists the steps.
 struct WorkLine: View {
     var work: Work
-
-    @State private var open = false
+    /// Whether the steps are listed: kept by the conversation, so it survives the list dropping this row (SIDE-1b).
+    var open: Bool
+    var toggle: () -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { open.toggle() } label: {
+            Button { toggle() } label: {
                 // Only a running line ticks; a finished one is drawn once.
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(work.line(now: work.finished == nil ? context.date : .now) ?? "")

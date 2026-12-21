@@ -711,6 +711,16 @@ def side_chat_delete_and_send(t: Tester) -> None:
     t.tap("Plan note")
     t.see("Heard 1. Last: Plan note")
     t.tap("Back to side chats")
+    # A note that arrives while the list shows is read once the conversation shows again: VoiceOver reads it, not only
+    # the picture (SIDE-1b). Here it is a job's note, which comes in from the backend while the app is in the background.
+    t.go_home()
+    assert t.backend is not None
+    t.backend.add_note("The bins go out tonight.")
+    t.tap_the_icon()
+    t.see("Plan note")
+    t.tap("Conversation")
+    t.see("The bins go out tonight.")
+    t.tap("Side chats")
     # Deleted for good: the undo window ends, and the list lets it go. The restart keeps it gone.
     t.tap("Plan note")
     t.tap("Delete side chat")
@@ -1034,7 +1044,8 @@ JOURNEYS = [
         "Paired, in the conversation",
         'Tap Side chats, start a side chat, say "Plan note"; tap "Send this to the conversation" under the answer; '
         'open the conversation. Then open the side chat, delete it with the bin and tap "Undo", open it again; '
-        'delete it again and wait for the undo window to end; restart the app; open the conversation and tap the note',
+        'back to the list, a job\'s note comes in from the backend while the list shows, then open the conversation; '
+        'delete the side chat again and wait for the undo window to end; restart the app; open the conversation and tap the note',
         '"From your side chat · Plan note" once above the message box, "Sent to the conversation"; after Undo the side '
         'chat is back with "Heard 1. Last: Plan note"; after the window and a restart it is not in the list; the note '
         'is still there and tapping it opens nothing', side_chat_delete_and_send,

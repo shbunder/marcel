@@ -21,6 +21,9 @@ struct ConversationView: View {
     /// Whether new words are scrolled to: not while the member reads further up.
     @State private var following = Following()
     @State private var hold = FeedHold()
+    /// The work lines the member has opened, by message. Kept here, not in the rows: the list drops a row that scrolls
+    /// far away, and a line opened before is still open when the member scrolls back (SIDE-1b).
+    @State private var openWork: Set<String> = []
     /// The room above a conversation shorter than the screen.
     @State private var emptySpace: CGFloat = 0
     /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
@@ -69,7 +72,9 @@ struct ConversationView: View {
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
                         case .message(let message):
-                            FeedRow(message: message, look: look, answers: answers, openNote: openNote)
+                            FeedRow(message: message, look: look, answers: answers, openNote: openNote,
+                                    workOpen: openWork.contains(message.id),
+                                    toggleWork: { if !openWork.insert(message.id).inserted { openWork.remove(message.id) } })
                         }
                     }
                     ForEach(model.unsent) { message in

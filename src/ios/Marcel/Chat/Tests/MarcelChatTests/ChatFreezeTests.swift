@@ -75,7 +75,10 @@ final class ChatFreezeTests: XCTestCase {
         await settle()
         _ = VoiceOverTree.elements(in: window)
         await settle()
-        feed = try XCTUnwrap(scrollViews(in: host.view).max { $0.contentSize.height < $1.contentSize.height })
+        // The conversation's list, not a scroll view of the page container around it (SIDE-1b): the list is the one
+        // collection view on the screen.
+        feed = try XCTUnwrap(scrollViews(in: host.view).filter { $0 is UICollectionView }
+            .max { $0.contentSize.height < $1.contentSize.height })
         XCTAssertGreaterThan(feed.contentSize.height, 1000, "the conversation is longer than the screen")
     }
 

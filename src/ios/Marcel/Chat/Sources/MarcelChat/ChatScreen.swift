@@ -32,6 +32,12 @@ public struct ChatScreen: View {
     @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
+    /// The room the avatar above and the bar below take, for the two pages (see `ChatPages`).
+    @State private var pageInsets = EdgeInsets()
+    /// Where the avatar's button ends, and the bar starts, on the screen, and how tall the screen is (SIDE-1b).
+    @State private var avatarEnd: CGFloat = 0
+    @State private var barStart: CGFloat = 0
+    @State private var pageHeight: CGFloat = 0
     /// Which place the bar shows: the conversation, or the side chats list.
     @State private var section: ChatSection = .conversation
     /// The side chat open as a sheet over the screen.
@@ -55,32 +61,40 @@ public struct ChatScreen: View {
     }
 
     public var body: some View {
-        ZStack {
-            // Kept on screen while the side chats list shows, so the conversation is as it was left when the member
-            // comes back to it. Hidden from VoiceOver and touch meanwhile.
-            ConversationView(model: model, onPullUp: sides == nil ? nil : { section = .sides },
-                             composing: section == .conversation, onTyping: { typing = $0 },
-                             openNote: sides == nil ? nil : { reference in
-                                 // Opens the side chat only while the backend still has it (SIDE-1b).
-                                 Task { if let chat = await sides?.sideChat(withId: reference.id) { openSide = chat } }
-                             })
-                .opacity(section == .conversation ? 1 : 0)
-                .allowsHitTesting(section == .conversation)
-                .accessibilityHidden(section != .conversation)
-            if let sides, section == .sides {
-                SideChatsList(sides: sides) { openSide = $0 }
-            }
-        }
+        // The two places are pages (ChatPages): the conversation is kept as it was left when the member comes back to
+        // it, and the page not shown is out of VoiceOver's reach (SIDE-1b).
+        ChatPages(section: section, insets: pageInsets,
+                  conversation: AnyView(ConversationView(model: model, onPullUp: sides == nil ? nil : { section = .sides },
+                                                         composing: section == .conversation, onTyping: { typing = $0 },
+                                                         openNote: sides == nil ? nil : { reference in
+                                                             // Opens the side chat only while the backend still has it (SIDE-1b).
+                                                             Task { if let chat = await sides?.sideChat(withId: reference.id) { openSide = chat } }
+                                                         })),
+                  sides: AnyView(Group {
+                      if let sides {
+                          // Between the avatar and the bar, as measured on the screen (SIDE-1b).
+                          SideChatsList(sides: sides) { openSide = $0 }
+                              .padding(.top, avatarEnd)
+                              .padding(.bottom, max(0, pageHeight - barStart))
+                      }
+                  }))
+            // The room the avatar and the bar take, as SwiftUI counts it: the pages are UIKit and cannot see it (SIDE-1b).
+            .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { pageInsets = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { pageHeight = $0 }
+            // The pages fill the screen, as the conversation did before: the avatar and the bar lie over their ends.
+            .ignoresSafeArea()
         .safeAreaInset(edge: .top, spacing: 0) {
             ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
                 // Under the avatar, over the messages: they blur as they scroll up behind it.
                 .background(alignment: .top) { BlurBand(statusBar: statusBar) }
+                .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { avatarEnd = $0 }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // Gone while the keyboard is up: the keyboard has the room (ADR-025).
             if let sides, !typing {
                 SectionBar(section: $section)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { barStart = $0 }
             }
         }
         // The list is always up to date when it shows: loaded again each time the member opens it.
