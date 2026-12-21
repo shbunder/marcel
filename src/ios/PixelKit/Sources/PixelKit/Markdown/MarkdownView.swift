@@ -36,7 +36,7 @@ public struct MarkdownView: View {
                 ForEach(Array(part.links.enumerated()), id: \.offset) { _, link in
                     Button { openURL(link.url) } label: {
                         PixelText("Open \(link.title) →", role: .smallLabel)
-                            .foregroundStyle(ProjectChip.Tone.blue.color(in: theme).color)
+                            .foregroundStyle(theme.link.color)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(minHeight: PixelMetrics.minTapTarget, alignment: .leading)
                             .contentShape(Rectangle())
@@ -134,14 +134,14 @@ enum MarkdownInline {
         if span.code {
             return Text(verbatim: span.text)
                 .font(.system(size: size * 0.88, design: .monospaced))
-                .foregroundStyle(ProjectChip.Tone.teal.color(in: theme).color)
+                .foregroundStyle(theme.code.color)
         }
         var text: Text
         if let url = span.link {
             // The same per-character fonts as body text (Silkscreen's € reads better than Pixelify's), as one link.
             var words = PixelGlyphFallback.attributed(span.text, face: .pixelify, size: size)
             words.link = url
-            words.foregroundColor = ProjectChip.Tone.blue.color(in: theme).color
+            words.foregroundColor = theme.link.color
             words.underlineStyle = .single
             text = Text(words)
         } else {
@@ -149,7 +149,7 @@ enum MarkdownInline {
         }
         if span.bold { text = text.fontWeight(.bold) }
         // A link keeps the link colour; other italic words are rose.
-        if span.italic { text = span.link == nil ? text.italic().foregroundStyle(ProjectChip.Tone.rose.color(in: theme).color) : text.italic() }
+        if span.italic { text = span.link == nil ? text.italic().foregroundStyle(theme.emphasis.color) : text.italic() }
         return text
     }
 }

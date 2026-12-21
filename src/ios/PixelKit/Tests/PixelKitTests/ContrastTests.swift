@@ -13,7 +13,8 @@ final class ContrastTests: XCTestCase {
     func testEveryTextPairPassesAAInBothThemes() {
         for (themeName, theme) in [("light", PixelTheme.light), ("dark", PixelTheme.dark)] {
             let pairs = theme.textPairs
-            XCTAssertGreaterThan(pairs.count, 30)
+            // Five text roles (text, muted, link, code, emphasis) on three surfaces (background, bar, card).
+            XCTAssertEqual(pairs.count, 15)
             for pair in pairs {
                 let ratio = pair.text.contrast(with: pair.on)
                 XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(themeName): \(pair.name) is \(String(format: "%.2f", ratio)):1 "
@@ -22,16 +23,12 @@ final class ContrastTests: XCTestCase {
         }
     }
 
-    /// Non-text contrast (WCAG 1.4.11, 3:1): box borders against what they sit on, and the progress fill's end.
-    func testBordersAndTheProgressFillStandOut() {
+    /// Non-text contrast (WCAG 1.4.11, 3:1): box borders and rules against what they sit on.
+    func testBordersStandOut() {
         for (themeName, theme) in [("light", PixelTheme.light), ("dark", PixelTheme.dark)] {
-            for (name, surface) in [("background", theme.background), ("bar", theme.bar), ("dialog", theme.dialog),
-                                    ("card", theme.card)] {
+            for (name, surface) in [("background", theme.background), ("bar", theme.bar), ("card", theme.card)] {
                 XCTAssertGreaterThanOrEqual(theme.line.contrast(with: surface), 3, "\(themeName): border on \(name)")
             }
-            let fillVisible = theme.fill.contrast(with: theme.track) >= 3
-                || (theme.line.contrast(with: theme.track) >= 3 && theme.line.contrast(with: theme.fill) >= 3)
-            XCTAssertTrue(fillVisible, "\(themeName): where the progress fill ends is not visible enough")
         }
     }
 

@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Text in a pixel font that never falls back to a system font. Use it instead of `Text(…).pixelText(role)`.
+/// Text in a pixel font that never falls back to a system font. Use it for any text in the pixel fonts.
 ///
 /// Character by character it picks:
 /// 1. **Silkscreen for €** in body text: Pixelify Sans has a €, but at body size it reads as "6" or "8".

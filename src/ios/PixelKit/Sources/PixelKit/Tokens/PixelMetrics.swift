@@ -14,15 +14,10 @@ public enum PixelMetrics {
     public static let thickBorder: CGFloat = 3
 
     /// The offset of the hard shadow, down and to the right.
-    public static let smallShadow: CGFloat = 2
     public static let shadow: CGFloat = 4
 
     /// Padding inside boxes.
     public static let padding: CGFloat = 10
-    public static let tightPadding: CGFloat = 6
-
-    /// Space between stacked items.
-    public static let gap: CGFloat = 8
 
     /// Apple's smallest comfortable tap target; choices and tabs are at least this tall.
     public static let minTapTarget: CGFloat = 44

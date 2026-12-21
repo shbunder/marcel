@@ -7,7 +7,7 @@ import XCTest
 /// box, retired in S-18.6.)
 final class TypeAndMotionTests: XCTestCase {
     func testBothBundledFontsLoad() {
-        XCTAssertTrue(PixelKit.registerFonts())
+        XCTAssertTrue(PixelFonts.register())
         XCTAssertNotNil(UIFont(name: PixelFonts.labelFace, size: 12), "Silkscreen is not registered")
         XCTAssertNotNil(UIFont(name: PixelFonts.bodyFace, size: 17), "Pixelify Sans is not registered")
     }
@@ -40,8 +40,7 @@ final class TypeAndMotionTests: XCTestCase {
     }
 
     func testDrawnSizesSitOnTheTwoPointGrid() {
-        for value in [PixelMetrics.thinBorder, PixelMetrics.smallShadow, PixelMetrics.shadow, PixelMetrics.padding,
-                      PixelMetrics.tightPadding, PixelMetrics.gap] {
+        for value in [PixelMetrics.thinBorder, PixelMetrics.shadow, PixelMetrics.padding] {
             XCTAssertEqual(value.truncatingRemainder(dividingBy: PixelMetrics.grid), 0, "\(value) is off the grid")
         }
         XCTAssertTrue((2...3).contains(PixelMetrics.thinBorder) && (2...3).contains(PixelMetrics.thickBorder))

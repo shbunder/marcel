@@ -175,7 +175,7 @@ final class MarkdownTests: XCTestCase {
     }
 
     /// What VoiceOver reads of a document's table (MAR-130): each row once, at the normal and the largest text size.
-    /// Read from the accessibility tree SwiftUI builds in a real window, as `AccessibilityAuditTests` does.
+    /// Read from the accessibility tree SwiftUI builds in a real window, as PixelKit's audit did before MAR-146.
     @MainActor
     func testATableRowIsReadOnceInADocumentAtEveryTextSize() {
         let table = ItemMarkdown.parse("| Who | How many | Topping |\n|---|---|---|\n"

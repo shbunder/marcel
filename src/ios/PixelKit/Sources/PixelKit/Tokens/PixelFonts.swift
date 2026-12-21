@@ -97,35 +97,3 @@ public enum PixelTextRole: Sendable, CaseIterable {
         return body / 17
     }
 }
-
-struct PixelTextModifier: ViewModifier {
-    let role: PixelTextRole
-    let capitals: Bool
-    @Environment(\.dynamicTypeSize) private var dynamicType
-
-    func body(content: Content) -> some View {
-        PixelFonts.register()
-        let size = role.size(for: dynamicType)
-        return Group {
-            if role.isLabel {
-                content
-                    .font(.custom(PixelFonts.labelFace, fixedSize: size))
-                    .textCase(capitals ? .uppercase : nil)
-                    .lineSpacing(size * 0.2)
-            } else {
-                content
-                    .font(.custom(PixelFonts.bodyFace, fixedSize: size))
-                    .lineSpacing(size * 0.15)
-            }
-        }
-    }
-}
-
-extension View {
-    /// Sets the pixel font for a type role on any view (e.g. a container of `Text`s you build yourself). Prefer
-    /// `PixelText`, which also keeps characters the font lacks in pixel style; this modifier cannot. Labels are drawn in capitals unless `capitals` is false; VoiceOver
-    /// still reads the words as written, so pass sentence-case text ("Needs you", not "NEEDS YOU").
-    public func pixelText(_ role: PixelTextRole, capitals: Bool = true) -> some View {
-        modifier(PixelTextModifier(role: role, capitals: capitals))
-    }
-}

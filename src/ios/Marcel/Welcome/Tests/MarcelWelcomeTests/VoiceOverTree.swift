@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 
 /// What VoiceOver reads on a screen: the accessibility elements SwiftUI makes, read in a real window, in reading order,
-/// each with its name (label), value, hint and traits. The same reading as PixelKit's `AccessibilityAuditTests`.
+/// each with its name (label), value, hint and traits. The same reading PixelKit's accessibility audit used before MAR-146.
 ///
 /// Read inside the test runner, SwiftUI's tree has no text fields (UIKit draws them) and nothing inside an element; AXe
 /// (`scripts/hands.py screen`) reads the running app and sees both. So these tests pin down what each element says, and

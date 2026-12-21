@@ -2,25 +2,16 @@ import SwiftUI
 import XCTest
 @testable import PixelKit
 
-/// The pieces the other screens use to speak the chat's language (S-18.6): their colours reach 4.5:1, the tracker button
-/// shows only for a web address, the composer sends only real text, and how they look (light, dark, largest text).
+/// The chat's composer: its colours reach 4.5:1, it sends only real text, and its send arrow stays inside its circle at
+/// the largest text.
 @MainActor
 final class ChatScreensTests: XCTestCase {
     func testEveryTextPairReachesFourAndAHalfToOne() {
         for palette in [ChatPalette.light, ChatPalette.dark] {
-            for pair in palette.screenTextPairs {
+            for pair in palette.textPairs {
                 XCTAssertGreaterThanOrEqual(pair.text.contrast(with: pair.on), 4.5,
                                             "\(pair.name) in \(palette == .dark ? "dark" : "light")")
             }
-        }
-    }
-
-    func testTheTrackerShowsOnlyForAWebAddress() {
-        XCTAssertEqual(TrackerButton.url("https://example.com/tracker/abc")?.host, "example.com")
-        XCTAssertNotNil(TrackerButton.url("http://home.example/tracker"))
-        for nothing in [nil, "", "not a url", "javascript:alert(1)", "file:///etc/passwd", "marcel://project/x",
-                        "https://"] {
-            XCTAssertNil(TrackerButton.url(nothing), "\(nothing ?? "nil") should show no tracker")
         }
     }
 
@@ -52,7 +43,7 @@ final class ChatScreensTests: XCTestCase {
             return bytes[start..<start + 4]
         }
         let background = Array(pixel(0, 0))
-        let right = image.width - Int(ChatScreenMetrics.inset) * scale
+        let right = image.width - Int(ChatComposerField<EmptyView>.inset) * scale
         let bottom = image.height - 8 * scale
         let button = Int(PixelMetrics.minTapTarget) * scale
         let outside = Array(0..<bottom - button) + Array(bottom..<image.height)
@@ -61,38 +52,5 @@ final class ChatScreensTests: XCTestCase {
             count + (right - button..<right).filter { Array(pixel($0, y)) != background }.count
         }
         XCTAssertEqual(stray, 0, "pixels of the arrow outside its circle")
-    }
-
-    func testThePieces() {
-        Snapshot.assert(
-            VStack(spacing: 0) {
-                ChatHeader("Projects") {
-                    PixelText("+ NEW", role: .smallLabel)
-                }
-                ChatHeader("Recipe app", subtitle: "Cook from what's in the fridge", back: {})
-                VStack(alignment: .leading, spacing: ChatScreenMetrics.gap) {
-                    ChatSectionTitle("TODAY")
-                    Text("A plain card").padding(ChatScreenMetrics.padding)
-                        .frame(maxWidth: .infinity, alignment: .leading).chatSurface()
-                    Text("Needs you").padding(ChatScreenMetrics.padding)
-                        .frame(maxWidth: .infinity, alignment: .leading).chatSurface(.framed(.needsYou))
-                    Text("Working").padding(ChatScreenMetrics.padding)
-                        .frame(maxWidth: .infinity, alignment: .leading).chatSurface(.framed(.started))
-                    Text("+ New").padding(ChatScreenMetrics.padding)
-                        .frame(maxWidth: .infinity, alignment: .leading).chatSurface(.dashed)
-                    HStack {
-                        ChatBadge("1 NEEDS YOU")
-                        ChatBadge("UPDATED", kind: .done)
-                    }
-                    FlowRow {
-                        TrackerButton(url: URL(string: "https://example.com/tracker/abc")!)
-                        ChatPillButton("Ask about this", kind: .started) {}
-                    }
-                }
-                .padding(ChatScreenMetrics.content)
-                ChatComposerField(text: .constant(""), placeholder: "Tell Marcel about Recipe app…",
-                                  fieldLabel: "Message", still: true, send: {})
-            },
-            named: "ChatScreens", padding: 0)
     }
 }
