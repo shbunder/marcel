@@ -49,11 +49,14 @@ public enum ItemMarkdown {
         /// The block's words with their inline style (paragraphs, list items and quotes); empty for the others,
         /// which are drawn from `block` alone.
         public var spans: [Span] = []
+        /// A table's cells with their words and links, the header row first; empty for the other blocks.
+        public var cells: [[[Span]]] = []
 
-        public init(block: Block, links: [Link], spans: [Span] = []) {
+        public init(block: Block, links: [Link], spans: [Span] = [], cells: [[[Span]]] = []) {
             self.block = block
             self.links = links
             self.spans = spans
+            self.cells = cells
         }
     }
 
@@ -68,8 +71,9 @@ public enum ItemMarkdown {
         var parts: [Part] = []
         // The block being collected: its identity, what it is, its text and links.
         var current: (id: Int, kind: Kind, text: String, links: [Link], spans: [Span])?
-        // A table being collected: its identity, header and rows (cells keyed by row, then column).
-        var table: (id: Int, header: [Int: String], rows: [Int: [Int: String]])?
+        // A table being collected: its identity, header and rows (cells keyed by row, then column). The header is
+        // row -1 of `words`: each cell's words with their style and link.
+        var table: (id: Int, header: [Int: String], rows: [Int: [Int: String]], words: [Int: [Int: [Span]]])?
         var lastLink: URL?
 
         func flushBlock() {
@@ -92,20 +96,25 @@ public enum ItemMarkdown {
             let width = max(done.header.keys.max() ?? -1, done.rows.values.flatMap(\.keys).max() ?? -1) + 1
             let header = (0..<width).map { done.header[$0] ?? "" }
             let rows = done.rows.keys.sorted().map { row in (0..<width).map { done.rows[row]?[$0] ?? "" } }
-            parts.append(Part(block: .table(header: header, rows: rows), links: []))
+            let cells = [-1] + done.rows.keys.sorted()
+            let words = cells.map { row in (0..<width).map { trimmed(done.words[row]?[$0] ?? []) } }
+            parts.append(Part(block: .table(header: header, rows: rows), links: [], cells: words))
         }
 
         for run in parsed.runs {
             let piece = String(parsed[run.range].characters)
             let components = run.presentationIntent?.components ?? []
             let link = run.link.flatMap(webLink)
+            let inline = run.inlinePresentationIntent ?? []
+            let span = Span(piece, bold: inline.contains(.stronglyEmphasized), italic: inline.contains(.emphasized),
+                            code: inline.contains(.code), link: link)
 
             // Tables: every cell is its own block; collect them by row and column.
             if let tableIntent = components.first(where: { if case .table = $0.kind { true } else { false } }) {
                 flushBlock()
                 if table?.id != tableIntent.identity {
                     flushTable()
-                    table = (tableIntent.identity, [:], [:])
+                    table = (tableIntent.identity, [:], [:], [:])
                 }
                 var column = 0
                 var row: Int?
@@ -117,11 +126,15 @@ public enum ItemMarkdown {
                     default: break
                     }
                 }
+                let key = row ?? -1
                 if let row {
                     table?.rows[row, default: [:]][column, default: ""] += piece
                 } else {
                     table?.header[column, default: ""] += piece
                 }
+                var words = table?.words[key]?[column] ?? []
+                add(span, to: &words)
+                table?.words[key, default: [:]][column] = words
                 lastLink = nil
                 continue
             }
@@ -133,9 +146,6 @@ public enum ItemMarkdown {
                 current = (identity, Kind(components), "", [], [])
             }
             current?.text += piece
-            let inline = run.inlinePresentationIntent ?? []
-            let span = Span(piece, bold: inline.contains(.stronglyEmphasized), italic: inline.contains(.emphasized),
-                            code: inline.contains(.code), link: link)
             if var spans = current?.spans {
                 if let last = spans.last, last.sameStyle(as: span) {
                     spans[spans.count - 1].text += piece
@@ -179,6 +189,15 @@ public enum ItemMarkdown {
         }
         .filter { !$0.isEmpty }
         .joined(separator: "\n")
+    }
+
+    /// Adds a run's span to a cell's words, joined to the last one when it has the same style and link.
+    private static func add(_ span: Span, to spans: inout [Span]) {
+        if let last = spans.last, last.sameStyle(as: span) {
+            spans[spans.count - 1].text += span.text
+        } else {
+            spans.append(span)
+        }
     }
 
     /// The block's spans without the whitespace its text was trimmed of, and without empty ones.
@@ -243,11 +262,11 @@ public enum ItemMarkdown {
             self = kind
         }
 
-        /// Paragraphs, list items and quotes keep their inline style; headings (label font), code and rules do not.
+        /// Headings, paragraphs, list items and quotes keep their inline style and links; code and rules do not.
         var isStyled: Bool {
             switch self {
-            case .paragraph, .listItem, .quote: true
-            case .heading, .code, .rule: false
+            case .heading, .paragraph, .listItem, .quote: true
+            case .code, .rule: false
             }
         }
 

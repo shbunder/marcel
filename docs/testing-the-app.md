@@ -24,7 +24,8 @@ Run these from the repo root.
 export MARCEL_SIMULATOR="Marcel App Test"
 ```
 
-It is made on first use. `hands.py` stops with a message when none is set, or when it is "Marcel Dev": that is the
+It must already exist: make it once in Xcode (Window > Devices and Simulators), under that exact name. A name that
+does not exist is refused, and nothing is made for it. `hands.py` stops with a message when none is set, or when it is "Marcel Dev": that is the
 simulator `make run` uses, and it may be paired with the live Marcel. Only one simulator at a time: the laptop is
 short on memory.
 
@@ -75,7 +76,7 @@ What the phone last answered is in `<its folder>/phone-said`.
 | Command | What it does |
 |---|---|
 | `python3 src/ios/scripts/hands.py launch --fresh -- -MarcelNoLock` | Builds the app, starts the simulator, installs and opens it. `--fresh` removes it first, so it starts at the welcome screen. After `--` come the app's own switches (`src/ios/README.md`, "Development switches"); `-MarcelNoLock` skips Face ID |
-| `… hands.py screen` | What is on screen, one element a line, with the point to tap it: `Button "Connect" (201, 386)`. The keyboard shows as one line. `--json` gives everything AXe sees |
+| `… hands.py screen` | What VoiceOver reads on screen, one element a line, with the point to tap it: `Button "Connect" (201, 386)`. A table row is one line. A line with `[0 by 0 points: a tap cannot reach it]` is a control with no size. The keyboard shows as one line. `--json` gives everything AXe sees, including what VoiceOver does not read (a table's hidden cells) |
 | `… hands.py tap "Connect"` | Taps the element with that label. A field without a label is found by its text, such as its grey example. Part of a label is enough when only one element has it. A straight `'` also finds a curly `’`. Waits up to 10 seconds for it to appear (`--timeout`); if it never does, it says so and prints the screen |
 | `… hands.py type "Hello"` | Types into the field that has focus. Tap the field first |
 | `… hands.py wait "Heard 1."` | Waits until the words are on screen, up to 10 seconds (`--timeout`) |
@@ -131,7 +132,7 @@ Before you run it:
   journeys at once get in each other's way. Tried: started together, the second stopped with "Unable to boot device in
   current state: Booted". Started a little later, the first failed because the app would not open, then shut the
   simulator down, and the second failed too, after three minutes. Wait for the other run to end. If you cannot wait, give yours a simulator of
-  its own, made on first use:
+  its own, which must already exist (see "Use a simulator of your own" above):
 
   ```sh
   MARCEL_SIMULATOR="Marcel MAR-57" make -C src/ios journeys
@@ -156,7 +157,7 @@ journey failed. All fifteen take about nine minutes.
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
   family's live Marcel, and no real model is used.
-- **Its own simulator.** "Marcel Journeys", made on first use, unless `MARCEL_SIMULATOR` names another. It refuses
+- **Its own simulator.** "Marcel Journeys", which must already exist (make it in Xcode once), unless `MARCEL_SIMULATOR` names another. It refuses
   "Marcel Dev". It shuts the simulator down at the end (`--keep` leaves it running).
 - **Out of reach on purpose.** Between the app and the backend sits a small relay. Closed, nothing answers on its port,
   as when the home server is unreachable. The backend keeps its data, so the message can be sent once it opens again.

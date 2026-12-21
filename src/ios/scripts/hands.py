@@ -2,11 +2,11 @@
 
 Everything here goes through AXe (`brew install cameroncooke/axe/axe`), which reads the screen the way VoiceOver
 does and taps and types like a finger, and through `xcrun simctl`. It needs a simulator of its own, named in
-MARCEL_SIMULATOR (made on first use) or given by its id in SIM; never "Marcel Dev", the one `make run` uses, which may
+MARCEL_SIMULATOR (an existing one, by name) or given by its id in SIM; never "Marcel Dev", the one `make run` uses, which may
 be paired with the live Marcel. See docs/testing-the-app.md.
 
     python3 src/ios/scripts/hands.py launch [--fresh] [-- <app arguments>]   build, install and start the app
-    python3 src/ios/scripts/hands.py screen [--json]       what is on screen, one element a line, with where it is
+    python3 src/ios/scripts/hands.py screen [--json]       what VoiceOver reads on screen, one element a line, with where it is
     python3 src/ios/scripts/hands.py tap "<label>"         tap it; waits up to 10 s for it (--timeout <s>)
     python3 src/ios/scripts/hands.py type "<text>"         type into the field that has focus
     python3 src/ios/scripts/hands.py wait "<words>"        wait until the words are on screen (--timeout <s>, 10)
@@ -18,11 +18,13 @@ be paired with the live Marcel. See docs/testing-the-app.md.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import subprocess
 import sys
 import time
+from contextlib import redirect_stderr
 from dataclasses import dataclass
 from typing import Callable, List, Optional
 
@@ -60,6 +62,8 @@ class Element:
     block: float
     """Where the part of the screen it is in starts: the top of its outermost container that does not start at the
     top of the screen. For a key, that is the top of the keyboard."""
+    size: str = ""
+    """"0 by 0" for an element with no size: a tap cannot reach it. Empty for one with a size."""
 
     def __str__(self) -> str:
         line = self.kind
@@ -67,7 +71,10 @@ class Element:
             line += f' "{self.label}"'
         if self.value:
             line += f' = "{self.value}"'
-        return f"{line} ({self.x}, {self.y})"
+        line += f" ({self.x}, {self.y})"
+        if self.size:
+            line += f" [{self.size} points: a tap cannot reach it]"
+        return line
 
     def called(self, words: str) -> bool:
         return same(words, self.label) or same(words, self.value)
@@ -98,7 +105,9 @@ def flatten(tree: list) -> list[Element]:
         if (label or value) and node["type"] != "Application" and not label.startswith(SCROLL_BARS):
             x = int(frame["x"] + frame["width"] / 2)
             y = int(frame["y"] + frame["height"] / 2)
-            found.append(Element(node["type"], label, value, x, y, frame["y"], frame["y"] if block is None else block))
+            size = f"{frame['width']:g} by {frame['height']:g}" if not (frame["width"] and frame["height"]) else ""
+            found.append(Element(node["type"], label, value, x, y, frame["y"], frame["y"] if block is None else block,
+                                 size))
         for child in node.get("children") or []:
             visit(child, block)
 
@@ -144,6 +153,26 @@ class Phone:
 
     def screen(self) -> tuple[list[Element], bool]:
         return visible(flatten(self.tree()))
+
+    def reading(self) -> tuple[list[Element], bool]:
+        """What VoiceOver reads on the screen. AXe also lists what VoiceOver does not read (a table's hidden cells, a
+        bullet marked hidden), so each element is tried with a touch at its middle: one that the touch does not find
+        is left out. An element with no size is kept, so the fault shows."""
+        elements, keyboard = self.screen()
+        return [element for element in elements if element.size or self.touch_finds(element)], keyboard
+
+    def touch_finds(self, element: Element) -> bool:
+        """Whether a touch at the element's middle finds it, or the words it is in (a link in a line of words is found
+        as the line). A mark inside a word, hidden from VoiceOver, is found as the word, so it is left out. Where AXe cannot touch (the status bar), it says so and the element is
+        kept: it cannot be tested, so it is shown as it is."""
+        try:
+            with redirect_stderr(io.StringIO()):
+                found = json.loads(self.axe("describe-ui", "--point", f"{element.x},{element.y}") or "{}")
+        except SystemExit:
+            return True
+        theirs = f"{found.get('AXLabel') or ''} {found.get('AXValue') or ''}"
+        mine = element.label or element.value
+        return found.get("type") != "Application" and bool(mine) and plain(mine) in plain(theirs)
 
     def look_for(self, pick: Pick, timeout: float) -> Optional[Element]:
         """The element `pick` picks from the screen, looking again until `timeout` seconds have passed."""
@@ -227,7 +256,7 @@ def main(argv: list[str], run: Optional[Run] = None, sleep: Callable[[float], No
         if args.json:
             print(json.dumps(phone.tree(), ensure_ascii=False, indent=2))
         else:
-            sys.stdout.write(describe(*phone.screen()))
+            sys.stdout.write(describe(*phone.reading()))
         return 0
     if args.command in ("tap", "wait"):
         pick = by_name if args.command == "tap" else says

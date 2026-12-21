@@ -19,11 +19,14 @@ RUNNER  := $(BUILD)/runner/SimTestRunner
 # The simulator everything runs on. Pick one with `SIM=<udid>`, either exported in the shell or given on the command
 # line (`make -C src/ios test SIM=<udid>`); both work. Without it, "Marcel Dev" is used, made on first use.
 # `?=` keeps a SIM given from outside; a plain `=` here would overwrite it. Looked up when a recipe needs it
-# (recursive), so `make app` and `make clean` never create one. A name instead of an id: `MARCEL_SIMULATOR`.
+# (recursive), so `make app` and `make clean` never create one. A name instead of an id: `MARCEL_SIMULATOR`, which
+# must name a simulator that already exists (a name that does not is refused, not created).
 # The tests and `boot` refuse "Marcel Dev": they need a choice (require-simulator below). `make run` does not.
 # SIM_GIVEN reads SIM without expanding it, so it is taken before `SIM ?=` below fills it in.
 SIM_GIVEN := $(strip $(value SIM))
-SIM     ?= $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) python3 scripts/simulator.py $(SDK_VER))
+# MARCEL_SIMULATOR is passed to the script explicitly: a command-line name is a make variable, which the $(shell) does not
+# see unless it is handed over. If the script refuses (a name that does not exist), it says why above; make then stops.
+SIM     ?= $(or $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) MARCEL_SIMULATOR='$(MARCEL_SIMULATOR)' python3 scripts/simulator.py $(SDK_VER)),$(error No simulator to use, see the message above))
 APP_PATH := $(BUILD)/xcode/Debug-iphonesimulator/Marcel.app
 BUNDLE_ID := com.shbunder.marcel
 
@@ -118,7 +121,7 @@ test: $(addprefix test-,$(PACKAGES))
 # No simulator needed.
 test-scripts:
 	@echo "== scripts"
-	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile
+	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile test_simulator
 
 # The fifteen fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
 # ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See

@@ -135,7 +135,12 @@ forbidden_modules = [
 ]
 
 [tool.mutmut]
-source_paths = ["marcel_agent", "factory"]
+# Planted bugs go only into the product. `factory` (the landing and planting scripts) keeps its tests and
+# its coverage, but planting bugs in it cost landings (MAR-123, MAR-134, MAR-149).
+source_paths = ["marcel_agent"]
+# The tests import `factory` (the landing and planting scripts), so it is copied beside the planted bugs, as
+# the kit copies its example service. Not planted in: nothing in it is mutated.
+also_copy = ["factory"]
 # The tests start threads (web test client, SQLite). Forking a process that has threads is
 # unreliable on a Mac, so each planted bug runs in a worker forked from a clean helper process.
 process_isolation = "forkserver"
