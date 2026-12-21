@@ -104,11 +104,34 @@ final class MarkdownTests: XCTestCase {
             **not bold**
             ```
             """)
-        XCTAssertEqual(parts[0].spans, [], "headings are drawn in the label font, without inline style")
+        XCTAssertEqual(parts[0].spans, [.init("A "), .init("bold", bold: true), .init(" title")],
+                       "a heading keeps its words, bold and links; the pixel style draws it in the label font")
         XCTAssertEqual(parts[1].spans, [.init("one "), .init("two", bold: true)])
         XCTAssertEqual(parts[2].spans, [.init("a "), .init("quote", italic: true)])
         XCTAssertEqual(parts[3].block, .code("**not bold**"))
         XCTAssertEqual(parts[3].spans, [])
+    }
+
+    /// A link in a heading is a link of the words it is in (MAR-130 finding: "Read more: the council" offered no link).
+    func testAHeadingKeepsItsLinkInItsWords() {
+        let parts = ItemMarkdown.parse("## Read more: [the council](https://example.com/council)")
+        XCTAssertEqual(parts.first?.spans, [
+            .init("Read more: "), .init("the council", link: URL(string: "https://example.com/council")),
+        ])
+        XCTAssertEqual(parts.first?.links.map(\.title), ["the council"])
+    }
+
+    /// A table keeps each cell's words and links, so a link in a cell is still a link (MAR-179: "Bins" was not offered).
+    func testTableCellsKeepTheirWordsAndLinks() {
+        let parts = ItemMarkdown.parse("""
+            | Day | Task |
+            |---|---|
+            | Monday | [Bins](https://example.com/bins) |
+            """)
+        XCTAssertEqual(parts.first?.cells, [
+            [[.init("Day")], [.init("Task")]],
+            [[.init("Monday")], [.init("Bins", link: URL(string: "https://example.com/bins"))]],
+        ])
     }
 
     func testSpansLoseTheWhitespaceTheBlockWasTrimmedOf() {
