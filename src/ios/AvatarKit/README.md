@@ -18,6 +18,7 @@ that says how the animal is drawn. The app reads the recipe; it does not hold an
 - The body is pixel parts (`group` head, body or shadow; `tag` ear, tail or wing) that movement uses.
 - `"accessory"` is one object: `kind` is one of `scarf`, `bandana`, `bow`, `hairbow`, `flower`, `beanie`, with a
   width `w` (4 to 16) and a place `x`, `y`.
+- A piece with `"hair": true` is hair. An eye may run over hair (owner, 2026-12-21); nothing else may.
 - `"words"` is what VoiceOver reads for the avatar.
 
 ## Rules every avatar keeps
@@ -26,7 +27,8 @@ The reader refuses a recipe that breaks one of these. Each has a test in `Avatar
 
 - Nothing is cut off, standing or hopping.
 - The animal is one piece, with no loose bits.
-- The eye sits on one surface and stands out from it (contrast at least 3).
+- The eye sits on one surface and stands out from it (contrast at least 3). Hair may lie under the eye as well
+  (owner, 2026-12-21, decision a369969c2a40); nothing else, and never the outline, the shadow or empty space.
 - The main colour stands out on the dark background `#262425` (contrast at least 3).
 - At least 10 pixels of accessory show.
 
