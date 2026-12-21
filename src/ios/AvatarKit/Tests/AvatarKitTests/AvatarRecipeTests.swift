@@ -115,4 +115,25 @@ final class AvatarRecipeTests: XCTestCase {
         let b = try XCTUnwrap(recipeInk("b"))
         XCTAssertEqual(piece.pixels, [[b, b], [empty, b]], "the short row is on the right of the mirror image")
     }
+
+    /// The eyes of `valid` are at (12, 4) and (18, 4); a piece added to the head lies under the left one.
+    private func withHeadPiece(_ piece: String) -> String {
+        replaced(valid, anchor, anchor + ", " + piece)
+    }
+
+    private let anchor = #"{"x": 9, "y": 0, "blob": {"w": 14, "h": 14, "letter": "b", "top": [3, 1, 0], "bottom": [0, 1, 2, 4]}, "group": "head"}"#
+
+    /// An eye may run over hair (owner, 2026-12-21): a hair piece under the left eye, and the body under the rest of it.
+    func testAnEyeMayRunOverHair() {
+        let look = AvatarLook.read(recipeJSON: withHeadPiece(#"{"x": 11, "y": 3, "rows": ["ee", "ee", "ee"], "outline": "none", "hair": true, "group": "head"}"#))
+        XCTAssertFalse(look.isStandIn, "an eye over hair is allowed")
+    }
+
+    /// Still refused: an eye over two body colours, and an eye over the outline of a hair piece.
+    func testAnEyeOverTwoBodyColoursOrHairOutlineIsStillRefused() {
+        let twoColours = AvatarLook.read(recipeJSON: withHeadPiece(#"{"x": 13, "y": 4, "rows": ["c", "c", "c"], "outline": "none"}"#))
+        XCTAssertTrue(twoColours.isStandIn, "an eye over two body colours")
+        let hairOutline = AvatarLook.read(recipeJSON: withHeadPiece(#"{"x": 11, "y": 3, "rows": ["ee", "ee", "ee"], "hair": true, "group": "head"}"#))
+        XCTAssertTrue(hairOutline.isStandIn, "an eye over the outline of hair")
+    }
 }

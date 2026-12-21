@@ -84,6 +84,25 @@ final class AvatarRuleTests: XCTestCase {
         }
     }
 
+    /// What may lie under an eye. One surface, and any hair on top of it: an eye may run over the animal's hair, on every
+    /// avatar (owner, 2026-12-21, decision a369969c2a40). Nothing, the outline or the shadow never. A heart is drawn
+    /// larger on purpose, so it is held only to "nothing".
+    func testWhatMayLieUnderAnEye() {
+        XCTAssertNil(eyeProblem([("b", false)], heart: false))
+        XCTAssertNil(eyeProblem([("b", false), ("e", true)], heart: false), "an eye over hair")
+        XCTAssertNil(eyeProblem([("e", true)], heart: false), "an eye wholly on hair")
+        XCTAssertNil(eyeProblem([("b", false), ("e", true), ("e", true)], heart: false), "hair of two shades")
+        XCTAssertNotNil(eyeProblem([("b", false), ("c", false)], heart: false), "two body colours")
+        XCTAssertNotNil(eyeProblem([("b", false), ("e", true), ("c", false)], heart: false), "hair and two body colours")
+        XCTAssertNotNil(eyeProblem([("b", false), ("o", false)], heart: false), "the outline")
+        XCTAssertNotNil(eyeProblem([("e", true), ("o", true)], heart: false), "the outline on hair")
+        XCTAssertNotNil(eyeProblem([("b", false), ("S", false)], heart: false), "the shadow")
+        XCTAssertNotNil(eyeProblem([("b", false), (".", false)], heart: false), "nothing")
+        XCTAssertNotNil(eyeProblem([("e", true), (".", false)], heart: false), "nothing beside hair")
+        XCTAssertNil(eyeProblem([("b", false), ("c", false)], heart: true), "a heart is held to less on purpose")
+        XCTAssertNotNil(eyeProblem([("b", false), (".", false)], heart: true), "a heart on nothing")
+    }
+
     func testEveryEyeSitsOnOneSurfaceAndNothingCoversIt() {
         for look in oneOfEach {
             let artist = AvatarArtist(look: look)
@@ -97,27 +116,39 @@ final class AvatarRuleTests: XCTestCase {
                         artist.drawBody(pose, on: &under)
                         var eyes = under
                         artist.drawEyes(pose, on: &eyes)
+                        var hair = PixelCanvas()
+                        artist.drawBody(pose, on: &hair, onlyHair: true)
                         let done = artist.draw(pose)
                         for half in [-5..<16, 16..<37] {
-                            var on: Set<String> = []
+                            var surfaces: [(letter: String, hair: Bool)] = []
                             for py in -8..<34 { for px in half where eyes.letter(px, py) != under.letter(px, py) {
-                                on.insert(under.letter(px, py))
+                                // hair counts only where it is the thing on top, not where the body is drawn over it
+                                let onHair = hair.ink(px, py) != nil && hair.ink(px, py) == under.ink(px, py)
+                                surfaces.append((under.letter(px, py), onHair))
                                 XCTAssertEqual(done.letter(px, py), eyes.letter(px, py), "\(look.code) \(pose)")
                             } }
-                            // hearts are drawn larger than the eye on purpose: on the frog they reach past its white
-                            if mood.eyes != .heart {
-                                XCTAssertEqual(on.count, 1, "\(look.code) \(pose): an eye lies on \(on)")
-                            }
-                            XCTAssertFalse(on.contains("."), "\(look.code) \(pose): an eye lies on nothing")
-                            // never on the outline or the shadow either; a heart is drawn larger on purpose, as above
-                            if mood.eyes != .heart {
-                                XCTAssertFalse(on.contains("o") || on.contains("S"), "\(look.code) \(pose): an eye lies on \(on)")
+                            if let problem = eyeProblem(surfaces, heart: mood.eyes == .heart) {
+                                XCTFail("\(look.code) \(pose): \(problem)")
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The rule for one eye, pixel by pixel: what each pixel under it is, and whether that is hair. Returns what is wrong,
+    /// or nil. The same rule the reader applies to a recipe (AvatarRecipe.checkRules).
+    private func eyeProblem(_ surfaces: [(letter: String, hair: Bool)], heart: Bool) -> String? {
+        // hearts are drawn larger than the eye on purpose: on the frog they reach past its white
+        if surfaces.contains(where: { $0.letter == "." }) { return "an eye lies on nothing" }
+        if !heart, surfaces.contains(where: { $0.letter == "o" || $0.letter == "S" }) {
+            return "an eye lies on the outline or the shadow"
+        }
+        if !heart, Set(surfaces.filter { !$0.hair }.map(\.letter)).count > 1 {
+            return "an eye lies on more than one surface"
+        }
+        return nil
     }
 
     /// A "!", a heart or "zz" floats clear of the animal, ears up and mid-hop included.

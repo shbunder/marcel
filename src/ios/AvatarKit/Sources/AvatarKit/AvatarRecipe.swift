@@ -145,10 +145,17 @@ extension AvatarRecipe {
         }
         guard AvatarRecipe.islands(in: still) == 1 else { throw RecipeError.breaksRule("more than one piece") }
         let outline = palette.colour(of: ink("o"))
+        // an eye may run over hair (owner, 2026-12-21), on any avatar; anything else under it is one surface
+        let hair = AvatarRecipe.picture(animal.parts.filter(\.hair), dy: 0)
         for eye in eyes {
-            var surface: Set<Ink> = []
-            for y in eye.y..<(eye.y + 3) { for x in eye.x..<(eye.x + 2) { surface.insert(still.ink(x, y) ?? empty) } }
-            guard surface.count == 1, let found = surface.first, found != empty, found != ink("o"), found != ink("S")
+            var body: Set<Ink> = [], onHair: Set<Ink> = []
+            for y in eye.y..<(eye.y + 3) { for x in eye.x..<(eye.x + 2) {
+                let here = still.ink(x, y) ?? empty
+                let isHair = here != empty && here != ink("o") && here != ink("S") && hair.ink(x, y) == here
+                if isHair { onHair.insert(here) } else { body.insert(here) }
+            } }
+            guard body.count <= 1, !body.contains(empty), !body.contains(ink("o")), !body.contains(ink("S")),
+                  let found = body.first ?? onHair.first
             else { throw RecipeError.breaksRule("an eye does not sit on one surface") }
             guard contrast(palette.colour(of: found), outline) >= 3 else {
                 throw RecipeError.breaksRule("an eye is hard to see")
@@ -281,7 +288,8 @@ extension AvatarRecipe {
         case "wing": .wing
         default: nil
         }
-        let piece = PixelPart(x, y, pixels, outline: outline, shaded: false, lit: false, group: group, tag: tag)
+        var piece = PixelPart(x, y, pixels, outline: outline, shaded: false, lit: false, group: group, tag: tag)
+        piece.hair = json["hair"] as? Bool ?? false
         return (json["mirror"] as? Bool ?? false) ? piece.andMirrored : [piece]
     }
 }

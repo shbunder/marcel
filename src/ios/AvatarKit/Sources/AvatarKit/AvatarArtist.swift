@@ -99,8 +99,8 @@ struct AvatarArtist: Sendable {
     }
 
     /// The animal without its face.
-    func drawBody(_ pose: AvatarPose, on canvas: inout PixelCanvas) {
-        for part in animal.parts {
+    func drawBody(_ pose: AvatarPose, on canvas: inout PixelCanvas, onlyHair: Bool = false) {
+        for part in animal.parts where !onlyHair || part.hair {
             var dx = 0
             var dy = switch part.group { case .head: pose.headY; case .body: pose.hop; case .shadow: 0 }
             switch part.tag {
