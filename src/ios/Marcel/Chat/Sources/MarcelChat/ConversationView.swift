@@ -91,6 +91,10 @@ struct ConversationView: View {
             .defaultScrollAnchor(.bottom)
             .background { FeedProbe(hold: hold) }
             .scrollDismissesKeyboard(.interactively)
+            // A short conversation cannot scroll, so the keyboard would stay: a downward drag puts it away (BAR-1).
+            .simultaneousGesture(DragGesture().onEnded { drag in
+                if typing, KeyboardDrag.closes(drag.translation) { typing = false }
+            })
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
                 if abs(new.covered - old.covered) >= 1 {
@@ -172,6 +176,17 @@ enum PullUp {
     /// Whether a pull that ended at `past` opens the side chats: far enough, and nothing is still arriving or loading.
     static func opens(_ past: CGFloat, busy: Bool) -> Bool {
         past >= distance && !busy
+    }
+}
+
+/// A downward drag puts the keyboard away, also where the list cannot scroll (BAR-1).
+enum KeyboardDrag {
+    /// How far down the drag must go, in points, before it counts.
+    static let distance: CGFloat = 30
+
+    /// Whether a drag that ended at `drag` closes the keyboard: down far enough, and more down than sideways.
+    static func closes(_ drag: CGSize) -> Bool {
+        drag.height >= distance && drag.height > abs(drag.width)
     }
 }
 

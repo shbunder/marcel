@@ -499,6 +499,11 @@ class Tester:
         self.phone.axe("swipe", "--start-x", "201", "--start-y", "430", "--end-x", "201", "--end-y", "100",
                        "--duration", "0.6")
 
+    def drag_down(self) -> None:
+        """Drags the conversation down with a finger, from above the keyboard, as a member does to put it away (BAR-1)."""
+        self.phone.axe("swipe", "--start-x", "201", "--start-y", "300", "--end-x", "201", "--end-y", "600",
+                       "--duration", "0.4")
+
     def on_screen(self) -> str:
         try:
             return "On screen:\n" + hands.describe(*self.phone.screen())
@@ -654,11 +659,17 @@ def side_chats(t: Tester) -> None:
     t.pull_up_past_the_end()
     t.see("New side chat")
     t.see("Side note")
-    # The bar goes while the keyboard is up (ADR-025). Not checked: that it comes back when the keyboard goes, and that
-    # the conversation stays put. A drag does not put the keyboard away on a short conversation (BAR-1, open).
+    # The bar goes while the keyboard is up (ADR-025). A downward drag puts the keyboard away, also on this short
+    # conversation: the bar comes back, and the conversation has not moved.
     t.tap("Conversation")
+    reply_at_rest = t.see("Heard 1. Last: Think about Saturday").y
     t.tap("Message to Marcel")
     t.gone("Side chats")
+    t.drag_down()
+    t.see("Side chats")
+    reply_after = t.see("Heard 1. Last: Think about Saturday").y
+    if abs(reply_after - reply_at_rest) > 2:
+        raise Failed(f"The conversation did not stay put: its reply rested at {reply_at_rest}, now {reply_after}.")
 
 
 def out_of_reach(t: Tester) -> None:
@@ -957,9 +968,11 @@ JOURNEYS = [
         "Paired, in the conversation",
         'Tap Side chats, start a new side chat, say "Side note"; go back to the list, then to the conversation, '
         'then open the side chat again. Then a message is sent and, while it is answered, the conversation is pulled up '
-        'past its end (the list must not open); once answered, pulled up again (the list opens)',
+        'past its end (the list must not open); once answered, pulled up again (the list opens). The message box is '
+        'tapped, then the conversation is dragged down: the keyboard goes and the bar comes back',
         '"Heard 1. Last: Side note" in the side chat; the list holds it; the conversation does not show it; the list '
-        'opens by the pull once the answer is in', side_chats,
+        'opens by the pull once the answer is in; the bar goes with the keyboard and comes back by a drag down, the reply '
+        'does not move', side_chats,
     ),
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
