@@ -52,7 +52,10 @@ private func recipePixels(_ rows: [String], allowAccessory: Bool) -> Pixels? {
         out.append(line)
     }
     let drawn = out.contains { line in line.contains { $0 != empty } }
-    return out.isEmpty || out.contains(where: { $0.isEmpty }) || !drawn ? nil : out
+    guard !out.isEmpty, !out.contains(where: { $0.isEmpty }), drawn else { return nil }
+    // a row shorter than the widest is empty at its end, so a mirror image keeps every row in its place
+    let width = out.map(\.count).max()!
+    return out.map { $0 + [Ink](repeating: empty, count: width - $0.count) }
 }
 
 /// A filled block with rounded corners, the way `AvatarAnimal.blob` draws one, as rows of letters.
@@ -232,7 +235,7 @@ extension AvatarRecipe {
         case "toothy": .toothy
         case "fangs": .fangs
         case "buckTeeth": .buckTeeth
-        case "bill": .bill(.init(place.x - 5, place.y - 1))
+        case "bill": .inDrawing  // the drawing has its own bill or mouth: nothing is drawn over it
         default: throw RecipeError.badField("mouth")
         }
     }

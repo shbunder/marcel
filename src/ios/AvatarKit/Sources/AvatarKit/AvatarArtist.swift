@@ -146,14 +146,7 @@ struct AvatarArtist: Sendable {
         let x = animal.face.mouth.x - rows.width / 2, y = animal.face.mouth.y + pose.headY
         let line = ink("o"), tooth = ink("w")
 
-        if case .bill(let bill) = animal.mouth {
-            if mouth.isOpen {  // the lower half drops and shows red
-                canvas.draw(PixelPart(bill.x + 1, bill.y + 3, ["rrrrrrrr", ".aaaaaa."], shaded: false), dy: pose.headY)
-            } else {  // a line where the two halves meet
-                canvas.stamp(pixels(["AAAAAAAA"]), bill.x + 1, bill.y + 1 + pose.headY)
-            }
-            return
-        }
+        if case .inDrawing = animal.mouth { return }
         canvas.stamp(rows, x, y)
         switch animal.mouth {
         case .toothy:

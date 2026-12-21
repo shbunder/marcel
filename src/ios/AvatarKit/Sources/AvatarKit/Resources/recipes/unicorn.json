@@ -16,11 +16,11 @@
  "mouth": "drawn",
  "face": {
   "eyeL": [
-   13,
+   12,
    9
   ],
   "eyeR": [
-   17,
+   18,
    9
   ],
   "mouth": [
@@ -193,8 +193,8 @@
    "rows": [
     "........ee..",
     ".....eeeeeee",
-    "..bbbbeeefee",
-    "eebbbb......",
+    "..eeeeeeefee",
+    "eeeeee......",
     "ee.........."
    ],
    "outline": "none",

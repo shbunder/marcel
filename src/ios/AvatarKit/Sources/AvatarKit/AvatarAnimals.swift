@@ -28,8 +28,8 @@ struct AvatarAnimal: Sendable {
         case fangs
         /// Two front teeth under a smile.
         case buckTeeth
-        /// The bill is the mouth. Its top-left pixel.
-        case bill(Place)
+        /// The drawing has its own mouth, bill or beak: nothing is drawn over it.
+        case inDrawing
         /// No mouth: the stand-in has only its eyes.
         case none
     }

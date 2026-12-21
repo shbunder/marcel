@@ -93,4 +93,26 @@ final class AvatarRecipeTests: XCTestCase {
             XCTAssertFalse(look.isStandIn, look.code)
         }
     }
+
+    /// The seven whose drawing has its own mouth get no mouth from the app: the approved picture has none extra.
+    func testTheSevenWithTheirOwnMouthGetNoExtraOne() {
+        for code in ["elephant", "duck", "frog", "axolotl", "crocodile", "owl", "bat"] {
+            guard let mouth = AvatarLook(code: code)?.recipe?.animal.mouth else {
+                return XCTFail("\(code) is not an avatar")
+            }
+            if case .inDrawing = mouth {} else { XCTFail("\(code) still draws an extra mouth") }
+        }
+    }
+
+    /// A mirrored piece whose rows differ in length: each row turns over inside the piece's width, so a short row stays
+    /// on its own line instead of moving to the other side.
+    func testAMirroredPieceWithRowsOfDifferentLengthsMirrorsRight() throws {
+        let text = replaced(valid, #"{"x": 22, "y": 20, "rows": ["b.", "b.", "b.", "ee", "ee"], "tag": "tail"},"#,
+            #"{"x": 22, "y": 20, "rows": ["b.", "b.", "b.", "ee", "ee"], "tag": "tail"}, {"x": 8, "y": 10, "rows": ["bb", "b"], "mirror": true, "group": "body"},"#)
+        let recipe = try AvatarRecipe.read(Data(text.utf8))
+        let mirrored = recipe.animal.parts.filter { $0.side == .right && $0.pixels.count == 2 }
+        let piece = try XCTUnwrap(mirrored.first)
+        let b = try XCTUnwrap(recipeInk("b"))
+        XCTAssertEqual(piece.pixels, [[b, b], [empty, b]], "the short row is on the right of the mirror image")
+    }
 }
