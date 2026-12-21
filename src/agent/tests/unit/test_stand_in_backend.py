@@ -14,7 +14,7 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo
 
 from tests.support.app_driver import events_in, reply_text, turn_body
-from tests.support.stand_in_backend import HELD, HeldBack, main, start
+from tests.support.stand_in_backend import HELD, PHONE_SAID, HeldBack, main, start
 
 
 def test_pairs_a_phone_and_answers_with_the_scripted_model(tmp_path: Path) -> None:
@@ -75,6 +75,22 @@ def test_a_note_added_from_outside_is_in_the_conversation_of_a_running_backend(t
     assert reply_text(after.text) == 'Heard 2. Last: And again'
 
 
+def test_it_asks_the_phone_where_it_is_and_takes_the_answer_later(tmp_path: Path) -> None:
+    """MAR-119: so the app can be tried on a question about the place."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Is it dry where I am'), headers=headers)
+        [call] = client.get('/conversation', headers=headers).json()['messages'][-1]['toolCalls']
+        answer = turn_body('')
+        answer['messages'] = [{'id': 'a', 'role': 'tool', 'toolCallId': call['id'], 'content': '{"place": "Gent"}'}]
+        answered = client.post('/agent', json=answer, headers=headers)
+    assert call['function'] == {'name': 'phone_location', 'arguments': '{}'}
+    assert reply_text(answered.text) == 'Heard 1. Last: Is it dry where I am'
+    assert (tmp_path / PHONE_SAID).read_text() == '{"place":"Gent"}'
+
+
 def test_it_asks_the_phone_for_the_calendar_and_takes_the_answer_later(tmp_path: Path) -> None:
     """MAR-113: the app reads the open question from the conversation, and answers it when it can."""
     app, link = start(tmp_path, port=7466)
@@ -104,12 +120,23 @@ def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None
         with ThreadPoolExecutor() as phone:
             asked = phone.submit(client.post, '/agent', json=turn_body('Hello'), headers=headers)
             for pieces in ('1\n', None):
+                _wait_until_running(client, headers)
+                # A held answer cannot end; the pause only gives an answer that is not held time to end.
                 time.sleep(0.3)
                 assert not asked.done()
                 assert client.get('/conversation', headers=headers).json()['running'] is True
                 held.unlink() if pieces is None else held.write_text(pieces)
             answer = asked.result(timeout=5)
     assert reply_text(answer.text) == 'Heard 1. Last: Hello'
+
+
+def _wait_until_running(client: TestClient, headers: dict[str, str]) -> None:
+    """Waits until the backend shows the turn as running: the phone's request has reached the turn, however long
+    that took on a busy machine. Fails after ten seconds, when it never does."""
+    deadline = time.monotonic() + 10
+    while not client.get('/conversation', headers=headers).json()['running']:
+        assert time.monotonic() < deadline, 'the turn never showed as running'
+        time.sleep(0.01)
 
 
 @pytest.mark.anyio
@@ -121,7 +148,7 @@ async def test_the_file_says_how_many_pieces_of_an_answer_may_come(tmp_path: Pat
     )  # fmt: skip
     for says, comes in (('', 0), ('0', 0), ('1', 1)):
         file.write_text(says)
-        answer = HeldBack(file).reply([ModelRequest(parts=[UserPromptPart('Hello')])], info)
+        answer = HeldBack(tmp_path).reply([ModelRequest(parts=[UserPromptPart('Hello')])], info)
         came = [await asyncio.wait_for(anext(answer), 5) for _ in range(comes)]
         assert came == ['Heard 1. '][:comes]
         with pytest.raises(TimeoutError):
