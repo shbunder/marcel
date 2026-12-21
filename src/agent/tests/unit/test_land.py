@@ -414,12 +414,13 @@ def test_without_xcodebuild_a_backend_change_that_clashes_with_main_is_named_as_
 
 
 UNMERGEABLE = (
-    'NOTHING landed: one cannot be merged with main, so it cannot be told whether it changes the app (src/ios/), '
+    'NOTHING landed: {names} cannot be merged with main, so it cannot be told whether it changes the app (src/ios/), '
     'and this machine has no xcodebuild. Fix the conflicts with main, or land it on a Mac.'
 )
 
 
-def test_without_xcodebuild_a_branch_git_cannot_merge_is_refused(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_merge_and_no_xcodebuild(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git refuses every merge-tree, and this machine has no xcodebuild."""
     real = land._try_git
 
     def no_merge(folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
@@ -428,9 +429,22 @@ def test_without_xcodebuild_a_branch_git_cannot_merge_is_refused(repo: Repo, mon
     monkeypatch.setattr(land, '_try_git', no_merge)
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
 
+
+def test_without_xcodebuild_a_branch_git_cannot_merge_is_refused(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_merge_and_no_xcodebuild(monkeypatch)
+
     report = land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check)
 
-    assert (report.lines(), repo.seen) == ([UNMERGEABLE], [])
+    assert (report.lines(), repo.seen) == ([UNMERGEABLE.format(names='one')], [])
+
+
+def test_without_xcodebuild_every_branch_git_cannot_merge_is_named(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_merge_and_no_xcodebuild(monkeypatch)
+    branches = [repo.branch('one', 'src/agent/one.py'), repo.branch('two', 'src/agent/two.py')]
+
+    report = land_branches(repo.folder, branches, repo.check)
+
+    assert (report.lines(), repo.seen) == ([UNMERGEABLE.format(names='one, two')], [])
 
 
 def _app_file_on_main(repo: Repo) -> None:
