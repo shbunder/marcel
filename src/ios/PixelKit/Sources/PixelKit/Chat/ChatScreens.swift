@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Side inset of the composer strip's content.
+private let composerInset: CGFloat = 14
+
 // The chat's composer (ADR-007, wireframe Q1 v10): a rounded text field and a round send button on a white strip with
 // a thin line above it. Body text is the system font (Dynamic Type).
 
@@ -26,9 +29,6 @@ public struct ChatComposerField<Accessory: View>: View {
 
     @Environment(\.colorScheme) private var scheme
 
-    /// Side inset of the strip's content.
-    static let inset: CGFloat = 14
-
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
                 look: MemberLook? = nil, send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
@@ -52,7 +52,7 @@ public struct ChatComposerField<Accessory: View>: View {
             accessory
             bar(palette)
         }
-        .padding(.horizontal, Self.inset)
+        .padding(.horizontal, composerInset)
         .padding(.vertical, 8)
         .background((look == nil ? palette.card : Neutral.background(scheme)).color)
         .overlay(alignment: .top) {
