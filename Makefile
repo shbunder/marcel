@@ -6,13 +6,13 @@
 AGENT := src/agent
 KIT := src/kit
 
-.PHONY: help install fmt check check-agent check-kit check-all land image mutation run hooks audit \
+.PHONY: help install fmt check check-agent check-kit check-all land image mutation run audit \
 	test-marcel-start test-marcel-update test-marcel-stop
 
 help:
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | sort
 
-install: hooks  ## Install libraries and the git hook
+install:  ## Install the pinned libraries
 	$(MAKE) -C $(AGENT) install
 	$(MAKE) -C $(KIT) install
 
@@ -58,6 +58,3 @@ run:  ## Start marcel-agent on this machine
 
 audit:  ## Known security holes in the pinned libraries of agent and kit, not accepted. Needs the network; not in make check
 	cd $(AGENT) && uv run python -m factory.audit . ../kit
-
-hooks:  ## Make git run the fast gate before every commit
-	git config core.hooksPath .githooks

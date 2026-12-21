@@ -105,7 +105,8 @@ Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 `make audit` asks pip-audit, which asks osv.dev, a public list of known holes, about every library
 pinned in `src/agent/uv.lock` and `src/kit/uv.lock` (155 and 84 packages today, all checked). It sends
 only library names and versions, and needs the network, so it is not part of `make check`. It fails on
-any known hole that is not accepted. Accepted holes are listed in `src/agent/factory/accepted_holes.toml`,
+any known hole that is not accepted. The nightly run on GitHub runs it too, as its `audit` job, and that job
+fails on a known hole that is not accepted, and when the check cannot look. Accepted holes are listed in `src/agent/factory/accepted_holes.toml`,
 each with a package, the hole's id, a reason, and a `review_by` date. `review_by` is the last day the
 hole is accepted: on that day it still passes, and from the day after it fails again. Today nothing is accepted: at 2026-12-19 no hole was known. Its code is `src/agent/factory/audit.py`.
 If the network is down, `make audit` says it could not run and exits with 2; that is not a clean result.
@@ -188,6 +189,10 @@ automatically:
 | After any file edit | `format-and-lint.sh` | Formats the file and sends lint problems straight back. |
 | When Claude wants to finish | `definition-of-done.sh` | In the copy of the code this session works in, runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
 
+The same fast gate runs in one more place: `make land`, which checks the finished branches together
+before anything goes to main. Nothing else runs it automatically. In particular a commit starts no
+check, and a push to main starts no run on GitHub (see below). This has held since 2026-12-21.
+
 Also in `.claude/`:
 
 - `rules/`: six short rule files in "never / always / why" form. Some load only when Claude
@@ -210,8 +215,11 @@ rm .claude/guard-unlocked        # put it back
 ### What the hooks cannot do
 
 A shell command can still write to a protected file, and hooks can be switched off. CI covers both
-cases: `.github/workflows/check.yml` runs the same commands on every push that changes tested code, and every night, and flags changes to
-protected files. Protect the main branch on GitHub so that nothing can be merged until CI passes.
+cases: `.github/workflows/check.yml` runs the same commands on every pull request and every night, and
+flags changes to protected files. A push to main starts no run there: the landing has already checked
+exactly what it put on main, and a second run would stop nothing, since main is not protected. The
+nightly run does everything, so a drift is caught within a day. Whether anybody but the landing may push
+to main on GitHub is a separate question (GATE-2).
 
 ## Not covered yet
 

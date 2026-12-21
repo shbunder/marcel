@@ -34,7 +34,7 @@ Marcel uses it: AG-UI between the app and marcel-agent, and MCP for the connecti
 ## Common commands
 
 ```sh
-make install      # libraries and the git hook
+make install      # libraries
 make check        # the fast quality gates of marcel-agent and the connection kit
 make check-all    # everything, including mutation testing
 ```
