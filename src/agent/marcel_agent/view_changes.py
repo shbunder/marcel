@@ -48,15 +48,18 @@ WITH RECURSIVE chain (id, parent_id, depth) AS (
 SELECT id FROM chain ORDER BY depth DESC
 """
 
-# SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-_LATEST = 'SELECT number, op, entry FROM view_changes ORDER BY number DESC LIMIT 1'  # pragma: no mutate
-# SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-_SINCE = 'SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number'  # pragma: no mutate
-# SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-_IS_THE_SAME = 'SELECT 1 FROM view_changes WHERE number = ? AND entry = ?'  # pragma: no mutate
+# The SQL the log runs, each text on a line of its own, so the statements that run it stay open to planted bugs
+# (MAR-161).
+_LATEST = 'SELECT number, op, entry FROM view_changes ORDER BY number DESC LIMIT 1'
+_SINCE = 'SELECT number, op, entry FROM view_changes WHERE number > ? ORDER BY number'
+_IS_THE_SAME = 'SELECT 1 FROM view_changes WHERE number = ? AND entry = ?'
+_IN_VIEW = 'SELECT entry FROM view_entries ORDER BY rowid'
+_BEGIN = 'BEGIN IMMEDIATE'
+_ADD_CHANGE = 'INSERT INTO view_changes (op, entry) VALUES (?, ?)'
+_ADD_ENTRY = 'INSERT INTO view_entries (entry) VALUES (?)'
+_REMOVE_ENTRY = 'DELETE FROM view_entries WHERE entry = ?'
 # A write waits this long for the library's own write to finish.
 _BUSY_SECONDS = 30
-_IN_VIEW = 'SELECT entry FROM view_entries ORDER BY rowid'
 
 
 @dataclass(frozen=True)
@@ -77,12 +80,19 @@ class Since:
 
 
 class ViewChanges:
-    """The change log of each member's main conversation. Read and written under one lock, in one transaction."""
+    """The change log of each member's main conversation. Read and written under the member's own lock, in one
+    transaction: a member's database is only ever waited for by that member's reads."""
 
     def __init__(self, database_of: Callable[[str], Path]) -> None:
         """`database_of` gives a member's conversation database, in their folder."""
         self._database_of = database_of
-        self._lock = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def _lock_of(self, member_id: str) -> threading.Lock:
+        """One lock for each member, so a read waiting for one member's database holds up no other member."""
+        with self._locks_guard:
+            return self._locks.setdefault(member_id, threading.Lock())
 
     def latest(self, member_id: str) -> Change | None:
         """The newest change, after catching the log up with the conversation."""
@@ -99,7 +109,7 @@ class ViewChanges:
         if not database.exists():
             # Nothing was said yet: no conversation, so no changes. Nothing is made for a member who never spoke.
             return empty
-        with self._lock, closing(sqlite3.connect(database, timeout=_BUSY_SECONDS)) as db:
+        with self._lock_of(member_id), closing(sqlite3.connect(database, timeout=_BUSY_SECONDS)) as db:
             for statement in _SCHEMA:
                 db.execute(statement)
             # A read writes only when there is something new to write down (MAR-175): then it alone takes the
@@ -122,8 +132,7 @@ def _pending(db: sqlite3.Connection, member_id: str) -> list[tuple[str, str]]:
 def _catch_up(db: sqlite3.Connection, member_id: str) -> None:
     """Writes what is pending, in one transaction. What is pending is read again under the lock, as it may have
     changed meanwhile."""
-    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-    db.execute('BEGIN IMMEDIATE')  # pragma: no mutate
+    db.execute(_BEGIN)
     try:
         for op, entry in _pending(db, member_id):
             _write(db, op, entry)
@@ -134,18 +143,14 @@ def _catch_up(db: sqlite3.Connection, member_id: str) -> None:
 
 
 def _write(db: sqlite3.Connection, op: str, entry: str) -> None:
-    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-    db.execute('INSERT INTO view_changes (op, entry) VALUES (?, ?)', (op, entry))  # pragma: no mutate
+    db.execute(_ADD_CHANGE, (op, entry))
     if op == 'add':
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-        db.execute('INSERT INTO view_entries (entry) VALUES (?)', (entry,))  # pragma: no mutate
+        db.execute(_ADD_ENTRY, (entry,))
     else:
-        # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
-        db.execute('DELETE FROM view_entries WHERE entry = ?', (entry,))  # pragma: no mutate
+        db.execute(_REMOVE_ENTRY, (entry,))
 
 
 def _latest(db: sqlite3.Connection) -> Change | None:
-    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
     row = db.execute(_LATEST).fetchone()
     return None if row is None else Change(*row)
 
@@ -154,12 +159,10 @@ def _since(db: sqlite3.Connection, after: int, after_entry: str | None) -> Since
     latest = _latest(db)
     if after and not _is_the_same(db, after, after_entry):
         return Since(latest, None)
-    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
     rows = db.execute(_SINCE, (after,))
     return Since(latest, [Change(*row) for row in rows])
 
 
 def _is_the_same(db: sqlite3.Connection, number: int, entry: str | None) -> bool:
-    # SQL reads its words in any letter case: no test can tell this text from another (MAR-161, owner 2026-12-21).
     row = db.execute(_IS_THE_SAME, (number, entry)).fetchone()
     return row is not None

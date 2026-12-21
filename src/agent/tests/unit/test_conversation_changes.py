@@ -278,6 +278,35 @@ def test_a_read_with_something_new_waits_for_another_writer_and_gives_the_right_
     assert len(result[0]['messages']) == 4
 
 
+def test_while_one_members_read_waits_for_its_database_another_members_read_answers(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each member's read has its own lock: a read waiting on Ann's database does not hold up Ben's.
+    marcel.say('ann', 'Ann before the lock')
+    marcel.say('ben', 'Ben before the lock')
+    _add_exchange(marcel, 'ann', 'Ann not yet in the log', 'Answer')
+    _add_exchange(marcel, 'ben', 'Ben not yet in the log', 'Answer')
+    monkeypatch.setattr(view_changes, '_BUSY_SECONDS', 5)
+    holder = sqlite3.connect(marcel.conversations.members_dir / 'ann' / CONVERSATION, isolation_level=None)
+    holder.execute('BEGIN IMMEDIATE')
+    ann_read: list[dict] = []
+    reader = threading.Thread(target=lambda: ann_read.append(_get(marcel, 'limit=50', headers=ANN)))
+    reader.start()
+    try:
+        time.sleep(0.5)
+        ben_page = _get(marcel, 'limit=50', headers=BEN)
+        ann_still_waiting = reader.is_alive()
+    finally:
+        holder.execute('ROLLBACK')
+        holder.close()
+        reader.join(timeout=20)
+
+    assert ann_still_waiting
+    assert 'Ben not yet in the log' in str(ben_page['messages'])
+    assert 'Ann not yet in the log' not in str(ben_page['messages'])
+    assert len(ann_read) == 1
+
+
 def test_reads_and_saves_at_the_same_time_leave_the_log_whole(marcel: AppDriver) -> None:
     marcel.say('ann', 'Before the threads')
     store = marcel.conversations.of('ann')
