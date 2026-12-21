@@ -199,8 +199,8 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
 - **`xcrun simctl`**, Apple's own simulator command, installs and opens the app and takes pictures, and
   `hands.py` uses it for that. It cannot tap, type or read the screen.
 - **XCUITest**, Apple's UI test framework, needs a UI test target in the Xcode project and a compiled test for every
-  step, so a session cannot look and decide what to do next. Not used. (Xcode 27.2 on the owner's Mac now does list
-  the iOS 26.4 simulators, so it could run if a later step wants fixed journeys in Swift.)
+  step, so a session cannot look and decide what to do next. Not used. (Xcode 27.2 does list
+  the simulators, so it could run if a later step wants fixed journeys in Swift.)
 
 ## Good to know
 
