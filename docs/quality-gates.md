@@ -55,8 +55,8 @@ Everything is checked in full, the tests as another provider included, except mu
 |---|---|
 | A product file of marcel-agent or the kit | That file |
 | A test file | The product files named in its name: `test_job_runs.py` stands for `job_runs.py` and `jobs.py`. For a few names that tell nothing, such as `test_fallback.py`, `plant.py` says which file; any other, such as `test_phone.py`, adds no file |
-| `conftest.py`, `tests/support/`, `pyproject.toml`, `uv.lock` or the package's `Makefile` | Every file of that package |
-| The kit's example service, `src/kit/example/`: the kit's tests run on it | Every file of the kit |
+| `conftest.py`, `tests/support/`, `pyproject.toml`, `uv.lock` or the package's `Makefile` | Every product file of that package |
+| The kit's example service, `src/kit/example/`: the kit's tests run on it | Every product file of the kit |
 | The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every product file of both packages |
 | Something git cannot tell | Every product file of both packages |
 
