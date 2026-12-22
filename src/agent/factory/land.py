@@ -37,6 +37,10 @@ _TRIES = 3
 _NEEDS_A_MAC = (
     'NOTHING landed: this group changes the app (src/ios/), and this machine has no xcodebuild. Land it on a Mac.'
 )
+_UNMERGEABLE = (
+    'NOTHING landed: {names} cannot be merged with main, so it cannot be told whether it changes the app (src/ios/), '
+    'and this machine has no xcodebuild. Fix the conflicts with main, or land it on a Mac.'
+)
 
 type Checker = Callable[[Path, tuple[str, ...]], bool]
 """Runs these checks in this folder: did all of them pass?"""
@@ -124,6 +128,8 @@ class Report:
     """Where bugs were planted, for what landed."""
     needs_mac: bool = False
     """The group changes the app, and this machine cannot check that. Nothing of it was tried."""
+    unmergeable: tuple[str, ...] = ()
+    """Branches git cannot merge with main, on a machine that cannot check the app. Nothing was tried."""
 
     def __add__(self, other: 'Report') -> 'Report':
         return Report(
@@ -137,6 +143,8 @@ class Report:
     def lines(self) -> list[str]:
         if self.needs_mac:
             return [_NEEDS_A_MAC]
+        if self.unmergeable:
+            return [_UNMERGEABLE.format(names=', '.join(self.unmergeable))]
         kinds = (
             ('landed', self.landed),
             ('FAILED the checks', self.failed),
@@ -194,12 +202,30 @@ class _Landing:
         done = _try_git(self.tree, 'diff', '--name-only', '--no-renames', '-z', *between)
         return done.stdout.split('\0')[:-1] if done.returncode == 0 else None
 
-    def _needs_a_mac(self, branches: Sequence[str]) -> bool:
-        """Looks at each branch on its own: one that clashes would not be in the merged folder."""
+    def _merged_tree(self, main: str, branch: str) -> str | None:
+        """The tree of the branch merged onto main. A clash still gives a tree, with the clashing files in
+        it, so the app files that clash are seen too. None when git cannot merge at all."""
+        # Two commits, no flag: git's usage line makes --write-tree the default for them, and git 2.43
+        # gives the same tree with and without it (MAR-155). The two-commit mode came in git 2.38.
+        written = _try_git(self.tree, 'merge-tree', main, branch).stdout.split()
+        return written[0] if written else None
+
+    def _no_mac_here(self, branches: Sequence[str]) -> Report | None:
+        """Why the group cannot be checked on this machine, if it cannot. Each branch is looked at on its
+        own: a clash is not in the merged folder. What the branch brings to main decides, not
+        `main...branch`, which picks one of several common points and so counts main's own changes since
+        then as the branch's."""
         if shutil.which('xcodebuild'):
-            return False
+            return None
         main = self._newest_main()
-        return any(_touches(self._changed(f'{main}...{branch}'), 'src/ios/') for branch in branches)
+        unmergeable = []
+        for branch in branches:
+            tree = self._merged_tree(main, branch)
+            if tree is None:
+                unmergeable.append(branch)
+            elif _touches(self._changed(main, tree), 'src/ios/'):
+                return Report(needs_mac=True)
+        return Report(unmergeable=tuple(unmergeable)) if unmergeable else None
 
     def _push(self, base: str) -> bool:
         """What was checked goes to main. Words that came to main meanwhile are taken in first."""
@@ -225,8 +251,8 @@ class _Landing:
         return Report(unsettled=tuple(branches))
 
     def land(self, branches: Sequence[str]) -> Report:
-        if self._needs_a_mac(branches):
-            return Report(needs_mac=True)
+        if refused := self._no_mac_here(branches):
+            return refused
         report = self.together(branches)
         if len(report.failed) > 1:
             alone = [self.together([branch]) for branch in report.failed]

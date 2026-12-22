@@ -73,7 +73,9 @@ not at the landing. So update the family's live Marcel only from a commit on whi
 
 The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
 lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
-on a Mac.
+on a Mac. To see what a branch brings to main, the landing merges it onto the newest main with
+`git merge-tree`. That needs git 2.38 or newer, and was checked with git 2.43. A branch that cannot be merged
+is refused on such a machine with a line that says so.
 
 ### Why mutation testing as well as coverage
 
