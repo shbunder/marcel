@@ -165,6 +165,8 @@ def test_main_runs_the_proof_from_the_folder_it_is_started_in(
 
 def test_file_of_reads_a_bugs_module_name_and_leaves_a_path_alone() -> None:
     assert file_of('src/agent', 'marcel_agent.api.x_ask__mutmut_1') == 'src/agent/marcel_agent/api.py'
+    assert file_of('src/agent', 'marcel_agent.api.xǁFooǁbar__mutmut_1') == 'src/agent/marcel_agent/api.py'
+    assert file_of('src/kit', 'marcel_kit.serve.xǁServeǁrun__mutmut_12') == 'src/kit/marcel_kit/serve.py'
     assert (
         file_of('src/kit', 'src/kit/marcel_kit/serve.py: did not get there')
         == 'src/kit/marcel_kit/serve.py: did not get there'

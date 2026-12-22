@@ -41,6 +41,8 @@ PROVEN = 'marcel-proven.json'
 PACKAGES = ('src/agent', 'src/kit')
 _PROBLEM = re.compile(r'^  (?P<bug>[^\s:]+): (?P<outcome>.+)$', re.MULTILINE)
 """One line of plant.py's report for a bug nobody noticed: two spaces, the bug's name, its outcome."""
+_MUTANT = re.compile(r'\.x(?:_|ǁ)')
+"""Where a mutmut bug's module name ends: `.x_name` for a function, `.xǁClassǁmethod` for a method."""
 _TICKET = re.compile(r'([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[a-z]?)\b')
 """A ticket key at the start of a commit message, such as MAR-224 or APP-TEST-1."""
 
@@ -62,11 +64,12 @@ def plant_in_package(tree: Path, package: str, commands: tuple[str, ...]) -> tup
 
 
 def file_of(package: str, bug: str) -> str:
-    """The file a planted bug is in, from its name: `marcel_agent.api.x_ask__mutmut_1` is `marcel_agent/api.py`.
+    """The file a planted bug is in, from its name: `marcel_agent.api.x_ask__mutmut_1` and a method's
+    `marcel_agent.api.xǁFooǁbar__mutmut_1` are both `marcel_agent/api.py`.
     A line that names a file (the planting did not reach it) is its own file."""
-    if '.x_' not in bug:
+    if not _MUTANT.search(bug):
         return bug
-    module = bug.split('.x_')[0]
+    module = _MUTANT.split(bug, maxsplit=1)[0]
     return f'{package}/{module.replace(".", "/")}.py'
 
 
