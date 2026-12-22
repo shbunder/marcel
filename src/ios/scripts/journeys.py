@@ -568,7 +568,7 @@ def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
     animal = t.tap_first("Take the ")
-    t.see(f"A {animal}")
+    t.see(f"{'An' if animal[0] in 'aeiou' else 'A'} {animal}")
     t.tap("This is my Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -800,7 +800,7 @@ def left_during_an_answer(t: Tester) -> None:
     t.see_once_above(question, answer)
 
 
-MAY_IT_LOOK = "full access to your Calendar"
+MAY_IT_LOOK = "access your calendar?"
 """What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
 
 
@@ -820,7 +820,7 @@ def phone_answer_lost(t: Tester) -> None:
     t.see(MAY_IT_LOOK)
     t.out_of_reach()
     t.tap("Don't Allow")
-    t.see("access your Reminders")
+    t.see("access your reminders?")
     t.tap("Don't Allow")
     is_offered_once("You said: What is in my calendar")
     t.back_in_reach()

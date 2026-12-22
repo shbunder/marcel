@@ -150,8 +150,9 @@ public struct ChatScreen: View {
                 } else {
                     following.moved(from: old, to: new)
                 }
-                // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
+                // A row turned out taller or shorter than the list thought, or the word came: still at the end. Shorter
+                // leaves iOS 27 past the end, with nothing to bring it back (MAR-211).
+                if !new.isTheEnd || new.isPastTheEnd, emptySpace == 0, following.isFollowingNow {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }
