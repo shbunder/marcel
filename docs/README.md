@@ -9,6 +9,7 @@ These pages cover installing Marcel, running it and changing its code.
 | [Quality gates](quality-gates.md) | What each check does, how to run it, what to do when it fails, and how the checks apply to Claude Code |
 | [Make your family's connection service](make-your-family-service.md) | Building your family's own tools with the connection kit, running them beside Marcel, and adding them to Claude Code |
 | [The iPhone app](../src/ios/README.md) | Building the app, its screens, and how it talks to the backend |
+| [The backend for the app](the-backend-for-the-app.md) | The addresses marcel-agent answers, with who may ask and what comes back |
 | [Using the app from the command line](testing-the-app.md) | Starting the app in the simulator and tapping, typing, reading the screen and taking pictures from the terminal, against a stand-in backend |
 
 ## How it fits together

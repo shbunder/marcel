@@ -201,15 +201,16 @@ class TaskWatch:
             if rows is not None:
                 self._compare(kept, kit.service, rows, members)
         # Written before anything is told, and after each thing told: an error on the way leaves the rest for
-        # the next look. A notice Apple did not take is only logged (push.py).
+        # the next look.
         self._write(kept)
         # The notes first, so they are there when the owner looks; then the phone.
         for owner in owners:
             await self._add_notes(kept, owner)
         for notice in list(kept.notices):
-            await self.push.answered(owners[notice.owner], body=notice.body)
-            kept.notices.remove(notice)
-            self._write(kept)
+            # A notice Apple did not take stays kept, and is tried again at the next look.
+            if await self.push.answered(owners[notice.owner], body=notice.body):
+                kept.notices.remove(notice)
+                self._write(kept)
 
     def _still_of_use(self, owners: Collection[str]) -> _Kept:
         """What is kept, without a service that is gone, and without what waits for someone no longer an owner."""
