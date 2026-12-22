@@ -257,7 +257,7 @@ src/agent/
 - Add a library with `cd src/agent && uv add <name>`. Don't edit `pyproject.toml` by hand.
 - Before you finish, `make check` must pass. Committing starts no check by itself; the Stop hook
   of Claude Code runs the gate of each part you changed, and `make land` checks again before
-  anything goes to main.
+  anything goes to `next`. Main moves only by `make promote`, after `make prove`.
 - The model library changes often, so its two packages are pinned to exact versions. Upgrade both
   together and run `make check-all` afterwards. The tests open a conversation and a memory note that
   were saved with an older version (`tests/support/kept/`). They fail if an upgrade can no longer read

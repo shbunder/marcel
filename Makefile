@@ -6,7 +6,7 @@
 AGENT := src/agent
 KIT := src/kit
 
-.PHONY: help install fmt check check-agent check-kit check-all land image mutation run audit \
+.PHONY: help install fmt check check-agent check-kit check-all land prove promote image mutation run audit \
 	test-marcel-start test-marcel-update test-marcel-stop
 
 help:
@@ -36,10 +36,14 @@ check-all:  ## Every gate
 	$(MAKE) -C $(KIT) check-all
 	$(MAKE) -C $(AGENT) check-all
 
-land:  ## Put finished branches on main after every check: make land BRANCHES="story/a story/b"
-	@# Then the image of what landed. Also when a branch failed: the others may have landed.
-	cd $(AGENT) || exit; uv run python -m factory.land $(BRANCHES); landed=$$?; \
-	  uv run python -m factory.image --after-landing || exit; exit $$landed
+land:  ## Put finished branches on next after the fast checks: make land BRANCHES="story/a story/b"
+	cd $(AGENT) && uv run python -m factory.land $(BRANCHES)
+
+prove:  ## Plant bugs in what is on next and not on main; name each one no test noticed: make prove
+	cd $(AGENT) && uv run python -m factory.prove
+
+promote:  ## Move main to the commit that make prove passed, and to no other: make promote [COMMIT=1a2b3c4d]
+	cd $(AGENT) && uv run python -m factory.promote $(COMMIT)
 
 image:  ## Build marcel-agent's image from a commit on main: make image COMMIT=1a2b3c4d (without: the newest)
 	cd $(AGENT) && uv run python -m factory.image $(COMMIT)

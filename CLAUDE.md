@@ -49,8 +49,10 @@ Run from the repo root.
 | `make check` | Fast gates of marcel-agent and the kit |
 | `make check-agent` | marcel-agent only, about a minute: lint, types, tests with coverage, CRAP score, layering rules |
 | `make check-all` | Everything, including mutation testing and the tests as another provider |
-| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on main. Bugs are planted only in the files they changed; the full run is at night |
-| `make image COMMIT=1a2b3c4d` | Builds marcel-agent's image from a commit on main (without: the newest). `make land` does it by itself on the home server |
+| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on `next` (not main). A branch already on `next` is skipped. Started by Kairos: `KAIROS_BRANCHES` instead, fetched from GitHub first |
+| `make prove` | Plants bugs in the product files that differ between main and `next`; names each one no test noticed, with its file and tickets. A pass records the commit of `next` |
+| `make promote [COMMIT=1a2b3c4d]` | Moves main to the commit `make prove` passed, forward only, and to no other. Builds the live Marcel's image from main |
+| `make image COMMIT=1a2b3c4d` | Builds marcel-agent's image from a commit on main (without: the newest). `make promote` does it on the home server |
 | `make test-marcel-start` | Starts the test Marcel beside the live one; `-update` and `-stop` too |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |

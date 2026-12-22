@@ -38,18 +38,30 @@ mutation testing.
 
 ### Landing finished work
 
-Each story is built in its own copy of the code, on its own branch. `make land BRANCHES="story/a story/b"`
-merges finished branches onto the newest main in a folder kept for this, `.git/marcel-landing` (not under
-`.claude`, where Kairos starts no session), and checks them once, together. What the branches change decides
-what runs: the checks of marcel-agent, of the kit, or both, the app's checks, or nothing when only words
-changed. If it passes, exactly what was checked goes to main. If it fails, each branch is checked again alone:
-the good ones land, the bad one is named. The script is `src/agent/factory/land.py`.
+Three steps, and only the last one moves main. Each story is built in its own copy of the code, on its own
+branch.
 
-On the home server, `make land` then builds marcel-agent's image if its code or the kit's changed, named by the
-commit (`src/agent/factory/image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+1. **`make land BRANCHES="story/a story/b"`** (or, started by Kairos, with `KAIROS_BRANCHES` set to the same
+   list and no argument) fetches each branch from GitHub, merges the finished ones onto the newest `next` in a
+   folder kept for this, `.git/marcel-landing` (not under `.claude`, where Kairos starts no session), and checks
+   them once, together. What the branches change decides what runs: the checks of marcel-agent, of the kit, or
+   both, the app's checks, or nothing when only words changed. No bug is planted here. If it passes, exactly what
+   was checked goes to `next`. If it fails, each branch is checked again alone: the good ones land, the bad one is
+   named. A branch already on `next` is skipped and named, so a landing started twice puts it there once. The
+   script is `src/agent/factory/land.py`.
+2. **`make prove`** plants bugs only in the product files that differ between main and `next`, the choice
+   `plant.py` makes. It names each bug no test noticed, with its file and the tickets whose commits changed that
+   file. When none is left, the commit of `next` is written down in git's folder. With nothing new on `next` it
+   says so and does nothing. The script is `src/agent/factory/prove.py`.
+3. **`make promote`** moves main to exactly the commit that `make prove` passed, and to no other (`make promote
+   COMMIT=...` is refused unless that is the proven commit). Forward only: a main with commits the proof does not
+   have is refused. What came to `next` after the proof stays there for the next round. Then the image of the
+   live Marcel is built from main (`src/agent/factory/promote.py`, `image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+
+`make land` builds no image: the live Marcel runs what is on main, and only `make promote` moves that.
 
 Everything is checked in full, the tests as another provider included, except mutation testing (since
-2026-12-18). At a landing, bugs are planted only where the group changed something:
+2026-12-18). At `make prove`, bugs are planted only where what is on `next` and not on main changed something:
 
 | The group changed | Bugs are planted in |
 |---|---|
@@ -63,9 +75,8 @@ Everything is checked in full, the tests as another provider included, except mu
 A file outside the product (the landing scripts, the made-up family) gets no bugs planted in it, so a
 change to it plants nothing there.
 
-The bar is the same: one planted bug that is not caught stops the landing. After the names of what landed, the
-line `planted bugs in:` says which files were done. What happened to the image comes after it.
-`src/agent/factory/plant.py` chooses the files and plants the bugs.
+The bar is the same: one planted bug that is not caught stops the proof, and the commit is not recorded, so
+`make promote` cannot move main to it. `src/agent/factory/plant.py` chooses the files and plants the bugs.
 
 The full run on every product file is done every night on GitHub (`.github/workflows/check.yml`), and by
 `make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
