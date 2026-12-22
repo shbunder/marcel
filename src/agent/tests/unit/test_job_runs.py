@@ -701,10 +701,10 @@ def test_the_phone_is_told_once_the_note_is_in_the_conversation(
     answered = runs.push.answered
     in_when_told: list[int] = []
 
-    async def told(member: Any, *, body: str) -> None:
+    async def told(member: Any, *, body: str) -> bool:
         kept = await marcel.conversations.of('ann').load('ann', scope='ann')
         in_when_told.append(0 if kept is None else len(kept.messages))
-        await answered(member, body=body)
+        return await answered(member, body=body)
 
     monkeypatch.setattr(runs.push, 'answered', told)
 

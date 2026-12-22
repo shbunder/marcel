@@ -30,6 +30,7 @@ from marcel_agent.notes import Notes
 from marcel_agent.push import PushAddress
 from marcel_agent.task_watch import TaskWatch
 from tests.support.app_driver import AppDriver, start_marcel
+from tests.support.apple_over_http import AppleOverHttp
 
 FAILS = 'The background task bank_fetch of harry keeps failing.'
 WORKS = 'The background task bank_fetch of harry works again.'
@@ -267,6 +268,25 @@ def test_a_restart_does_not_tell_it_again(marcel: AppDriver, harry: Harry) -> No
 
 
 # Whose task it is.
+
+
+def test_a_notice_apple_cannot_take_is_sent_once_at_a_later_look(
+    marcel: AppDriver, harry: Harry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The real sender, reaching Apple over HTTP: out of reach at first, then it takes the notice.
+    apple = AppleOverHttp()
+    monkeypatch.setattr(watch(marcel).push, 'sender', apple.sender())
+    apple.down = True
+    harry.rows = [row(failed=3, success=marcel.clock.now)]
+
+    marcel.look_at_the_tasks()
+    assert apple.sent == []
+
+    apple.down = False
+    marcel.look_at_the_tasks()
+    marcel.look_at_the_tasks()
+
+    assert [(address, body) for address, _, body in apple.sent] == [(phone_of('ann'), FAILS)]
 
 
 def test_a_members_task_is_told_to_the_owner_alone_and_named_only_in_the_conversation(

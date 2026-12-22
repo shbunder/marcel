@@ -38,7 +38,7 @@ from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.notes import Notes
-from marcel_agent.push import Push, PushAddress, PushAddresses
+from marcel_agent.push import Outcome, Push, PushAddress, PushAddresses
 from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
 
@@ -123,15 +123,16 @@ SEEN_WITHIN = 0.5
 
 
 class StandInApple:
-    """Apple's push service: keeps what it was asked to show, and answers that addresses it was told of are gone."""
+    """Apple's push service: keeps what it was asked to show, and answers that addresses it was told of are gone.
+    For the sender's own behaviour, see `AppleOverHttp`."""
 
     def __init__(self) -> None:
         self.sent: list[tuple[PushAddress, str, str]] = []
         self.gone: set[str] = set()
 
-    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
+    async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
         self.sent.append((to, title, body))
-        return to.address not in self.gone
+        return Outcome.GONE if to.address in self.gone else Outcome.SENT
 
 
 class Clock:
