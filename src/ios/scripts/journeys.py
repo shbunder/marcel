@@ -568,7 +568,7 @@ def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
     animal = t.tap_first("Take the ")
-    t.see(f"A {animal}")
+    t.see(f"{'An' if animal[0] in 'aeiou' else 'A'} {animal}")
     t.tap("This is my Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -855,24 +855,20 @@ def where_you_are(t: Tester) -> None:
         t.phone_answers(*phone_says)
 
     t.paired()
-    # iOS's question about notifications can come only after this start, and the app sends nothing before it is
-    # answered. This first message is waited for on screen, which answers it, so it cannot hold up the timed ones.
-    t.restart("-MarcelSay", "Hello")
-    t.see("Heard 1. Last: Hello", timeout=60.0)
     t.position()
     t.location_is(allowed=False)
     ask("Is it dry where I am", LOCATION_REFUSED)
-    t.see("Heard 2. Last: Is it dry where I am")
+    t.see("Heard 1. Last: Is it dry where I am")
     t.location_is(allowed=True)
     ask("Is it warm where I am", NO_POSITION)
-    t.see("Heard 3. Last: Is it warm where I am")
+    t.see("Heard 2. Last: Is it warm where I am")
     with t.stuck("locationd"):
         ask("Is it windy where I am", NO_POSITION)
-    t.see("Heard 4. Last: Is it windy where I am")
+    t.see("Heard 3. Last: Is it windy where I am")
     t.position("51.05,3.72")
     with t.stuck("geod"):
         ask("Is it dark where I am", '"latitude":51.05', '"unknown place"')
-    t.see("Heard 5. Last: Is it dark where I am")
+    t.see("Heard 4. Last: Is it dark where I am")
 
 
 JOURNEYS = [
