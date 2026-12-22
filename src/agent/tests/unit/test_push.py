@@ -21,8 +21,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
+from marcel_agent.family import Member
 from marcel_agent.members import pairing_link
-from marcel_agent.push import ApplePush, PushAddress, PushAddresses
+from marcel_agent.push import ApplePush, Outcome, Push, PushAddress, PushAddresses
 from tests.support.app_driver import ADDRESS, AppDriver, turn_body
 from tests.support.held_port import hold_a_port
 
@@ -355,7 +356,7 @@ async def test_a_notification_is_sent_to_the_phones_address_signed_with_the_fami
     seen: list[httpx2.Request] = []
     apple = _apple(key, httpx2.Response(200), seen, [1_790_000_000.0])
 
-    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is True
+    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is Outcome.SENT
 
     [request] = seen
     assert str(request.url) == f'https://api.sandbox.push.apple.com/3/device/{ANNS_PHONE}'
@@ -380,8 +381,10 @@ async def test_a_notification_apple_takes_is_logged_without_the_address(
     caplog.set_level(logging.INFO, logger='marcel_agent.push')
     apple = _apple(key, httpx2.Response(200), [], [1_790_000_000.0])
 
-    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is True
-    assert await apple.send(PushAddress('c3' * 32, sandbox=False), title='Marcel', body='Answered your message.')
+    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is Outcome.SENT
+    assert await apple.send(PushAddress('c3' * 32, sandbox=False), title='Marcel', body='Answered your message.') is (
+        Outcome.SENT
+    )
     assert [(r.levelname, r.getMessage()) for r in caplog.records if r.name == 'marcel_agent.push'] == [
         ('INFO', "Apple took a notification for Apple's test service"),
         ('INFO', 'Apple took a notification'),
@@ -417,26 +420,28 @@ async def test_the_signature_is_used_again_for_forty_minutes_then_made_anew(key:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ('answer', 'still_known'),
+    ('answer', 'outcome'),
     [
-        (httpx2.Response(410, json={'reason': 'Unregistered'}), False),
-        (httpx2.Response(400, json={'reason': 'BadDeviceToken'}), False),
-        (httpx2.Response(400, json={'reason': 'BadTopic'}), True),
-        (httpx2.Response(403, json={'reason': 'InvalidProviderToken'}), True),
-        (httpx2.Response(500), True),
-        (httpx2.Response(410, text='Gone, but not in words Apple uses'), True),
-        (httpx2.Response(410, json={}), True),
+        (httpx2.Response(410, json={'reason': 'Unregistered'}), Outcome.GONE),
+        (httpx2.Response(400, json={'reason': 'BadDeviceToken'}), Outcome.GONE),
+        (httpx2.Response(400, json={'reason': 'BadTopic'}), Outcome.FAILED),
+        (httpx2.Response(403, json={'reason': 'InvalidProviderToken'}), Outcome.FAILED),
+        (httpx2.Response(500), Outcome.FAILED),
+        (httpx2.Response(410, text='Gone, but not in words Apple uses'), Outcome.FAILED),
+        (httpx2.Response(410, json={}), Outcome.FAILED),
     ],
 )
 async def test_only_an_address_apple_says_is_gone_counts_as_gone(
-    key: ec.EllipticCurvePrivateKey, answer: httpx2.Response, still_known: bool, caplog: pytest.LogCaptureFixture
+    key: ec.EllipticCurvePrivateKey, answer: httpx2.Response, outcome: Outcome, caplog: pytest.LogCaptureFixture
 ) -> None:
     apple = _apple(key, answer, [], [1_790_000_000.0])
 
-    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is still_known
+    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is outcome
     # Something wrong on the family's side (key, topic) or Apple's is logged, with Apple's reason.
     logged = [record.getMessage() for record in caplog.records if record.name == 'marcel_agent.push']
-    assert logged == ([] if not still_known else [f'Apple refused a notification: {answer.status_code} {answer.text}'])
+    assert logged == (
+        [] if outcome is Outcome.GONE else [f'Apple refused a notification: {answer.status_code} {answer.text}']
+    )
 
 
 @pytest.mark.anyio
@@ -449,7 +454,47 @@ async def test_apple_out_of_reach_is_logged_and_the_address_kept(
     apple = _apple(key, httpx2.Response(200), [], [1_790_000_000.0])
     apple.client = httpx2.AsyncClient(transport=httpx2.MockTransport(unreachable))
 
-    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is True
+    assert await apple.send(SANDBOX, title='Marcel', body='Answered your message.') is Outcome.FAILED
     assert [r.getMessage() for r in caplog.records if r.name == 'marcel_agent.push'] == [
         "Apple's push service could not be reached: no route"
     ]
+
+
+# MARK: What the family's push is told of what Apple did.
+
+
+def _member(member_id: str, *, token_sha256: str) -> Member:
+    return Member(id=member_id, name=member_id.title(), role='owner', token_sha256=token_sha256, connections_token='c')
+
+
+@pytest.mark.anyio
+async def test_a_push_apple_took_is_told_and_a_push_apple_could_not_reach_is_not(
+    tmp_path: Path, key: ec.EllipticCurvePrivateKey
+) -> None:
+    addresses = PushAddresses(tmp_path / 'push.json')
+    addresses.keep('ann', SANDBOX, token_sha256='t1')
+    apple = _apple(key, httpx2.Response(200), [], [1_790_000_000.0])
+    push = Push(addresses, apple)
+
+    def unreachable(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError('no route')
+
+    member = _member('ann', token_sha256='t1')
+    apple.client = httpx2.AsyncClient(transport=httpx2.MockTransport(unreachable))
+    assert await push.answered(member) is False
+    assert addresses.of('ann', token_sha256='t1') == SANDBOX
+
+    apple.client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda r: httpx2.Response(200)))
+    assert await push.answered(member) is True
+
+
+@pytest.mark.anyio
+async def test_an_address_apple_says_is_gone_is_forgotten_and_not_told(
+    tmp_path: Path, key: ec.EllipticCurvePrivateKey
+) -> None:
+    addresses = PushAddresses(tmp_path / 'push.json')
+    addresses.keep('ann', SANDBOX, token_sha256='t1')
+    apple = _apple(key, httpx2.Response(410, json={'reason': 'Unregistered'}), [], [1_790_000_000.0])
+
+    assert await Push(addresses, apple).answered(_member('ann', token_sha256='t1')) is False
+    assert addresses.of('ann', token_sha256='t1') is None
