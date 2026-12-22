@@ -60,6 +60,9 @@ _ADD_ENTRY = 'INSERT INTO view_entries (entry) VALUES (?)'
 _REMOVE_ENTRY = 'DELETE FROM view_entries WHERE entry = ?'
 # A write waits this long for the library's own write to finish.
 _BUSY_SECONDS = 30
+# The library's tables this log reads, and the ones that tell it a database is in use (MAR-223).
+_LIBRARY_TABLES = frozenset({'conversation_entries', 'conversation_records'})
+_TABLES = "SELECT name FROM sqlite_master WHERE type = 'table'"
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,9 @@ class ViewChanges:
             # Nothing was said yet: no conversation, so no changes. Nothing is made for a member who never spoke.
             return empty
         with self._lock_of(member_id), closing(sqlite3.connect(database, timeout=_BUSY_SECONDS)) as db:
+            if _being_made(db):
+                # The library is still making its tables in this file: nothing is said yet, and nothing is written.
+                return empty
             for statement in _SCHEMA:
                 db.execute(statement)
             # A read writes only when there is something new to write down (MAR-175): then it alone takes the
@@ -117,6 +123,14 @@ class ViewChanges:
             if _pending(db, member_id):
                 _catch_up(db, member_id)
             return read(db)
+
+
+def _being_made(db: sqlite3.Connection) -> bool:
+    """True while the library has not yet made the tables this log reads, and this log has never been made beside
+    them. The library makes its tables one statement at a time, so a read can meet the file before them. A log that
+    exists was made when they were all there: a table gone from it later is an error, not a conversation not begun."""
+    made = {name for (name,) in db.execute(_TABLES)}
+    return 'view_changes' not in made and bool(_LIBRARY_TABLES - made)
 
 
 def _pending(db: sqlite3.Connection, member_id: str) -> list[tuple[str, str]]:
