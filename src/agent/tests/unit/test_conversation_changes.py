@@ -449,3 +449,37 @@ def test_a_write_that_fails_halfway_is_rolled_back_and_the_next_read_writes_all_
     changes = _get(marcel, 'after=0')['changes']
 
     assert [change['number'] for change in changes] == [1, 2]
+
+
+def _database_with(path: Path, tables: list[str]) -> Path:
+    """A database file holding only the named library tables: how the library leaves it while it makes its schema."""
+    with closing(sqlite3.connect(path)) as db:
+        for table in tables:
+            if table == 'conversation_entries':
+                db.execute('CREATE TABLE conversation_entries (id TEXT PRIMARY KEY, parent_id TEXT)')
+            else:
+                db.execute('CREATE TABLE conversation_records (conversation_id TEXT, scope TEXT, head_id TEXT)')
+        db.commit()
+    return path
+
+
+@pytest.mark.parametrize('made', [[], ['conversation_entries'], ['conversation_records']])
+def test_a_database_whose_library_tables_are_still_being_made_reads_as_nothing_said(tmp_path: Path, made: list) -> None:
+    # The library creates the file, then its tables one statement at a time. A read in between is not a server error.
+    database = _database_with(tmp_path / 'conversation.sqlite', made)
+    log = view_changes.ViewChanges(lambda _: database)
+
+    assert log.latest('ann') is None
+    assert log.since('ann', 0, None) == view_changes.Since(None, [])
+
+
+def test_a_database_that_was_in_use_and_lost_a_library_table_is_still_an_error(tmp_path: Path) -> None:
+    database = _database_with(tmp_path / 'conversation.sqlite', ['conversation_entries', 'conversation_records'])
+    log = view_changes.ViewChanges(lambda _: database)
+    assert log.latest('ann') is None  # in use: the log is made beside the library's tables
+    with closing(sqlite3.connect(database)) as db:
+        db.execute('DROP TABLE conversation_entries')
+        db.commit()
+
+    with pytest.raises(sqlite3.OperationalError, match='no such table: conversation_entries'):
+        log.latest('ann')
