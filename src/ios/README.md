@@ -301,8 +301,9 @@ accepted only for a backend on the same machine.
 | MarcelWelcome | 21 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, the "No camera here" note at every text size, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
-version, iOS 27.2. On another version those tests stop and say so. A simulator keeps the iOS version it
-was made with, so make a new one for the tests:
+version, iOS 27.2. On another version those tests stop and say so. The PNGs were recorded on the iOS 27.2 build
+24B8117; the other iOS 27.2 build, 24B91016s, draws the same pictures (its tests pass unchanged). A simulator keeps
+the iOS version it was made with, so make a new one for the tests:
 
     xcrun simctl create "Marcel App Test" com.apple.CoreSimulator.SimDeviceType.iPhone-17 \
       com.apple.CoreSimulator.SimRuntime.iOS-27-2
