@@ -34,6 +34,7 @@ One continuous conversation per member, kept on the server. The phone is shown a
 |---|---|
 | `GET /conversation?limit=50` | The newest part of the conversation (`limit`: 1 to 200 stored messages). Nothing is asked of the model |
 | `GET /conversation?limit=50&before=<older>` | The part just before the one that `older` names. Pass the `older` of an earlier answer to go back to the very first message |
+| `GET /conversation?after=<number>&after_entry=<entry>` | Only the changes after `number` (`after` 0 or more; `after_entry` is the entry that number put in the app's copy). `limit` and `before` are not used. See below |
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
 | `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
@@ -44,7 +45,18 @@ One continuous conversation per member, kept on the server. The phone is shown a
 - `times`: when each message was said, by message id, with its time zone;
 - `running`: `true` while Marcel is still answering. The app then follows the reply with `GET /agent`;
 - `assistant`: the member's assistant as it is now (`name`, `tone`, `avatar`);
-- `older`: where the next older part begins, or `null` when this is the very first message.
+- `older`: where the next older part begins, or `null` when this is the very first message;
+- `latest`: the number of the newest change to the conversation and the entry it put in (`{"number": 0,
+  "entry": null}` when there has been no change yet).
+
+The changes are numbered in order. An app keeps the number of the last change it has shown, and asks with
+`after` (and `after_entry`, the entry that number put in its copy) for what came after it. That answer is:
+
+- `fits`: `false` when the app's copy is not the server's (for instance after a restore from an older
+  backup). Then `changes` is empty, and the app drops its copy and fills it again from the newest page;
+- `latest`: as above;
+- `changes`: each change in order, with `number`, `op` and `entry`. An `add` carries the entry's `messages`
+  and `times`; a `remove` carries only the ids of the messages it showed.
 
 A message that arrives twice (the same ids) is not answered twice. A second `POST /agent` while the
 previous turn is still running is refused.
@@ -123,7 +135,6 @@ a code.
 These are decided and planned, not built, so do not write an app against them yet:
 
 - a stream of changes per member, so a phone sees a new message at once (ADR-026, MAR-164);
-- a number for each change, so a phone can ask for "everything after" (ADR-026, MAR-161);
 - side chats in the app.
 
 The design of each is in Kairos (`design/data`, `decisions/ADR-026`).
