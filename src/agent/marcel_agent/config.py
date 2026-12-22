@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     compaction_token_threshold: int = 150_000
     # Stops one runaway message, whatever the member's daily budget is: the dollars it costs in model calls,
     # where tokens read from the prompt cache cost a tenth of the rest (AUDIT-2).
-    max_usd_per_turn: Decimal = Decimal('2')
+    max_usd_per_turn: Decimal = Decimal('5')
     # Ends a turn that is still not finished after this long. Without it, a model or a tool
     # that never answers would keep that member from sending another message.
     max_seconds_per_turn: PositiveFloat = 900

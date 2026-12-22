@@ -24,7 +24,7 @@ def test_defaults_point_at_claude_and_the_local_gateway() -> None:
     # Empty: the service at that address is a gateway, which takes each member's own token.
     assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
-    assert settings.max_usd_per_turn == Decimal('2')
+    assert settings.max_usd_per_turn == Decimal('5')
     assert settings.backup_dir == Path('backups')
     assert settings.backups_to_keep == 14
     assert settings.public_url == ''
