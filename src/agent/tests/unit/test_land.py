@@ -69,7 +69,7 @@ class Repo:
 
     def check(self, tree: Path, checks: tuple[str, ...]) -> bool:
         """The stand-in: a tree with a file called bad-something fails."""
-        assert str(tree) == str(self.folder / '.claude/worktrees/landing')
+        assert str(tree) == str(self.folder / '.git/marcel-landing')
         files = frozenset(path.name for path in tree.rglob('*.py'))
         self.seen.append((checks, files))
         self.before_verdict()
@@ -542,7 +542,7 @@ def test_it_gives_up_when_main_never_stands_still(repo: Repo, monkeypatch: pytes
 
 def test_what_an_earlier_landing_left_behind_is_not_tested(repo: Repo) -> None:
     land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check)
-    tree = repo.folder / '.claude/worktrees/landing'
+    tree = repo.folder / '.git/marcel-landing'
     (tree / 'src/agent/leftover.py').write_text('')
     (tree / 'src/agent/shared.py').write_text('half a change')
 
@@ -570,7 +570,34 @@ def test_it_can_be_started_from_a_builders_copy(repo: Repo) -> None:
 
     land_branches(repo.folder / '.claude/worktrees/a/src', ['one'], repo.check)
 
-    assert (repo.folder / '.claude/worktrees/landing/src/agent/one.py').exists()
+    assert (repo.folder / '.git/marcel-landing/src/agent/one.py').exists()
+
+
+def test_the_main_clones_claude_folder_holds_nothing_during_or_after_a_landing(repo: Repo) -> None:
+    """MAR-222: Kairos starts no session where `.claude` differs from main, so a landing leaves nothing there."""
+    seen: list[tuple[bool, bool]] = []
+
+    def check(tree: Path, checks: tuple[str, ...]) -> bool:
+        claude = repo.folder / '.claude'
+        seen.append((claude.exists(), tree.is_relative_to(claude)))
+        return True
+
+    report = land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], check)
+
+    assert (report.landed, seen, (repo.folder / '.claude').exists()) == (('one',), [(False, False)], False)
+
+
+def test_a_landing_on_a_machine_with_the_old_folder_works_and_takes_it_away(repo: Repo) -> None:
+    """MAR-222: before this change a landing kept its folder in `.claude/worktrees/landing`."""
+    git(repo.folder, 'worktree', 'add', '--detach', '.claude/worktrees/landing')
+    (repo.folder / '.claude/worktrees/landing/src/agent/leftover.py').write_text('')
+
+    report = land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check)
+
+    assert report.landed == ('one',)
+    assert 'leftover.py' not in repo.seen[-1][1]
+    assert not (repo.folder / '.claude').exists()
+    assert '.claude' not in git(repo.folder, 'worktree', 'list')
 
 
 def test_run_from_a_git_hook_it_still_uses_its_own_folder(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,8 +2,9 @@
 
     make land BRANCHES="story/kit-13 story/app-9"
 
-The branches are merged onto the newest main in a folder kept for this, `.claude/worktrees/landing`,
-and checked once, together. Passed: exactly what was checked goes to main on GitHub. Failed:
+The branches are merged onto the newest main in a folder kept for this, `.git/marcel-landing`: inside
+git's own folder, so `git status` shows nothing of it, and not under `.claude`, where Kairos starts no
+session. It is checked once, together. Passed: exactly what was checked goes to main on GitHub. Failed:
 each is checked again alone, so the good ones land and the bad one is named.
 
 What the branches change decides what is checked: marcel-agent, the kit, the app, or nothing for
@@ -169,10 +170,23 @@ def _one_at_a_time(home: Path) -> Generator[None]:
         yield
 
 
+_OLD_LANDING = Path('.claude', 'worktrees', 'landing')
+"""Where landings kept their folder until MAR-222. Kairos starts no session where `.claude` differs from main."""
+
+
 def _landing_folder(home: Path) -> Path:
-    tree = home.parent / '.claude' / 'worktrees' / 'landing'
+    """Called with the lock held, so no landing is using the old folder. `home` is git's own folder."""
+    main = home.parent
+    old = main / _OLD_LANDING
+    if old.exists():
+        _git(main, 'worktree', 'remove', '--force', str(old))
+    for folder in (old.parent, old.parent.parent):
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    _git(main, 'worktree', 'prune')
+    tree = home / 'marcel-landing'
     if not tree.exists():
-        _git(home.parent, 'worktree', 'add', '--detach', str(tree))
+        _git(main, 'worktree', 'add', '--detach', str(tree))
     return tree
 
 
