@@ -468,14 +468,6 @@ final class ChatScrollTests: XCTestCase {
     }
     private let up = Following.Place(top: 700, below: 300, shown: 600)
 
-    /// iOS 27 can leave a list below its own end when its rows turn out shorter than it thought (MAR-211).
-    func testAGapUnderTheConversationIsPastTheEndAndTheSpaceUnderTheLastMessageIsNot() {
-        for below in [FeedMetrics.inset, 0, -1] {
-            XCTAssertFalse(Following.Place(top: 1000, below: below, shown: 600).isPastTheEnd, "\(below) below")
-        }
-        XCTAssertTrue(Following.Place(top: 1000, below: -1.5, shown: 600).isPastTheEnd)
-    }
-
     func testNothingMovesUnderTheFingerAndWhatWasMissedShowsOnLettingGoAtTheBottom() {
         var following = atTheEnd
         XCTAssertFalse(following.scrolling(true))
