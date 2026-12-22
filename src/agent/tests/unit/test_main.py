@@ -779,16 +779,16 @@ def test_the_server_looks_at_the_nightly_backups_on_its_own_from_the_start(
         os.utime(made, (long_ago, long_ago))
     settings = Settings(fallback_model='none', data_dir=data_dir, backup_dir=backups, timezone='Pacific/Kiritimati')
     told = data_dir / 'backups-told.json'
-    both = {'late': ['Marcel', 'harry']}
 
     with caplog.at_level(logging.WARNING, logger='marcel_agent'), TestClient(assemble(settings, toolsets=[]).app):
         for _ in range(100):
-            if told.exists() and json.loads(told.read_text()) == both:
+            if 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages:
                 break
             time.sleep(0.05)
 
-    assert json.loads(told.read_text()) == both
     assert 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages
+    # No phone is paired here, so nothing was sent, and nothing is noted as told (it is tried again at a later look).
+    assert not told.exists()
 
 
 def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_start(data_dir: Path) -> None:
