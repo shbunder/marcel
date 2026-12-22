@@ -11,6 +11,7 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
@@ -35,9 +36,19 @@ class PushAddress:
     sandbox: bool
 
 
+class Outcome(Enum):
+    """What became of one notification. Only SENT counts as told; FAILED is tried again at a later look."""
+
+    SENT = 'sent'
+    GONE = 'gone'
+    """Apple says the address will never work again."""
+    FAILED = 'failed'
+    """Apple could not be reached, or refused the notification for a reason other than the address."""
+
+
 class Sender(Protocol):
-    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
-        """Show a notification. False when Apple says the address is gone for good."""
+    async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
+        """Show a notification."""
         ...
 
 
@@ -86,13 +97,16 @@ class Push:
         # None: no key from Apple yet, so nothing is sent; the addresses are kept all the same.
         self.sender = sender
 
-    async def answered(self, member: Member, *, body: str = ANSWERED) -> None:
-        """`body`: one of the fixed texts, never anything Marcel said."""
+    async def answered(self, member: Member, *, body: str = ANSWERED) -> bool:
+        """`body`: one of the fixed texts, never anything Marcel said. True only when Apple took it: anything
+        else is tried again at a later look, and an address Apple says is gone is forgotten."""
         to = self.addresses.of(member.id, token_sha256=member.token_sha256)
         if self.sender is None or to is None:
-            return
-        if not await self.sender.send(to, title=member.assistant.name, body=body):
+            return False
+        outcome = await self.sender.send(to, title=member.assistant.name, body=body)
+        if outcome is Outcome.GONE:
             self.addresses.forget(member.id, to)
+        return outcome is Outcome.SENT
 
 
 # Apple refuses a key that signs anew more often than every 20 minutes, and a signature older than an hour.
@@ -131,7 +145,7 @@ class ApplePush:
             self._signed = (now, token)
         return self._signed[1]
 
-    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
+    async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
         # Read without regard to letter case, so no test can tell 'API.PUSH.APPLE.COM' from it (PUSH-1).
         host = 'api.sandbox.push.apple.com' if to.sandbox else 'api.push.apple.com'  # pragma: no mutate
         try:
@@ -146,17 +160,17 @@ class ApplePush:
             )
         except httpx2.HTTPError as error:
             _log.warning("Apple's push service could not be reached: %s", error)
-            return True
+            return Outcome.FAILED
         if answer.status_code == 200:
             # Never the address: it says which phone is whose.
             _log.info(
                 "Apple took a notification for Apple's test service" if to.sandbox else 'Apple took a notification'
             )
-            return True
+            return Outcome.SENT
         if _gone(answer):
-            return False
+            return Outcome.GONE
         _log.warning('Apple refused a notification: %s %s', answer.status_code, answer.text)
-        return True
+        return Outcome.FAILED
 
 
 def _gone(answer: httpx2.Response) -> bool:

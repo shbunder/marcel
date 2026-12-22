@@ -30,6 +30,7 @@ from pydantic_ai.messages import CompactionPart, ModelMessage, ModelRequest, Too
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
+from marcel_agent.view_changes import ViewChanges
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,8 @@ class MemberConversations:
         self.members_dir = members_dir
         self._two_copies = two_copies
         self._stores: dict[str, SqliteConversationStore] = {}
+        # MAR-161: the number of each change to what the app is shown, in the same database.
+        self.changes = ViewChanges(lambda member_id: folder_of(members_dir, member_id) / CONVERSATION)
 
     def of(self, member_id: str) -> SqliteConversationStore:
         """The member's store. Their folder is made, closed to everyone else, if it is not there yet."""
