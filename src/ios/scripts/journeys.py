@@ -1,10 +1,10 @@
-"""The fifteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The sixteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all fifteen
+    python3 src/ios/scripts/journeys.py                  all sixteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -16,7 +16,9 @@ the app says, and the app does not know.
 from __future__ import annotations
 
 import argparse
+import glob
 import os
+import re
 import shutil
 import signal
 import socket
@@ -254,10 +256,11 @@ def run_or_fail(command: List[str]) -> str:
 class Tester:
     """The steps a journey is made of. Each one fails with what was on screen when it does not work."""
 
-    def __init__(self, phone: hands.Phone, backend: Callable[[], Backend]) -> None:
+    def __init__(self, phone: hands.Phone, backend: Callable[[], Backend], pictures: str = PICTURES) -> None:
         self.phone = phone
         self._new_backend = backend
         self.backend: Optional[Backend] = None
+        self.pictures = pictures
 
     # The app
 
@@ -502,6 +505,87 @@ class Tester:
     def picture(self, path: str) -> None:
         self.phone.simctl("io", self.phone.udid, "screenshot", path)
 
+    def rest_y(self, words: str) -> float:
+        """Where the words are on screen, in points from the top: the place the list rests at."""
+        elements, _ = self.phone.screen()
+        found = hands.says(elements, words)
+        if found is None:
+            raise Failed(f'"{words}" is not on screen.\n{self.on_screen()}')
+        return float(found.y)
+
+    def flick_to_end(self, words: str, tries: int = 6) -> float:
+        """Flicks up, animated by momentum, until the words rest at the same place twice, half a second apart. Gives
+        that place: the end of the conversation."""
+        for _ in range(tries):
+            self.phone.axe("swipe", "--start-x", "201", "--start-y", "750", "--end-x", "201", "--end-y", "120",
+                           "--duration", "0.12", "--delta", "10")
+            self.phone.sleep(FLICK_SETTLES)
+            first = self.rest_y(words)
+            self.phone.sleep(0.5)
+            if self.rest_y(words) == first:
+                return first
+        raise Failed(f'"{words}" does not come to rest at the end after {tries} flicks.\n{self.on_screen()}')
+
+    def keyboard_away(self) -> None:
+        """Takes the keyboard away with a downward swipe from the conversation onto it, as iOS allows. Left up, it
+        covers the bottom of the list, and the drags would start on the keyboard."""
+        for _ in range(3):
+            _, keyboard = self.phone.screen()
+            if not keyboard:
+                return
+            self.phone.axe("swipe", "--start-x", "201", "--start-y", "300", "--end-x", "201", "--end-y", "800",
+                           "--duration", "0.4", "--delta", "10")
+            self.phone.sleep(1.5)
+        raise Failed(f"The keyboard does not go away.\n{self.on_screen()}")
+
+    @contextmanager
+    def recording(self, movie: str) -> Iterator[None]:
+        """Records the simulator's screen into `movie` while the block runs: the frames of a spring back."""
+        recorder = subprocess.Popen(
+            ["xcrun", "simctl", "io", self.phone.udid, "recordVideo", "--codec=h264", "--force", movie],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            self.phone.sleep(RECORDER_STARTS)
+            yield
+        finally:
+            recorder.send_signal(signal.SIGINT)  # simctl writes the file when it is asked to stop
+            try:
+                _, said = recorder.communicate(timeout=RECORDER_STOPS)
+            except subprocess.TimeoutExpired:
+                recorder.kill()
+                recorder.communicate()
+                raise Failed(f"The screen recording {movie} did not end.")
+            if not os.path.exists(movie) or os.path.getsize(movie) == 0:
+                raise Failed(f"No screen recording was made: {said.strip()}")
+
+    def keep_frames(self, movie: str, folder: str) -> float:
+        """Writes the movie's frames, 30 a second, as PNGs in `folder`, and a sheet of them, ten a second, in one
+        picture to look at. Gives how like the first frame the last one is, in PSNR: the first is the list at rest,
+        before the drag. The first frame is the reference, not the screenshot, because the two are coded alike only
+        in the recording: against the screenshot even the list at rest scores about 23 dB."""
+        frames = os.path.join(folder, "frame-%03d.png")
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-i", movie, "-vf",
+                        f"fps={FRAMES_PER_SECOND},scale={FRAME_WIDTH}:-2", frames])
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-i", movie, "-vf",
+                        "fps=10,scale=201:-2,tile=10x8:padding=4:color=white", "-frames:v", "1",
+                        os.path.join(folder, "sheet.png")])
+        count = len(glob.glob(os.path.join(folder, "frame-*.png")))
+        first = os.path.join(folder, "frame-001.png")
+        still = os.path.join(folder, "rest-still.mp4")
+        # The first frame as a movie of the same length: a looped picture never ends, and psnr waits for both inputs.
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-i", first, "-frames:v", str(count),
+                        "-r", str(FRAMES_PER_SECOND), "-pix_fmt", "yuv420p", still])
+        stats = os.path.join(folder, "psnr.txt")
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-i", movie, "-i", still, "-filter_complex",
+                        f"[0:v]fps={FRAMES_PER_SECOND},scale={FRAME_WIDTH}:-2[a];"
+                        f"[1:v]fps={FRAMES_PER_SECOND},scale={FRAME_WIDTH}:-2[b];[a][b]psnr=stats_file={stats}",
+                        "-shortest", "-f", "null", "-"])
+        with open(stats) as read:
+            last = re.findall(r"psnr_avg:(\S+)", read.read())[-1]
+        return 100.0 if last == "inf" else float(last)
+
+
     def finish(self) -> None:
         if self.backend is not None:
             self.backend.stop()
@@ -514,7 +598,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The fifteen journeys -------------------------------------------------------------------------------------------
+# --- The sixteen journeys -------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -568,7 +652,7 @@ def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
     animal = t.tap_first("Take the ")
-    t.see(f"A {animal}")
+    t.see(f"{'An' if animal[0] in 'aeiou' else 'A'} {animal}")
     t.tap("This is my Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -800,7 +884,7 @@ def left_during_an_answer(t: Tester) -> None:
     t.see_once_above(question, answer)
 
 
-MAY_IT_LOOK = "full access to your Calendar"
+MAY_IT_LOOK = "access your calendar?"
 """What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
 
 
@@ -820,7 +904,7 @@ def phone_answer_lost(t: Tester) -> None:
     t.see(MAY_IT_LOOK)
     t.out_of_reach()
     t.tap("Don't Allow")
-    t.see("access your Reminders")
+    t.see("access your reminders?")
     t.tap("Don't Allow")
     is_offered_once("You said: What is in my calendar")
     t.back_in_reach()
@@ -869,6 +953,75 @@ def where_you_are(t: Tester) -> None:
     with t.stuck("geod"):
         ask("Is it dark where I am", '"latitude":51.05', '"unknown place"')
     t.see("Heard 4. Last: Is it dark where I am")
+
+
+BOUNCE_NOTES = 14
+"""Messages sent before the drags: the conversation is longer than the screen, so there is a bottom to drag past."""
+DRAG_UP = 300
+"""Points the finger moves up, past the bottom of the list, before it lets go."""
+FLICK_SETTLES = 2.0
+"""Seconds a flick is given to carry the list to its end."""
+RECORDER_STARTS = 1.0
+"""Seconds the screen recording is given to start before the finger moves."""
+SETTLE = 3.0
+"""Seconds recorded after the finger lets go: the spring back has ended by then."""
+RECORDER_STOPS = 30.0
+"""Seconds the screen recording may take to write its file once asked to stop."""
+FRAMES_PER_SECOND = 30
+FRAME_WIDTH = 402
+"""Width in points of the frames kept as pictures and compared."""
+SAME_PICTURE_PSNR = 30.0
+"""How like the first frame the last must be, in dB of PSNR. At rest the list scores 34 to 39 dB against itself
+(a sub-point difference of the recording); moved, it scores under 24 dB in the recordings checked."""
+BOUNCE_RUNS = (
+    ("slow", 1.2, False),
+    ("medium", 0.5, False),
+    ("fast", 0.12, False),
+    ("slow after a scroll up", 1.2, True),
+    ("medium after a scroll up", 0.5, True),
+    ("fast after a scroll up", 0.12, True),
+)
+"""Each run: how long the finger takes to move up, and whether the list is first scrolled up a little, so that the
+end is reached again by an animated scroll."""
+
+
+def bounce_past_the_end(t: Tester) -> None:
+    """A long conversation dragged past its bottom and let go, at three speeds, each also after a scroll up: each run
+    must rest where it rested before, and its frames must spring back without a jump. The frames are kept."""
+    last = f"Heard {BOUNCE_NOTES}."
+    t.paired()
+    for number in range(1, BOUNCE_NOTES + 1):
+        t.send(f"Note number {number}")
+        t.see(f"Heard {number}. Last: Note number {number}")
+    t.keyboard_away()
+    results = []
+    for label, duration, scrolled_up in BOUNCE_RUNS:
+        folder = os.path.join(t.pictures, "bounce", label.replace(" ", "-"))
+        os.makedirs(folder, exist_ok=True)
+        if scrolled_up:
+            t.phone.axe("swipe", "--start-x", "201", "--start-y", "200", "--end-x", "201", "--end-y", "700",
+                        "--duration", "0.15", "--delta", "10")
+            t.phone.sleep(1.0)
+        before = t.flick_to_end(last)
+        rest = os.path.join(folder, "rest.png")
+        t.picture(rest)
+        movie = os.path.join(folder, "spring-back.mp4")
+        with t.recording(movie):
+            t.phone.axe("swipe", "--start-x", "201", "--start-y", "600", "--end-x", "201",
+                        "--end-y", str(600 - DRAG_UP), "--duration", str(duration), "--delta", "10")
+            t.phone.sleep(SETTLE)
+        after = t.rest_y(last)
+        if after != before:
+            raise Failed(f"{label}: the list rests at {after:g} after the drag, not at {before:g} as before it.\n"
+                         f"{t.on_screen()}")
+        like_first = t.keep_frames(movie, folder)
+        if like_first < SAME_PICTURE_PSNR:
+            raise Failed(f"{label}: the last frame is not like the list at rest before the drag ({like_first:.1f} dB). "
+                         f"The frames are in {folder}.")
+        results.append(f"{label}: rests at {after:g}, as before the drag ({before:g}); last frame {like_first:.1f} dB "
+                       f"like the first; frames and sheet in {folder}")
+    with open(os.path.join(t.pictures, "bounce", "results.txt"), "w") as record:
+        record.write("\n".join(results) + "\n")
 
 
 JOURNEYS = [
@@ -964,6 +1117,14 @@ JOURNEYS = [
         f"The phone tells Marcel within {IN_TIME:g} seconds: not allowed; no position, twice; the position with an unknown "
         "place. After each, Marcel's answer", where_you_are,
     ),
+    Journey(
+        "bounce-past-the-end", "Dragging past the end of a long conversation springs back to where it rests",
+        "Paired, in the conversation",
+        f"Say {BOUNCE_NOTES} notes; then, at slow, medium and fast speeds, drag the list {DRAG_UP} points past its end "
+        "and let go, the last three after a scroll up first; the spring back is recorded each time",
+        "Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of "
+        "the spring back is kept under .build/journeys/bounce, with a sheet of them", bounce_past_the_end,
+    ),
 ]
 
 
@@ -1054,7 +1215,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all fifteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all sixteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")
@@ -1095,7 +1256,7 @@ def run_all(picked: list[tuple[int, Journey]], phone: hands.Phone, args: argpars
         phone.simctl("bootstatus", udid, "-b")
         for number, journey in picked:
             log = os.path.join(args.pictures, f"{number:02d}-{journey.name}-backend.log")
-            tester = Tester(phone, new_backend or (lambda log=log: Backend(log)))
+            tester = Tester(phone, new_backend or (lambda log=log: Backend(log)), args.pictures)
             outcome = play(number, journey, tester, args.pictures)
             print(line(outcome), flush=True)
             outcomes.append(outcome)

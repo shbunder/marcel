@@ -58,7 +58,7 @@ Run with `make test-PixelKit` from `src/ios`.
 
 - `ComponentSnapshotTests`, `ChatScreensTests`: each piece in light, dark and the largest text size, compared
   pixel by pixel with the PNGs in `Tests/PixelKitTests/__Snapshots__/`.
-- The PNGs belong to one simulator version (iOS 26.4.1, written in `__Snapshots__/runtime.txt`). On another
+- The PNGs belong to one simulator version (iOS 27.2, written in `__Snapshots__/runtime.txt`). On another
   version the tests stop and say to record again, because text is drawn slightly differently per version.
 - After a deliberate change to how something looks: `make record-PixelKit`, **look at the new PNGs**, commit them.
   A failing run leaves its picture in `src/ios/.build/pixelkit-snapshot-failures/`.

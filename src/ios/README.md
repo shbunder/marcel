@@ -82,6 +82,24 @@ build for. The Makefile works around that:
 3. `Tools/SimTestRunner` runs the tests inside the simulator. Apple's own test runner has no access to the Keychain
    there and this one does, so the Keychain test uses the real Keychain.
 
+Tried on 2026-12-22 (MAR-148), on the branch after merging origin/main at 8a9fd3e8 (MAR-211), on a Mac with Xcode
+27.3 (27C47) and the iOS 27.2 simulator runtime (`iOS-27-2`) installed. Apple's own `xcodebuild test` was run inside
+each package folder with `-scheme <package>` (`xcodebuild` takes no package path), on the simulator "Marcel MAR-148
+Test" (iPhone 17, iOS 27.2):
+
+- **AvatarKit**: 66 tests, all passed.
+- **PixelKit**: 53 tests, all passed. On 2026-12-21, before MAR-211, six picture tests failed against the iOS 26.4.1
+  references. MAR-211 re-recorded them on iOS 27.2.
+- **MarcelCore**: 221 tests, 2 failed, both `KeychainTokenTests.testTheKeychainStoreRoundTripsReplacesAndDeletes`,
+  with `KeychainError(status: -34018)` (`MarcelCore/Tests/MarcelCoreTests/KeychainTokenTests.swift:29` and
+  `MarcelCore/Sources/MarcelCore/TokenStore.swift:66`). This test must use the real Keychain, and under `xcodebuild
+  test` it cannot: -34018 is `errSecMissingEntitlement`. This is the reason `Tools/SimTestRunner` exists.
+- **MarcelChat**: 326 tests, all passed.
+- **MarcelWelcome**: 21 tests, all passed.
+
+So the standard command does not replace the workaround yet, because of the Keychain test. Nothing was removed:
+`Tools/SimTestRunner`, the Makefile and the rest of this README are as they were.
+
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
 
 ## The screens
@@ -289,7 +307,7 @@ accepted only for a backend on the same machine.
 
 ## Tests
 
-`make -C src/ios test` runs 661 tests in five packages:
+`make -C src/ios test` runs 687 tests in five packages:
 
 | Package | Tests | What they cover |
 |---|---|---|
@@ -300,7 +318,14 @@ accepted only for a backend on the same machine.
 | MarcelWelcome | 21 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste, back, a refused link), what VoiceOver reads for the link field, the "No camera here" note at every text size, and the look of each welcome step and the lock screen |
 
 Some tests compare a drawn picture with a saved PNG (in `__Snapshots__` folders). The PNGs match one simulator
-version, iOS 26.4.1. On another version those tests stop and say so. After a deliberate change to how something
+version, iOS 27.2. On another version those tests stop and say so. The PNGs were recorded on the iOS 27.2 build
+24B8117; the other iOS 27.2 build, 24B91016s, draws the same pictures (its tests pass unchanged). A simulator keeps
+the iOS version it was made with, so make a new one for the tests:
+
+    xcrun simctl create "Marcel App Test" com.apple.CoreSimulator.SimDeviceType.iPhone-17 \
+      com.apple.CoreSimulator.SimRuntime.iOS-27-2
+
+After a deliberate change to how something
 looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-AvatarKit`,
 `record-MarcelWelcome`), look at them, and commit them. MarcelChat's pictures (the connection list and form, the sheet, the day line and status word) have no
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.

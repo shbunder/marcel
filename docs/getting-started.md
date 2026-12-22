@@ -114,6 +114,12 @@ If `make check` passes, your setup works. The checks never call a real model, so
      answering; if so, follow the reply with `GET /agent`. A reply still being written is not
      in `messages` yet, nor is the message it answers. That message is in the first event
      `GET /agent` gives: `RUN_STARTED`, under `input.messages`.
+   - `latest` gives the number of the newest change to the conversation and its `entry`, and
+     `older` pages back: `?limit=50&before=<older>` gives the part before it, down to the very
+     first message. To ask only for what changed after a number, send `after=<number>` with
+     `after_entry=<entry>` (the entry that number gave): the answer is `{"fits": true, "latest": ..., "changes": [...]}`,
+     each change an `add` with its messages or a `remove` with the ids of its messages. When the
+     copy does not fit (a restore from an older backup), `fits` is `false`, and the copy is filled again.
    - A paired phone can change its own member's assistant, name, tone or avatar, with
      `PATCH /assistant`. The app does this from "Create your Marcel" and from Settings.
 

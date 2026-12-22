@@ -109,9 +109,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The fifteen fixed journeys
+## The sixteen fixed journeys
 
-Fifteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Sixteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -120,8 +120,9 @@ make -C src/ios journeys
 
 Before you run it:
 
-- **Install three things:** Xcode, AXe ("Once: install AXe" above) and `uv`, the tool that runs the backend's Python
-  (`brew install uv`). In a fresh copy of the code, `uv` first downloads the backend's libraries by itself, so the
+- **Install four things:** Xcode, AXe ("Once: install AXe" above), `uv`, the tool that runs the backend's Python
+  (`brew install uv`), and `ffmpeg`, which the bounce journey uses to make its pictures of a spring back
+  (`brew install ffmpeg`). In a fresh copy of the code, `uv` first downloads the backend's libraries by itself, so the
   first journey needs the internet and takes longer.
 - **Skip the steps under "Each time".** The journeys choose their own simulator and start their own backends. If you
   did step 1 in this terminal, run `unset MARCEL_SIMULATOR` first, or they run in "Marcel App Test".
@@ -152,7 +153,7 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All fifteen take about nine minutes.
+journey failed. All sixteen take about ten minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -187,6 +188,7 @@ journey failed. All fifteen take about nine minutes.
 | 13 | left-during-an-answer | In the conversation | Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open the app; half the answer comes; to the home screen and back; the rest comes | "answering" and the message, once, every time; then the message above its answer |
 | 14 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
 | 15 | where-you-are | In the conversation | Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
+| 16 | bounce-past-the-end | In the conversation | Say 14 notes; then, at slow, medium and fast speeds, drag the list 300 points past its end and let go, the last three after a scroll up first; the spring back is recorded each time | Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of the spring back is kept under `src/ios/.build/journeys/bounce`, with a sheet of them |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
@@ -199,8 +201,8 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
 - **`xcrun simctl`**, Apple's own simulator command, installs and opens the app and takes pictures, and
   `hands.py` uses it for that. It cannot tap, type or read the screen.
 - **XCUITest**, Apple's UI test framework, needs a UI test target in the Xcode project and a compiled test for every
-  step, so a session cannot look and decide what to do next. Not used. (Xcode 27.2 on the owner's Mac now does list
-  the iOS 26.4 simulators, so it could run if a later step wants fixed journeys in Swift.)
+  step, so a session cannot look and decide what to do next. Not used. (Xcode 27.2 does list
+  the simulators, so it could run if a later step wants fixed journeys in Swift.)
 
 ## Good to know
 
