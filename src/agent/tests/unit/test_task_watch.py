@@ -369,6 +369,14 @@ def test_two_tasks_of_one_service_are_told_apart(marcel: AppDriver, harry: Harry
     assert told(marcel) == [FAILS, second]
 
 
+def test_two_tasks_that_start_failing_in_one_look_are_both_told(marcel: AppDriver, harry: Harry) -> None:
+    harry.rows = [row(failed=3), {**row(failed=3), 'task': 'bank_sort'}]
+
+    marcel.look_at_the_tasks()
+
+    assert told(marcel) == [FAILS, 'The background task bank_sort of harry keeps failing.']
+
+
 def test_each_of_two_owners_is_told_once_when_their_conversation_is_free(marcel: AppDriver, harry: Harry) -> None:
     marcel.family.change('ben', role='owner')
     question = marcel.ask_marcel_to_send_a_mail('ann')

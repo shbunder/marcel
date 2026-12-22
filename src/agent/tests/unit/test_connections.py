@@ -6,13 +6,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import httpx2
 import jwt
 import mcp.types as mcp_types
 import pytest
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ApprovalRequired, RunContext
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import (
     ModelMessage,
@@ -31,6 +32,7 @@ from marcel_agent.agent import MemberDeps, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.connections import (
     KIT,
+    LISTS_WITHIN,
     MANY_GROUPS,
     NOT_ANSWERING_LINE,
     Copy,
@@ -961,6 +963,52 @@ def test_a_kit_service_whose_connection_breaks_while_its_tools_are_read_is_named
         assert asyncio.run(kit.refresh()) is False
 
     assert 'The session of the fam service broke before it was closed' in caplog.messages
+    [told] = [
+        r for r in caplog.records if r.getMessage() == 'The session of the fam service broke before it was closed'
+    ]
+    assert told.exc_info is not None
+
+
+def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(tmp_path: Path) -> None:
+    """A group asks first, before it connects. The base asks again with the same answer, so a call that reaches it
+    unasked is not sent. Asked with the call's blanks filled, as the app shows them."""
+    service = connections._ConnectionService(NOBODY, who='fam service', lists_within=AMPLY)
+    tool = SimpleNamespace(
+        tool_def=_tool(meta={'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'})
+    )
+    ctx = cast(RunContext[MemberDeps], SimpleNamespace(deps=_ctx().deps, tool_call_approved=False))
+
+    with pytest.raises(ApprovalRequired) as asked:
+        asyncio.run(service.call_tool('weather_change', {'town': 'Gent'}, ctx, cast(Any, tool)))
+
+    assert asked.value.metadata == {'question': 'Change the weather in Gent?', 'button': 'Change'}
+
+
+def test_each_refusal_of_the_family_service_is_counted_once() -> None:
+    class Fixed(connections._Caller):
+        def _bearer(self) -> str:
+            return 'token'
+
+    caller = Fixed()
+    flow = caller.auth_flow(httpx2.Request('GET', 'http://fam/mcp'))
+    next(flow)
+    with pytest.raises(StopIteration):
+        flow.send(httpx2.Response(401))
+
+    assert caller.refusals == 1
+
+
+def test_a_kit_service_names_nothing_while_it_has_no_copy_and_its_tools_once_it_has(tmp_path: Path) -> None:
+    assert KitService(NOBODY, service='fam', notes=Notes(tmp_path / 'key.pem')).names() == frozenset()
+
+    kit = _with_weather(NOBODY, tmp_path / 'key.pem', lists_within=AMPLY)
+    assert kit.names() == frozenset({'weather_forecast', 'weather_slowly'})
+
+
+def test_a_kit_service_gives_its_list_the_standard_time_unless_told_otherwise(tmp_path: Path) -> None:
+    kit = KitService(NOBODY, service='fam', notes=Notes(tmp_path / 'key.pem'))
+
+    assert kit.lists_within == LISTS_WITHIN
 
 
 def test_a_tool_named_like_one_of_marcels_own_is_left_out_and_the_rest_of_the_service_works(

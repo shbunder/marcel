@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -514,6 +515,36 @@ def test_marcel_connections_left_over_stops_the_start_with_one_sentence_and_no_t
     assert 'Traceback' not in started.stderr
     assert started.stderr.splitlines()[-1] == ONE_SERVICE
     assert sorted(path.name for path in data_dir.iterdir()) == ['family.json']
+
+
+def test_a_settings_file_with_the_old_setting_stops_build_in_process_with_its_sentence_alone(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv('MARCEL_MODEL', 'test')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'test')
+    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': 'http://127.0.0.1:29/mcp', 'service': 'films'}]))
+
+    with pytest.raises(SystemExit) as stopped:
+        build()
+
+    assert stopped.value.code == ONE_SERVICE
+
+
+def test_build_starts_with_the_settings_it_checked(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checked = Settings(model='test', fallback_model='none', side_chat_model='test', data_dir=data_dir)
+    started: list[Settings | None] = []
+
+    def build_the_backend(settings: Settings | None = None) -> SimpleNamespace:
+        started.append(settings)
+        return SimpleNamespace(app='the app')
+
+    monkeypatch.setattr('marcel_agent.main.Settings', lambda: checked)
+    monkeypatch.setattr('marcel_agent.main.build_backend', build_the_backend)
+
+    assert build() == 'the app'
+    assert len(started) == 1 and started[0] is checked
 
 
 def test_the_real_backend_writes_marcels_own_log_lines_once_with_their_level_and_source(
