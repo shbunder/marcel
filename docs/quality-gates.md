@@ -39,11 +39,11 @@ mutation testing.
 ### Landing finished work
 
 Each story is built in its own copy of the code, on its own branch. `make land BRANCHES="story/a story/b"`
-merges finished branches onto the newest main in a folder kept for this, `.claude/worktrees/landing`, and
-checks them once, together. What the branches change decides what runs: the checks of marcel-agent, of the
-kit, or both, the app's checks, or nothing when only words changed. If it passes, exactly what was checked
-goes to main. If it fails, each branch is checked again alone: the good ones land, the bad one is named. The
-script is `src/agent/factory/land.py`.
+merges finished branches onto the newest main in a folder kept for this, `.git/marcel-landing` (not under
+`.claude`, where Kairos starts no session), and checks them once, together. What the branches change decides
+what runs: the checks of marcel-agent, of the kit, or both, the app's checks, or nothing when only words
+changed. If it passes, exactly what was checked goes to main. If it fails, each branch is checked again alone:
+the good ones land, the bad one is named. The script is `src/agent/factory/land.py`.
 
 On the home server, `make land` then builds marcel-agent's image if its code or the kit's changed, named by the
 commit (`src/agent/factory/image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
