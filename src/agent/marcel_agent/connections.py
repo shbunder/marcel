@@ -35,7 +35,7 @@ from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolCallPart
-from pydantic_ai.tools import ToolDefinition
+from pydantic_ai.tools import ToolAnnotations, ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
 from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
@@ -198,7 +198,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> Any:
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
-        self._ask_first(tool_args, ctx, tool)
+        self._ask_first(tool_args, ctx, declared(tool.tool_def))
         if not self.client.is_connected():
             raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
@@ -222,9 +222,8 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         assert isinstance(auth, _Caller)
         return auth
 
-    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]) -> None:
+    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
-        declaration = declared(tool.tool_def)
         if not declaration.reads and not ctx.tool_call_approved:
             raise ApprovalRequired(metadata=declaration.approval(tool_args))
 
@@ -396,19 +395,40 @@ class _Group(_ConnectionService):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
-        self._ask_first(tool_args, ctx, tool)
+        # Asked from the copy first: a tool the copy has as writing is not sent to the service at all.
+        self._ask_first(tool_args, ctx, declared(tool.tool_def))
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
             # The MCP library needs the list once per session, to check an answer, and would ask for it after
             # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
-            await self.list_tools()
+            listed = await self.list_tools()
         except Exception as error:
             if not _by_the_service(error):
                 raise
             _log.warning('%s could not be reached at %s', name, self._url, exc_info=error)
             raise ToolFailed(not_answering(self._service)) from error
+        # What the service says now decides whether to ask, not the copy: it may have changed since it was read.
+        current = next((found for found in listed if found.name == name), None)
+        if current is None:
+            raise ToolFailed(tool_gone(self._service, name))
+        self._ask_first(tool_args, ctx, _declared_now(current))
         return await super().call_tool(name, tool_args, ctx, tool)
+
+
+def _declared_now(tool: mcp_types.Tool) -> Declaration:
+    """Read one tool's declaration as the service has just listed it, the same way as a copy's."""
+    read_only = tool.annotations.read_only_hint if tool.annotations is not None else None
+    annotations = None if read_only is None else ToolAnnotations(read_only=read_only)
+    return declared(ToolDefinition(name=tool.name, annotations=annotations, metadata={'meta': tool.meta}))
+
+
+def tool_gone(service: str, name: str) -> str:
+    """What the AI is told when the service no longer has the tool it was asked to call."""
+    return (
+        f'The {service} service no longer offers the tool {name}, so it was not called and nothing was done. '
+        'Tell the person.'
+    )
 
 
 def not_answering(service: str) -> str:

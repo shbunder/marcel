@@ -11,9 +11,9 @@ import socket
 import struct
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import anyio
 import mcp.types as mcp_types
@@ -60,6 +60,19 @@ be read. `refuses`: the error that says the call itself was not right. `says no`
 could not do what was asked."""
 
 
+_READS = mcp_types.ToolAnnotations(read_only_hint=True)
+
+
+def _kit_meta() -> dict[str, Any]:
+    """What the kit writes on each tool of the weather group, as the service sends it."""
+    return {
+        'marcel/summary': 'The weather',
+        'marcel/group': 'weather',
+        'marcel/for': 'everyone',
+        'marcel/startsLoaded': True,
+    }
+
+
 class ListingService:
     """`listing`: what it does when asked for its tools; a test may change it while the service runs.
     A number is an HTTP status it answers with, and nothing else; 307 sends the caller ELSEWHERE.
@@ -76,24 +89,30 @@ class ListingService:
         self.asked: list[str] = []
         self._older = era == 'older'
         server = MCPServer('listing')
-        reads = mcp_types.ToolAnnotations(read_only_hint=True)
 
-        @server.tool(annotations=reads)
-        def weather_forecast() -> str:
+        def forecast() -> str:
             """The weather where the family lives."""
             return 'sunny, says the service'
 
-        @server.tool()
-        def weather_change() -> str:
+        def change() -> str:
             """Changes the weather: the one tool here that does something."""
             return 'changed'
 
-        @server.tool(annotations=reads)
-        async def weather_slowly() -> str:
+        async def slowly() -> str:
             """The weather, after a while."""
             await anyio.sleep(SLOW_TOOL_TAKES)
             return 'sunny at last'
 
+        # Declared as the kit declares them, so that the service's own declaration is what a call is asked about.
+        self._declarations: dict[str, tuple[Callable[..., Any], bool, dict[str, Any]]] = {
+            'weather_forecast': (forecast, True, _kit_meta()),
+            'weather_change': (change, False, _kit_meta()),
+            'weather_slowly': (slowly, True, _kit_meta()),
+        }
+        for name, (fn, reads, meta) in self._declarations.items():
+            server.add_tool(fn, name=name, annotations=_READS if reads else None, meta=meta)
+
+        self._mcp = server
         self._server = server.streamable_http_app()
         self._callers: dict[tuple[str, int] | None, asyncio.Transport] = {}
         callers = self._callers
@@ -119,6 +138,16 @@ class ListingService:
         while not self._web.started:
             assert time.monotonic() < deadline, 'the stand-in service did not start'
             time.sleep(0.02)
+
+    def declare(self, name: str, *, reads: bool) -> None:
+        """Changes, while the service runs, whether it declares the tool as only reading. Its answers stay the same."""
+        fn, _, meta = self._declarations[name]
+        self._mcp.remove_tool(name)
+        self._mcp.add_tool(fn, name=name, annotations=_READS if reads else None, meta=meta)
+
+    def drop(self, name: str) -> None:
+        """Takes a tool away while the service runs: it no longer offers it."""
+        self._mcp.remove_tool(name)
 
     @property
     def listing(self) -> Way | int:
@@ -210,7 +239,9 @@ _WHOLE: dict[str, tuple[bytes, bytes]] = {
         b'application/json',
         b'{"jsonrpc": "2.0", "id": %(id)s, "result": {"resultType": "complete", "ttlMs": 0, "cacheScope": "private", '
         b'"tools": [{"name": "weather_forecast", "inputSchema": {"type": "object"}, "annotations": '
-        b'{"readOnlyHint": true}, "outputSchema": {"type": "object", "properties": {"result": {"type": 5}}}}]}}',
+        b'{"readOnlyHint": true}, "_meta": {"marcel/summary": "The weather", "marcel/group": "weather", '
+        b'"marcel/for": "everyone", "marcel/startsLoaded": true}, '
+        b'"outputSchema": {"type": "object", "properties": {"result": {"type": 5}}}}]}}',
     ),
     'says no': (
         b'application/json',

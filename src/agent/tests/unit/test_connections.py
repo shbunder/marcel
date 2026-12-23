@@ -726,6 +726,36 @@ def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn
     ]
 
 
+def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_is_called(tmp_path: Path) -> None:
+    """The copy has the tool as only reading, and the service is then changed while marcel-agent runs, so that
+    it changes something. The call is asked about as the service says now, and nothing is called."""
+    with listing_service() as service:
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        service.declare('weather_forecast', reads=False)
+        agent = Agent(
+            FunctionModel(lambda _, __: ModelResponse(parts=[ToolCallPart('weather_forecast', {})])),
+            deps_type=MemberDeps,
+            output_type=[str, DeferredToolRequests],
+            capabilities=[kit.capability()],
+        )
+        output = _ended(lambda: agent.run_sync('hello', deps=_ctx().deps).output)
+
+    assert isinstance(output, DeferredToolRequests)
+    assert [call.tool_name for call in output.approvals] == ['weather_forecast']
+    assert 'tools/call' not in service.asked
+
+
+def test_a_tool_the_service_no_longer_offers_is_not_called_and_the_model_is_told_in_words(tmp_path: Path) -> None:
+    with listing_service() as service:
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        service.drop('weather_forecast')
+        seen = _turns([kit.capability()], [], [('weather_forecast', {})])
+
+    assert 'no longer offers the tool weather_forecast' in str(seen.answers)
+    assert 'sunny, says the service' not in str(seen.answers)
+    assert 'tools/call' not in service.asked
+
+
 # A service that goes wrong at a tool call, or a kit service at the list asked for just before it (MAR-91).
 
 ANSWERS_WRONGLY = [*WRONG_ANSWERS, 'fails', 'refuses', 404, 500]
