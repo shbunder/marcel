@@ -494,7 +494,9 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                Budget(name=TURN_BUDGET, tokens=settings.max_tokens_per_turn, window='run'),
+                # Dollars of one message at the model's prices, so tokens read from the cache count at their
+                # price and not in full, as a long conversation's steps do (AUDIT-2).
+                Budget(name=TURN_BUDGET, usd=settings.max_usd_per_turn, window='run'),
             ],
             store=kept.spending or InMemorySpendStore(),
         ),

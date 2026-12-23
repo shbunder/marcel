@@ -162,7 +162,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_CONNECTIONS_URL` | The family's connection service's address: a service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
 | `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Every call carries a note signed by marcel-agent naming the member and that name. Required: marcel-agent does not start without it [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
-| `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
+| `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. Not the daily limit, which is per member and per day [5] |
 
 `MARCEL_CONNECTIONS` is no longer read: marcel-agent has one connection service. A settings file
 that still has it stops the start with one sentence saying what to change. Remove the line and start again.

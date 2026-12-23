@@ -5,6 +5,7 @@ The Anthropic API key is not here: the model library reads ANTHROPIC_API_KEY its
 
 import os
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Self
 
@@ -59,8 +60,9 @@ class Settings(BaseSettings):
     push_topic: str = 'com.shbunder.marcel'
     # Older history is summarised once a conversation grows past this many tokens.
     compaction_token_threshold: int = 150_000
-    # Stops one runaway turn, whatever the member's daily budget is.
-    max_tokens_per_turn: int = 400_000
+    # Stops one runaway message, whatever the member's daily budget is: the dollars it costs in model calls,
+    # where tokens read from the prompt cache cost a tenth of the rest (AUDIT-2).
+    max_usd_per_turn: Decimal = Decimal('5')
     # Ends a turn that is still not finished after this long. Without it, a model or a tool
     # that never answers would keep that member from sending another message.
     max_seconds_per_turn: PositiveFloat = 900
