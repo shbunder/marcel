@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # The address phones reach this backend at, for example https://marcel.example.org.
     # Needed to make a pairing link when a member is added.
     public_url: str = ''
+    # The one line the pairing page shows a member who taps the link in Messages, on how to get the app, for
+    # example where to install it. Empty: the page shows no such line.
+    get_the_app: str = ''
     # The family's connection service, built with the connection kit (ADR-016). Marcel knows this
     # address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'

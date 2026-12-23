@@ -10,7 +10,7 @@ final class WelcomeVoiceOverTests: XCTestCase {
     /// The real field is a UIKit text field, which this tree does not show; `hands.py screen` shows it named.
     private func pasteStep(_ pasted: String = "") -> [VoiceOverTree.Element] {
         let flow = WelcomeFlow { _ in }
-        flow.paste()
+        flow.step = .paste
         flow.pasted = pasted
         return VoiceOverTree.elements(of: WelcomeView(flow: flow).environment(\.welcomeStill, true))
     }

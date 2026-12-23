@@ -83,6 +83,8 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
 - `MARCEL_PUBLIC_URL` in `.env.local` must hold the address phones reach Marcel at, starting with
   `https://`, for example `https://marcel.example.org`, because the pairing link is built from it. If
   you add it while Marcel is running, run `docker compose up -d` before you add a member.
+- `MARCEL_GET_THE_APP` in `.env.local` is the one line the pairing page shows under "Open the Marcel app and paste
+  this link", on how to get the app, for example "Get Marcel from TestFlight: https://…". Empty: no line.
 
 ## Side chats and their model
 

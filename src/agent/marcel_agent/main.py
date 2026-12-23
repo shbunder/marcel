@@ -222,6 +222,7 @@ def assemble(
             jobs=jobs,
             backups=backups,
             tasks_told=data / TASKS_TOLD,
+            get_the_app=settings.get_the_app,
         ),
         family=family,
         notes=notes,

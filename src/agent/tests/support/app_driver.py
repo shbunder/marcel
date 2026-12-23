@@ -453,6 +453,7 @@ def start_marcel(
             # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
+            get_the_app=settings.get_the_app,
         ),
         family=family,
         notes=notes,

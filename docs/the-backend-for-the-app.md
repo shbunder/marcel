@@ -20,7 +20,7 @@ whose data is read: a request cannot name another member. The token is sent as `
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
 | `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed notes with |
-| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app |
+| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, and gives the one line `MARCEL_GET_THE_APP` sets on how to get the app |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
 A pairing code is good for 24 hours and works once. It is made by the owner's command (see

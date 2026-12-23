@@ -10,7 +10,8 @@ extension EnvironmentValues {
 
 /// The welcome screen (wireframes, Welcome): the avatar, "Welcome to Marcel" in bold, one grey line, and one thing at a
 /// time: first "Scan the code" and "Paste the link", then the camera, or the paste field with "Connect". "Back" returns
-/// to the two choices. `pair` gets what was scanned or pasted and throws the reason it did not work.
+/// to the two choices. `pair` gets what was scanned or pasted and throws the reason it did not work. "Paste the link"
+/// pairs at once with what `clipboard` gives.
 public struct WelcomeView: View {
     @State private var flow: WelcomeFlow
 
@@ -18,8 +19,8 @@ public struct WelcomeView: View {
     @Environment(\.welcomeStill) private var still
     @Environment(\.dynamicTypeSize) private var textSize
 
-    public init(pair: @escaping (String) async throws -> Void) {
-        _flow = State(initialValue: WelcomeFlow(pair: pair))
+    public init(pair: @escaping (String) async throws -> Void, clipboard: @escaping () -> String? = { nil }) {
+        _flow = State(initialValue: WelcomeFlow(pair: pair, clipboard: clipboard))
     }
 
     /// A given flow, for the snapshot tests of each step.
@@ -76,7 +77,9 @@ public struct WelcomeView: View {
         case .choose:
             VStack(spacing: PixelMetrics.steps(3)) {
                 WelcomeButton(title: "Scan the code", fills: true, enabled: true) { flow.scan() }
-                WelcomeButton(title: "Paste the link", isMain: false, fills: true, enabled: true) { flow.paste() }
+                WelcomeButton(title: "Paste the link", isMain: false, fills: true, enabled: true) {
+                    Task { await flow.paste() }
+                }
             }
         case .scan:
             Group {

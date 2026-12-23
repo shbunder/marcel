@@ -151,6 +151,28 @@ def test_the_page_at_the_pairing_link_is_readable_on_a_phone_in_light_and_dark(m
     assert 'color-scheme: light dark;' in page
 
 
+def test_the_pairing_page_says_how_to_get_the_app_in_the_line_the_owner_sets() -> None:
+    with start_marcel(Settings(get_the_app='Get Marcel from TestFlight: https://testflight.example/marcel')) as driver:
+        page = driver.client.get('/pair').text
+
+    assert '<p>Get Marcel from TestFlight: https://testflight.example/marcel</p>' in page
+    assert 'It is the link you tapped to get here.' in page
+
+
+def test_the_pairing_page_escapes_the_line_the_owner_sets() -> None:
+    with start_marcel(Settings(get_the_app='<script>alert(1)</script>')) as driver:
+        page = driver.client.get('/pair').text
+
+    assert '<script>' not in page
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page
+
+
+def test_the_pairing_page_has_no_line_on_getting_the_app_until_the_owner_sets_one(marcel: AppDriver) -> None:
+    page = marcel.client.get('/pair').text
+
+    assert page.count('<p>') == 1
+
+
 def test_the_page_at_the_pairing_link_is_the_same_for_everyone(marcel: AppDriver) -> None:
     before = marcel.client.get('/pair')
     link = marcel.add_member('Cas')

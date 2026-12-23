@@ -18,7 +18,7 @@ final class WelcomeSnapshotTests: XCTestCase {
 
     func testThePastedLinkThatNoLongerWorks() {
         let flow = WelcomeFlow { _ in }
-        flow.paste()
+        flow.step = .paste
         flow.pasted = "https://marcel.example/pair#old"
         flow.problem = "This link no longer works. Ask for a new one."
         Snapshot.assert(WelcomeView(flow: flow).environment(\.welcomeStill, true), named: "WelcomePaste",
