@@ -20,7 +20,7 @@ Config/             the app's Info.plist additions (the app icon)
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the fourteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the seventeen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -40,7 +40,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The fourteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The seventeen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios check` | `app`, `test-scripts`, then `test` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
@@ -238,27 +238,30 @@ All of it is in `MarcelCore`, with URLSession only.
   a message that found the home server out of reach, so "out of reach" goes away by itself; the message waits for "Try
   again". What is on screen stays,
   with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. A phone the
-  backend no longer knows (401) is not tried again. No copy of the conversation is kept on the phone today, so an app
-  opened while the home server is out of reach shows an empty conversation until a try works. The planned copy is in
-  the next bullet.
-- **The phone's copy of the conversation (MAR-141, ADR-026: planned, not built yet).** Each paired member's phone keeps
-  the whole conversation, as the app shows it, in its own file in Application Support. The file has Apple's complete
-  file protection, so it cannot be read while the phone is locked; it is excluded from iCloud and device backups; and
-  nothing in it is ever logged. Kept: the text as shown. Not kept: what a tool returned, files, pictures, sign-ins.
-  The home server's copy is the truth, and the copy can be deleted and fetched again at any time.
-  - *Fill:* the first fill asks for the newest page, then for older pages with `before=`, one after another, until
-    the very first message is held. Later loads ask `GET /conversation?after=<latest number>&after_entry=<entry>` for
-    what came after the highest number the copy holds, and the server's `latest` gives the new highest. The answer
-    replaces what the copy holds for the range it covers. Ids are the server's.
-  - *Out of reach:* the app opens on the copy at once, with the same "out of reach" sign as today. When the server
-    answers, what is new is added, with no jump of the place being read and nothing shown twice. Scrolling up goes
-    through the copy first and asks the server only for pages the copy does not hold.
+  backend no longer knows (401) is not tried again. An app opened while the home server is out of reach shows the
+  phone's own copy of the conversation, which the next bullet describes.
+- **The phone's copy of the conversation (MAR-141, ADR-026).** Each paired member's phone keeps the whole
+  conversation, as the app shows it, in one file: `Conversation/conversation.json` in the app's Application Support.
+  The file has Apple's complete file protection, so it cannot be read while the phone is locked; it is excluded from
+  iCloud and device backups; and nothing in it is logged. Kept: the text as shown. Not kept: what a tool returned,
+  files, pictures, sign-ins. The home server's copy is the truth. The code is `KeepingTransport.swift` (when to load
+  and what to ask) and `ConversationCopy.swift` (what is held, and the file).
+  - *Fill:* the first load asks for the newest page and shows it. Then, in the background, the app asks for older
+    pages with `before=`, one after another, until the very first message is held. A fill that stops half-way goes on
+    at the next load.
+  - *Later loads* ask for the newest page. Only when its `latest` differs from the copy's does the app ask
+    `GET /conversation?after=<latest number>&after_entry=<entry>` for what changed since. A message the server changed
+    replaces the one in the copy. Ids are the server's.
+  - *Out of reach:* the app opens on the copy at once, with the "out of reach" sign. When the server answers, what is
+    new is added, and nothing shows twice. Scrolling up goes through the copy first and asks the server only for pages
+    the copy does not hold. When so much is new that ten pages do not reach the copy, the part between stays open
+    until it is filled; scrolling up stops there with "Older messages did not load" while out of reach.
   - *Restore:* when the server answers `fits: false` (its numbers went back, or the entry for the number differs), the
     copy is dropped and filled again from the newest page.
-  - *Removal:* a new pairing, disconnecting, or another member on this phone removes the copy before anything else is
-    shown. A message of one member never shows in another member's conversation.
+  - *Removal:* disconnecting deletes the file. A file of another pairing is deleted before anything of it is shown.
   - *Damaged:* a copy that cannot be read or decoded counts as none and is fetched again.
-  - *A message waiting to be sent (MAR-98)* keeps its own place in the conversation and is not stored twice in the copy.
+  - *A message waiting to be sent, or for the phone's own answer,* is not in the copy; it has its own place, below.
+  - *While the phone is locked* the file cannot be written either. What was missed is written at the next load.
 - **A message.** `POST /agent`, read as AG-UI events (`AGUI.swift`). The reader is a plain function over the
   event lines and is tested on streams recorded from a real marcel-agent (`MarcelCore/Tests/MarcelCoreTests/Fixtures`).
 - **A dropped connection.** When the stream stops before the turn is over, the app asks `GET /agent`, which replays
@@ -351,7 +354,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: fourteen fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: seventeen fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

@@ -830,10 +830,12 @@ def opened_out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.restart()
     t.see("Marcel, out of reach")
-    t.back_in_reach()
-    t.see("You said: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
-    t.not_see("out of reach")
+    t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.see("You said: Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
     t.see("Marcel, out of reach")
@@ -846,6 +848,37 @@ def opened_out_of_reach(t: Tester) -> None:
     t.see("Heard 2. Last: Are you back")
     t.see("You said: Nora has swimming at five")
     t.not_see("That didn't work")
+
+
+WHILE_AWAY = "The bins go out tonight."
+"""What reaches the conversation while the home server is out of the phone's reach."""
+
+
+def read_out_of_reach(t: Tester) -> None:
+    t.paired()
+    assert t.backend is not None
+    t.send(FIRST_NOTE)
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    for number in range(2, FIND_OLD + 1):
+        t.send(f"Note number {number}")
+        t.see(f"Heard {number}. Last: Note number {number}")
+    t.phone.sleep(LOADED)
+    t.out_of_reach()
+    t.restart()
+    t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
+    t.see("Marcel, out of reach")
+    t.out_of_sight(f"You said: {FIRST_NOTE}")
+    t.scroll_up_to(f"You said: {FIRST_NOTE}")
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    t.backend.add_note(WHILE_AWAY)
+    t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.phone.sleep(LOADED)
+    t.in_sight(f"You said: {FIRST_NOTE}")
+    t.out_of_reach()
+    t.restart()
+    t.see(WHILE_AWAY)
+    t.see_once_above(WHILE_AWAY, "Message to Marcel")
 
 
 def left_during_an_answer(t: Tester) -> None:
@@ -1089,11 +1122,11 @@ JOURNEYS = [
         '"Heard 2. …" and without "That didn\'t work"', closed_while_sending,
     ),
     Journey(
-        "opened-out-of-reach", "The conversation comes back by itself with the home server", "Paired, in the conversation",
+        "opened-out-of-reach", "Opened without the home server, and in reach again by itself", "Paired, in the conversation",
         'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
         'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
-        '"out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then '
-        '"Heard 2. Last: Are you back"', opened_out_of_reach,
+        '"Heard 1. …" with "out of reach", which goes away without touching anything. The second time "Heard 1. …" '
+        'too, then "Heard 2. Last: Are you back"', opened_out_of_reach,
     ),
     Journey(
         "left-during-an-answer", "Leaving the app during an answer and coming back", "Paired, in the conversation",
@@ -1124,6 +1157,14 @@ JOURNEYS = [
         "and let go, the last three after a scroll up first; the spring back is recorded each time",
         "Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of "
         "the spring back is kept under .build/journeys/bounce, with a sheet of them", bounce_past_the_end,
+    ),
+    Journey(
+        "read-out-of-reach", "The whole conversation can be read without the home server", "Paired, in the conversation",
+        f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more; the home server goes out of reach; close and open the app, scroll '
+        f'up; the note "{WHILE_AWAY}" reaches the conversation; the home server comes back, goes out of reach; close '
+        "and open the app",
+        f'The newest messages with "out of reach"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
+        "the home server is back; after opening again the note, once", read_out_of_reach,
     ),
 ]
 
