@@ -271,7 +271,6 @@ def _member(member_id: str, role: str) -> dict[str, str]:
         'name': member_id.title(),
         'role': role,
         'token_sha256': hash_token(f'{member_id}-app'),
-        'connections_token': f'{member_id}-connections',
     }
 
 
@@ -642,7 +641,6 @@ def test_loading_the_line_of_a_service_that_came_up_meanwhile_says_its_groups_fo
     ben = MemberDeps(
         member_id='ben',
         role='member',
-        connections_token='',
         daily_budget_usd=None,
         assistant=Assistant(),
     )

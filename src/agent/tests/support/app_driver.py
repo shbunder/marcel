@@ -43,8 +43,8 @@ from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
 
 FAMILY = (
-    Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), 'ann-gateway-token', None),
-    Member('ben', 'Ben', 'member', hash_token('ben-app-token'), 'ben-gateway-token', Decimal('2.50')),
+    Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), None),
+    Member('ben', 'Ben', 'member', hash_token('ben-app-token'), Decimal('2.50')),
 )
 
 
@@ -197,7 +197,7 @@ class AppDriver:
 
     def add_member(self, name: str) -> str:
         """What the owner does: add someone to the family. Returns the pairing link the command shows."""
-        code = self.family.add(name=name, connections_token=f'{name.lower()}-gateway-token')
+        code = self.family.add(name=name)
         return pairing_link(ADDRESS, code)
 
     def pair(self, link: str) -> str:
@@ -394,13 +394,12 @@ def start_marcel(
     settings: Settings | None = None,
     *,
     kit: Callable[[Notes], KitService] | None = None,
-    kits: Sequence[Callable[[Notes], KitService]] = (),
     run_jobs_every: float | None = None,
     window: int | None = None,
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
-    given the notes marcel-agent signs with. Left out, the family has none. `kits`: several, in order.
+    given the notes marcel-agent signs with. Left out, the family has none.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
     known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does."""
@@ -459,7 +458,7 @@ def start_marcel(
         notes=notes,
         conversations=conversations,
         push=Push(PushAddresses(Path(tempfile.mkdtemp()) / 'push.json'), apple),
-        services=[make(notes) for make in ([] if kit is None else [kit]) + list(kits)],
+        services=[] if kit is None else [kit(notes)],
     )
     app.state.tasks.clock = clock
     # Entering the client keeps one event loop for the whole test, as the real server has, so a

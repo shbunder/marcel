@@ -214,7 +214,7 @@ def test_the_public_key_connection_services_check_notes_with_is_published(marcel
 
 def test_a_phone_that_pairs_is_told_the_name_and_tone_of_its_members_assistant(marcel: AppDriver) -> None:
     juno = Assistant('Juno', 'warm', 'frog-00k8-0jeq')
-    code = marcel.family.add(name='Cas', connections_token='cas-gateway', assistant=juno)
+    code = marcel.family.add(name='Cas', assistant=juno)
 
     answer = marcel.client.post('/pair', json={'code': code}).json()
 

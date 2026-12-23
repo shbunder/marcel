@@ -39,14 +39,12 @@ pytestmark = pytest.mark.anyio
 ANN = MemberDeps(
     member_id='ann',
     role='owner',
-    connections_token='ann-gateway',
     daily_budget_usd=Decimal('5'),
     assistant=Assistant(),
 )
 BEN = MemberDeps(
     member_id='ben',
     role='member',
-    connections_token='ben-gateway',
     daily_budget_usd=None,
     assistant=Assistant('Juno', 'playful'),
 )
@@ -394,12 +392,11 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
 
 def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
     robin = Assistant(name='Robin', tone='warm')
-    ben = Member('ben', 'Ben', 'member', 'hash', 'ben-gateway', Decimal('2.50'), assistant=robin)
+    ben = Member('ben', 'Ben', 'member', 'hash', Decimal('2.50'), assistant=robin)
 
     assert MemberDeps.of(ben) == MemberDeps(
         member_id='ben',
         role='member',
-        connections_token='ben-gateway',
         daily_budget_usd=Decimal('2.50'),
         assistant=Assistant(name='Robin', tone='warm'),
         name='Ben',
