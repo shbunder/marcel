@@ -149,7 +149,7 @@ You can open the files with ordinary tools, for example to read a member's notes
 marcel-agent first if you want to change anything (`docker compose stop marcel-agent`).
 
 Keep the folder readable by you only (mode 700). It contains every conversation, the key files, and
-each member's gateway token in `family.json`.
+the signing key that proves to the connection service who is calling.
 
 Contents:
 
@@ -337,23 +337,24 @@ it), and leaves nothing behind when it fails halfway.
 
 ## The connection service
 
-Marcel reaches every outside service through a connection service. Each member's own token
-for it goes in `family.json`.
+Marcel reaches every outside service through the family's one connection service, built with the
+connection kit (`src/kit`, ADR-016). Nothing of it is kept in `family.json`.
 
 `docker compose up` only starts marcel-agent. You run the connection service separately, and
-marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7430 on the server, which
-is where the older Harry runs on the owner's server.
+marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7430 on the server.
 
-### A service built with the connection kit
-
-A family can run its own connection service, built with the kit in `src/kit`. How to make one
-and run it here: [Make your family's connection service](make-your-family-service.md).
 Point marcel-agent at it with two settings in `.env.local`:
 
 | Setting | Value |
 |---|---|
-| `MARCEL_CONNECTIONS_URL` | The service's MCP address, for example `http://family-kit:7430/mcp` |
-| `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)` |
+| `MARCEL_CONNECTIONS_URL` | The service's MCP address, for example `http://family-kit:7440/mcp` |
+| `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Required: marcel-agent does not start without it |
+
+How to make the service and run it here: [Make your family's connection service](make-your-family-service.md).
+Every call to it carries a note signed by marcel-agent that names the member and the service's name.
+
+`MARCEL_CONNECTIONS` is no longer read. A settings file that still has it stops marcel-agent from
+starting, with one sentence saying what to change. Remove that line from `.env.local` and start again.
 
 The app's connection screens go through marcel-agent, which forwards these requests to the service
 with a signed note that names the member:
@@ -371,9 +372,6 @@ with a signed note that names the member:
   `/connections`. The service must serve both from there; the kit does.
 - The app gets the service's responses unchanged. If the service does not respond within 20 seconds,
   the app gets status 503 with a one-sentence explanation.
-- With several kit services (next section), the app gets one list of all their connections,
-  and every other request goes to the service the connection belongs to.
-- Without a kit service, the app shows no connections.
 - These requests do not go through the AI.
 
 The family's service stores the sign-ins, and marcel-agent has no copy of them. Set
@@ -381,49 +379,7 @@ The family's service stores the sign-ins, and marcel-agent has no copy of them. 
 stored in) in that service's own environment. Keep a copy of the key, because without it every member
 has to sign in again.
 
-### Two connection services side by side
-
-marcel-agent can use more than one connection service at once, which helps when you move from one to
-another. On the owner's server, for example, the older Harry uses each member's own connections token
-and is being replaced by a Harry built with the kit. During the move, Marcel can get weather, news and
-calendar from the new one while reMarkable, Slack and the morning page still come from the old one.
-
-Keep the old service where it is, and add the new one in `MARCEL_CONNECTIONS` in `.env.local`:
-
-```bash
-# The older Harry, as before: no name, so each member's own connections token goes with each call.
-export MARCEL_CONNECTIONS_URL=http://host.docker.internal:7430/mcp
-export MARCEL_CONNECTIONS_SERVICE=
-# The new Harry, built with the kit: its MCP address, and its name as in Service('harry', ...).
-export MARCEL_CONNECTIONS='[{"url": "http://host.docker.internal:7440/mcp", "service": "harry"}]'
-```
-
-Use the new Harry's real address and name. Keep the single quotes around the list. The new Harry
-also needs marcel-agent's public key, as in [Make your family's connection service](make-your-family-service.md).
-Then restart the agent: `docker compose up -d marcel-agent`.
-
-The service in the two older settings comes first, followed by the ones in `MARCEL_CONNECTIONS` in the
-order you list them. Each entry is `{"url": ..., "service": ...}`. Leave `"service"` out or empty for a
-service that uses each member's own token. You can have at most one of those.
-
-marcel-agent does not start, and gives the reason in its log, if the list has the wrong format, if an
-address does not start with `http://` or `https://`, if an address or a kit service's name appears
-twice, or if two services have no name.
-
-Two services may have a tool with the same name, such as the weather. Marcel then uses the one from the
-kit service. If both are kit services, it uses the one listed first. The log mentions once which tool
-was left out. This means you don't have to change any setting here each time a connection moves to the
-new Harry.
-
-If one service is down, Marcel keeps answering with the tools of the others and says which service is
-not responding. If it is a kit service and stays down for an hour, the owner is told (next section).
-
-The app lists the connections of all kit services that respond and shows which service each belongs to.
-The older Harry has no connection screens, so its connections are not in the list.
-
-When the move is done, point the two older settings at the new Harry
-(`MARCEL_CONNECTIONS_URL` its address, `MARCEL_CONNECTIONS_SERVICE=harry`) and remove
-`MARCEL_CONNECTIONS`.
+If the service does not answer, Marcel keeps answering without its tools and says so plainly.
 
 ### What the owner is told when something stays broken
 

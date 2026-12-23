@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import replace
+from decimal import Decimal
 from html.parser import HTMLParser
 
 import pytest
@@ -10,6 +11,7 @@ from pydantic_ai.models.test import TestModel
 from marcel_agent.config import Settings
 from marcel_agent.family import Assistant
 from tests.support.app_driver import AppDriver, events_in, start_marcel
+from tests.support.cached_steps import cached_steps
 
 
 def test_the_token_must_be_sent_as_a_bearer_token(marcel: AppDriver) -> None:
@@ -212,7 +214,7 @@ def test_the_public_key_connection_services_check_notes_with_is_published(marcel
 
 def test_a_phone_that_pairs_is_told_the_name_and_tone_of_its_members_assistant(marcel: AppDriver) -> None:
     juno = Assistant('Juno', 'warm', 'frog-00k8-0jeq')
-    code = marcel.family.add(name='Cas', connections_token='cas-gateway', assistant=juno)
+    code = marcel.family.add(name='Cas', assistant=juno)
 
     answer = marcel.client.post('/pair', json={'code': code}).json()
 
@@ -356,11 +358,11 @@ def test_a_rename_in_one_members_conversation_leaves_anothers_alone(marcel: AppD
 
 
 def test_a_turn_stopped_by_the_per_turn_cap_is_not_called_todays_limit_and_can_be_tried_again() -> None:
-    """The per-turn token cap and the daily budget raise the same error; only the daily one is "today's limit"."""
-    # The cap is checked before each model request, so the turn needs a second one: here, after a tool call.
+    """The per-message dollar cap and the daily budget raise the same error; only the daily one is "today's limit"."""
+    # The cap is checked before each model request, so the message needs a second one: here, after a tool call.
     with (
-        start_marcel(Settings(max_tokens_per_turn=1)) as marcel,
-        marcel.agent.override(model=TestModel(call_tools=['write_memory'])),
+        start_marcel(Settings(max_usd_per_turn=Decimal('0.000001'))) as marcel,
+        marcel.agent.override(model=cached_steps(1)),
     ):
         response = marcel.post_turn('Remember this', token='ann-app-token')
 

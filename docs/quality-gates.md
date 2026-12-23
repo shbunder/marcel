@@ -108,8 +108,8 @@ close to 10 must be fully tested. The script is `src/agent/factory/crap.py`.
 Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 
 1. marcel-agent has layers, from top to bottom: start-up, the app's endpoints, the code for the
-   gateway, the agent, and the basics. A lower layer may not import a higher one.
-2. The agent module may not import the gateway code or the web endpoints.
+   connection service, the agent, and the basics. A lower layer may not import a higher one.
+2. The agent module may not import the connection code or the web endpoints.
 3. Marcel may not import libraries for outside services (Google, Microsoft, Slack, mail, calendar) or
    for starting programs. That code belongs in the connection service.
 

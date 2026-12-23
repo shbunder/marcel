@@ -32,20 +32,19 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member
 from marcel_agent.jobs import Jobs
+from tests.support.cached_steps import cached_steps
 
 pytestmark = pytest.mark.anyio
 
 ANN = MemberDeps(
     member_id='ann',
     role='owner',
-    connections_token='ann-gateway',
     daily_budget_usd=Decimal('5'),
     assistant=Assistant(),
 )
 BEN = MemberDeps(
     member_id='ben',
     role='member',
-    connections_token='ben-gateway',
     daily_budget_usd=None,
     assistant=Assistant('Juno', 'playful'),
 )
@@ -91,12 +90,22 @@ async def test_what_one_member_stores_in_memory_stays_out_of_anothers() -> None:
     assert all(path.startswith('ann/') for path in written)
 
 
-async def test_a_turn_that_uses_too_many_tokens_is_stopped() -> None:
-    settings = Settings(max_tokens_per_turn=1)
+async def test_a_message_of_20_steps_on_a_cached_conversation_ends_normally() -> None:
+    # 20 steps, each reading 140,000 tokens from the cache: about a dollar, which the per-message limit allows.
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    with agent.override(model=cached_steps(20)):
+        result = await agent.run('Hi', deps=ANN)
+
+    assert result.output == 'Done'
+
+
+async def test_a_message_that_runs_away_is_stopped_at_the_per_message_limit() -> None:
+    settings = Settings(max_usd_per_turn=Decimal('0.10'))
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
 
-    # The budget is checked before each model request, so the turn needs a second one: here, after a tool call.
-    with agent.override(model=TestModel(call_tools=['write_memory'])), pytest.raises(SpendLimitExceeded):
+    # The cap is checked before each model request, so the message is stopped partway through its steps.
+    with agent.override(model=cached_steps(20)), pytest.raises(SpendLimitExceeded, match="Budget 'turn' "):
         await agent.run('Hi', deps=ANN)
 
 
@@ -112,13 +121,13 @@ async def test_a_member_with_no_budget_left_is_stopped_before_the_model_is_calle
 
 
 def test_the_daily_budget_is_counted_per_member_and_the_turn_budget_per_turn() -> None:
-    settings = Settings(max_tokens_per_turn=1234)
+    settings = Settings(max_usd_per_turn=Decimal('1.25'))
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
 
     daily, turn = _capability(agent, SpendLimits).budgets
 
     assert (daily.name, daily.window, daily.usd, daily.scope) == ('daily', 'day', daily_budget, member_id)
-    assert (turn.name, turn.window, turn.tokens, turn.scope) == ('turn', 'run', 1234, None)
+    assert (turn.name, turn.window, turn.usd, turn.tokens, turn.scope) == ('turn', 'run', Decimal('1.25'), None, None)
 
 
 def test_old_history_is_summarised_at_the_configured_size() -> None:
@@ -383,12 +392,11 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
 
 def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
     robin = Assistant(name='Robin', tone='warm')
-    ben = Member('ben', 'Ben', 'member', 'hash', 'ben-gateway', Decimal('2.50'), assistant=robin)
+    ben = Member('ben', 'Ben', 'member', 'hash', Decimal('2.50'), assistant=robin)
 
     assert MemberDeps.of(ben) == MemberDeps(
         member_id='ben',
         role='member',
-        connections_token='ben-gateway',
         daily_budget_usd=Decimal('2.50'),
         assistant=Assistant(name='Robin', tone='warm'),
         name='Ben',

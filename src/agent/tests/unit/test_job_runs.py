@@ -26,7 +26,6 @@ from pydantic_ai.toolsets import FunctionToolset
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MemberDeps
 from marcel_agent.config import Settings
-from marcel_agent.connections import members_token
 from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, JOB_UNSURE, NEEDS_YOU, job_note_in
 from marcel_agent.jobs import UnreadableJobsError
 from tests.support.app_driver import AppDriver, start_marcel, turn_body
@@ -1348,8 +1347,8 @@ def test_each_members_job_runs_with_their_own_memory_and_connections() -> None:
 
     @mailbox.tool
     def whose_mailbox(ctx: RunContext[MemberDeps]) -> str:
-        """A connection: it knows the caller by the token a gateway is sent."""
-        return members_token(ctx)
+        """A connection: it knows the caller by the member the turn runs for."""
+        return ctx.deps.member_id
 
     async def looks_around(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
         returned = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
@@ -1375,8 +1374,8 @@ def test_each_members_job_runs_with_their_own_memory_and_connections() -> None:
             marcel.run_due_jobs()
 
         assert notes_of_both(marcel) == {
-            'ann': [f'ann-gateway-token: {[secrets[0]]}'],
-            'ben': [f'ben-gateway-token: {[secrets[1]]}'],
+            'ann': [f'ann: {[secrets[0]]}'],
+            'ben': [f'ben: {[secrets[1]]}'],
         }
 
 
