@@ -437,8 +437,8 @@ An image that names its commit is built from main, in a clean copy, whatever is 
 | `make image` | Builds the image of the newest main |
 | `make image COMMIT=1a2b3c4d` | Builds the image of that commit, which must be on main |
 
-`make land` does this by itself on the home server when `src/agent` or `src/kit` changed since the last
-image. The image is called `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest commit that has
+`make promote` does this on the home server when `src/agent` or `src/kit` changed since the last image,
+after main has moved. `make land` (onto `next`) builds nothing. The image is called `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest commit that has
 one. To see them, and the commit and build date of one:
 
 ```sh
