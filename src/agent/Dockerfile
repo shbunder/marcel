@@ -31,4 +31,6 @@ ENV MARCEL_COMMIT=$MARCEL_COMMIT
 VOLUME /data
 EXPOSE 7420
 
-CMD ["/app/.venv/bin/uvicorn", "marcel_agent.main:build", "--factory", "--host", "0.0.0.0", "--port", "7420"]
+# A stop does not wait longer than 5 seconds for phones that are still connected (MAR-164): uvicorn ends their
+# connections then. Without it a stop would wait for every open phone to hang up.
+CMD ["/app/.venv/bin/uvicorn", "marcel_agent.main:build", "--factory", "--host", "0.0.0.0", "--port", "7420", "--timeout-graceful-shutdown", "5"]

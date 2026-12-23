@@ -35,6 +35,7 @@ One continuous conversation per member, kept on the server. The phone is shown a
 | `GET /conversation?limit=50` | The newest part of the conversation (`limit`: 1 to 200 stored messages). Nothing is asked of the model |
 | `GET /conversation?limit=50&before=<older>` | The part just before the one that `older` names. Pass the `older` of an earlier answer to go back to the very first message |
 | `GET /conversation?after=<number>&after_entry=<entry>` | Only the changes after `number` (`after` 0 or more; `after_entry` is the entry that number put in the app's copy). `limit` and `before` are not used. See below |
+| `GET /conversation/changes` | A stream of server-sent events that stays open while the app is open. Sends `changed` with `{"number": <the newest change>}` at once, and again each time that number moves. Nothing else is sent: the app then asks `GET /conversation?after=` for what it has not shown. Ends when the app's token is taken back or the server stops |
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
 | `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
@@ -57,6 +58,11 @@ The changes are numbered in order. An app keeps the number of the last change it
 - `latest`: as above;
 - `changes`: each change in order, with `number`, `op` and `entry`. An `add` carries the entry's `messages`
   and `times`; a `remove` carries only the ids of the messages it showed.
+
+The stream `GET /conversation/changes` is the live half: a phone that has it open is told of a change to the
+conversation within about a second, whichever phone made it. It carries only the number, and nothing is kept for a
+phone that is away: on the next start it asks with `after` as above. A stop of the server does not wait for open
+phones; the image ends their connections after five seconds (`--timeout-graceful-shutdown`).
 
 A message that arrives twice (the same ids) is not answered twice. A second `POST /agent` while the
 previous turn is still running is refused.
