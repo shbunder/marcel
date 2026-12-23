@@ -238,8 +238,27 @@ All of it is in `MarcelCore`, with URLSession only.
   a message that found the home server out of reach, so "out of reach" goes away by itself; the message waits for "Try
   again". What is on screen stays,
   with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. A phone the
-  backend no longer knows (401) is not tried again. No copy of the conversation is kept on the phone, so an app opened
-  while the home server is out of reach shows an empty conversation until a try works.
+  backend no longer knows (401) is not tried again. No copy of the conversation is kept on the phone today, so an app
+  opened while the home server is out of reach shows an empty conversation until a try works. The planned copy is in
+  the next bullet.
+- **The phone's copy of the conversation (MAR-141, ADR-026: planned, not built yet).** Each paired member's phone keeps
+  the whole conversation, as the app shows it, in its own file in Application Support. The file has Apple's complete
+  file protection, so it cannot be read while the phone is locked; it is excluded from iCloud and device backups; and
+  nothing in it is ever logged. Kept: the text as shown. Not kept: what a tool returned, files, pictures, sign-ins.
+  The home server's copy is the truth, and the copy can be deleted and fetched again at any time.
+  - *Fill:* the first fill asks for the newest page, then for older pages with `before=`, one after another, until
+    the very first message is held. Later loads ask `GET /conversation?after=<latest number>&after_entry=<entry>` for
+    what came after the highest number the copy holds, and the server's `latest` gives the new highest. The answer
+    replaces what the copy holds for the range it covers. Ids are the server's.
+  - *Out of reach:* the app opens on the copy at once, with the same "out of reach" sign as today. When the server
+    answers, what is new is added, with no jump of the place being read and nothing shown twice. Scrolling up goes
+    through the copy first and asks the server only for pages the copy does not hold.
+  - *Restore:* when the server answers `fits: false` (its numbers went back, or the entry for the number differs), the
+    copy is dropped and filled again from the newest page.
+  - *Removal:* a new pairing, disconnecting, or another member on this phone removes the copy before anything else is
+    shown. A message of one member never shows in another member's conversation.
+  - *Damaged:* a copy that cannot be read or decoded counts as none and is fetched again.
+  - *A message waiting to be sent (MAR-98)* keeps its own place in the conversation and is not stored twice in the copy.
 - **A message.** `POST /agent`, read as AG-UI events (`AGUI.swift`). The reader is a plain function over the
   event lines and is tested on streams recorded from a real marcel-agent (`MarcelCore/Tests/MarcelCoreTests/Fixtures`).
 - **A dropped connection.** When the stream stops before the turn is over, the app asks `GET /agent`, which replays
