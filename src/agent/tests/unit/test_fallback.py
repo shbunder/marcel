@@ -53,9 +53,7 @@ from tests.support.app_driver import events_in, start_marcel
 
 pytestmark = pytest.mark.anyio
 
-ANN = MemberDeps(
-    member_id='ann', role='owner', connections_token='ann-gateway', daily_budget_usd=None, assistant=Assistant()
-)
+ANN = MemberDeps(member_id='ann', role='owner', daily_budget_usd=None, assistant=Assistant())
 
 MAIN = 'anthropic:claude-opus-5-5'
 SAME_PROVIDER = 'anthropic:claude-opus-4-8'

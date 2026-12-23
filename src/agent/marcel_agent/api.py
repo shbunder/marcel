@@ -23,7 +23,6 @@ from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
     NO_SUCH_ENTRY,
-    ConnectionScreens,
     KitService,
     Relayed,
     a_connection_id,
@@ -122,9 +121,8 @@ def create_app(
     push: Push,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
-    """`services`: the family's connection services built with the kit, in the order they are listed.
-    Each one's tools are read once when the server starts, before the first request is answered. The
-    app's connection screens are relayed to them all.
+    """`services`: the family's connection service built with the kit, if it has one. Its tools are read once
+    when the server starts, before the first request is answered. The app's connection screens are relayed to it.
 
     `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
     key it keeps the phones' addresses and sends nothing."""
@@ -171,7 +169,7 @@ def create_app(
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
-    app.include_router(_connection_screens(family, ConnectionScreens(services) if services else None))
+    app.include_router(_connection_screens(family, services[0] if services else None))
     return app
 
 
@@ -187,43 +185,44 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
 
 @dataclass(frozen=True)
 class _Relay:
-    """Sends the app's connection screens on to the family's connection services, for the member asking."""
+    """Sends the app's connection screens on to the family's connection service, for the member asking."""
 
     family: FamilyFile
-    screens: ConnectionScreens | None
+    service: KitService | None
 
     async def listed(self, credentials: _Credentials) -> Response:
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'connections': []})
-        return _sent(await self.screens.listed(member=member.id, role=member.role))
+        return _sent(await self.service.screens('/connections', member=member.id, role=member.role))
 
     async def change(
         self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
     ) -> Response:
         """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'error': _NO_SERVICE}, status_code=404)
         if not a_connection_id(connection):
             return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
         if not names_fit:
             return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
         body = await request.body()
-        return _sent(await self.screens.changed(connection, action, member=member.id, role=member.role, body=body))
+        path = f'/connections/{connection}/{action}'
+        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body))
 
 
 def _sent(relayed: Relayed) -> Response:
     return Response(relayed.content, status_code=relayed.status, media_type='application/json')
 
 
-def _connection_screens(family: FamilyFile, screens: ConnectionScreens | None) -> APIRouter:
+def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRouter:
     """The app's connection screens, relayed to the family's connection services for the member.
 
     Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
     """
     door = APIRouter()
-    relay = _Relay(family, screens)
+    relay = _Relay(family, service)
 
     @door.get('/connections')
     async def connections(credentials: _Credentials) -> Response:
