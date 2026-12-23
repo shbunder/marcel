@@ -13,12 +13,14 @@ library's own "Approve tool(arguments)?".
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent, RunFinishedEvent
+from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent
+from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import NativeToolReturnPart
+from pydantic_ai.tools import ToolApproved
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
-from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome
+from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome, resume_entry_to_approval
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.agent import TURN_BUDGET
@@ -28,6 +30,28 @@ _log = logging.getLogger(__name__)
 
 class TookTooLongError(Exception):
     """A turn ran past its time limit. Its text is written for the member."""
+
+
+_MAY_HAVE_BEEN_DONE = (
+    "Something went wrong on Marcel's side, so this was not finished. What you said yes to may have been done, "
+    'and it will not be done again.'
+)
+
+
+def questions_said_yes(run: object) -> list[str]:
+    """The ids of the questions this request says yes to, as the model library reads the answers. A malformed
+    answer is left to the library, which ends the run with an error. Not a run, nothing is said yes."""
+    if not isinstance(run, RunAgentInput):
+        return []
+    said_yes: list[str] = []
+    for entry in run.resume or []:
+        try:
+            approval = resume_entry_to_approval(entry)
+        except UserError:
+            continue
+        if isinstance(approval, ToolApproved):
+            said_yes.append(entry.interrupt_id)
+    return said_yes
 
 
 def plainly(error: Exception) -> tuple[str, str]:
@@ -57,6 +81,9 @@ class _PlainEventStream(AGUIEventStream):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         code, sentence = plainly(error)
+        # A yes to a question may have been carried out before the turn failed (MAR-200).
+        if code == 'failed' and questions_said_yes(self.run_input):
+            sentence = _MAY_HAVE_BEEN_DONE
         if code == 'failed':
             _log.error('A turn ended with an error', exc_info=error)
         # The library writes the error event from the error's text, so it is handed the sentence.

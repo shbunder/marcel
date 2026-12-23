@@ -25,7 +25,16 @@ from pydantic_ai.exceptions import (
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
 )
-from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
+from pydantic_ai.messages import (
+    INTERRUPTED_TOOL_RETURN_CONTENT,
+    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
+    InstructionPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models import ModelRequestContext, parse_model_id
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.providers import Provider, infer_provider_class
@@ -145,6 +154,84 @@ class AnnounceAssistant(AbstractCapability[MemberDeps]):
 
 def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
     return InstructionPart(ctx.deps.block(), on_change='append')
+
+
+MAY_HAVE_BEEN_DONE = (
+    'The tool call was interrupted before its result was known, so what it did may have been done. '
+    'Do not run it again unless the member asks.'
+)
+"""What the model is told of a tool call that was cut off: the library's own words only say it was interrupted,
+which invites sending the action again (MAR-200)."""
+
+
+class SaysWhenAnActionMayBeDone(AbstractCapability[MemberDeps]):
+    """A tool call cut off before its result has no result. The model library closes such a call only after the
+    hooks run, with a placeholder that says only that it was interrupted, which invites sending the action again.
+    What the call did is not known, so the model is sent a closing return that says it may have been done instead.
+    Changes what the model is sent for this request only; the stored conversation is not touched."""
+
+    async def before_model_request(
+        self, ctx: RunContext[MemberDeps], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        request_context.messages = _said_may_have_been_done(request_context.messages)
+        return request_context
+
+
+def _closed_as_interrupted(part: object) -> bool:
+    return (
+        isinstance(part, ToolReturnPart)
+        and bool(part.metadata and part.metadata.get(SYNTHESIZED_TOOL_RETURN_METADATA_KEY))
+        and part.content == INTERRUPTED_TOOL_RETURN_CONTENT
+    )
+
+
+def _said_may_have_been_done(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """Every call a response made and no request answered, once the next request follows it, is closed with a
+    return that says it may have been done. The last response is left alone: its calls may still be answered."""
+    answered = {
+        part.tool_call_id
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    }
+    told: list[ModelMessage] = []
+    previous: ModelMessage | None = None
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            message = _request_told(message, previous, answered)
+        told.append(message)
+        previous = message
+    return told
+
+
+def _request_told(request: ModelRequest, previous: ModelMessage | None, answered: set[str]) -> ModelRequest:
+    """The request with its cut-off returns reworded, and closing returns first for the calls of the response before."""
+    parts = [
+        _reworded(part) if isinstance(part, ToolReturnPart) and _closed_as_interrupted(part) else part
+        for part in request.parts
+    ]
+    if isinstance(previous, ModelResponse):
+        closing = [_closing_return(call, previous) for call in previous.tool_calls if call.tool_call_id not in answered]
+        parts = [*closing, *parts]
+    # Only a request that changes is built again: building one runs its checks once more.
+    return request if parts == request.parts else replace(request, parts=parts)
+
+
+def _closing_return(call: ToolCallPart, response: ModelResponse) -> ToolReturnPart:
+    return ToolReturnPart(
+        tool_name=call.tool_name,
+        content=MAY_HAVE_BEEN_DONE,
+        tool_call_id=call.tool_call_id,
+        tool_kind=call.tool_kind,
+        metadata={SYNTHESIZED_TOOL_RETURN_METADATA_KEY: True},
+        timestamp=response.timestamp,
+        outcome='interrupted',
+    )
+
+
+def _reworded(part: ToolReturnPart) -> ToolReturnPart:
+    return replace(part, content=MAY_HAVE_BEEN_DONE)
 
 
 @dataclass(kw_only=True)
@@ -518,6 +605,8 @@ def build_agent(
         ToolOutputLimits(store=MemberLongResults()),
         # Tokens per answer by how they are billed, in the server's log.
         LogUsage(),
+        # A tool call that was cut off may already have done what it was for (MAR-200).
+        SaysWhenAnActionMayBeDone(),
     ]
     if kept.jobs is not None:
         capabilities.append(KeepJobs(jobs=kept.jobs))

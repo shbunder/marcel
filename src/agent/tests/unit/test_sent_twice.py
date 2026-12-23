@@ -1,14 +1,17 @@
 """MAR-110: a request that reaches Marcel twice loses nothing already said, and is not carried out again."""
 
+import asyncio
 import errno
 import logging
 import os
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Generator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx2 import Response
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from marcel_agent import sent_before
@@ -209,6 +212,129 @@ def test_the_same_yes_twice_sends_one_mail(marcel: AppDriver) -> None:
 
     assert len(marcel.outbox) == 1
     assert again.text == first.text
+
+
+async def _breaks(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """The model's service goes down after the mail went out."""
+    raise RuntimeError('the model went away')
+
+
+async def _breaks_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    raise RuntimeError('the model went away')
+    yield ''  # pragma: no cover
+
+
+async def _hangs(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    await asyncio.Event().wait()
+    raise AssertionError('never reached')  # pragma: no cover
+
+
+async def _hangs_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    # The first words come out, then the model never finishes, as a time limit is tested against.
+    yield 'Sending. '
+    await asyncio.Event().wait()
+    yield ''  # pragma: no cover
+
+
+BROKEN = FunctionModel(_breaks, stream_function=_breaks_stream, model_name='broken')
+STUCK = FunctionModel(_hangs, stream_function=_hangs_stream, model_name='stuck')
+
+
+def _yes_body(question: str) -> dict[str, Any]:
+    """The app's answer to a question: no message, the question's id, and a run id of its own."""
+    body = turn_body('')
+    body['messages'] = []
+    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': True}}]
+    return body
+
+
+def _yes(marcel: AppDriver, question: str) -> Response:
+    """The member's yes, as a new request sends it: with a new run id."""
+    return marcel.client.post('/agent', json=_yes_body(question), headers=ANN)
+
+
+MAY_HAVE_BEEN_DONE = 'may have been done'
+
+
+def test_a_yes_whose_turn_failed_after_the_mail_went_out_is_not_carried_out_again(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    with marcel.agent.override(model=BROKEN):
+        failed = _yes(marcel, question)
+        again = _yes(marcel, question)
+
+    assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
+    assert len(marcel.outbox) == 1
+    assert MAY_HAVE_BEEN_DONE in failed.text
+    assert MAY_HAVE_BEEN_DONE in again.text
+
+
+def test_a_yes_whose_turn_took_too_long_after_the_mail_went_out_is_not_carried_out_again(
+    settings: Settings,
+) -> None:
+    ten_minutes = 600
+    with start_marcel(
+        Settings(model=settings.model, fallback_model='none', max_seconds_per_turn=ten_minutes)
+    ) as marcel:
+        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
+        marcel.patience.seconds = 60
+        question = marcel.ask_marcel_to_send_a_mail('ann')
+        # The mail goes out on the yes; the scripted reply after it stays mid-sentence, as the time-limit test does.
+        marcel.model.hold()
+        arrived = ''
+        with marcel.client.stream('POST', '/agent', json=_yes_body(question), headers=ANN) as started:
+            for piece in started.iter_text():
+                arrived += piece
+                if 'TEXT_MESSAGE_CONTENT' in arrived:
+                    break
+        marcel.let_the_server_wait(ten_minutes)
+        stuck = marcel.get_turn(token='ann-app-token')
+        again = _yes(marcel, question)
+
+    assert events_in(stuck.text)[-1]['type'] == 'RUN_ERROR'
+    assert len(marcel.outbox) == 1
+    assert MAY_HAVE_BEEN_DONE in stuck.text
+    assert MAY_HAVE_BEEN_DONE in again.text
+
+
+def test_a_yes_cut_off_by_a_restart_after_the_mail_went_out_is_not_carried_out_again(
+    marcel: AppDriver, settings: Settings
+) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.model.hold()
+    # The mail goes out before Marcel's first words, which are waited for before the server stops.
+    arrived = ''
+    with marcel.client.stream('POST', '/agent', json=_yes_body(question), headers=ANN) as started:
+        for piece in started.iter_text():
+            arrived += piece
+            if 'TEXT_MESSAGE_CONTENT' in arrived:
+                break
+
+    with start_marcel(settings) as restarted:
+        again = _yes(restarted, question)
+
+    assert len(marcel.outbox) == 1
+    assert restarted.outbox == []
+    assert (again.status_code, MAY_HAVE_BEEN_DONE in again.text) == (409, True)
+
+
+def test_when_the_member_types_after_a_yes_that_failed_the_model_is_told_it_may_have_been_done(
+    marcel: AppDriver,
+) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    with marcel.agent.override(model=BROKEN):
+        _yes(marcel, question)
+
+    marcel.say('ann', 'Other')
+
+    told = [
+        part.content
+        for message in marcel.model.sent[-1][1]
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
+    assert any(MAY_HAVE_BEEN_DONE in str(content) for content in told)
+    assert not any('interrupted before a result' in str(content) for content in told)
 
 
 def test_a_message_from_before_the_fingerprints_is_known_too(marcel: AppDriver, tmp_path: Path) -> None:

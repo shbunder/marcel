@@ -30,7 +30,7 @@ from marcel_agent.connections import (
 )
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
-from marcel_agent.errors import PlainAdapter, TookTooLongError
+from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_said_yes
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
@@ -267,7 +267,9 @@ def _took_too_long(_: RunCancelled) -> None:
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
+    raise TookTooLongError(
+        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
+    )
 
 
 def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
@@ -326,6 +328,7 @@ def _deps(member: Member) -> MemberDeps:
 
 
 _HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
+_ANSWER_HAD_BEFORE = 'Marcel already acted on this yes, and what it was for may have been done. It was not done again.'
 _CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
 
 
@@ -352,9 +355,12 @@ class _Conversation:
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
-        ids = {run.run_id, *new}
+        # A yes to a question carries no message: the question's own id stands for it (MAR-200). A yes that was had
+        # before is not carried out again, whatever run id the app sends it with. A no carries out nothing.
+        asked = questions_said_yes(run)
+        ids = {run.run_id, *new, *asked}
         # What says which turn this is. A client may send along an earlier message whose turn failed.
-        own = {run.run_id, *new[:1]}
+        own = {run.run_id, *new[:1], *asked}
         # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
@@ -363,7 +369,7 @@ class _Conversation:
             return StreamingResponse(latest.follow(), media_type=latest.media_type)
         try:
             if answered or self.sent_before.begun(self.member_id, self.id, own):
-                raise HTTPException(status_code=409, detail=_HAD_BEFORE)
+                raise HTTPException(status_code=409, detail=_ANSWER_HAD_BEFORE if asked else _HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
             self.sent_before.begin(self.member_id, self.id, ids)
@@ -377,7 +383,7 @@ class _Conversation:
             response.body_iterator,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=frozenset(new),
+            message_ids=frozenset({*new, *asked}),
             when_unheard=when_unheard,
         )
         response.body_iterator = turn.follow()
