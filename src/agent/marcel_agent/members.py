@@ -12,17 +12,15 @@
 Each member's assistant has its own name (1 to 30 characters, Marcel unless given) and tone
 (plain, warm or playful; plain unless given).
 
-Adding asks for the member's connections token without showing it, and prints a link that
-pairs their phone, in a terminal also as a QR code to scan. A link works once and for 24 hours.
+Adding prints a link that pairs their phone, in a terminal also as a QR code. A link works once and for 24 hours.
 Nobody edits `family.json` by hand.
 """
 
 import argparse
-import getpass
 import os
 import shutil
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 
 from qrcode.main import QRCode
@@ -58,7 +56,7 @@ _NEEDS_THE_ADDRESS = (
 )
 
 
-def main(argv: Sequence[str] | None = None, *, ask: Callable[[str], str] = getpass.getpass) -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument('action')
     parser.add_argument('who', nargs='?')
@@ -86,7 +84,7 @@ def main(argv: Sequence[str] | None = None, *, ask: Callable[[str], str] = getpa
     elif wanted.action == 'relink':
         _relink(family, wanted.who, settings.public_url)
     else:
-        _add(family, wanted, settings.public_url, ask)
+        _add(family, wanted, settings.public_url)
 
 
 def _check(parser: argparse.ArgumentParser, wanted: argparse.Namespace) -> None:
@@ -107,17 +105,13 @@ def _says_what_changes(wanted: argparse.Namespace) -> bool:
     return any(given) or wanted.daily_budget is not None or wanted.assistant_name is not None
 
 
-def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str, ask: Callable[[str], str]) -> None:
-    connections_token = ask(f'Connections token for {wanted.who} (what you type stays hidden): ').strip()
-    if not connections_token:
-        sys.exit('Not added: a member needs a connections token')
+def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str) -> None:
     try:
         code = family.add(
             name=wanted.who,
             role=wanted.role,
             daily_budget_usd=wanted.daily_budget,
             member_id=wanted.id,
-            connections_token=connections_token,
             assistant=_assistant_wanted(wanted),
         )
     except ValueError as problem:

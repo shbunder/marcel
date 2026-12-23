@@ -464,7 +464,7 @@ async def test_apple_out_of_reach_is_logged_and_the_address_kept(
 
 
 def _member(member_id: str, *, token_sha256: str) -> Member:
-    return Member(id=member_id, name=member_id.title(), role='owner', token_sha256=token_sha256, connections_token='c')
+    return Member(id=member_id, name=member_id.title(), role='owner', token_sha256=token_sha256)
 
 
 @pytest.mark.anyio

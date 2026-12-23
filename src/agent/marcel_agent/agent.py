@@ -65,7 +65,6 @@ class MemberDeps:
 
     member_id: str
     role: Role
-    connections_token: str
     daily_budget_usd: Decimal | None
     assistant: Assistant
     # What the family calls them. Empty: the model is not told a name.
@@ -78,7 +77,6 @@ class MemberDeps:
         return cls(
             member_id=member.id,
             role=member.role,
-            connections_token=member.connections_token,
             daily_budget_usd=member.daily_budget_usd,
             assistant=member.assistant,
             name=member.name,

@@ -46,14 +46,12 @@ pytestmark = pytest.mark.anyio
 ANN = MemberDeps(
     member_id='ann',
     role='owner',
-    connections_token='ann-gateway',
     daily_budget_usd=Decimal('5'),
     assistant=Assistant(),
 )
 BEN = MemberDeps(
     member_id='ben',
     role='member',
-    connections_token='ben-gateway',
     daily_budget_usd=None,
     assistant=Assistant('Juno', 'playful'),
 )

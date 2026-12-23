@@ -1,25 +1,18 @@
 """The door to the outside world.
 
-Every connection (mail, calendar, ...) lives in a connection service: a family's own service built
-with the connection kit (`src/kit`), or an older gateway such as the first Harry. This module is the only place
-that knows such a service exists. The agent just receives a set of tools.
+Every connection (mail, calendar, ...) lives in the family's one connection service, built with the
+connection kit (`src/kit`, ADR-016). This module is the only place that knows such a service
+exists. The agent just receives a set of tools.
 
-Who is calling travels in each request's header, never through the model: a kit service gets a
-note signed for the member and the service (notes.py), a gateway the member's own token.
+Who is calling travels in each request's header, never through the model: the service gets a note
+signed for the member and the service (notes.py).
 
-A kit service says more about each tool than plain MCP does, in the tool's `_meta` under
-`marcel/`: the question a writing tool asks and the words on its button, and who may have it.
-Those are read here, cautiously: whatever is missing or not exactly right counts as "changes
-something, asks first". A server that does not describe itself as a kit service is treated as
-plain MCP: a tool asks first unless it carries the standard read-only hint.
+The service says more about each tool than plain MCP does, in the tool's `_meta` under `marcel/`: the
+question a writing tool asks and the words on its button, and who may have it. Those are read here,
+cautiously: whatever is missing or not exactly right counts as "changes something, asks first".
 
-A kit service is offered to the AI one group at a time (`KitService`): one line per group the
-member may have, loaded when the AI asks for it, from a copy of the service's tools read when
-marcel-agent starts. A gateway, which has no groups, is offered through the library's tool search.
-
-Several services can be used at once (KIT-8): kit services, and at most one gateway such as
-the first Harry. A tool name two of them share is offered once: a kit service's before the gateway's,
-and the kit service listed first before the others.
+The service is offered to the AI one group at a time (`KitService`): one line per group the member may
+have, loaded when the AI asks for it, from a copy of the service's tools read when marcel-agent starts.
 """
 
 import asyncio
@@ -31,7 +24,7 @@ import re
 import time
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
@@ -41,7 +34,7 @@ from pydantic import ValidationError
 from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
-from pydantic_ai.messages import InstructionPart, ToolCallPart
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
@@ -49,14 +42,11 @@ from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
 from marcel_agent.family import Role
 from marcel_agent.notes import ISSUER, Notes
 
-KIT = 'marcel/kit'
-"""Where a kit service describes itself: a key of MCP's `experimental` capability."""
-
 MANY_GROUPS = 15
 """Above this many groups for one member, the AI is shown only their names, and a tool to search them."""
 
 ANSWERS_WITHIN = 5.0
-"""Seconds a connection service is given to open a session. One that takes longer counts as not answering."""
+"""Seconds the connection service is given to open a session. One that takes longer counts as not answering."""
 
 LISTS_WITHIN = 5.0
 """Seconds an open session is given to list the service's tools. One that takes longer counts as not
@@ -87,7 +77,7 @@ _AUTHORIZATION = 'Authorization'  # pragma: no mutate
 # The same for the connection screens' body, sent as JSON. KIT-4b.
 _JSON = {'Content-Type': 'application/json'}  # pragma: no mutate
 _TOKEN_REFUSED = frozenset({401, 403})
-"""The HTTP statuses a service refuses a caller with."""
+"""The HTTP statuses the service refuses a caller with."""
 # A group id as the kit allows it. Anything else is left out: it names a capability and an address.
 _GROUP_ID = re.compile(r'[a-z][a-z0-9_]{0,31}')
 _PART = re.compile(r'\[([^\[\]]*)\]')
@@ -116,11 +106,9 @@ class Declaration:
         return None if question is None else {'question': question, 'button': self.button}
 
 
-def declared(tool: ToolDefinition, *, kit: bool) -> Declaration:
-    """Read one tool's declaration. `kit`: whether its server described itself as a kit service."""
+def declared(tool: ToolDefinition) -> Declaration:
+    """Read one tool's declaration, as the family's connection service describes it."""
     read_only = tool.annotations is not None and tool.annotations.read_only is True
-    if not kit:
-        return Declaration(reads=read_only)
     meta = (tool.metadata or {}).get('meta') or {}
     return Declaration(
         reads=read_only and _a_whole_reader(meta),
@@ -170,7 +158,7 @@ def _written(value: Any) -> str:
 
 
 class _ConnectionService(MCPToolset[MemberDeps]):
-    """One connection service, as the member of this turn may use it."""
+    """The connection service, as the member of this turn may use it, or one of its groups."""
 
     def __init__(self, url: str, *, who: str, lists_within: float, **settings: Any) -> None:
         """`who`: what the AI and the log call it. `lists_within`: seconds it is given to list its tools. A tool
@@ -180,7 +168,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         self.lists_within = lists_within
 
     async def __aexit__(self, *args: Any) -> bool | None:
-        # A gateway that was never reached has nothing to close. One that hung later has.
+        # A session that was never opened has nothing to close. One that hung later has.
         if not self.is_running:
             return None
         try:
@@ -197,19 +185,12 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         async with asyncio.timeout(self.lists_within):
             return await super().list_tools()
 
-    def _is_kit(self) -> bool:
-        return KIT in (self.capabilities.experimental or [])
-
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
         """Only the tools this member may have. The others are not offered, so not even found."""
-        return self._offered(await super().get_tools(ctx), ctx)
-
-    def _offered(
-        self, tools: dict[str, ToolsetTool[MemberDeps]], ctx: RunContext[MemberDeps]
-    ) -> dict[str, ToolsetTool[MemberDeps]]:
-        kit = self._is_kit()
         return {
-            name: tool for name, tool in tools.items() if declared(tool.tool_def, kit=kit).offered_to(ctx.deps.role)
+            name: tool
+            for name, tool in (await super().get_tools(ctx)).items()
+            if declared(tool.tool_def).offered_to(ctx.deps.role)
         }
 
     async def call_tool(
@@ -243,123 +224,9 @@ class _ConnectionService(MCPToolset[MemberDeps]):
 
     def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
-        declaration = declared(tool.tool_def, kit=self._is_kit())
+        declaration = declared(tool.tool_def)
         if not declaration.reads and not ctx.tool_call_approved:
             raise ApprovalRequired(metadata=declaration.approval(tool_args))
-
-
-def connections_toolset(
-    url: str,
-    *,
-    kits: Sequence['KitService'] = (),
-    answers_within: float = ANSWERS_WITHIN,
-    lists_within: float = LISTS_WITHIN,
-) -> AbstractToolset[MemberDeps]:
-    """Tools from a gateway, opened per turn with the member's own connections token.
-
-    Tools are found by search instead of being listed up front, so the list sent to the model
-    stays the same whatever a member has connected.
-
-    `kits`: the kit services used beside it. A tool named like one of theirs is theirs: the
-    gateway's is not offered.
-    """
-    connected = _Gateway(
-        url,
-        kits=kits,
-        id='connections',
-        auth=lambda ctx: MembersToken(members_token(ctx)),
-        tool_error_behavior='failed',
-        init_timeout=answers_within,
-        lists_within=lists_within,
-    )
-    return connected.defer_loading()
-
-
-class _Gateway(_ConnectionService):
-    """A gateway such as the first Harry, as one turn uses it. One that goes wrong while it opens its session
-    or lists its tools, in whatever way, is told to the AI as not answering, and the turn goes on: the tools it
-    gave this member the last time it answered stay offered, and a call to one is answered in words (MAR-170).
-    One that refuses the member's token still ends the turn, and so does a fault in our own code."""
-
-    def __init__(self, url: str, *, kits: Sequence['KitService'], **settings: Any) -> None:
-        super().__init__(url, who=f'connection service at {url}', **settings)
-        self._url = url
-        self._kits = tuple(kits)
-        # None would read as "up" just the same. KIT-8.
-        self._down = False  # pragma: no mutate
-        # Shared by every turn's copy of this gateway, so each clash is logged once.
-        self._told: set[str] = set()
-        # Shared by every turn's copy too, and kept per member: a gateway gives each member's own token its own list,
-        # so the tools it gave a member the last time it answered, each with who may have it (MAR-170). Kept as read
-        # then, since a gateway not reached has nothing to ask. A member it never answered has none (MAR-171).
-        self._listing: dict[str, dict[str, tuple[ToolsetTool[MemberDeps], Declaration]]] = {}
-
-    async def __aenter__(self) -> Self:
-        try:
-            return await super().__aenter__()
-        except Exception as error:
-            if self._caller().refused or not _by_the_service(error):
-                raise
-            _log.warning('The gateway at %s could not be reached', self._url, exc_info=error)
-            self._down = True
-            return self
-
-    async def get_instructions(self, ctx: RunContext[MemberDeps]) -> InstructionPart:
-        """Under the gateway's own key, an empty block while it answers and one sentence while it
-        does not. A change is added to the conversation as a line; what was sent before stays."""
-        said = gateway_not_answering(self._url) if self._down else ''
-        return InstructionPart(said, on_change='append')
-
-    async def list_tools(self) -> list[mcp_types.Tool]:
-        """The gateway's tools. Nothing when it goes wrong, which the AI is then told."""
-        try:
-            return await super().list_tools()
-        except Exception as error:
-            if self._caller().refused or not _by_the_service(error):
-                raise
-            _log.warning(
-                'The gateway at %s opened a session but did not give its list of tools', self._url, exc_info=error
-            )
-            # The library lists the tools before it asks for the instructions, so the AI is told at once.
-            self._down = True
-            return []
-
-    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
-        held = _held_by(self._kits)
-        if self._down:
-            return self._remembered(ctx, held)
-        everything = await MCPToolset.get_tools(self, ctx)
-        self._remember(ctx.deps.member_id, everything)
-        tools = self._offered(everything, ctx)
-        for name in tools.keys() & held.keys():
-            _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=f'the gateway at {self._url}')
-        for name in tools.keys() & TAKEN_TOOL_NAMES:
-            _tell_marcels_own(self._told, name, f'The gateway at {self._url}')
-        return {name: tool for name, tool in tools.items() if name not in held and name not in TAKEN_TOOL_NAMES}
-
-    def _remember(self, member: str, everything: dict[str, ToolsetTool[MemberDeps]]) -> None:
-        """Keeps what the gateway gave this member this time, each tool with who may have it, for when it does not
-        answer."""
-        kit = self._is_kit()
-        self._listing[member] = {name: (tool, declared(tool.tool_def, kit=kit)) for name, tool in everything.items()}
-
-    def _remembered(self, ctx: RunContext[MemberDeps], held: dict[str, str]) -> dict[str, ToolsetTool[MemberDeps]]:
-        """The tools it gave this member the last time it answered stay offered, so a call to one is answered in
-        words and not as an unknown tool, which ends the turn (MAR-170). Filtered by the role now. Never answered
-        to this member: none are offered."""
-        return {
-            name: tool
-            for name, (tool, declaration) in self._listing.get(ctx.deps.member_id, {}).items()
-            if declaration.offered_to(ctx.deps.role) and name not in held and name not in TAKEN_TOOL_NAMES
-        }
-
-    async def call_tool(
-        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
-    ) -> Any:
-        if self._down:
-            # Not sent: this turn found the gateway not answering when it began, so nothing was done (MAR-170).
-            raise ToolFailed(gateway_not_answering(self._url))
-        return await super().call_tool(name, tool_args, ctx, tool)
 
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
@@ -415,42 +282,12 @@ def call_not_sent(who: str) -> str:
     )
 
 
-def gateway_not_answering(url: str) -> str:
-    """What the AI is told when a gateway does not answer."""
-    return (
-        f'The connection service at {url} is not answering, so the tools it gives cannot be '
-        'found or used right now. Tell the person if they ask for something it does.'
-    )
-
-
-def _held_by(kits: Sequence['KitService']) -> dict[str, str]:
-    """Each tool name these kit services hold, by the first of them to hold it."""
-    held: dict[str, str] = {}
-    for kit in kits:
-        for name in kit.names():
-            held.setdefault(name, kit.service)
-    return held
-
-
 def _tell_marcels_own(told: set[str], name: str, who: str) -> None:
     """Logs, once, that a service offers a tool named like one of Marcel's own, which is kept (KIT-8b)."""
     if f'own {name}' in told:
         return
     told.add(f'own {name}')
     _log.warning("%s offers a tool named %s, like one of Marcel's own: that tool is left out.", who, name)
-
-
-def _tell_clash(told: set[str], what: str, name: str, *, kept: str, left_out: str) -> None:
-    """Logs, once, that two services offer something by the same name, and which one's is used."""
-    if f'{what} {name}' in told:
-        return
-    told.add(f'{what} {name}')
-    _log.warning('Two connection services %s named %s: it is taken from %s, not from %s.', what, name, kept, left_out)
-
-
-def members_token(ctx: RunContext[MemberDeps]) -> str:
-    """How each turn tells a gateway who is calling: in the request's header, never through the model."""
-    return ctx.deps.connections_token
 
 
 class _Caller(httpx2.Auth):
@@ -473,16 +310,6 @@ class _Caller(httpx2.Auth):
             self.refusals += 1
 
 
-class MembersToken(_Caller):
-    """Puts the member's own token on every request to a gateway."""
-
-    def __init__(self, token: str) -> None:
-        self._token = token
-
-    def _bearer(self) -> str:
-        return self._token
-
-
 class SignedNote(_Caller):
     """Puts a newly signed note on every request, as its bearer token. A note lasts a minute and a
     turn can last fifteen, so one note per turn would not do."""
@@ -503,12 +330,12 @@ class SignedNote(_Caller):
         return self._sign(now=self._clock())
 
 
-# A kit service, one group at a time.
+# The service, one group at a time.
 
 
 @dataclass(frozen=True)
 class Group:
-    """One group of a kit service, as the service describes it: its id, its one line for the AI,
+    """One group of the service, as the service describes it: its id, its one line for the AI,
     and who may have it."""
 
     id: str
@@ -521,7 +348,7 @@ class Group:
 
 @dataclass(frozen=True)
 class Copy:
-    """What marcel-agent last read of a kit service: its groups, in its own order, and its tools."""
+    """What marcel-agent last read of the service: its groups, in its own order, and its tools."""
 
     groups: tuple[Group, ...]
     tools: tuple[mcp_types.Tool, ...]
@@ -543,6 +370,10 @@ class Copy:
         return [tool for tool in self.tools if (tool.meta or {}).get('marcel/group') == group]
 
 
+KIT = 'marcel/kit'
+"""Where a kit service describes itself: a key of MCP's `experimental` capability."""
+
+
 def _group(entry: object) -> Group | None:
     if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not _GROUP_ID.fullmatch(entry['id']):
         return None
@@ -554,16 +385,13 @@ def _starts_loaded(tool: mcp_types.Tool) -> bool:
 
 
 class _Group(_ConnectionService):
-    """One group of a kit service, at the group's own address, built from the copy without connecting.
+    """One group of the service, at the group's own address, built from the copy without connecting.
     The service is opened at the first call."""
 
     def __init__(self, url: str, *, service: str, **settings: Any) -> None:
         super().__init__(url, who=f'{service} service', **settings)
         self._url = url
         self._service = service
-
-    def _is_kit(self) -> bool:
-        return True
 
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
@@ -584,7 +412,7 @@ class _Group(_ConnectionService):
 
 
 def not_answering(service: str) -> str:
-    """What the AI is told when a kit service does not answer."""
+    """What the AI is told when the connection service does not answer."""
     return (
         f'The {service} service is not answering, so its tools cannot be used right now. '
         'Nothing was done. Tell the person, and try again later.'
@@ -596,11 +424,11 @@ def answering_again(service: str) -> str:
 
 
 NOT_ANSWERING_LINE = 'Not answering right now. Load it to try again.'
-"""The one line the AI is shown for a kit service whose tools marcel-agent could not read."""
+"""The one line the AI is shown for the service while marcel-agent could not read its tools."""
 
 
 class KitService:
-    """A family's connection service built with the kit, offered one group at a time.
+    """The family's connection service, built with the kit, offered one group at a time.
 
     The AI is shown one line per group the member may have, in the service's own order, and the
     tools marked to start loaded. It loads a group when it needs it (the library's deferred
@@ -620,7 +448,6 @@ class KitService:
         service: str,
         notes: Notes,
         transport: httpx2.AsyncBaseTransport | None = None,
-        earlier: Sequence['KitService'] = (),
         answers_within: float = ANSWERS_WITHIN,
     ) -> None:
         """`transport`: how the connection screens' requests travel. Left out, over the network."""
@@ -630,14 +457,8 @@ class KitService:
         self._transport = transport
         self._answers_within = answers_within
         self.lists_within = LISTS_WITHIN
-        # The kit services listed before this one. A tool named like one of theirs is theirs.
-        self._earlier = tuple(earlier)
         self._told: set[str] = set()
         self.copy: Copy | None = None
-
-    def names(self) -> frozenset[str]:
-        """The names of every tool in the copy, whoever may have it. Empty while there is no copy."""
-        return frozenset() if self.copy is None else frozenset(tool.name for tool in self.copy.tools)
 
     def _note(self, member: str, role: str) -> 'SignedNote':
         return SignedNote(self._notes, member=member, role=role, audience=self.service)
@@ -687,16 +508,11 @@ class KitService:
         note = self._note(member.member_id, member.role)
         groups = [group for group in copy.groups if group.offered_to(member.role)]
         many = len(groups) > MANY_GROUPS
-        held = _held_by(self._earlier)
-        for name in self.names() & held.keys():
-            _tell_clash(self._told, 'offer a tool', name, kept=held[name], left_out=self.service)
         for name in self.names() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The connection service {self.service}')
 
         def own(group: str) -> list[mcp_types.Tool]:
-            return [
-                tool for tool in copy.tools_of(group) if tool.name not in held and tool.name not in TAKEN_TOOL_NAMES
-            ]
+            return [tool for tool in copy.tools_of(group) if tool.name not in TAKEN_TOOL_NAMES]
 
         first: list[AbstractToolset[MemberDeps]] = [FunctionToolset([_finder(self.service, groups)])] if many else []
         first += [self._toolset(group.id, own(group.id), note, starting=True) for group in groups]
@@ -711,9 +527,13 @@ class KitService:
         ]
         return CombinedCapability([_Loads(self, first), *deferred])
 
+    def names(self) -> frozenset[str]:
+        """The names of every tool in the copy, whoever may have it. Empty while there is no copy."""
+        return frozenset() if self.copy is None else frozenset(tool.name for tool in self.copy.tools)
+
     def _id(self, group: str) -> str:
-        """The group's name as the AI sees it: the service's name and the group's, so two services
-        (or a group named like one of Marcel's own capabilities) never clash."""
+        """The group's name as the AI sees it: the service's name and the group's, so a group named like one of
+        Marcel's own capabilities never clashes."""
         return f'{self.service}/{group}'
 
     def _toolset(self, group: str, tools: list[mcp_types.Tool], note: 'SignedNote', *, starting: bool) -> _Group:
@@ -771,16 +591,6 @@ class KitService:
             return Relayed.error(503, SCREENS_CANNOT_USE)
         return Relayed(answer.status_code, answer.content)
 
-    async def connections(self, *, member: str, role: str) -> list[dict[str, Any]] | None:
-        """The member's connections as the service lists them. None if it gave no list Marcel can read."""
-        relayed = await self.screens('/connections', member=member, role=role)
-        if relayed.status != 200:
-            return None
-        listed = _connections_in(relayed.content)
-        if listed is None:
-            _log.warning('%s answered GET /connections with a list Marcel could not read', self.service)
-        return listed
-
     async def health(self) -> bytes:
         """What the service says at /health, which answers anyone: no note is sent. Raises httpx2.HTTPError
         when it does not answer, or not with a 200."""
@@ -811,79 +621,6 @@ NO_SUCH_CONNECTION = 'There is no connection with that name.'
 NO_SUCH_ENTRY = 'There is no list or entry with that name.'
 
 
-class ConnectionScreens:
-    """The app's connection screens, over every kit service of the family.
-
-    With one service, its answers are passed on unchanged. With several, their lists are merged in
-    the order the services are listed, each connection saying which service it belongs to, and a
-    sign-in or switch-off goes to the service that lists that connection. A connection listed by
-    two services is the first one's.
-    """
-
-    def __init__(self, services: Sequence[KitService]) -> None:
-        self._services = tuple(services)
-        self._told: set[str] = set()
-
-    async def listed(self, *, member: str, role: str) -> 'Relayed':
-        if len(self._services) == 1:
-            return await self._services[0].screens('/connections', member=member, role=role)
-        merged: dict[str, dict[str, Any]] = {}
-        silent: list[str] = []
-        for kit, listed in await self._lists(member, role):
-            if listed is None:
-                silent.append(kit.service)
-            for entry in listed or []:
-                if entry['id'] in merged:
-                    kept = merged[entry['id']]['service']
-                    _tell_clash(self._told, 'list a connection', entry['id'], kept=kept, left_out=kit.service)
-                else:
-                    merged[entry['id']] = {**entry, 'service': kit.service}
-        if len(silent) == len(self._services):
-            return Relayed.error(503, SCREENS_NOT_ANSWERING)
-        answer: dict[str, Any] = {'connections': list(merged.values())}
-        if silent:
-            answer['notAnswering'] = silent
-        return Relayed(200, json.dumps(answer).encode())
-
-    async def changed(self, connection: str, action: str, *, member: str, role: str, body: bytes) -> 'Relayed':
-        """Sign in to, switch off or change a list of `connection` (an id the kit could give) for the member.
-
-        `action` is the rest of the path: `sign-in`, `switch-off`, or `lists/<list>/entries[/<entry>/...]`.
-        """
-        path = f'/connections/{connection}/{action}'
-        if len(self._services) == 1:
-            return await self._services[0].screens(path, member=member, role=role, body=body)
-        lists = await self._lists(member, role)
-        for kit, listed in lists:
-            if any(entry['id'] == connection for entry in listed or []):
-                return await kit.screens(path, member=member, role=role, body=body)
-        if any(listed is None for _, listed in lists):
-            # It may be the silent service's: say that rather than that there is no such connection.
-            return Relayed.error(503, SCREENS_NOT_ANSWERING)
-        return Relayed.error(404, NO_SUCH_CONNECTION)
-
-    async def _lists(self, member: str, role: str) -> list[tuple[KitService, list[dict[str, Any]] | None]]:
-        """Every service's list for the member, asked at once, in the services' order."""
-
-        async def of(kit: KitService) -> tuple[KitService, list[dict[str, Any]] | None]:
-            return kit, await kit.connections(member=member, role=role)
-
-        return await asyncio.gather(*(of(kit) for kit in self._services))
-
-
-def _connections_in(content: bytes) -> list[dict[str, Any]] | None:
-    """The connections in a service's answer, if it is `{"connections": [...]}` with an id for each."""
-    try:
-        answer = json.loads(content)
-    except ValueError:
-        return None
-    listed = answer.get('connections') if isinstance(answer, dict) else None
-    whole = isinstance(listed, list) and all(
-        isinstance(entry, dict) and isinstance(entry.get('id'), str) for entry in listed
-    )
-    return listed if whole else None
-
-
 @dataclass(frozen=True)
 class Relayed:
     """An answer for the app: its status, and JSON as it is to be sent."""
@@ -912,7 +649,7 @@ def a_list_and_entry(listed: str, entry: str | None = None) -> bool:
 
 
 class _Loads(AbstractCapability[MemberDeps]):
-    """The part of a kit service that is always there: the tools that start loaded, and a word on
+    """The part of the service that is always there: the tools that start loaded, and a word on
     every load of one of its groups."""
 
     def __init__(self, kit: KitService, toolsets: Sequence[AbstractToolset[MemberDeps]] = ()) -> None:

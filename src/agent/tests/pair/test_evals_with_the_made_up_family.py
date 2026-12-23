@@ -270,8 +270,7 @@ def test_a_task_run_alone_starts_and_stops_its_own_made_up_family(tmp_path: Path
 def test_a_world_task_has_the_made_up_family_alone_and_the_time_in_gent(
     tmp_path: Path, family: MadeUpFamily, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Even when the owner's own settings list another service, such as Harry, and another time zone."""
-    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': 'http://127.0.0.1:9/mcp'}]))
+    """The made-up family's service is the only one, and the time is in the family's time zone."""
     monkeypatch.setenv('MARCEL_TIMEZONE', 'America/New_York')
     seen: list[tuple[str, list[ModelMessage]]] = []
     task = Task(name='alone', turns=('Hi',), checks=(), world=True)

@@ -108,8 +108,6 @@ class Member:
     role: Role
     # SHA-256 of the token this member's app sends. Empty until their phone has paired.
     token_sha256: str
-    # This member's own token for the connections gateway.
-    connections_token: str
     # What this member may spend per day, in US dollars. None means no limit.
     daily_budget_usd: Decimal | None = None
     # Waiting for this member's phone. None once it has paired.
@@ -174,7 +172,6 @@ class FamilyFile:
         self,
         *,
         name: str,
-        connections_token: str,
         role: Role | None = None,
         daily_budget_usd: Decimal | None = None,
         member_id: str | None = None,
@@ -199,7 +196,6 @@ class FamilyFile:
                 name=name,
                 role=role or ('member' if members else 'owner'),
                 token_sha256='',
-                connections_token=connections_token,
                 daily_budget_usd=daily_budget_usd,
                 pairing=waiting,
                 assistant=assistant,
@@ -300,8 +296,7 @@ class FamilyFile:
         # Written beside the real file and then swapped in, so a crash never leaves half a family.
         fresh = self._path.with_name(f'{self._path.name}.new')
         fresh.unlink(missing_ok=True)
-        # Closed to everyone but its owner from the moment it exists: it holds every member's
-        # connections token.
+        # Closed to everyone but its owner from the moment it exists: it holds every member's app token hash.
         with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as file:
             json.dump([_record_from_member(member) for member in members], file)
             # On the disk before the swap, so a power cut cannot leave an empty file in its place.
@@ -377,7 +372,6 @@ def _member_from_record(record: dict[str, Any]) -> Member:
         name=_required(record, 'name'),
         role=_role(_required(record, 'role')),
         token_sha256=record.get('token_sha256') or '',
-        connections_token=_required(record, 'connections_token'),
         daily_budget_usd=None if budget is None else _amount(budget),
         pairing=None if waiting is None else _pairing(waiting),
         # A family file from before assistants had names: each member's is Marcel, in a plain tone.
@@ -392,7 +386,6 @@ def _record_from_member(member: Member) -> dict[str, Any]:
         'name': member.name,
         'role': member.role,
         'token_sha256': member.token_sha256,
-        'connections_token': member.connections_token,
         'daily_budget_usd': None if budget is None else str(budget),
         'pairing': None
         if waiting is None
