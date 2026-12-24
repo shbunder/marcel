@@ -67,4 +67,11 @@ final class YourMarcelSnapshotTests: XCTestCase {
         Snapshot.assert(Screen(avatar: juno.look) { SettingsContent(assistant: juno, back: {}, open: { _ in }) },
                         named: "Settings", variants: [.light, .dark, .largestText], padding: 0)
     }
+
+    /// How to add the Home Screen widget, behind its row in Settings (APP-WIDGET).
+    func testTheWidgetHowTo() {
+        let juno = Assistant(name: "Juno", tone: "warm", avatar: "frog")
+        Snapshot.assert(Screen(avatar: juno.look) { WidgetHowToContent(assistant: juno, back: {}) },
+                        named: "WidgetHowTo", variants: [.light, .dark, .largestText], padding: 0)
+    }
 }

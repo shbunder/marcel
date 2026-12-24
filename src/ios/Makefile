@@ -31,14 +31,15 @@ APP_PATH := $(BUILD)/xcode/Debug-iphonesimulator/Marcel.app
 BUNDLE_ID := com.shbunder.marcel
 
 # Every package with tests, by its package name, and the folder it lives in.
-PACKAGES := PixelKit AvatarKit MarcelCore MarcelChat MarcelWelcome
+PACKAGES := PixelKit AvatarKit MarcelCore MarcelChat MarcelWelcome MarcelWidget
 path_PixelKit      := PixelKit
 path_AvatarKit     := AvatarKit
 path_MarcelCore    := MarcelCore
 path_MarcelChat    := Marcel/Chat
 path_MarcelWelcome := Marcel/Welcome
+path_MarcelWidget  := Marcel/Widget
 # The packages whose tests compare pictures with the PNGs in their `__Snapshots__` folder.
-SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome
+SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome MarcelWidget
 
 .PHONY: check app run run-demo screenshot reset test test-scripts journeys boot start-simulator require-simulator stop \
   clean $(addprefix test-,$(PACKAGES)) $(addprefix record-,$(SNAPSHOT_PACKAGES))

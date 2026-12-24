@@ -6,7 +6,7 @@ import SwiftUI
 /// One row of the sheet behind the avatar: a small sign, a title, a grey second line, and a chevron when the row opens
 /// something (a screen, or the question before disconnecting).
 struct PhoneSheetRow: Identifiable, Equatable {
-    enum ID: Equatable { case connections, settings, thisPhone, disconnect }
+    enum ID: Equatable { case connections, settings, thisPhone, disconnect, widget }
 
     var id: ID
     var sign: String
@@ -66,7 +66,7 @@ struct PhoneSheet: View {
                 case .connections: openConnections()
                 case .settings: openSettings()
                 case .disconnect: confirming = true
-                case .thisPhone: break
+                case .thisPhone, .widget: break
                 }
             }
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
