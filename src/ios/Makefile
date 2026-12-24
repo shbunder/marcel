@@ -101,13 +101,14 @@ reset:
 stop:
 	-xcrun simctl shutdown $(SIM)
 
-$(RUNNER): Tools/SimTestRunner/main.swift Tools/SimTestRunner/entitlements.plist
+$(RUNNER): Tools/SimTestRunner/main.swift Tools/SimTestRunner/entitlements.plist Tools/SimTestRunner/Info.plist
 	@mkdir -p $(dir $@)
 	SDKROOT=$(SDK) xcrun --sdk iphonesimulator swiftc -target $(TRIPLE) -sdk $(SDK) \
 	  -F $(PLAT)/Library/Frameworks -I $(PLAT)/usr/lib -L $(PLAT)/usr/lib \
 	  -Xlinker -rpath -Xlinker $(PLAT)/Library/Frameworks -Xlinker -rpath -Xlinker $(PLAT)/Library/PrivateFrameworks \
 	  -Xlinker -rpath -Xlinker $(PLAT)/usr/lib \
 	  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker Tools/SimTestRunner/entitlements.plist \
+	  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tools/SimTestRunner/Info.plist \
 	  Tools/SimTestRunner/main.swift -o $@
 	codesign --force -s - $@
 

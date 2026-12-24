@@ -165,6 +165,7 @@ extension Connection {
     public static func one(from data: Data) throws -> Connection {
         struct Answer: Decodable { var connection: Lenient }
         guard let connection = try JSONDecoder().decode(Answer.self, from: data).connection.connection else {
+            // not shown: for the log
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "a connection without an id"))
         }
         return connection

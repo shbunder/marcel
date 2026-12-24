@@ -248,6 +248,7 @@ public struct BackendTransport: ChatTransport {
     private func request(_ path: String, method: String = "GET") throws -> URLRequest {
         guard let token = try? tokens.token() else { throw TransportError.signedOut }
         var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.quietLimit)
+        request.sayLanguage()
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request

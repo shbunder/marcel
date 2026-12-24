@@ -1,7 +1,730 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ feet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ poten"
+          }
+        }
+      }
+    },
+    "%@ gills": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kieuwen"
+          }
+        }
+      }
+    },
+    "%@ is done": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is klaar"
+          }
+        }
+      }
+    },
+    "%@ is free": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is vrij"
+          }
+        }
+      }
+    },
+    "%@ is reading": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is aan het lezen"
+          }
+        }
+      }
+    },
+    "%@ is thinking": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ denkt na"
+          }
+        }
+      }
+    },
+    "%@ is working on %lld tasks": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ is working on %lld task"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ is working on %lld tasks"
+                }
+              }
+            }
+          }
+        },
+        "nl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ werkt aan %lld taak"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ werkt aan %lld taken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ is writing": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is aan het schrijven"
+          }
+        }
+      }
+    },
+    "%@ needs you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ heeft je nodig"
+          }
+        }
+      }
+    },
+    "%@ ran into a problem": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ liep tegen een probleem aan"
+          }
+        }
+      }
+    },
+    "%@ spots": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vlekken"
+          }
+        }
+      }
+    },
+    "%@ toes": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ tenen"
+          }
+        }
+      }
+    },
+    "%@ wing tips": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vleugelpunten"
+          }
+        }
+      }
+    },
+    "A %@ with %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "A %1$@ with %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een %1$@ met %2$@"
+          }
+        }
+      }
+    },
+    "An %@ with %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "An %1$@ with %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een %1$@ met %2$@"
+          }
+        }
+      }
+    },
+    "a %@ bill": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "een %@ snavel"
+          }
+        }
+      }
+    },
+    "a %@ scarf": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "een %@ sjaal"
+          }
+        }
+      }
+    },
+    "an %@ bill": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "een %@ snavel"
+          }
+        }
+      }
+    },
+    "an %@ scarf": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "een %@ sjaal"
+          }
+        }
+      }
+    },
+    "axolotl": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "axolotl"
+          }
+        }
+      }
+    },
+    "bat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vleermuis"
+          }
+        }
+      }
+    },
+    "blue": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blauw"
+          }
+        }
+      }
+    },
+    "blue (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blue"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blauwe"
+          }
+        }
+      }
+    },
+    "coral": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "koraalrood"
+          }
+        }
+      }
+    },
+    "coral (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "coral"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "koraalrode"
+          }
+        }
+      }
+    },
+    "crocodile": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "krokodil"
+          }
+        }
+      }
+    },
+    "duck": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "eend"
+          }
+        }
+      }
+    },
+    "frog": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kikker"
+          }
+        }
+      }
+    },
+    "giraffe": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "giraf"
+          }
+        }
+      }
+    },
+    "gold": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "goudgeel"
+          }
+        }
+      }
+    },
+    "gold (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gold"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "goudgele"
+          }
+        }
+      }
+    },
+    "green": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "groen"
+          }
+        }
+      }
+    },
+    "green (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "green"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "groene"
+          }
+        }
+      }
+    },
+    "narwhal": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "narwal"
+          }
+        }
+      }
+    },
+    "octopus": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "octopus"
+          }
+        }
+      }
+    },
+    "orange": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "oranje"
+          }
+        }
+      }
+    },
+    "orange (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "orange"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "oranje"
+          }
+        }
+      }
+    },
+    "pink": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "roze"
+          }
+        }
+      }
+    },
+    "pink (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pink"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "roze"
+          }
+        }
+      }
+    },
+    "purple": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "paars"
+          }
+        }
+      }
+    },
+    "purple (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "purple"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "paarse"
+          }
+        }
+      }
+    },
+    "rabbit": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "konijn"
+          }
+        }
+      }
+    },
+    "sky blue": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hemelsblauw"
+          }
+        }
+      }
+    },
+    "sky blue (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sky blue"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "hemelsblauwe"
+          }
+        }
+      }
+    },
+    "teal": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blauwgroen"
+          }
+        }
+      }
+    },
+    "teal (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "teal"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "blauwgroene"
+          }
+        }
+      }
+    },
+    "the %@ axolotl": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ axolotl"
+          }
+        }
+      }
+    },
+    "the %@ bat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ vleermuis"
+          }
+        }
+      }
+    },
+    "the %@ crocodile": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ krokodil"
+          }
+        }
+      }
+    },
+    "the %@ duck": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ eend"
+          }
+        }
+      }
+    },
+    "the %@ frog": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ kikker"
+          }
+        }
+      }
+    },
+    "the %@ giraffe": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ giraf"
+          }
+        }
+      }
+    },
+    "the %@ narwhal": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ narwal"
+          }
+        }
+      }
+    },
+    "the %@ octopus": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "de %@ octopus"
+          }
+        }
+      }
+    },
+    "the %@ rabbit": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "het %@ konijn"
+          }
+        }
+      }
+    },
+    "turquoise": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "turquoise"
+          }
+        }
+      }
+    },
+    "turquoise (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "turquoise"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "turquoise"
+          }
+        }
+      }
+    },
+    "violet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "violet"
+          }
+        }
+      }
+    },
+    "violet (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "violet"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "violette"
+          }
+        }
+      }
+    },
+    "yellow": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "geel"
+          }
+        }
+      }
+    },
+    "yellow (before a noun)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yellow"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "gele"
+          }
+        }
+      }
+    }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

@@ -17,7 +17,7 @@ public struct Assistant: Codable, Equatable, Sendable {
     }
 
     /// Every member's assistant until they name it, and what an older backend that does not say stands for.
-    public static let marcel = Assistant(name: "Marcel")
+    public static let marcel = Assistant(name: "Marcel") // not shown: a name, never translated
 
     /// The `assistant` of a backend answer (`POST /pair`, `GET /conversation`), or nil when the answer has none or
     /// it cannot be read: an older backend, which the app treats as Marcel.

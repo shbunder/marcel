@@ -57,13 +57,21 @@ public enum TransportError: Error, LocalizedError, Equatable {
     /// "Marcel".
     public func sentence(assistant name: String) -> String {
         switch self {
-        case .signedOut: "This phone is no longer connected to Marcel. Ask for a new link to connect it again."
-        case .busy: "\(name) was still answering an earlier message, so this one was not sent."
-        case .unreachable: "\(name) is out of reach. Check that this phone is online, then try again."
-        case .lost: "The connection broke and \(name)'s answer was lost."
-        case .notDelivered: "This message did not reach \(name)."
-        case .alreadyArrived: "This message had already reached \(name)."
-        case .refused(let status): "Marcel's server could not take this (error \(status))."
+        case .signedOut:
+            String(localized: "This phone is no longer connected to Marcel. Ask for a new link to connect it again.",
+                   bundle: .module)
+        case .busy:
+            String(localized: "\(name) was still answering an earlier message, so this one was not sent.",
+                   bundle: .module)
+        case .unreachable:
+            String(localized: "\(name) is out of reach. Check that this phone is online, then try again.",
+                   bundle: .module)
+        case .lost: String(localized: "The connection broke and \(name)'s answer was lost.", bundle: .module)
+        case .notDelivered: String(localized: "This message did not reach \(name).", bundle: .module)
+        case .alreadyArrived: String(localized: "This message had already reached \(name).", bundle: .module)
+        // The status as plain digits: a number would be written "1.234" in Dutch.
+        case .refused(let status):
+            String(localized: "Marcel's server could not take this (error \(String(status))).", bundle: .module)
         }
     }
 
@@ -91,8 +99,9 @@ public struct CannedTransport: ChatTransport {
 
     /// Says plainly that nothing real is answering, so a canned reply is never mistaken for Marcel's.
     public static let standInReply: @Sendable (String) -> String = { said in
+        // not shown: the demo build's stand-in, which nobody but a developer sees
         "Hello! I am **not connected** to your family's Marcel yet, so this is a canned reply.\n\n"
-            + "You said: “\(said)”"
+            + "You said: “\(said)”" // not shown: the demo build's stand-in
     }
 
     public func conversation() async throws -> Conversation { Conversation(messages: history, running: false) }

@@ -1,7 +1,176 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-
+  "sourceLanguage": "en",
+  "strings": {
+    "Back": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terug"
+          }
+        }
+      }
+    },
+    "Camera, looking for the code": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera, zoekt de code"
+          }
+        }
+      }
+    },
+    "Connect": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        }
+      }
+    },
+    "Connecting…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden…"
+          }
+        }
+      }
+    },
+    "Link to your family's Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link naar de Marcel van je gezin"
+          }
+        }
+      }
+    },
+    "Marcel is locked": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel is vergrendeld"
+          }
+        }
+      }
+    },
+    "No camera here. Paste the link instead.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen camera hier. Plak de link in de plaats."
+          }
+        }
+      }
+    },
+    "Not unlocked. Try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet ontgrendeld. Probeer opnieuw."
+          }
+        }
+      }
+    },
+    "Open Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel openen"
+          }
+        }
+      }
+    },
+    "Paste the link": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plak de link"
+          }
+        }
+      }
+    },
+    "Paste the link you were sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plak de link die je kreeg."
+          }
+        }
+      }
+    },
+    "Point the camera at the code.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Richt de camera op de code."
+          }
+        }
+      }
+    },
+    "Scan the code": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan de code"
+          }
+        }
+      }
+    },
+    "The camera cannot read codes.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De camera kan geen codes lezen."
+          }
+        }
+      }
+    },
+    "Unlock": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ontgrendelen"
+          }
+        }
+      }
+    },
+    "Welcome to Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welkom bij Marcel"
+          }
+        }
+      }
+    },
+    "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waar is de Marcel van je gezin? Scan de code of plak de link die je kreeg van wie Marcel thuis beheert."
+          }
+        }
+      }
+    }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

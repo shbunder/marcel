@@ -153,6 +153,12 @@ def newest_data(build: Path, sources: Path) -> dict[Path, Path]:
     return newest
 
 
+def _built_at(data: Path) -> float:
+    """When the file was last compiled. The compiler leaves a `.stringsdata` alone when its texts did not change, but
+    writes the files beside it with the same name (`.d`, `.dia`) each time."""
+    return max(sibling.stat().st_mtime for sibling in data.parent.glob(f"{data.stem}.*"))
+
+
 def marked(build: Path, sources: Path) -> tuple[dict[Path, list[tuple[str, int, int]]], list[Problem]]:
     """For each Swift file under `sources`, the texts the compiler marked for translation: (key, line, column).
 
@@ -167,7 +173,7 @@ def marked(build: Path, sources: Path) -> tuple[dict[Path, list[tuple[str, int, 
         if data is None:
             problems.append(Problem(str(swift), "not built, so its texts cannot be checked: build first"))
             continue
-        if data.stat().st_mtime < swift.stat().st_mtime:
+        if _built_at(data) < swift.stat().st_mtime:
             problems.append(Problem(str(swift), "changed since it was built: build again"))
         entries = json.loads(data.read_text()).get("tables", {})
         found[swift.resolve()] = [
@@ -199,7 +205,8 @@ def literals(source: str) -> tuple[list[Literal], list[tuple[int, int]]]:
                 line += 1
                 column = 1
             else:
-                column += 1
+                # The compiler counts columns in UTF-8 bytes: "…" is three.
+                column += len(source[i].encode())
             i += 1
 
     def read_string() -> Literal:
