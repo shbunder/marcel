@@ -208,8 +208,11 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
+MODEL_SETTINGS = ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL', 'MARCEL_JOB_MODEL']
+
+
 @pytest.mark.parametrize('key', [None, ''])
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_without_an_anthropic_key_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, setting: str
 ) -> None:
@@ -307,7 +310,7 @@ def test_a_family_using_no_anthropic_model_needs_no_anthropic_key(
     assert TestClient(build()).get('/health').json() == {'status': 'ok'}
 
 
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_with_a_model_the_price_list_does_not_know_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
@@ -486,6 +489,13 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     assert '"toolCallName":"read_file"' in side_reply
     [main_error] = [str(record.exc_info[1]) for record in caplog.records if record.exc_info]
     assert 'Anthropic provider' in main_error
+
+
+def test_jobs_run_on_the_configured_job_model(data_dir: Path) -> None:
+    # That a run is answered by the model it is given here is tested in test_job_runs.py.
+    backend = assemble(Settings(data_dir=data_dir, job_model='anthropic:claude-haiku-5-5'), toolsets=[])
+
+    assert backend.app.state.jobs.model == 'anthropic:claude-haiku-5-5'
 
 
 # One connection service. Nothing listens at these addresses.

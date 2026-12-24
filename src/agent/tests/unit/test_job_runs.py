@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Generator, Iterator
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,8 @@ from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, JOB_UNSURE, NEEDS_YOU, job_note_in
 from marcel_agent.jobs import UnreadableJobsError
-from tests.support.app_driver import AppDriver, start_marcel, turn_body
+from tests.support.app_driver import JOB_MODEL, MAIN_MODEL, AppDriver, start_marcel, turn_body
+from tests.support.cached_steps import PRICED_MODEL
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 BEN = {'Authorization': 'Bearer ben-app-token'}
@@ -165,6 +167,63 @@ def test_a_job_that_fails_says_so_and_is_not_tried_again_at_once(
     assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
     [moved] = marcel.jobs.of('ann')
     assert moved.at == datetime(2026, 12, 14, 9, 0)
+
+
+def test_a_job_is_answered_by_the_job_model_and_logged_as_a_job(
+    marcel: AppDriver, caplog: pytest.LogCaptureFixture
+) -> None:
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+
+    with caplog.at_level(logging.INFO, logger='marcel_agent.agent'):
+        marcel.say('ann', 'Hello')
+        marcel.run_due_jobs()
+
+    logged = [text for record in caplog.records if (text := record.getMessage()).startswith('model answered: ')]
+    assert [(line.split()[2], line.split()[-1]) for line in logged] == [
+        (f'model={MAIN_MODEL}', 'run=message'),
+        (f'model={JOB_MODEL}', 'run=job'),
+    ]
+
+
+def test_a_job_that_reaches_its_dollar_limit_stops_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    async def never_done(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+        yield {0: DeltaToolCall(name='current_time', json_args='{}')}
+
+    # The model has a price, so its first step is over the limit, and the second is not asked for.
+    model = FunctionModel(stream_function=never_done, model_name=PRICED_MODEL)
+    with start_marcel(Settings(max_usd_per_job=Decimal('0.000001'))) as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'daily')
+        with caplog.at_level(logging.WARNING, logger='marcel_agent.job_runs'), marcel.agent.override(model=model):
+            marcel.run_due_jobs()
+        notes, pushed = job_notes(marcel), [body for _, _, body in marcel.pushed]
+        [moved] = marcel.jobs.of('ann')
+
+    assert notes == [
+        {
+            'instruction': BINS,
+            'text': f'This job reached the most that one job may spend, so it stopped before it was done: {BINS}',
+        }
+    ]
+    assert pushed == [JOB_UNSURE]
+    # Stopped as planned: one line in the log, and no traceback.
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+        ('A job was stopped at the most one job may spend', None)
+    ]
+    assert moved.at == datetime(2026, 12, 14, 9, 0)
+
+
+def test_a_job_of_a_member_whose_daily_limit_is_spent_does_not_run_and_anothers_does(marcel: AppDriver) -> None:
+    marcel.family.change('ben', daily_budget_usd=Decimal('0'))
+    marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+
+    marcel.run_due_jobs()
+
+    [bens] = stored_notes(marcel, 'ben')
+    assert bens == f'This job could not be done this time: {FOOTBALL}'
+    [anns] = stored_notes(marcel)
+    assert anns.startswith('Heard 1.')
 
 
 def test_a_job_has_the_time_limit_of_a_turn() -> None:
@@ -527,7 +586,7 @@ def test_a_job_still_running_when_the_server_stops_is_stopped_with_it() -> None:
 
     with start_marcel(run_jobs_every=0.01) as marcel:
         # Not an override: the server's own loop started before the test could enter one.
-        marcel.agent.model = FunctionModel(stream_function=endless)
+        marcel.server.state.jobs.model = FunctionModel(stream_function=endless)
         marcel.jobs.add('ann', BINS, NOW, 'once')
         assert waiting.wait(3)
 

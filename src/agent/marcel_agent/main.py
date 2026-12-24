@@ -95,6 +95,7 @@ def _models(settings: Settings) -> list[tuple[str, str]]:
             ('MARCEL_MODEL', settings.model),
             ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
             ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
+            ('MARCEL_JOB_MODEL', settings.job_model),
         )
         if model not in ('', 'test')
     ]
@@ -219,6 +220,7 @@ def assemble(
             agent,
             settings.max_seconds_per_turn,
             side_chat_model=settings.side_chat_model,
+            job_model=settings.job_model,
             jobs=jobs,
             backups=backups,
             tasks_told=data / TASKS_TOLD,

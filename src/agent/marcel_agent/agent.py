@@ -34,7 +34,13 @@ from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionTools
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
-from pydantic_ai_harness.spend_limits import BatchSpendStore, Budget, InMemorySpendStore, SpendLimits
+from pydantic_ai_harness.spend_limits import (
+    BatchSpendStore,
+    Budget,
+    InMemorySpendStore,
+    SpendLimitExceeded,
+    SpendLimits,
+)
 from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
@@ -358,7 +364,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
     ) -> ModelResponse:
         usage = response.usage
         _log.info(
-            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d',
+            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d '
+            'run=%s',
             response.model_name,
             response.provider_name,
             response.finish_reason,
@@ -367,6 +374,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
             usage.cache_write_tokens,
             usage.cache_read_tokens,
             usage.output_tokens,
+            # So the cost report tells what jobs cost apart (JOB-4).
+            'job' if ctx.deps.unattended else 'message',
         )
         return response
 
@@ -410,7 +419,12 @@ read_file, yet still take their names (WS-1c). A connection's tool by any of the
 
 
 TURN_BUDGET = 'turn'
-"""The per-turn token budget's name. The library names a budget only in its error's text."""
+"""The name of the budget of one run: a message's, or a job's. The library names a budget only in its error's text."""
+
+
+def spent_its_own_limit(error: Exception) -> bool:
+    """Whether a message or a job was stopped at the most one of them may spend, and not at the member's daily limit."""
+    return isinstance(error, SpendLimitExceeded) and str(error).startswith(f'Budget {TURN_BUDGET!r} ')
 
 
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
@@ -478,8 +492,10 @@ def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
 
     def can_help(error: Exception) -> bool:
         if isinstance(error, ModelAuthenticationError | ModelQuotaExceededError):
-            # The error names the model that was asked, not its provider: the main one, or a side chat's (ADR-017).
-            asked = [model for model in (settings.model, settings.side_chat_model) if _name(model) == error.model_name]
+            # The error names the model that was asked, not its provider: the main one, a side chat's (ADR-017)
+            # or a job's (JOB-4).
+            models = (settings.model, settings.side_chat_model, settings.job_model)
+            asked = [model for model in models if _name(model) == error.model_name]
             return any(_provider(model) is not _provider(settings.fallback_model) for model in asked)
         if isinstance(error, ModelRequestRejectedError):
             return isinstance(error, ModelNotFoundError)
@@ -512,6 +528,10 @@ def build_agent(
 ) -> MarcelAgent:
     """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities.
     `kept`: where jobs, conversations and spending are kept."""
+
+    def run_budget(ctx: RunContext[MemberDeps]) -> Decimal:
+        return settings.max_usd_per_job if ctx.deps.unattended else settings.max_usd_per_turn
+
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -519,9 +539,9 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                # Dollars of one message at the model's prices, so tokens read from the cache count at their
-                # price and not in full, as a long conversation's steps do (AUDIT-2).
-                Budget(name=TURN_BUDGET, usd=settings.max_usd_per_turn, window='run'),
+                # Dollars of one message, or of one job (JOB-4), at the model's prices, so tokens read from the
+                # cache count at their price and not in full, as a long conversation's steps do (AUDIT-2).
+                Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
             ],
             store=kept.spending or InMemorySpendStore(),
         ),

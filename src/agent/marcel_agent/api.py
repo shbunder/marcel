@@ -95,10 +95,10 @@ def _assistant(member: Member) -> _AssistantShown:
 
 @dataclass(frozen=True)
 class Answering:
-    """What answers the member: the one agent, how long a turn may take, the model side chats use, and
-    what the server does on its own while it runs.
+    """What answers the member: the one agent, how long a turn may take, the models side chats and jobs use,
+    and what the server does on its own while it runs.
 
-    `side_chat_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
+    `side_chat_model` and `job_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
     `run_jobs_every` seconds while the server runs; None: not on their own. `backups`: looks at the
     nightly backups from the start and every hour after, and tells the owner of one that stopped
     (OPS-8); None: nobody looks. `tasks_told`: the file that keeps what the owner was told of the connection
@@ -109,6 +109,7 @@ class Answering:
     agent: MarcelAgent
     max_seconds_per_turn: float
     side_chat_model: Model | str | None = None
+    job_model: Model | str | None = field(default=None, kw_only=True)
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
     backups: BackupWatch | None = field(default=None, kw_only=True)
@@ -141,6 +142,7 @@ def create_app(
         turns=main_turns,
         push=push,
         max_seconds=answering.max_seconds_per_turn,
+        model=answering.job_model,
     )
     tasks = TaskWatch(
         services=services,
