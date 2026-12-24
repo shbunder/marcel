@@ -24,7 +24,9 @@ from tests.support.app_driver import FAMILY, AppDriver, family_file, start_marce
 from tests.support.held_port import address_of, hold_a_port
 
 ANN_TOKEN = 'ann-app-token'
-DOCKERFILE = Path(__file__).parents[2] / 'Dockerfile'
+# From the top of the repository: planted bugs run the tests in a copy of this package without the Dockerfile.
+REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / 'docker-compose.yml').exists())
+DOCKERFILE = REPO / 'src/agent/Dockerfile'
 ANN = {'Authorization': f'Bearer {ANN_TOKEN}'}
 BEN = {'Authorization': 'Bearer ben-app-token'}
 
