@@ -60,6 +60,11 @@ branch.
 
 `make land` builds no image: the live Marcel runs what is on main, and only `make promote` moves that.
 
+After a landing, `make deploy-dev` puts the newest `next` on the test Marcel. It fails when that version does not
+start. `make prove` also keeps the list of every commit it passed, and `make deploy-prod`, which only the owner
+runs, puts no other commit on the family's Marcel. See
+[Putting a version live](running-on-a-home-server.md#putting-a-version-live).
+
 Everything is checked in full, the tests as another provider included, except mutation testing (since
 2026-12-18). At `make prove`, bugs are planted only where what is on `next` and not on main changed something:
 

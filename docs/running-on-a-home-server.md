@@ -420,6 +420,75 @@ the owner is told, on their phone, if [notifications](#notifications) are set up
   `docker compose ps` and `docker compose logs`, in that service's own folder.
 - An older service without a name (one that uses each member's own token) is not watched.
 
+## Putting a version live
+
+Three commands put versions of marcel-agent on this server. They use the images that `make promote` builds from
+main (see [Which commit runs](#which-commit-runs)), so nothing is built from the folder you are in.
+
+| Command, from the top of the repository | What it does | Who starts it |
+|---|---|---|
+| `make deploy-dev` | Puts the newest `next` on the [test Marcel](#a-test-marcel-beside-the-live-one) | A step of the flow in Kairos, or anyone |
+| `make deploy-prod` | Puts the newest commit on main on the family's Marcel. `COMMIT=1a2b3c4d` takes that commit | You, by hand |
+| `make rollback` | Puts the version that was live before back | You, by hand |
+
+Run the last two in the folder the live Marcel is started from; anywhere else they refuse. They also refuse
+inside a Claude Code or Kairos session.
+
+**`make deploy-prod`** takes only a commit that is on main and passed `make prove` in this repository. Then it:
+
+1. checks that the new version accepts your settings;
+2. copies the family's data to `~/marcel-backups/before-deploy/<time>-<commit>/` and checks the copy;
+3. replaces the live Marcel, which is away for up to a minute;
+4. checks that it answers at `/health`, that its log names the commit, and that it reads every member in
+   `family.json`.
+
+If step 1 or 2 fails, nothing has changed. If step 3 or 4 fails, it puts the version before back by itself and
+says why. Run again for the version that is live, it changes nothing. The copies are never removed: delete old
+ones yourself.
+
+**`make rollback`** goes back one version, and only one. For any other, use `make deploy-prod COMMIT=...`.
+
+**Going back does not change the data back.** Some versions store data in a way an older one cannot read. Each
+such change has a line in `src/agent/data-changes.md`. `make deploy-prod` shows those lines before it replaces
+anything. If such a version fails its check, it stays in place, because going back is then your decision. The
+message names the copy of the data and the command: `make rollback DESPITE_DATA_CHANGE=yes`. First do what the
+line says, such as putting `family.json` back from that copy:
+
+```sh
+docker compose stop marcel-agent
+cp -p ~/marcel-backups/before-deploy/<time>-<commit>/<day>/family.json ~/.marcel/family.json
+make rollback DESPITE_DATA_CHANGE=yes
+```
+
+Changes to the family since that copy are then lost. If a phone was cut off or a member removed since, do that
+again at once, because the copy lets the old phone in.
+
+What is live is written in `docker-compose.override.yml` and `.marcel-live/`, in the same folder. Git ignores
+both. Because of the first, every `docker compose` command on this page keeps to the version that is live. After
+a change to `.env.local`, `docker compose up -d marcel-agent` still works, and `--build` builds nothing.
+
+### The first time
+
+The first `make deploy-prod` moves the family from the image you built with `docker compose build` to these
+images. That one gets a name of its own, so `make rollback` can go back to it. In the folder the live Marcel is
+started from:
+
+1. If `docker volume ls` shows `marcel-data`, do [Moving from the Docker volume](#moving-from-the-docker-volume)
+   first.
+2. Run `git pull`. The version before keeps the settings it runs with, also if `.env` changes now.
+3. Look in `.env.local` for `MARCEL_CONNECTIONS`. A version after 20 December 2026 does not start while it has a
+   value: put a `#` before it, and name the one service in `MARCEL_CONNECTIONS_URL` and
+   `MARCEL_CONNECTIONS_SERVICE`. If you forget, step 1 above stops the deploy and nothing changes.
+4. If you set `MARCEL_DATA_FOLDER` or `MARCEL_BACKUP_FOLDER` when you started Marcel, set them in this shell too.
+   Without them the command refuses.
+5. Run `make deploy-prod`. If it says the commit is not proven or has no image, run `make prove` and
+   `make promote`, or `make image`, in this same folder.
+
+From an image of before 24 December 2026 it shows two changes to the data, both in `family.json`. So if this
+first move fails, it does not go back by itself: follow the message.
+
+After the first time, use `make deploy-prod` instead of the steps under Updating.
+
 ## Updating
 
 ```sh
@@ -466,8 +535,10 @@ docker image inspect marcel-agent:main --format '{{index .Config.Labels "org.ope
 
 - The last ten stay on the server. After that each new one removes the oldest, but never one that a container
   uses, running or stopped, and never an image with another name.
-- Nothing here starts, stops or updates a Marcel. The live one still runs the image Docker Compose builds,
-  `marcel-marcel-agent`.
+- Neither command starts, stops or updates a Marcel. [`make deploy-prod`](#putting-a-version-live) puts an image
+  on the live one. It names it `marcel-agent-live:<short commit>` too, so the version before is always kept.
+- `make deploy-dev` builds from `next`. Its images are called `marcel-agent-next` and `marcel-family-next`, and
+  never go live.
 
 ## A test Marcel beside the live one
 
@@ -483,26 +554,29 @@ It shares nothing with the live Marcel:
 | Port on the server | 7420 | 7421 |
 | Data folder | `~/.marcel` | `~/.marcel-test` |
 | Backup folder | `~/marcel-backups` | `~/marcel-test-backups` |
-| Settings | `.env`, `.env.local` | `settings.env`, `.env.local`, both in `src/agent/factory/marcel-test/` |
+| Settings | `.env`, `.env.local` | `src/agent/factory/marcel-test/settings.env`, `~/.config/marcel-test/env.local` |
 
-Make its private settings once. Give it a model key of its own:
+Make its private settings once, for every copy of the code. Give it a model key of its own:
 
 ```sh
-install -m 600 /dev/null src/agent/factory/marcel-test/.env.local
-$EDITOR src/agent/factory/marcel-test/.env.local      # ANTHROPIC_API_KEY=..., MARCEL_PUBLIC_URL=https://...
+mkdir -p -m 700 ~/.config/marcel-test
+install -m 600 /dev/null ~/.config/marcel-test/env.local
+$EDITOR ~/.config/marcel-test/env.local      # ANTHROPIC_API_KEY=..., MARCEL_PUBLIC_URL=https://...
 ```
 
-Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. Then, from the top of the
+If the file is missing, `make deploy-dev` makes it with a made-up key. The test Marcel then starts, but every
+message ends in an error. Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. Then, from the top of the
 repository:
 
 | Command | What it does |
 |---|---|
+| `make deploy-dev` | Builds the newest `next` in a clean copy and replaces both containers with it. If the new one does not start, answer and name its commit in its log, it puts the version before back and fails. If `next` is there already, or changed nothing in `src/agent` and `src/kit`, it changes nothing |
 | `make test-marcel-start` | Starts it and waits until both containers are healthy. The first time it also builds them, makes the two folders, adds the three members and prints their pairing links |
 | `make test-marcel-update` | Builds the code of this folder, whatever branch it is on, and replaces both containers with it. Run `git pull` first for the newest main |
 | `make test-marcel-stop` | Stops it and removes its containers. The folders stay, so the next start goes on where it was |
 
 - Use these commands, not `docker compose` in the top folder: that one is the live Marcel.
-- Its connection is fixed in `compose.yml`: a connection setting in its `.env.local` has no effect.
+- Its connection is fixed in `compose.yml`: a connection setting in its `env.local` has no effect.
 - For a new pairing link: `docker exec marcel-test /app/.venv/bin/python -m marcel_agent.members relink ann`.
 - The made-up family's mail, calendar and the rest are kept in memory and built around the day the
   service starts. `docker restart marcel-test-family` gives a fresh world around today.
