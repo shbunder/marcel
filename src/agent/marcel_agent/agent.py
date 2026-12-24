@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, RunContext, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler
 from pydantic_ai.exceptions import (
+    CallDeferred,
     ContentFilterError,
     ModelAPIError,
     ModelAuthenticationError,
@@ -25,7 +26,15 @@ from pydantic_ai.exceptions import (
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
 )
-from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
+from pydantic_ai.messages import (
+    InstructionPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models import ModelRequestContext, parse_model_id
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.providers import Provider, infer_provider_class
@@ -304,9 +313,9 @@ class KeepJobs(AbstractCapability[MemberDeps]):
 HIDDEN_WHEN_UNATTENDED = frozenset(
     {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', PHONE_LOCATION.name, PHONE_CALENDAR.name}
 )
-"""Tools a job running on its own does not have (JOB-1). Until SAFE-1 decides what a turn nobody
-watches may do, it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and
-it cannot wait for the phone, which nobody is holding."""
+"""Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
+it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and it cannot wait for the
+phone, which nobody is holding."""
 
 
 @dataclass(kw_only=True)
@@ -317,6 +326,68 @@ class WhenNobodyWatches(AbstractCapability[MemberDeps]):
         if not ctx.deps.unattended:
             return tool_defs
         return [tool for tool in tool_defs if tool.name not in HIDDEN_WHEN_UNATTENDED]
+
+
+OUTSIDE_CONTENT = 'marcel/outside'
+"""Metadata of a tool result that came from outside the family: the tool is marked open_world (SAFE-1)."""
+
+PHONE_TOOLS = frozenset({PHONE_LOCATION.name, PHONE_CALENDAR.name})
+ASKS_AFTER_OUTSIDE = frozenset({'write_memory', 'delete_memory'}) | PHONE_TOOLS
+"""Tools that ask the member first once the turn has read outside content, besides every open_world tool (SAFE-1)."""
+
+
+def _is_outside(tool_def: ToolDefinition) -> bool:
+    return tool_def.annotations is not None and tool_def.annotations.open_world is True
+
+
+def _read_outside_this_turn(messages: Sequence[ModelMessage]) -> bool:
+    """Whether a result of this turn came from outside the family. The turn starts at the member's last message,
+    which a resumed turn carries too, so a question answered by the member does not end the rule."""
+    for message in reversed(messages):
+        if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
+            return False
+        if any(
+            isinstance(part, ToolReturnPart) and (part.metadata or {}).get(OUTSIDE_CONTENT) is True
+            for part in message.parts
+        ):
+            return True
+    return False
+
+
+@dataclass(kw_only=True)
+class AskAfterOutside(AbstractCapability[MemberDeps]):
+    """SAFE-1, decision 93e8f45e601d: once a turn has read outside content, writing memory, the phone's location and
+    calendar, and any further search or fetch ask the member first, for the rest of that turn. Changes nothing in a
+    turn that read no outside content. Text from outside (a mail, a page) can then not make Marcel keep a note, look
+    at the phone, or put private text into a web address without the member seeing it first."""
+
+    async def after_tool_execute(
+        self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any, result: Any
+    ) -> Any:
+        """Marks the result, so the next step knows this turn read outside content. The model gets the same result."""
+        if not _is_outside(tool_def):
+            return result
+        if isinstance(result, ToolReturn):
+            return replace(result, metadata={**(result.metadata or {}), OUTSIDE_CONTENT: True})
+        return ToolReturn(result, metadata={OUTSIDE_CONTENT: True})
+
+    async def before_tool_execute(
+        self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any
+    ) -> Any:
+        """A phone tool the member said yes to is answered by the phone, as without the rule: never run here."""
+        if tool_def.name in PHONE_TOOLS and ctx.tool_call_approved:
+            raise CallDeferred()
+        return args
+
+    async def prepare_tools(self, ctx: RunContext[MemberDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
+        if not _read_outside_this_turn(ctx.messages):
+            return tool_defs
+        return [
+            replace(tool_def, kind='unapproved')
+            if _is_outside(tool_def) or tool_def.name in ASKS_AFTER_OUTSIDE
+            else tool_def
+            for tool_def in tool_defs
+        ]
 
 
 _log = logging.getLogger(__name__)
@@ -524,6 +595,7 @@ def build_agent(
     if kept.conversations is not None:
         # Exact words the summary of older messages lost, from the member's own conversation only.
         capabilities.append(ConversationSearch(MainConversations(kept.conversations), scope='conversation'))
+    capabilities.append(AskAfterOutside())
     capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:
         capabilities.append(_fallback(settings))
