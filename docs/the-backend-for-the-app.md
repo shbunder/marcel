@@ -72,6 +72,13 @@ listed in [`src/ios/README.md`](../src/ios/README.md).
 left out stays as it was. It answers with the assistant as it is now. A name that is empty, too long,
 or has `<` or `>` in it gets `422`.
 
+`POST /assistant/introduction`, with no body, starts the member's conversation with their assistant's introduction
+(MAR-6): two lines in fixed words, in the assistant's name, written by the server with no model call. The second line
+offers one thing: the first of the member's connections that is on, or, with none (or no connection service), a
+pointer to Connections. It answers `201` with the message as `GET /conversation` shows it from then on (an
+`assistant` message). A conversation that holds anything already, or is being answered, gets nothing: `204`. So it
+is written once. The app asks for it when "Create your Marcel" is done. The model reads it as its own introduction.
+
 ## Side chats
 
 A member's side chats (ADR-017). Each is shown as `{"id", "title", "updated"}`; `title` is `null` until

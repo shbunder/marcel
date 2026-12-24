@@ -19,7 +19,7 @@ PIECES = LARGEST_BODY // len(PIECE) * 3
 """Three times what is allowed: a body read whole is told from one refused on the way."""
 
 ANN = 'Bearer ann-app-token'
-TAKES_NO_BODY = {'/side-chats'}
+TAKES_NO_BODY = {'/side-chats', '/assistant/introduction'}
 """Asked for with POST, but it reads nothing of what is sent along."""
 
 NO_TOKEN_NEEDED = {'/pair'}

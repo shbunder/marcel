@@ -1,6 +1,7 @@
 """What the app talks to."""
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
+from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.notes import Notes
@@ -166,6 +168,7 @@ def create_app(
     app.add_middleware(_SignInBeforeBody, family=family)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
+    app.include_router(_introduction(family, conversations, main_turns, services[0] if services else None))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
     # look at the connection services' tasks.
     app.state.turns = main_turns
@@ -356,6 +359,53 @@ def _own_assistant(family: FamilyFile) -> APIRouter:
         return _assistant(changed)
 
     return door
+
+
+def _introduction(
+    family: FamilyFile, conversations: MemberConversations, turns: Turns, service: KitService | None
+) -> APIRouter:
+    """The first win (MAR-6): the member's assistant introduces itself when they finish "Create your Marcel"."""
+    door = APIRouter()
+
+    @door.post('/assistant/introduction', status_code=201)
+    async def introduce_yourself(credentials: _Credentials) -> Response:
+        """Start the member's conversation with their assistant's introduction, in fixed words, with no model call.
+        Answers 201 with the message as `/conversation` shows it from now on, or 204 when the conversation has begun
+        already: then nothing is written, so it is written only once."""
+        member = _member_for(family, credentials)
+        connected = await _connected(service, member)
+        if turns.running(member.id):
+            return Response(status_code=204)
+        # No wait between the check above and being kept busy, so no turn starts in between.
+        with turns.kept_busy(member.id):
+            entry = await introduce(conversations, member.id, words(member.assistant.name, connected))
+        if entry is None:
+            return Response(status_code=204)
+        [shown] = history.for_the_app([entry])['messages']
+        return JSONResponse(shown, status_code=201)
+
+    return door
+
+
+async def _connected(service: KitService | None, member: Member) -> str | None:
+    """The name of the first of the member's connections that is on, as the connection service lists it. None when
+    there is none, no service, or an answer that cannot be read: the introduction then points to Connections."""
+    if service is None:
+        return None
+    relayed = await service.screens('/connections', member=member.id, role=member.role)
+    try:
+        listed = json.loads(relayed.content)['connections'] if relayed.status == 200 else []
+    except (ValueError, TypeError, KeyError):
+        return None
+    on = (
+        name
+        for connection in (listed if isinstance(listed, list) else [])
+        if isinstance(connection, dict)
+        and connection.get('state') == 'on'
+        and isinstance(name := connection.get('name'), str)
+        and name
+    )
+    return next(on, None)
 
 
 def _deps(member: Member) -> MemberDeps:

@@ -631,8 +631,12 @@ def first_answer(t: Tester) -> None:
     t.tap("This is my Marcel")
     t.tap("Continue")
     t.tap("Start talking")
+    # The first win (MAR-6): the conversation starts with the assistant's two lines; nothing is connected yet.
+    t.see("Hi, I'm Marcel, your own assistant.")
+    t.see("open Connections")
     t.send("Hello from the tester")
     t.see("You said: Hello from the tester")
+    t.see_once_above("Hi, I'm Marcel, your own assistant.", "Hello from the tester")
     t.see("Heard 1. Last: Hello from the tester")
 
 
@@ -671,6 +675,7 @@ def your_own_marcel(t: Tester) -> None:
     t.tap("Playful.")
     t.tap("Start talking")
     t.see("Message to Juno")
+    t.see("Hi, I'm Juno, your own assistant.")
     t.open_sheet("Juno")
     t.tap("Settings, Avatar, name and tone")
     t.see(f"Avatar, {animal.capitalize()}")
@@ -1070,6 +1075,7 @@ JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
         'Paste the link, "Create your Marcel" as offered, say "Hello from the tester"',
+        'First Marcel\'s two lines, "Hi, I\'m Marcel, your own assistant. …" with a pointer to Connections, then '
         '"Heard 1. Last: Hello from the tester"', first_answer,
     ),
     Journey(
@@ -1081,7 +1087,8 @@ JOURNEYS = [
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
         'Take one of the three other animals, name it Juno, choose Playful, then open Settings',
-        '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
+        '"Message Juno…" in the field and "Hi, I\'m Juno, …" as the first message; Settings shows that animal, Juno and '
+        'Playful', your_own_marcel,
     ),
     Journey(
         "comes-back", "The conversation is there, and up to date, on coming back", "Paired, in the conversation",

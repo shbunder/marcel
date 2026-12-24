@@ -3,11 +3,12 @@
 from collections.abc import Sequence
 from typing import TypedDict
 
-from ag_ui.core import ActivityMessage, Message
+from ag_ui.core import ActivityMessage, AssistantMessage, Message
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
+from marcel_agent.introduction import introduction_in
 from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.jobs import JOB_LINE, Outcome
 from marcel_agent.side_chats import SideChatNotePart, note_in
@@ -28,7 +29,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
 
     The model library decides what a client may see: what the member typed, Marcel's replies
     and its tool steps. Marcel's instructions, the notes it keeps and its summaries are left out. A note sent from
-    a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`.
+    a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`. The assistant's
+    introduction (MAR-6) is shown as its message.
     """
     messages: list[dict[str, object]] = []
     times: dict[str, str] = {}
@@ -36,6 +38,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
         said_at = entry.message.timestamp
         if (note := note_in(entry.message)) is not None:
             shown = [_the_note(f'{entry.id}.0', note)]
+        elif (introduction := introduction_in(entry.message)) is not None:
+            shown = [AssistantMessage(id=f'{entry.id}.0', content=introduction.content)]
         elif (job := job_note_in(entry.message)) is not None:
             shown = [_the_job(f'{entry.id}.0', job)]
         elif (task := task_note_in(entry.message)) is not None:
