@@ -1,6 +1,6 @@
-"""The signed note that tells a connection service who is calling.
+"""The signed proof that tells a connection service who is calling.
 
-For every call to a service built with the connection kit, marcel-agent signs a short note: which
+For every call to a service built with the connection kit, marcel-agent signs a short proof: which
 member, their role, which service it is for, and when it runs out (a minute after it was made).
 It is a standard JSON Web Token (RFC 7519) signed with Ed25519 (EdDSA), sent as the call's bearer
 token. The service checks it with marcel-agent's public key, which marcel-agent publishes as a
@@ -26,17 +26,17 @@ from jwt.algorithms import OKPAlgorithm
 KEY_FILE = 'caller-key.pem'
 ISSUER = 'marcel-agent'
 LASTS = 60
-"""Seconds a note is valid for."""
+"""Seconds a proof is valid for."""
 
 
-class Notes:
-    """Signs the notes. One key per family's marcel-agent, kept in its data folder."""
+class Proofs:
+    """Signs the proofs. One key per family's marcel-agent, kept in its data folder."""
 
     def __init__(self, key_file: Path) -> None:
         self._key_file = key_file
 
     @classmethod
-    def in_folder(cls, data_dir: Path) -> 'Notes':
+    def in_folder(cls, data_dir: Path) -> 'Proofs':
         return cls(data_dir / KEY_FILE)
 
     @cached_property
@@ -56,11 +56,11 @@ class Notes:
         return {'kty': jwk['kty'], 'crv': jwk['crv'], 'x': jwk['x'], 'kid': thumbprint, 'alg': 'EdDSA', 'use': 'sig'}
 
     def public_keys(self) -> dict[str, Any]:
-        """The public half, as a standard key set. Safe to publish; a service checks notes with it."""
+        """The public half, as a standard key set. Safe to publish; a service checks proofs with it."""
         return {'keys': [dict(self._public)]}
 
     def signed(self, *, member: str, role: str, audience: str, now: float) -> str:
-        """A note for one call, made at `now` (seconds since 1970, as time.time() gives): this member,
+        """A proof for one call, made at `now` (seconds since 1970, as time.time() gives): this member,
         with this role, to the service named `audience`."""
         issued = int(now)
         claims = {

@@ -207,7 +207,7 @@ def test_the_public_key_connection_services_check_notes_with_is_published(marcel
     response = marcel.client.get('/.well-known/jwks.json')
 
     assert response.status_code == 200
-    assert response.json() == marcel.notes.public_keys()
+    assert response.json() == marcel.proofs.public_keys()
     [key] = response.json()['keys']
     assert 'd' not in key
 

@@ -35,7 +35,7 @@ from marcel_agent.conversations import MODELS_COPY
 from marcel_agent.family import FamilyFile, hash_token
 from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import ApplePush, PushAddress, PushAddresses
 from tests.support.app_driver import events_in, impatient, reply_text, turn_body
 
@@ -836,7 +836,7 @@ def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_s
     }
     health = httpx2.MockTransport(lambda _: httpx2.Response(200, json={'status': 'ok', 'tasks': [row]}))
     # Nothing listens at this address, so its tools are left out; its /health is the stand-in's.
-    kit = KitService('http://127.0.0.1:1/mcp', service='harry', notes=Notes.in_folder(data_dir), transport=health)
+    kit = KitService('http://127.0.0.1:1/mcp', service='harry', proofs=Proofs.in_folder(data_dir), transport=health)
     backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[], services=[kit])
 
     with TestClient(backend.app) as client:

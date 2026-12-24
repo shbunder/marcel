@@ -19,7 +19,7 @@ whose data is read: a request cannot name another member. The token is sent as `
 | Address | What it gives |
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
-| `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed notes with |
+| `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed proofs with |
 | `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
@@ -94,7 +94,7 @@ A side chat that is not the member's own, another member's included, gets `404` 
 
 The member's sign-ins to outside services. marcel-agent passes these requests on to the family's
 connection service, as plain web requests (nothing of them reaches the AI). The member's app token is
-checked first; the service gets a new signed note for that member, never the app token.
+checked first; the service gets a new signed proof for that member, never the app token.
 
 | Request | Passed on to the service as |
 |---|---|
@@ -107,7 +107,8 @@ checked first; the service gets a new signed note for that member, never the app
 `<origin>` is the scheme, host and port of the service's MCP address (`MARCEL_CONNECTIONS_URL`).
 
 - The service's answer is passed on unchanged, with its status, when the status is 200, 400, 403,
-  404 or 422.
+  404 or 422, or 500 with an `{"error": "<sentence>"}`: the service cannot read its kept sign-ins
+  because its key changed.
 - An `<id>` the kit could never give a connection, or a `<list>` or `<entry>` name that could never
   exist, gets `404` before anything is sent.
 - The service does not answer within 20 seconds, or cannot be reached: `503` with

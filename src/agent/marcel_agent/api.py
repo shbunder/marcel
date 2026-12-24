@@ -34,7 +34,7 @@ from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
@@ -116,7 +116,7 @@ def create_app(
     *,
     answering: Answering,
     family: FamilyFile,
-    notes: Notes,
+    proofs: Proofs,
     conversations: MemberConversations,
     push: Push,
     services: Sequence[KitService] = (),
@@ -158,7 +158,7 @@ def create_app(
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
-    app.include_router(_without_a_token(family, notes))
+    app.include_router(_without_a_token(family, proofs))
     app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
     # look at the connection services' tasks.
@@ -270,14 +270,14 @@ def _took_too_long(_: RunCancelled) -> None:
     raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
 
 
-def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
+def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
     """What answers a caller with no app token: the health check, pairing, and the public key."""
     door = APIRouter()
 
     @door.get('/.well-known/jwks.json')
     async def public_keys() -> dict[str, object]:
-        """The key connection services check marcel-agent's notes with. Public by design."""
-        return notes.public_keys()
+        """The key connection services check marcel-agent's proofs with. Public by design."""
+        return proofs.public_keys()
 
     @door.get('/health')
     async def health() -> dict[str, str]:

@@ -44,7 +44,7 @@ from marcel_agent.costs import Answer, answers_in
 from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
 from marcel_agent.main import assemble, build_backend, refuse_to_start_without_a_key
-from marcel_agent.notes import KEY_FILE
+from marcel_agent.proofs import KEY_FILE
 from marcel_agent.summaries import writes_its_own
 from tests.evals.made_up_family import NAME, MadeUpFamily, made_up_family
 from tests.support.app_driver import events_in, reply_text, turn_body
@@ -373,7 +373,7 @@ def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
 
 def _set_up(task: Task, data: Path, member: Path, world: MadeUpFamily | None) -> Settings:
     """A fresh family of one in `data`, with the task's notes, files and conversation so far. In the
-    made-up family's world, its service is the one connection service, and Marcel signs its notes
+    made-up family's world, its service is the one connection service, and Marcel signs its proofs
     with the key the service knows."""
     _write(data / 'family.json', json.dumps([_owner()]))
     for name, text in task.notes.items():

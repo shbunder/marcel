@@ -1,6 +1,6 @@
 """Copies everything Marcel keeps into a dated folder. Run it nightly:  python -m marcel_agent.backup
 
-That is the databases, the family file, the key Marcel signs its notes to connection services
+That is the databases, the family file, the key Marcel signs its proofs to connection services
 with, and each member's folder: their files, their own conversation database (DATA-2) among them.
 
 Databases, wherever they are in the folder, are copied with SQLite's own backup, so a copy
