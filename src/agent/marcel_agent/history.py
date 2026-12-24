@@ -8,6 +8,7 @@ from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
+from marcel_agent.cut_off import Begun, cut_off_in
 from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.jobs import JOB_LINE, Outcome
 from marcel_agent.side_chats import SideChatNotePart, note_in
@@ -40,6 +41,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
             shown = [_the_job(f'{entry.id}.0', job)]
         elif (task := task_note_in(entry.message)) is not None:
             shown = [_the_task(f'{entry.id}.0', task)]
+        elif (cut_off := cut_off_in(entry.message)) is not None:
+            shown = [_the_cut_off(f'{entry.id}.0', cut_off.content)]
         else:
             shown = [*_without_summaries(AGUIAdapter.dump_messages([entry.message])), *_job_lines(entry.message)]
         for position, message in enumerate(shown):
@@ -67,6 +70,16 @@ def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome], entries: Sequen
         ).model_dump(by_alias=True)
         for told in waiting
         if told.text is not None and told.id not in stored
+    ]
+    return {**so_far, 'messages': [*so_far['messages'], *shown]}
+
+
+def with_waiting_cut_offs(so_far: SoFar, waiting: Sequence[tuple[Begun, str]]) -> SoFar:
+    """The lines about turns that were cut off that cannot be in the conversation yet, because a question is open
+    (BE-7), shown at its end, as `with_waiting_jobs` does. One that was added meanwhile is left out."""
+    there = [message.get('content') for message in so_far['messages']]
+    shown = [
+        _the_cut_off(turn.run, line).model_dump(by_alias=True) for turn, line in waiting if {'text': line} not in there
     ]
     return {**so_far, 'messages': [*so_far['messages'], *shown]}
 
@@ -99,6 +112,12 @@ def _job_lines(message: ModelMessage) -> list[ActivityMessage]:
 def _the_job(message_id: str, note: JobNotePart) -> ActivityMessage:
     content = {'instruction': note.instruction, 'text': note.content}
     return ActivityMessage(id=message_id, activity_type='job_note', content=content)
+
+
+def _the_cut_off(message_id: str, line: str) -> ActivityMessage:
+    # The kind the app draws as a line of Marcel's own, from its text alone; it leaves out kinds it does not know,
+    # so a new one would not be shown before every phone has a new app. No `instruction`: it is of no job (BE-7).
+    return ActivityMessage(id=message_id, activity_type='job_note', content={'text': line})
 
 
 def _the_note(message_id: str, note: SideChatNotePart) -> ActivityMessage:

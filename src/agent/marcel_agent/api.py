@@ -31,6 +31,8 @@ from marcel_agent.connections import (
 )
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
+from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
+from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
@@ -116,6 +118,10 @@ class Answering:
     look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
+    # How long after a restart the app has to load the line about a turn that was cut off, before the phone is
+    # told, and how often what could not be told is tried again; None: not on its own (BE-7).
+    cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
+    look_at_cut_offs_every: float | None = field(default=CUT_OFFS_EVERY, kw_only=True)
 
 
 def create_app(
@@ -151,6 +157,15 @@ def create_app(
         push=push,
     )
 
+    cut_off = CutOffTurns(
+        conversations=conversations,
+        family=family,
+        turns=main_turns,
+        push=push,
+        zone=answering.jobs.zone,
+        shown_within=answering.cut_off_shown_within,
+    )
+
     # The phones' open connections (MAR-164). Ended when the server stops, so the stop does not wait for them.
     live = Live(conversations, family)
 
@@ -158,10 +173,12 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         for service in services:
             await service.refresh()
+        await cut_off.start()
         async with (
             running_every(runs, answering.run_jobs_every),
             watching(answering.backups),
             watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
+            watching(cut_off, answering.look_at_cut_offs_every, at='the turns that were cut off'),
         ):
             yield
         live.close()
@@ -177,7 +194,8 @@ def create_app(
     app.state.jobs = runs
     app.state.tasks = tasks
     app.state.live = live
-    app.include_router(_conversation(answering, family, conversations, main_turns, push))
+    app.state.cut_off = cut_off
+    app.include_router(_conversation(answering, family, conversations, main_turns, cut_off))
     app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
@@ -383,6 +401,8 @@ class _Conversation:
     sent_before: SentBefore
     # What a new message is refused with while the one before it is being answered.
     still_answering: str
+    # Keeps that a turn runs, so the member is told if a restart cuts it off (BE-7). None in a side chat.
+    cut_off: CutOffTurns | None = None
 
     async def answer(
         self,
@@ -410,15 +430,18 @@ class _Conversation:
                 raise HTTPException(status_code=409, detail=_HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
-            self.sent_before.begin(self.member_id, self.id, ids)
+            self._begin(run.run_id, ids)
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
             raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
+        reply = response.body_iterator
+        if self.cut_off is not None:
+            reply = self.cut_off.until_ended(self.member_id, run.run_id, reply)
         # The turn runs on the server and this connection only listens to it. If the connection
         # drops, the turn still finishes and is saved, and the app can ask for it again.
         turn = self.turns.start(
             self.id,
-            response.body_iterator,
+            reply,
             media_type=response.media_type,
             run_id=run.run_id,
             message_ids=frozenset(new),
@@ -426,6 +449,18 @@ class _Conversation:
         )
         response.body_iterator = turn.follow()
         return response
+
+    def _begin(self, run_id: str, ids: set[str]) -> None:
+        """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept."""
+        # The fingerprints last: once they are kept, the same message is refused.
+        if self.cut_off is not None:
+            self.cut_off.begin(self.member_id, run_id)
+        try:
+            self.sent_before.begin(self.member_id, self.id, ids)
+        except CannotKeepError:
+            if self.cut_off is not None:
+                self.cut_off.ended(self.member_id, run_id)
+            raise
 
 
 def _new_messages(run: RunAgentInput) -> list[str]:
@@ -455,16 +490,21 @@ class _PushAddressGiven(BaseModel):
 async def _so_far(
     answering: Answering,
     conversations: MemberConversations,
-    turns: Turns,
+    cut_off: CutOffTurns,
     member: Member,
     *,
     limit: int,
     before: str | None,
 ) -> _ConversationSoFar:
-    """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107)."""
+    """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107).
+    The newest ends with the lines about turns that were cut off, and counts as shown to the member (BE-7)."""
     if before is not None:
         return await _earlier_so_far(conversations, member, limit=limit, before=before)
-    return await _newest_so_far(answering, conversations, turns, member, limit=limit)
+    # Before the conversation, as with a job's note: a line that moves into it meanwhile is then never in neither.
+    waiting = cut_off.waiting(member.id)
+    so_far = await _newest_so_far(answering, conversations, cut_off.turns, member, limit=limit)
+    cut_off.shown(member.id, waiting_too=True)
+    return {**so_far, **history.with_waiting_cut_offs(so_far, waiting)}
 
 
 async def _newest_so_far(
@@ -565,7 +605,11 @@ async def _announce(push: Push, conversations: MemberConversations, member: Memb
 
 
 def _conversation(
-    answering: Answering, family: FamilyFile, conversations: MemberConversations, turns: Turns, push: Push
+    answering: Answering,
+    family: FamilyFile,
+    conversations: MemberConversations,
+    turns: Turns,
+    cut_off: CutOffTurns,
 ) -> APIRouter:
     door = APIRouter()
     sent_before = SentBefore(conversations)
@@ -597,9 +641,9 @@ def _conversation(
         if not isinstance(response, StreamingResponse):
             # The request was refused before a turn began; the answer says why.
             return response
-        here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING)
+        here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING, cut_off)
         # A reply that ends after the app hung up is announced on the phone (PUSH-1).
-        return await here.answer(request, response, when_unheard=lambda: _announce(push, conversations, member))
+        return await here.answer(request, response, when_unheard=lambda: _announce(cut_off.push, conversations, member))
 
     @door.post('/agent/seen', status_code=204)
     async def saw(seen: _Seen, credentials: _Credentials) -> Response:
@@ -611,7 +655,7 @@ def _conversation(
     async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
         """Where Apple reaches this member's phone, kept with the phone it came from."""
         member = member_for(credentials)
-        push.addresses.keep(
+        cut_off.push.addresses.keep(
             member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
         )
         return Response(status_code=204)
@@ -649,8 +693,10 @@ def _conversation(
         """
         member = member_for(credentials)
         if after is not None:
-            return await _changes_since(conversations, member, after=after, after_entry=after_entry)
-        return await _so_far(answering, conversations, turns, member, limit=limit, before=before)
+            since = await _changes_since(conversations, member, after=after, after_entry=after_entry)
+            cut_off.shown(member.id, waiting_too=False)
+            return since
+        return await _so_far(answering, conversations, cut_off, member, limit=limit, before=before)
 
     return door
 

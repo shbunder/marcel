@@ -67,6 +67,12 @@ phones; the image ends their connections after five seconds (`--timeout-graceful
 A message that arrives twice (the same ids) is not answered twice. A second `POST /agent` while the
 previous turn is still running is refused.
 
+A turn that a restart of marcel-agent cuts off is gone, with the member's message. From the next start the
+conversation ends with one line that says so: an `activity` message of type `job_note` whose `content` has only
+`text` (a job's own note also has `instruction`). While the conversation waits for the member's answer to a
+question, the line is only in the newest page (`GET /conversation` without `after`), and gets its place in the
+conversation later, under another id. The phone is told when the app loads neither within half a minute.
+
 A turn that runs past its time limit (15 minutes unless the owner set another) is ended, and the stream
 says so. A member at the daily spending limit is stopped before the model is called. A turn that fails
 is reported in the stream with one plain sentence the member reads. The error codes the app reads are

@@ -177,7 +177,9 @@ def test_a_message_whose_turn_was_cut_off_by_a_restart_is_not_run_again_by_the_s
 
         assert (again.status_code, again.json()) == ALREADY_HERE
         assert restarted.model.sent == []
-        assert restarted.client.get(place[0], headers=ANN).json()['messages'] == []
+        # At most the line that the reply was cut off (BE-7), nothing of the message or the reply.
+        shown = restarted.client.get(place[0], headers=ANN).json()['messages']
+        assert [message for message in shown if message['role'] != 'activity'] == []
 
 
 def test_a_message_refused_because_marcel_was_busy_can_be_sent_again_by_the_same_id(
