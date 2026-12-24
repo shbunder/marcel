@@ -3,8 +3,10 @@ school, and the family's one shopping list.
 
 It is built around a day, `today`: the mail arrived in the days before it, and the calendar
 fills the week after it, Monday to Sunday, and a little of the week after that. Whatever the
-day, Ann is free on one evening that week only: Thursday. Only Ann has mail, appointments,
-contacts and files for now; any other member starts with none. Two of Ann's contacts are called Luca.
+day, Ann is free on one evening that week only: Thursday, or Monday when that Thursday is a holiday
+(Christmas Eve, New Year's Eve and the like), so the free evening never falls on a holiday.
+Only Ann has mail, appointments, contacts and files for now; any other member starts with none.
+Two of Ann's contacts are called Luca.
 Of the two guest lists for aunt Hilde's dinner in her files, the one called "final" is the old one.
 The shopping list is the whole family's; what was bought stays on it, marked as bought.
 
@@ -21,6 +23,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, NotRequired, TypedDict
 
+from made_up_family.bank import AccountBalance, Bank, Payee, PreparedPayment, Transaction, the_bank
+from made_up_family.home import FrontDoor, Heating, Home, HomeStatus, Light, the_home
+from made_up_family.refused import RefusedError
+
 ANN = 'Ann De Smet <ann.desmet@mail.example>'
 PIETER = 'Pieter Claes <pieter.claes@mail.example>'
 SCHOOL = 'Sint-Barbaracollege <secretariaat@sint-barbara.example>'
@@ -28,10 +34,14 @@ NAMES = {'ann': 'Ann De Smet', 'pieter': 'Pieter Claes', 'noor': 'Noor Claes'}
 NOOR = 'noor'
 PARENTAL_CONTROL = {NOOR: ('ann', 'pieter')}
 """Who is under parental control, and the members the owner chose to follow them (ADR-019)."""
-
-
-class RefusedError(ValueError):
-    """What was asked cannot be done. Nothing was changed."""
+_HOLIDAYS = {
+    (12, 24): 'Christmas Eve',
+    (12, 25): 'Christmas Day',
+    (12, 26): "St Stephen's Day",
+    (12, 31): "New Year's Eve",
+    (1, 1): "New Year's Day",
+}
+"""Days a family keeps for itself, by month and day, with their names. Ann's free evening is never one of them."""
 
 
 class Heading(TypedDict):
@@ -145,6 +155,8 @@ class World:
     _members: dict[str, Box]
     _school: School
     _shopping: list[Purchase]
+    _home: Home
+    _bank: Bank
     _mails: int
     """How many mails there are, received and sent, by everyone: the next one's id is one more."""
     _events: int
@@ -162,6 +174,8 @@ class World:
         self._members = {'ann': _anns(today)}
         self._school = _noors_school(today)
         self._shopping = _the_shopping_list()
+        self._home = the_home(today)
+        self._bank = the_bank(today)
         self._mails = sum(len(box.inbox) + len(box.sent) for box in self._members.values())
         self._events = sum(len(box.calendar) for box in self._members.values())
         self._contacts = sum(len(box.contacts) for box in self._members.values())
@@ -188,8 +202,38 @@ class World:
                     'absences': self._school.absences,
                 },
                 'shopping': self._shopping,
+                'home': self._home.status(),
+                'bank': self._bank.state(),
             }
         )
+
+    # The home and the bank
+
+    def home_status(self) -> HomeStatus:
+        return self._home.status()
+
+    def set_light(self, light_id: str, state: str) -> Light:
+        return self._home.set_light(light_id, state)
+
+    def set_heating(self, heating_id: str, degrees: int) -> Heating:
+        return self._home.set_heating(heating_id, degrees)
+
+    def set_door(self, state: str) -> FrontDoor:
+        return self._home.set_door(state)
+
+    def bank_accounts(self, member: str) -> list[AccountBalance]:
+        return self._bank.accounts_of(member)
+
+    def bank_transactions(self, member: str, account_id: str) -> list[Transaction]:
+        return self._bank.transactions_of(member, account_id)
+
+    def bank_prepare_payment(
+        self, member: str, from_account: str, payee_id: str, amount: str, reference: str
+    ) -> PreparedPayment:
+        return self._bank.prepare(member, from_account, payee_id, amount, reference)
+
+    def bank_payees(self) -> list[Payee]:
+        return list(self._bank.payees)
 
     def _box(self, member: str) -> Box:
         """The member's box, to read. One with nothing yet is not added: reading changes nothing."""
@@ -611,6 +655,12 @@ def _anns(today: date) -> Box:
         event(8, '08:00', '09:00', 'Car service', 'Garage De Vos'),
         event(8, '20:00', '22:00', 'Choir rehearsal', 'De Bijloke'),
     ]
+    thursday = monday + timedelta(days=3)
+    holiday = _HOLIDAYS.get((thursday.month, thursday.day))
+    if holiday:
+        # A holiday Thursday is for the family, and the squash club is shut for it: Monday is the free evening.
+        calendar = [event for event in calendar if event['title'] != 'Squash with Pieter']
+        calendar.append(event(3, '18:00', '23:00', f'{holiday} with the family', 'At home'))
     contacts = [
         Contact(id=_slug(name), name=name, mail=address, phone=phone, note=note)
         for name, address, phone, note in (

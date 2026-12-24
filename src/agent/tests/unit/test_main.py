@@ -3,12 +3,15 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -56,7 +59,6 @@ def data_dir(tmp_path: Path) -> Path:
             'name': 'Ann',
             'role': 'owner',
             'token_sha256': hash_token('ann-token'),
-            'connections_token': 'ann-gateway',
         }
     ]
     (tmp_path / 'family.json').write_text(json.dumps(family))
@@ -371,11 +373,11 @@ def test_the_owners_command_and_the_running_backend_work_on_the_same_family(
     """From the command, by the link it prints, to a phone that is let in. Nothing stands in."""
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
-    add_member(['add', 'Ann'], ask=lambda _: 'ann-gateway')
+    add_member(['add', 'Ann'])
     backend = TestClient(build())
     capsys.readouterr()
 
-    add_member(['add', 'Cas'], ask=lambda _: 'cas-gateway')
+    add_member(['add', 'Cas'])
     [link] = [line.strip() for line in capsys.readouterr().out.splitlines() if '/pair#' in line]
     paired = backend.post('/pair', json={'code': link.removeprefix('https://marcel.example.org/pair#')})
 
@@ -390,7 +392,7 @@ def test_a_pairing_link_made_now_runs_out_a_day_from_now(tmp_path: Path, monkeyp
     monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
     before = datetime.now(UTC)
 
-    add_member(['add', 'Ann'], ask=lambda _: 'ann-gateway')
+    add_member(['add', 'Ann'])
 
     [record] = json.loads((tmp_path / 'family.json').read_text())
     runs_out = datetime.fromisoformat(record['pairing']['expires'])
@@ -445,22 +447,21 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     assert 'Anthropic provider' in main_error
 
 
-# Several connection services (KIT-8). Nothing listens at these addresses.
+# One connection service. Nothing listens at these addresses.
 
-GATEWAY = 'http://127.0.0.1:9/mcp'
-FIRST_KIT = 'http://127.0.0.1:19/mcp'
-SECOND_KIT = 'http://127.0.0.1:29/mcp'
+KIT = 'http://127.0.0.1:19/mcp'
+ONE_SERVICE = (
+    'MARCEL_CONNECTIONS is no longer read: Marcel uses one connection service, named by MARCEL_CONNECTIONS_URL and '
+    'MARCEL_CONNECTIONS_SERVICE. Remove MARCEL_CONNECTIONS from .env.local and start again.'
+)
 
 
-def test_the_backend_uses_the_service_in_the_old_settings_and_every_listed_one_in_that_order(
+def test_the_backend_uses_the_one_kit_service_named_in_the_settings(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', GATEWAY)
-    monkeypatch.setenv(
-        'MARCEL_CONNECTIONS',
-        json.dumps([{'url': FIRST_KIT, 'service': 'new'}, {'url': SECOND_KIT, 'service': 'films'}]),
-    )
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', KIT)
+    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'harry')
     shown: list[str] = []
 
     async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
@@ -471,17 +472,12 @@ def test_the_backend_uses_the_service_in_the_old_settings_and_every_listed_one_i
     with backend.agent.override(model=FunctionModel(stream_function=model)), TestClient(backend.app) as client:
         reply = client.post('/agent', json=turn_body('Hello'), headers=ANN)
 
-    assert [(service.url, service.service) for service in backend.services] == [
-        (FIRST_KIT, 'new'),
-        (SECOND_KIT, 'films'),
-    ]
+    assert [(service.url, service.service) for service in backend.services] == [(KIT, 'harry')]
     assert reply_text(reply.text) == 'Still here.'
     [instructions] = shown
     assert [line for line in instructions.splitlines() if line.startswith('- ')] == [
-        '- new: Not answering right now. Load it to try again.',
-        '- films: Not answering right now. Load it to try again.',
+        '- harry: Not answering right now. Load it to try again.',
     ]
-    assert f'The connection service at {GATEWAY} is not answering' in instructions
 
 
 def test_the_backend_can_be_built_from_settings_given_instead_of_the_environment(
@@ -489,29 +485,66 @@ def test_the_backend_can_be_built_from_settings_given_instead_of_the_environment
 ) -> None:
     """As the real-model checks build each task's Marcel (EVAL-3), each with its own folder and service."""
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path / 'not-this-one'))
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', GATEWAY)
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', KIT)
 
-    backend = build_backend(Settings(data_dir=data_dir, connections_url=FIRST_KIT, connections_service='made-up'))
+    backend = build_backend(Settings(data_dir=data_dir, connections_url=KIT, connections_service='made-up'))
 
-    assert [(service.url, service.service) for service in backend.services] == [(FIRST_KIT, 'made-up')]
+    assert [(service.url, service.service) for service in backend.services] == [(KIT, 'made-up')]
     assert not (tmp_path / 'not-this-one').exists()
 
 
-def test_a_list_of_services_marcel_cannot_use_stops_the_start_with_one_sentence(
+def test_marcel_connections_left_over_stops_the_start_with_one_sentence_and_no_traceback(data_dir: Path) -> None:
+    """The real start, in its own process: the server's factory must end with the sentence and an error code."""
+    env = {
+        **os.environ,
+        'MARCEL_DATA_DIR': str(data_dir),
+        'MARCEL_CONNECTIONS_URL': KIT,
+        'MARCEL_CONNECTIONS_SERVICE': 'harry',
+        'MARCEL_CONNECTIONS': json.dumps([{'url': 'http://127.0.0.1:29/mcp', 'service': 'films'}]),
+    }
+
+    started = subprocess.run(
+        [sys.executable, '-c', 'from marcel_agent.main import build; build()'],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert started.returncode == 1
+    assert 'Traceback' not in started.stderr
+    assert started.stderr.splitlines()[-1] == ONE_SERVICE
+    assert sorted(path.name for path in data_dir.iterdir()) == ['family.json']
+
+
+def test_a_settings_file_with_the_old_setting_stops_build_in_process_with_its_sentence_alone(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', FIRST_KIT)
-    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'new')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': SECOND_KIT, 'service': 'new'}]))
+    monkeypatch.setenv('MARCEL_MODEL', 'test')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
+    monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'test')
+    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': 'http://127.0.0.1:29/mcp', 'service': 'films'}]))
 
-    with pytest.raises(ValueError) as stopped:
+    with pytest.raises(SystemExit) as stopped:
         build()
 
-    assert str(stopped.value) == (
-        "Two connection services are named 'new'. Each service built with the connection kit needs a name of its own."
-    )
-    assert sorted(path.name for path in data_dir.iterdir()) == ['family.json']
+    assert stopped.value.code == ONE_SERVICE
+
+
+def test_build_starts_with_the_settings_it_checked(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checked = Settings(model='test', fallback_model='none', side_chat_model='test', data_dir=data_dir)
+    started: list[Settings | None] = []
+
+    def build_the_backend(settings: Settings | None = None) -> SimpleNamespace:
+        started.append(settings)
+        return SimpleNamespace(app='the app')
+
+    monkeypatch.setattr('marcel_agent.main.Settings', lambda: checked)
+    monkeypatch.setattr('marcel_agent.main.build_backend', build_the_backend)
+
+    assert build() == 'the app'
+    assert len(started) == 1 and started[0] is checked
 
 
 def test_the_real_backend_writes_marcels_own_log_lines_once_with_their_level_and_source(
@@ -779,16 +812,16 @@ def test_the_server_looks_at_the_nightly_backups_on_its_own_from_the_start(
         os.utime(made, (long_ago, long_ago))
     settings = Settings(fallback_model='none', data_dir=data_dir, backup_dir=backups, timezone='Pacific/Kiritimati')
     told = data_dir / 'backups-told.json'
-    both = {'late': ['Marcel', 'harry']}
 
     with caplog.at_level(logging.WARNING, logger='marcel_agent'), TestClient(assemble(settings, toolsets=[]).app):
         for _ in range(100):
-            if told.exists() and json.loads(told.read_text()) == both:
+            if 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages:
                 break
             time.sleep(0.05)
 
-    assert json.loads(told.read_text()) == both
     assert 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages
+    # No phone is paired here, so nothing was sent, and nothing is noted as told (it is tried again at a later look).
+    assert not told.exists()
 
 
 def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_start(data_dir: Path) -> None:

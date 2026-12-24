@@ -9,11 +9,101 @@ public struct Conversation: Equatable, Sendable {
     public var running: Bool
     /// The member's assistant as it is now. Nil from an older backend that does not say.
     public var assistant: Assistant?
+    /// The message Marcel cannot answer before the phone has answered it. Nil when there is none.
+    public var waiting: WaitingForThePhone?
+    /// Where the messages older than these begin, to ask for them with `ChatTransport.earlier`. Nil when these are the
+    /// very first messages (MAR-107).
+    public var older: String?
+    /// The newest change these messages hold (MAR-161). Nil for an older page.
+    public var latest: ConversationMark?
 
-    public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil) {
+    public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil,
+                waiting: WaitingForThePhone? = nil, older: String? = nil, latest: ConversationMark? = nil) {
         self.messages = messages
         self.running = running
         self.assistant = assistant
+        self.waiting = waiting
+        self.older = older
+        self.latest = latest
+    }
+}
+
+/// The number of a change to the conversation at the backend, and the entry that number put in or took out. The two
+/// together tell whether a phone's copy is still the backend's, also after a restore from a backup (ADR-026).
+public struct ConversationMark: Codable, Equatable, Sendable {
+    public var number: Int
+    /// Nil before anything was said.
+    public var entry: String?
+
+    public init(number: Int, entry: String?) {
+        self.number = number
+        self.entry = entry
+    }
+}
+
+/// What came into the conversation and what left it after a `ConversationMark`.
+public struct ConversationChanges: Equatable, Sendable {
+    public struct Change: Equatable, Sendable {
+        public var isAdded: Bool
+        public var entry: String
+        /// The ids of the messages the entry holds.
+        public var messages: [String]
+
+        public init(isAdded: Bool, entry: String, messages: [String]) {
+            self.isAdded = isAdded
+            self.entry = entry
+            self.messages = messages
+        }
+    }
+
+    /// False when the mark is not one of the backend's: the phone's copy is of another conversation, or of one put
+    /// back from a backup since.
+    public var fits: Bool
+    public var changes: [Change]
+
+    public init(fits: Bool, changes: [Change] = []) {
+        self.fits = fits
+        self.changes = changes
+    }
+}
+
+/// The newest message of a conversation, when Marcel asked the phone something for it and the answer did not arrive
+/// (MAR-113). While `running`, the answer may be what Marcel is working on.
+public struct WaitingForThePhone: Equatable, Sendable {
+    /// The id of the member's message.
+    public var asked: String
+    /// The id of the row with what Marcel said and did for it so far.
+    public var row: String
+    /// The same as a reply, with Marcel's questions for the phone.
+    public var reply: Reply
+
+    public init(asked: String, row: String, reply: Reply) {
+        self.asked = asked
+        self.row = row
+        self.reply = reply
+    }
+
+    /// Nil when nothing in these stored messages waits for the phone.
+    fileprivate init?(_ stored: [SoFar.Message]) {
+        guard let at = stored.lastIndex(where: { $0.role == "user" }) else { return nil }
+        var reply = Reply()
+        for message in stored[at...] {
+            if message.role == "assistant" {
+                reply.apply(.text(messageId: message.id, delta: message.content ?? ""))
+                for call in message.toolCalls ?? [] {
+                    reply.apply(.toolStarted(id: call.id, name: call.function.name))
+                    reply.apply(.toolArguments(id: call.id, delta: call.function.arguments ?? ""))
+                }
+            } else if message.role == "tool", let call = message.toolCallId {
+                reply.apply(.toolResult(id: call))
+            } else if message.activityType == "job_change", let line = message.note?.text {
+                reply.apply(.jobLine(text: line))
+            }
+        }
+        reply.apply(.runFinished(interrupts: []))
+        guard !reply.questionsForThePhone.isEmpty,
+              let row = stored[at...].first(where: { $0.role == "assistant" })?.id else { return nil }
+        self.init(asked: stored[at].id, row: row, reply: reply)
     }
 }
 
@@ -23,8 +113,51 @@ public enum ConversationHistory {
         let running = try JSONDecoder().decode(Running.self, from: data).running ?? false
         let assistant = Assistant.read(from: data)
         return Conversation(messages: try messages(from: data, assistant: (assistant ?? .marcel).name),
-                            running: running, assistant: assistant)
+                            running: running, assistant: assistant,
+                            waiting: WaitingForThePhone(try JSONDecoder().decode(SoFar.self, from: data).messages),
+                            older: try JSONDecoder().decode(Older.self, from: data).older,
+                            latest: try JSONDecoder().decode(Latest.self, from: data).latest)
     }
+
+    /// `"latest"` of the newest page.
+    private struct Latest: Decodable { var latest: ConversationMark? }
+
+    /// The answer to "what came after this number": an added change holds its messages, a removed one only their ids.
+    public static func changes(from data: Data) throws -> ConversationChanges {
+        struct Answer: Decodable {
+            struct Change: Decodable {
+                struct Message: Decodable { var id: String }
+                var op: String
+                var entry: String
+                var ids: [String]
+
+                enum CodingKeys: CodingKey { case op, entry, messages }
+
+                init(from decoder: any Decoder) throws {
+                    let values = try decoder.container(keyedBy: CodingKeys.self)
+                    op = try values.decode(String.self, forKey: .op)
+                    entry = try values.decode(String.self, forKey: .entry)
+                    ids = op == "add" ? try values.decode([Message].self, forKey: .messages).map(\.id)
+                        : try values.decode([String].self, forKey: .messages)
+                }
+            }
+            var fits: Bool
+            var changes: [Change]
+        }
+        let answer = try JSONDecoder().decode(Answer.self, from: data)
+        return ConversationChanges(fits: answer.fits, changes: answer.changes.map {
+            .init(isAdded: $0.op == "add", entry: $0.entry, messages: $0.ids)
+        })
+    }
+
+    /// An older page: its messages and where the next older one begins. Nothing waits in it: the newest page shows that.
+    public static func earlier(from data: Data, assistant: String = Assistant.marcel.name) throws -> Conversation {
+        Conversation(messages: try messages(from: data, assistant: assistant), running: false,
+                     older: try JSONDecoder().decode(Older.self, from: data).older)
+    }
+
+    /// `"older"` of `GET /conversation`: where the older messages begin, or null.
+    private struct Older: Decodable { var older: String? }
 
     /// The rows; `assistant` is the name in the sentence that stands in for an approval.
     public static func messages(from data: Data, assistant: String = Assistant.marcel.name) throws -> [ChatMessage] {
@@ -80,7 +213,8 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
-    var waiting: Set<String> = []
+    /// The tool calls nobody answered yet, by call id, with the tool's name.
+    var waiting: [String: String] = [:]
     var last: Date?
 
     init(id: String, time: Date?, asked: Date?) {
@@ -93,19 +227,25 @@ private struct ReplySoFar {
         if let text = message.content, !text.isEmpty { paragraphs.append(text) }
         for call in message.toolCalls ?? [] {
             steps.append(call.function.name)
-            waiting.insert(call.id)
+            waiting[call.id] = call.function.name
         }
         last = time ?? last
     }
 
     mutating func answered(_ call: String?, at time: Date?) {
-        if let call { waiting.remove(call) }
+        if let call { waiting[call] = nil }
         last = time ?? last
     }
 
     func row(assistant: String) -> ChatMessage {
-        // A tool call nobody answered is one that waits for the member's say-so.
-        let shown = waiting.isEmpty ? paragraphs : paragraphs + [Reply.approvalsComeLater(assistant: assistant)]
+        // A tool call nobody answered waits for the member's say-so, or else for the phone (MAR-120). An open
+        // approval is what the member must answer, so its sentence alone shows (MAR-121 review).
+        var shown = paragraphs
+        if waiting.values.contains(where: { !PhoneAnswer.tools.contains($0) }) {
+            shown.append(Reply.approvalsComeLater(assistant: assistant))
+        } else if waiting.values.contains(where: PhoneAnswer.tools.contains) {
+            shown.append(Reply.waitingForThePhone)
+        }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
                            jobLines: jobLines)
@@ -116,7 +256,11 @@ private struct ReplySoFar {
 private struct SoFar: Decodable {
     struct Message: Decodable {
         struct Call: Decodable {
-            struct Function: Decodable { var name: String }
+            struct Function: Decodable {
+                var name: String
+                var arguments: String?
+            }
+
             var id: String
             var function: Function
         }

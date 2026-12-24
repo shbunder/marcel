@@ -27,14 +27,16 @@ struct AppStart {
 
     /// A normal launch: pairing and the conversation go to the real backend.
     static var normal: AppStart {
-        let tokens = KeychainTokenStore()
+        let pairing = Pairing(service: BackendPairingService())
         return AppStart(
-            pairing: Pairing(service: BackendPairingService(), tokens: tokens),
-            transport: { BackendTransport(address: $0.address, tokens: tokens, phone: ThePhone()) },
-            connections: { BackendConnections(address: $0.address, tokens: tokens) },
-            assistant: { BackendAssistant(address: $0.address, tokens: tokens) },
+            pairing: pairing,
+            transport: {
+                KeepingTransport(pairing.transport(for: $0, phone: ThePhone()), copy: ConversationCopyFile(paired: $0))
+            },
+            connections: { pairing.connections(for: $0) },
+            assistant: { pairing.assistant(for: $0) },
             unsent: UserDefaultsUnsentStore(),
-            push: { BackendPush(address: $0.address, tokens: tokens) })
+            push: { pairing.push(for: $0) })
     }
 
     static var current: AppStart {

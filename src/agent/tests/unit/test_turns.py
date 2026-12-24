@@ -48,6 +48,32 @@ def test_every_event_of_a_reply_is_passed_on_in_order_the_first_time_and_again(m
         ]
 
 
+def test_an_app_that_follows_a_running_turn_hears_first_what_the_member_asked(marcel: AppDriver) -> None:
+    """The conversation has the question only once its turn is over. A second phone, or an app opened again,
+    shows it from here meanwhile (MAR-103)."""
+    body = turn_body('Count slowly')
+    marcel.model.hold()
+    with (
+        marcel.client.stream('POST', '/agent', json=body, headers=ANN),
+        marcel.client.stream('GET', '/agent', headers=ANN) as following,
+    ):
+        so_far = marcel.client.get('/conversation', headers=ANN).json()
+        marcel.let_marcel_finish()
+        first, *_ = events_in(following.read().decode())
+
+    assert (so_far['messages'], so_far['running']) == ([], True)
+    assert (first['type'], first['runId']) == ('RUN_STARTED', body['runId'])
+    [sent] = turn_messages(body)
+    [asked] = first['input']['messages']
+    assert (asked['id'], asked['role'], asked['content']) == (sent['id'], 'user', 'Count slowly')
+
+
+def turn_messages(body: dict[str, object]) -> list[dict[str, object]]:
+    messages = body['messages']
+    assert isinstance(messages, list)
+    return messages
+
+
 def test_the_connection_that_asked_and_one_that_reconnected_both_hear_the_whole_reply(marcel: AppDriver) -> None:
     """A phone that drops out of range is often not noticed for a while, so the app's new
     connection arrives while the old one is still attached."""

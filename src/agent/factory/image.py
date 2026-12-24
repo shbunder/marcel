@@ -2,8 +2,9 @@
 
     make image COMMIT=1a2b3c4d     build the image of this commit on main; without COMMIT, of the newest main
 
-`make land` runs it with `--after-landing`: then it builds only if the code in the image's folders changed
-since the last image. The image is `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest one.
+`make promote` runs it with `--after-landing`: then it builds only if the code in the image's folders changed
+since the last image. It builds from main only, never from `next`: the live Marcel runs what main has.
+The image is `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest one.
 
 It keeps the last ten. An older one is removed by its name, without force, and only if no container, running
 or stopped, uses it. Images with any other name are never touched, and no container is started or stopped.
@@ -101,7 +102,7 @@ class Images:
             return main
         commit = _git(self.repo, 'rev-parse', '--verify', f'{asked}^{{commit}}').decode().strip()
         if _try_git(self.repo, 'merge-base', '--is-ancestor', commit, main).returncode != 0:
-            raise SystemExit(f'{asked} is not on main. Only what landed gets an image.')
+            raise SystemExit(f'{asked} is not on main. Only what is on main gets an image.')
         return commit
 
     def _changed(self, old: str, new: str) -> bool:

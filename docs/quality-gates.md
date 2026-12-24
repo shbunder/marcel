@@ -2,7 +2,7 @@
 
 Almost all code in this repository is written by AI coding agents (Claude Code), and the owner does
 not read every line. Work therefore only counts as done when a set of automatic checks passes.
-[ADR-008](../project/decisions/ADR-008-quality-gates.md) explains how the set was chosen.
+The decision record ADR-008 (quality gates, in Kairos) explains how the set was chosen.
 
 ## The six gates
 
@@ -16,7 +16,10 @@ not read every line. Work therefore only counts as done when a set of automatic 
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all`; in changed files only, `make land` |
 
 This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute.
-`make check-all` adds mutation testing on every file, which takes an hour or more.
+`make check-all` adds mutation testing on every file of the product (`marcel_agent`, and the kit below),
+which takes an hour or more. Planted bugs go only into the product: the landing scripts in
+`src/agent/factory` and the made-up family in `src/kit/made_up_family` are tools, so no bug is planted
+in them. Their tests still run, and they still count in the coverage floor of 95%.
 
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
 (`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
@@ -35,39 +38,55 @@ mutation testing.
 
 ### Landing finished work
 
-Each story is built in its own copy of the code, on its own branch. `make land BRANCHES="story/a story/b"`
-merges finished branches onto the newest main in a folder kept for this, `.claude/worktrees/landing`, and
-checks them once, together. What the branches change decides what runs: the checks of marcel-agent, of the
-kit, or both, the app's checks, or nothing when only words changed. If it passes, exactly what was checked
-goes to main. If it fails, each branch is checked again alone: the good ones land, the bad one is named. The
-script is `src/agent/factory/land.py`.
+Three steps, and only the last one moves main. Each story is built in its own copy of the code, on its own
+branch.
 
-On the home server, `make land` then builds marcel-agent's image if its code or the kit's changed, named by the
-commit (`src/agent/factory/image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+1. **`make land BRANCHES="story/a story/b"`** (or, started by Kairos, with `KAIROS_BRANCHES` set to the same
+   list and no argument) fetches each branch from GitHub, merges the finished ones onto the newest `next` in a
+   folder kept for this, `.git/marcel-landing` (not under `.claude`, where Kairos starts no session), and checks
+   them once, together. What the branches change decides what runs: the checks of marcel-agent, of the kit, or
+   both, the app's checks, or nothing when only words changed. No bug is planted here. If it passes, exactly what
+   was checked goes to `next`. If it fails, each branch is checked again alone: the good ones land, the bad one is
+   named. A branch already on `next` is skipped and named, so a landing started twice puts it there once. The
+   script is `src/agent/factory/land.py`.
+2. **`make prove`** plants bugs only in the product files that differ between main and `next`, the choice
+   `plant.py` makes. It names each bug no test noticed, with its file and the tickets whose commits changed that
+   file. When none is left, the commit of `next` is written down in git's folder. With nothing new on `next` it
+   says so and does nothing. The script is `src/agent/factory/prove.py`.
+3. **`make promote`** moves main to exactly the commit that `make prove` passed, and to no other (`make promote
+   COMMIT=...` is refused unless that is the proven commit). Forward only: a main with commits the proof does not
+   have is refused. What came to `next` after the proof stays there for the next round. Then the image of the
+   live Marcel is built from main (`src/agent/factory/promote.py`, `image.py`); see [Which commit runs](running-on-a-home-server.md#which-commit-runs).
+
+`make land` builds no image: the live Marcel runs what is on main, and only `make promote` moves that.
 
 Everything is checked in full, the tests as another provider included, except mutation testing (since
-2026-12-18). At a landing, bugs are planted only where the group changed something:
+2026-12-18). At `make prove`, bugs are planted only where what is on `next` and not on main changed something:
 
 | The group changed | Bugs are planted in |
 |---|---|
 | A product file of marcel-agent or the kit | That file |
 | A test file | The product files named in its name: `test_job_runs.py` stands for `job_runs.py` and `jobs.py`. For a few names that tell nothing, such as `test_fallback.py`, `plant.py` says which file; any other, such as `test_phone.py`, adds no file |
-| `conftest.py`, `tests/support/`, `pyproject.toml`, `uv.lock` or the package's `Makefile` | Every file of that package |
-| The kit's example service, `src/kit/example/`: the kit's tests run on it | Every file of the kit |
-| The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every file of both packages |
-| Something git cannot tell | Every file of both packages |
+| `conftest.py`, `tests/support/`, `pyproject.toml`, `uv.lock` or the package's `Makefile` | Every product file of that package |
+| The kit's example service, `src/kit/example/`: the kit's tests run on it | Every product file of the kit |
+| The planting itself: `plant.py`, `mutation_gate.py` or `land.py` in `src/agent/factory` | Every product file of both packages |
+| Something git cannot tell | Every product file of both packages |
 
-The bar is the same: one planted bug that is not caught stops the landing. After the names of what landed, the
-line `planted bugs in:` says which files were done. What happened to the image comes after it.
-`src/agent/factory/plant.py` chooses the files and plants the bugs.
+A file outside the product (the landing scripts, the made-up family) gets no bugs planted in it, so a
+change to it plants nothing there.
 
-The full run on every file is done every night on GitHub (`.github/workflows/check.yml`), and by
+The bar is the same: one planted bug that is not caught stops the proof, and the commit is not recorded, so
+`make promote` cannot move main to it. `src/agent/factory/plant.py` chooses the files and plants the bugs.
+
+The full run on every product file is done every night on GitHub (`.github/workflows/check.yml`), and by
 `make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
 not at the landing. So update the family's live Marcel only from a commit on which a full run has passed.
 
 The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
 lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
-on a Mac.
+on a Mac. To see what a branch brings to main, the landing merges it onto the newest main with
+`git merge-tree`. That needs git 2.38 or newer, and was checked with git 2.43. A branch that cannot be merged
+is refused on such a machine with a line that says so.
 
 ### Why mutation testing as well as coverage
 
@@ -89,10 +108,21 @@ close to 10 must be fully tested. The script is `src/agent/factory/crap.py`.
 Checked on every `make check`, defined in `src/agent/pyproject.toml`:
 
 1. marcel-agent has layers, from top to bottom: start-up, the app's endpoints, the code for the
-   gateway, the agent, and the basics. A lower layer may not import a higher one.
-2. The agent module may not import the gateway code or the web endpoints.
+   connection service, the agent, and the basics. A lower layer may not import a higher one.
+2. The agent module may not import the connection code or the web endpoints.
 3. Marcel may not import libraries for outside services (Google, Microsoft, Slack, mail, calendar) or
    for starting programs. That code belongs in the connection service.
+
+### Known security holes in the pinned libraries
+
+`make audit` asks pip-audit, which asks osv.dev, a public list of known holes, about every library
+pinned in `src/agent/uv.lock` and `src/kit/uv.lock` (155 and 84 packages today, all checked). It sends
+only library names and versions, and needs the network, so it is not part of `make check`. It fails on
+any known hole that is not accepted. The nightly run on GitHub runs it too, as its `audit` job, and that job
+fails on a known hole that is not accepted, and when the check cannot look. Accepted holes are listed in `src/agent/factory/accepted_holes.toml`,
+each with a package, the hole's id, a reason, and a `review_by` date. `review_by` is the last day the
+hole is accepted: on that day it still passes, and from the day after it fails again. Today nothing is accepted: at 2026-12-19 no hole was known. Its code is `src/agent/factory/audit.py`.
+If the network is down, `make audit` says it could not run and exits with 2; that is not a clean result.
 
 ## When a gate fails
 
@@ -110,7 +140,7 @@ failed. `make mutation` runs those again separately and reports that it did. If 
 twice, the gate fails.
 
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
-above and a story id from the board.
+above and a ticket key from Kairos.
 
 ## The three kinds of test
 
@@ -167,19 +197,24 @@ automatically:
 
 | When | Script | What it does |
 |---|---|---|
-| Before any file edit | `protect-files.sh` | Blocks edits to the hooks, the Claude Code settings, CI and the git hooks. Blocks any edit under `refs/`. Since 2026-12-17 the acceptance tests, `pyproject.toml` and the Makefiles are open to edit; the rules still forbid lowering a gate or loosening an acceptance test. |
+| Before any file edit | `protect-files.sh` | Blocks edits to the hooks, the Claude Code settings, CI and the git hooks. Since 2026-12-17 the acceptance tests, `pyproject.toml` and the Makefiles are open to edit; the rules still forbid lowering a gate or loosening an acceptance test. |
 | Before any shell command | `guard-bash.sh` | Blocks staging everything at once, committing past the gate, and force pushes. |
 | After any file edit | `format-and-lint.sh` | Formats the file and sends lint problems straight back. |
 | When Claude wants to finish | `definition-of-done.sh` | In the copy of the code this session works in, runs the fast gate of each part whose code changed: `make check-agent`, `make check-kit` (also when `src/agent/factory` changed, because the kit runs those scripts). A failure sends Claude back to work with the reason. |
+
+The same fast gate runs in one more place: `make land`, which checks the finished branches together
+before anything goes to main. Nothing else runs it automatically. In particular a commit starts no
+check, and a push to main starts no run on GitHub (see below). This has held since 2026-12-21.
 
 Also in `.claude/`:
 
 - `rules/`: six short rule files in "never / always / why" form. Some load only when Claude
   works on matching files.
-- `agents/reviewer.md` and `agents/test-critic.md`: two reviewers that can read but not edit.
-  They check a finished story without having seen how it was made.
-- `skills/`: `/story` to build a story test-first, `/finish-story` to hand it over, `/coordinate` to run
-  the builders, the landing and the testers, `/adr` to record a decision.
+- `agents/reviewer.md`: a reviewer that can read but not edit. It checks each group of branches
+  before it lands, without having seen how the code was made. The planted bugs stand in for a second
+  reviewer of the tests: they show whether a test would catch a mistake.
+- `skills/`: `/story` to build a ticket test-first, `/finish-story` to hand it over, `/adr` to record a decision
+  (a Kairos document). The coordinating is Kairos's (`how-we-work`).
 
 ### Lifting the lock, as the owner
 
@@ -193,8 +228,11 @@ rm .claude/guard-unlocked        # put it back
 ### What the hooks cannot do
 
 A shell command can still write to a protected file, and hooks can be switched off. CI covers both
-cases: `.github/workflows/check.yml` runs the same commands on every push that changes tested code, and every night, and flags changes to
-protected files. Protect the main branch on GitHub so that nothing can be merged until CI passes.
+cases: `.github/workflows/check.yml` runs the same commands on every pull request and every night, and
+flags changes to protected files. A push to main starts no run there: the landing has already checked
+exactly what it put on main, and a second run would stop nothing, since main is not protected. The
+nightly run does everything, so a drift is caught within a day. Whether anybody but the landing may push
+to main on GitHub is a separate question (GATE-2).
 
 ## Not covered yet
 

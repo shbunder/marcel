@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -14,16 +15,38 @@ import hands
 UDID = "1B42F1F7-F178-41AA-A66A-5C785967FE89"
 
 
-def node(kind, label=None, value=None, frame=(0, 0, 402, 874), children=()):
-    """One element as `axe describe-ui` prints it."""
+def node(kind, label=None, value=None, frame=(0, 0, 402, 874), children=(), hidden=False):
+    """One element as `axe describe-ui` prints it. `hidden` marks one VoiceOver does not read (accessibilityHidden):
+    AXe lists it all the same, but a touch at its place finds what is under it, not it."""
     x, y, width, height = frame
-    return {
+    found = {
         "type": kind,
         "AXLabel": label,
         "AXValue": value,
         "frame": {"x": x, "y": y, "width": width, "height": height},
         "children": list(children),
     }
+    if hidden:
+        found["hidden"] = True
+    return found
+
+
+def touched(tree, x, y):
+    """What a touch at (x, y) finds: the innermost element there that VoiceOver reads, as `axe describe-ui --point`."""
+    found = []
+
+    def visit(element):
+        if element.get("hidden"):
+            return
+        frame = element["frame"]
+        if frame["x"] <= x < frame["x"] + frame["width"] and frame["y"] <= y < frame["y"] + frame["height"]:
+            found.append(element)
+        for child in element["children"]:
+            visit(child)
+
+    for root in tree:
+        visit(root)
+    return found[-1] if found else tree[0]
 
 
 WELCOME = [
@@ -105,9 +128,15 @@ class Phone:
 
     def run(self, command):
         self.commands.append(command)
+        if command[:2] == ["axe", "describe-ui"] and "--point" in command:
+            x, y = (float(part) for part in command[command.index("--point") + 1].split(","))
+            if y < 40:  # the status bar: AXe cannot touch it, and says so as it does for a real phone
+                sys.stderr.write("Error: No translation object returned for simulator.\n")
+                raise SystemExit(1)
+            return json.dumps(touched(self.shown, x, y))
         if command[:2] == ["axe", "describe-ui"]:
-            screen = self.screens.pop(0) if len(self.screens) > 1 else self.screens[0]
-            return json.dumps(screen)
+            self.shown = self.screens.pop(0) if len(self.screens) > 1 else self.screens[0]
+            return json.dumps(self.shown)
         if command[-1] == "--show-sdk-version":
             return "27.2\n"
         if "simulator.py" in command[-2]:
@@ -284,6 +313,45 @@ class Screen(OwnSimulator):
     def test_as_json_is_what_axe_printed(self):
         out, _, _ = hands_on(Phone(WELCOME), "screen", "--json")
         self.assertEqual(json.loads(out), WELCOME)
+
+    def test_lists_a_table_row_once_not_the_copies_voiceover_does_not_read(self):
+        screen = [node("Group", children=[
+            node("StaticText", "Day: Monday, Task: Bins", frame=(14, 672, 55, 18)),
+            node("StaticText", "Day: Monday, Task: Bins", frame=(85, 672, 29, 18), hidden=True),
+            node("StaticText", "Day", frame=(14, 648, 25, 16), hidden=True),
+        ])]
+        out, _, _ = hands_on(Phone(screen), "screen")
+        self.assertEqual(out, 'StaticText "Day: Monday, Task: Bins" (41, 681)\n')
+
+    def test_lists_what_a_touch_cannot_be_tried_on_such_as_the_status_bar(self):
+        screen = [node("Group", children=[node("StaticText", "04:09", frame=(60, 22, 30, 16))])]
+        out, err, code = hands_on(Phone(screen), "screen")
+        self.assertEqual((out, err, code), ('StaticText "04:09" (75, 30)\n', "", 0))
+
+    def test_lists_a_link_in_a_line_of_words_that_a_touch_finds_as_the_line(self):
+        screen = [node("Group", children=[
+            node("Link", "electricity bill", frame=(146, 619, 60, 20)),
+            node("StaticText", "Pay the electricity bill", frame=(14, 619, 175, 20)),
+        ])]
+        out, _, _ = hands_on(Phone(screen), "screen")
+        self.assertIn('Link "electricity bill" (176, 629)\n', out)
+
+    def test_leaves_out_a_hidden_mark_that_lies_inside_a_word_on_screen(self):
+        screen = [node("Group", children=[
+            node("StaticText", "Pay the electricity bill", frame=(14, 619, 175, 20)),
+            node("StaticText", "•", frame=(14, 619, 8, 20), hidden=True),
+        ])]
+        out, _, _ = hands_on(Phone(screen), "screen")
+        self.assertEqual(out, 'StaticText "Pay the electricity bill" (101, 629)\n')
+
+    def test_shows_a_link_with_no_size_with_its_size_so_the_fault_is_seen(self):
+        screen = [node("Group", children=[
+            node("StaticText", "Pay the electricity bill", frame=(14, 619, 175, 20)),
+            node("Link", "electricity bill", frame=(14, 619, 0, 0)),
+        ])]
+        out, _, _ = hands_on(Phone(screen), "screen")
+        self.assertIn('Link "electricity bill" (14, 619)', out)
+        self.assertIn("0 by 0 points", out)
 
 
 class Tap(OwnSimulator):

@@ -97,10 +97,21 @@ class Tapping(Steps):
         self.assertEqual(taps(phone), [["-x", "120", "-y", "522"], ["-x", "201", "-y", "426"]])
 
     def test_the_first_that_starts_with_some_words_and_tells_the_rest(self):
-        others = screen(button("Take the gold duck", x=100), button("Take the green axolotl", x=300))
+        others = screen(button("Take the duck", x=100), button("Take the axolotl", x=300))
         phone, tester = self.phone_and_tester(others)
-        self.assertEqual(tester.tap_first("Take the "), "gold duck")
+        self.assertEqual(tester.tap_first("Take the "), "duck")
         self.assertEqual(taps(phone), [["-x", "100", "-y", "400"]])
+
+    def test_the_animal_shown_is_the_one_in_words_not_the_button_that_takes_it(self):
+        _, tester = self.phone_and_tester(screen(text("A golden lion with a bandana"), button("Take the duck")))
+        tester.see_animal("lion")
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see_animal("duck")
+        self.assertIn("duck", str(failed.exception))
+
+    def test_an_animal_with_an_is_seen_too(self):
+        _, tester = self.phone_and_tester(screen(text("An orange tiger with a bow")))
+        tester.see_animal("tiger")
 
     def test_the_avatar_is_the_button_with_the_name_not_the_app_around_it(self):
         chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Disconnect this phone"))
@@ -152,6 +163,30 @@ class Seeing(Steps):
         tester.not_see("Message to")
         with self.assertRaises(journeys.Failed):
             tester.not_see("Paste the link")
+
+    def test_waits_until_the_words_are_gone(self):
+        _, tester = self.phone_and_tester(screen(text("out of reach")), screen(text("out of reach")), screen())
+        tester.gone("out of reach")
+        self.assertEqual(tester.phone.screen()[0], [])
+
+    def test_fails_when_the_words_stay(self):
+        _, tester = self.phone_and_tester(screen(text("out of reach")))
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.gone("out of reach", timeout=1)
+        self.assertIn('"out of reach" is still on screen after 1 s', str(failed.exception))
+
+    def test_once_above_fails_for_twice_never_under_or_without_the_other(self):
+        asked, again, answer = text("Think", y=300), text("Think", y=500), text("Heard 2.", y=400)
+        _, tester = self.phone_and_tester(screen(asked, answer))
+        tester.see_once_above("Think", "Heard 2.")
+        for shown, why in (
+            ((asked, answer, again), "2 times"), ((answer,), "0 times"), ((again, answer), "not stand above"),
+            ((asked,), "not stand above"),
+        ):
+            _, tester = self.phone_and_tester(screen(*shown))
+            with self.assertRaises(journeys.Failed) as failed:
+                tester.see_once_above("Think", "Heard 2.")
+            self.assertIn(why, str(failed.exception))
 
     def test_scrolls_up_until_the_words_are_below_the_avatar(self):
         behind_the_avatar = screen(text("You said: Note number 1", y=100))
@@ -601,10 +636,95 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
-class TheTwelve(unittest.TestCase):
-    def test_are_twelve_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 12)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 12)
+class WhatThePhoneSaid(Steps):
+    def expect(self, clock, *said):
+        """Looks at what the phone says at these moments, expecting that it could not tell where it is."""
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.backend = mock.Mock()
+        tester.backend.phone_said.side_effect = said
+        with mock.patch.object(journeys.time, "monotonic", side_effect=clock):
+            tester.phone_answers(journeys.NO_POSITION)
+
+    def test_in_time_and_as_expected_passes(self):
+        self.expect([100.0, 100.0 + journeys.IN_TIME], None, f'{{"error":"{journeys.NO_POSITION}"}}')
+
+    def test_nothing_in_time_by_the_clock_fails(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.expect([100.0, 100.1 + journeys.IN_TIME], None)
+        self.assertIn("had not answered Marcel after 15 s", str(failed.exception))
+
+    def test_something_else_fails_with_what_it_said(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.expect([100.0], '{"error":"Something else"}')
+        self.assertIn("Something else", str(failed.exception))
+
+    def test_is_read_once_from_the_backends_folder(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            self.assertIsNone(backend.phone_said())
+            for written, read in (("", None), ("Gent", "Gent")):
+                with open(os.path.join(backend.folder, "phone-said"), "w") as said:
+                    said.write(written)
+                self.assertEqual(backend.phone_said(), read)
+            self.assertIsNone(backend.phone_said())
+
+
+class HoldingAnswersBack(unittest.TestCase):
+    def test_writes_how_many_pieces_may_come_in_the_backends_folder_until_they_may_go_on(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            backend.hold_answers(after=1)
+            with open(os.path.join(backend.folder, "held")) as held:
+                self.assertEqual(held.read(), "1")
+            backend.let_answers_go()
+            self.assertEqual(os.listdir(backend.folder), [])
+
+
+PROCESSES = f"""  405     1 /usr/libexec/locationd
+ 8000     1 launchd_sim /Devices/ANOTHER-UDID/data/var/run/launchd_bootstrap.plist
+ 8001  8000 /Runtimes/iOS 26.4.simruntime/RuntimeRoot/usr/libexec/locationd
+ 9000     1 launchd_sim /Devices/{UDID}/data/var/run/launchd_bootstrap.plist
+ 9001  9000 /Runtimes/iOS 26.4.simruntime/RuntimeRoot/usr/libexec/locationd
+ 9002  9000 /Runtimes/iOS 26.4.simruntime/RuntimeRoot/GeoServices.framework/geod
+"""
+
+
+class AnIosServiceThatIsStuck(Steps):
+    def stuck(self, service, then=lambda: None, processes=PROCESSES):
+        phone, _ = self.phone_and_tester(WELCOME)
+        answers = phone.run
+        phone.run = lambda command: (answers(command), processes if command[0] == "ps" else "")[1]
+        tester = journeys.Tester(hands.Phone(phone.run, phone.sleep), FakeBackend)
+        try:
+            with tester.stuck(service):
+                phone.commands.append(["meanwhile"])
+                then()
+        finally:
+            self.did = [command for command in phone.commands if command[0] in ("kill", "meanwhile")]
+
+    def test_is_the_one_of_this_simulator_and_goes_on_afterwards(self):
+        self.stuck("locationd")
+        self.assertEqual(self.did, [["kill", "-STOP", "9001"], ["meanwhile"], ["kill", "-CONT", "9001"]])
+
+    def test_goes_on_also_when_a_step_fails(self):
+        def fails():
+            raise journeys.Failed("not on screen")
+
+        with self.assertRaises(journeys.Failed):
+            self.stuck("geod", fails)
+        self.assertEqual(self.did, [["kill", "-STOP", "9002"], ["meanwhile"], ["kill", "-CONT", "9002"]])
+
+    def test_that_does_not_run_fails_the_step(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.stuck("geod", processes=PROCESSES.replace("/geod", "/other"))
+        self.assertIn("geod", str(failed.exception))
+        self.assertEqual(self.did, [])
+
+
+class TheSeventeen(unittest.TestCase):
+    def test_are_seventeen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 17)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 17)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

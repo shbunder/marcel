@@ -24,7 +24,8 @@ Run these from the repo root.
 export MARCEL_SIMULATOR="Marcel App Test"
 ```
 
-It is made on first use. `hands.py` stops with a message when none is set, or when it is "Marcel Dev": that is the
+It must already exist: make it once in Xcode (Window > Devices and Simulators), under that exact name. A name that
+does not exist is refused, and nothing is made for it. `hands.py` stops with a message when none is set, or when it is "Marcel Dev": that is the
 simulator `make run` uses, and it may be paired with the live Marcel. Only one simulator at a time: the laptop is
 short on memory.
 
@@ -59,12 +60,23 @@ folder is in the second line it prints:
 cd src/agent && uv run python -m tests.support.stand_in_backend --folder <its folder> --add-note "The bins go out tonight."
 ```
 
+To see the app while Marcel is still answering, hold the answers back: 0 lets nothing of an answer come, 1 only its first
+words ("Heard 1."). Remove the file to let them go on.
+
+```sh
+echo 0 > <its folder>/held
+```
+
+To see Marcel ask the phone something, put "my calendar" in a message: the stand-in then asks the phone for the calendar,
+and answers as always once it has heard. With "where I am" it asks for the place.
+What the phone last answered is in `<its folder>/phone-said`.
+
 **3. Drive the app** with `hands.py`:
 
 | Command | What it does |
 |---|---|
 | `python3 src/ios/scripts/hands.py launch --fresh -- -MarcelNoLock` | Builds the app, starts the simulator, installs and opens it. `--fresh` removes it first, so it starts at the welcome screen. After `--` come the app's own switches (`src/ios/README.md`, "Development switches"); `-MarcelNoLock` skips Face ID |
-| `… hands.py screen` | What is on screen, one element a line, with the point to tap it: `Button "Connect" (201, 386)`. The keyboard shows as one line. `--json` gives everything AXe sees |
+| `… hands.py screen` | What VoiceOver reads on screen, one element a line, with the point to tap it: `Button "Connect" (201, 386)`. A table row is one line. A line with `[0 by 0 points: a tap cannot reach it]` is a control with no size. The keyboard shows as one line. `--json` gives everything AXe sees, including what VoiceOver does not read (a table's hidden cells) |
 | `… hands.py tap "Connect"` | Taps the element with that label. A field without a label is found by its text, such as its grey example. Part of a label is enough when only one element has it. A straight `'` also finds a curly `’`. Waits up to 10 seconds for it to appear (`--timeout`); if it never does, it says so and prints the screen |
 | `… hands.py type "Hello"` | Types into the field that has focus. Tap the field first |
 | `… hands.py wait "Heard 1."` | Waits until the words are on screen, up to 10 seconds (`--timeout`) |
@@ -97,9 +109,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The twelve fixed journeys
+## The seventeen fixed journeys
 
-Twelve journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Seventeen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -108,8 +120,9 @@ make -C src/ios journeys
 
 Before you run it:
 
-- **Install three things:** Xcode, AXe ("Once: install AXe" above) and `uv`, the tool that runs the backend's Python
-  (`brew install uv`). In a fresh copy of the code, `uv` first downloads the backend's libraries by itself, so the
+- **Install four things:** Xcode, AXe ("Once: install AXe" above), `uv`, the tool that runs the backend's Python
+  (`brew install uv`), and `ffmpeg`, which the bounce journey uses to make its pictures of a spring back
+  (`brew install ffmpeg`). In a fresh copy of the code, `uv` first downloads the backend's libraries by itself, so the
   first journey needs the internet and takes longer.
 - **Skip the steps under "Each time".** The journeys choose their own simulator and start their own backends. If you
   did step 1 in this terminal, run `unset MARCEL_SIMULATOR` first, or they run in "Marcel App Test".
@@ -120,7 +133,7 @@ Before you run it:
   journeys at once get in each other's way. Tried: started together, the second stopped with "Unable to boot device in
   current state: Booted". Started a little later, the first failed because the app would not open, then shut the
   simulator down, and the second failed too, after three minutes. Wait for the other run to end. If you cannot wait, give yours a simulator of
-  its own, made on first use:
+  its own, which must already exist (see "Use a simulator of your own" above):
 
   ```sh
   MARCEL_SIMULATOR="Marcel MAR-57" make -C src/ios journeys
@@ -136,16 +149,16 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-11 of 12 journeys passed.
+16 of 17 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All twelve take about eight minutes.
+journey failed. All seventeen take about eleven minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
   family's live Marcel, and no real model is used.
-- **Its own simulator.** "Marcel Journeys", made on first use, unless `MARCEL_SIMULATOR` names another. It refuses
+- **Its own simulator.** "Marcel Journeys", which must already exist (make it in Xcode once), unless `MARCEL_SIMULATOR` names another. It refuses
   "Marcel Dev". It shuts the simulator down at the end (`--keep` leaves it running).
 - **Out of reach on purpose.** Between the app and the backend sits a small relay. Closed, nothing answers on its port,
   as when the home server is unreachable. The backend keeps its data, so the message can be sent once it opens again.
@@ -164,14 +177,19 @@ journey failed. All twelve take about eight minutes.
 | 2 | refused-links | The app never installed | Paste a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that starts with https://." |
 | 3 | your-own-marcel | Just paired | Take one of the three other animals, name it Juno, choose Playful, open Settings | "Message Juno…" in the field; Settings shows that animal, Juno and Playful |
 | 4 | comes-back | In the conversation | Say "Remember this", close and open the app, say "And this"; type "Not sent yet", go to the home screen, a job's note arrives, tap the icon | Both earlier lines, then "Heard 2. Last: And this"; after the icon the note "The bins go out tonight.", and "Not sent yet" still in the field |
-| 5 | out-of-reach | In the conversation | The home server goes out of reach; say "Are you there"; it comes back; tap "Try again" | "That didn't work. Your message is kept on this phone…" and "out of reach", then "Heard 1. Last: Are you there" |
+| 5 | out-of-reach | In the conversation | The home server goes out of reach; say "Are you there"; it comes back; tap "Try again" | "That didn't work. Your message is kept on this phone…" and "out of reach", which goes away by itself while the message stays, then "Heard 1. Last: Are you there" |
 | 6 | kept-after-restart | In the conversation | The home server goes out of reach; say "Do not lose me"; close and open the app | The message, "That didn't work…" and "Try again" |
 | 7 | rename-in-settings | In the conversation | Avatar, Settings, Name: Pip, Save, Back; close and open the app; say something | "Name, Pip", "Message Pip…" before and after, then an answer |
 | 8 | connections | In the conversation | Avatar, Connections, Back | "No connections yet. The person who runs Marcel at home adds them." (the stand-in has none) |
 | 9 | disconnect | In the conversation | Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app | The backend's address under This phone, then the welcome screen, also after opening again |
 | 10 | find-old | In the conversation | Say "The very first note" and 9 more, scroll up, go to the home screen and back; close and open the app, scroll up | The first note is still in sight on coming back; after opening again it is out of sight, then it and its answer come into sight |
 | 11 | closed-while-sending | In the conversation | The home server goes out of reach; say "Nora has swimming at five"; close and open the app before it gives up; the home server comes back; tap "Try again". Then say "And bring a towel" while no answer gets back to the app; close and open the app | The message, "That didn't work…" and "Try again", then "Heard 1. …". The second message once, with "Heard 2. …" and without "That didn't work" |
-| 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
+| 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "Heard 1. …" with "out of reach", which goes away without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
+| 13 | left-during-an-answer | In the conversation | Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open the app; half the answer comes; to the home screen and back; the rest comes | "answering" and the message, once, every time; then the message above its answer |
+| 14 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
+| 15 | where-you-are | In the conversation | Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
+| 16 | bounce-past-the-end | In the conversation | Say 14 notes; then, at slow, medium and fast speeds, drag the list 300 points past its end and let go, the last three after a scroll up first; the spring back is recorded each time | Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of the spring back is kept under `src/ios/.build/journeys/bounce`, with a sheet of them |
+| 17 | read-out-of-reach | In the conversation | Say "The very first note" and 9 more; the home server goes out of reach; close and open the app, scroll up; the note "The bins go out tonight." reaches the conversation; the home server comes back, goes out of reach; close and open the app | The newest messages with "out of reach"; the first note and its answer after scrolling up, still in sight once the home server is back; after opening again the new note, once |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
@@ -184,14 +202,14 @@ The journeys are in `src/ios/scripts/journeys.py`; `test_journeys.py` tests the 
 - **`xcrun simctl`**, Apple's own simulator command, installs and opens the app and takes pictures, and
   `hands.py` uses it for that. It cannot tap, type or read the screen.
 - **XCUITest**, Apple's UI test framework, needs a UI test target in the Xcode project and a compiled test for every
-  step, so a session cannot look and decide what to do next. Not used. (Xcode 27.2 on the owner's Mac now does list
-  the iOS 26.4 simulators, so it could run if a later step wants fixed journeys in Swift.)
+  step, so a session cannot look and decide what to do next. Not used. (Xcode 27.2 does list
+  the simulators, so it could run if a later step wants fixed journeys in Swift.)
 
 ## Good to know
 
 - A system question, such as notifications or location, belongs to iOS, not to the app. `screen` shows it, and
   `tap` answers it like any button.
-- The stand-in model never uses a tool, so the app is never asked where the phone is or for the calendar. The
+- The stand-in model uses no tool, except when the words above make it ask the phone for the calendar or the place. The
   model library's own stand-in (`MARCEL_MODEL=test`) calls every tool; tried here, it set off three iOS questions
   and the turn failed. Do not use it for this.
 - `src/ios/scripts/test_hands.py` and `test_journeys.py` test `hands.py` and the journeys' runner without a

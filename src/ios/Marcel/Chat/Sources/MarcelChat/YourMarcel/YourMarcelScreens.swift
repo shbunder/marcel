@@ -12,6 +12,7 @@ public struct CreateMarcelScreen: View {
     var finished: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     public init(create: CreateMarcel, finished: @escaping () -> Void) {
         self.create = create
@@ -19,20 +20,34 @@ public struct CreateMarcelScreen: View {
     }
 
     public var body: some View {
-        ScrollView {
-            CreateStepContent(create: create)
-                .padding(ConnectionMetrics.inset)
+        ScrollViewReader { proxy in
+            ScrollView {
+                CreateStepContent(create: create)
+                    .padding(ConnectionMetrics.inset)
+            }
+            // A new scroll view for each step, so the next one opens at its top (MAR-105), not where the last was scrolled.
+            .id(create.part)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                CreateStepButtons(create: create)
+                    .padding(ConnectionMetrics.inset)
+                    .background(Neutral.background(scheme).color)
+            }
+            // A name too long for the backend: its reason is brought up above the buttons, with the field above it (MAR-106).
+            .onChange(of: create.model.nameLine, initial: true) { _, line in
+                if line != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            // A bigger text size can push the field under the buttons again (MAR-106).
+            .onChange(of: textSize) { _, _ in
+                if create.model.nameLine != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            // Typing into the name field brings the reason up too: the keyboard comes up with it.
+            .environment(\.revealNameReason) { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            // The screen already has the colours of the avatar on it.
+            .memberAvatar(create.model.avatar)
+            .onChange(of: create.done) { _, done in if done { finished() } }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            CreateStepButtons(create: create)
-                .padding(ConnectionMetrics.inset)
-                .background(Neutral.background(scheme).color)
-        }
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        // The screen already has the colours of the avatar on it.
-        .memberAvatar(create.model.avatar)
-        .onChange(of: create.done) { _, done in if done { finished() } }
     }
 }
 
@@ -186,27 +201,40 @@ struct SettingsPartScreen: View {
     var model: YourMarcelModel
     var back: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                // "Back" waits for a save: the page closes by itself when it is done.
-                ScreenHeader(title: part.title(model), back: back).disabled(model.saving)
-                PartContent(part: part, model: model)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    // "Back" waits for a save: the page closes by itself when it is done.
+                    ScreenHeader(title: part.title(model), back: back).disabled(model.saving)
+                    PartContent(part: part, model: model)
+                }
+                .padding(ConnectionMetrics.inset)
             }
-            .padding(ConnectionMetrics.inset)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            PartButtons(part: part, model: model, title: part == .avatar ? "This is my Marcel" : "Save") {
-                Task { if await model.save(part) { back() } }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) {
+                PartButtons(part: part, model: model, title: part == .avatar ? "This is my Marcel" : "Save") {
+                    Task { if await model.save(part) { back() } }
+                }
+                .padding(ConnectionMetrics.inset)
+                .background(Neutral.background(scheme).color)
             }
-            .padding(ConnectionMetrics.inset)
-            .background(Neutral.background(scheme).color)
+            // A name too long for the backend: its reason is brought up above the buttons, with the field above it (MAR-106).
+            .onChange(of: model.nameLine, initial: true) { _, line in
+                if line != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            // A bigger text size can push the field under the buttons again (MAR-106).
+            .onChange(of: textSize) { _, _ in
+                if model.nameLine != nil { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            }
+            // Typing into the name field brings the reason up too: the keyboard comes up with it.
+            .environment(\.revealNameReason) { proxy.scrollTo(NameChoice.reasonID, anchor: .bottom) }
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .memberAvatar(model.avatar)
         }
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-        .memberAvatar(model.avatar)
     }
 }
 
@@ -237,6 +265,7 @@ struct PartButtons: View {
     var title: String
     var later: (() -> Void)?
     var save: () -> Void
+    @Environment(\.reportNameLayout) private var report
 
     var body: some View {
         VStack(spacing: 10) {
@@ -246,10 +275,11 @@ struct PartButtons: View {
                        action: save)
             if let later { WideButton(title: "Do this later", isMain: false, action: later) }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("buttons", $0) }
     }
 }
 
-/// The avatar chosen now, alive; what to keep in the next shuffle; and three others to take instead.
+/// The avatar chosen now, alive, and three others to take instead.
 struct AvatarChoice: View {
     var model: YourMarcelModel
     @State private var taps = 0
@@ -272,10 +302,6 @@ struct AvatarChoice: View {
                 .foregroundStyle(Neutral.quiet(scheme).color)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { keeps }.fixedSize()
-                VStack(spacing: 8) { keeps }
-            }
             VStack(spacing: 8) {
                 GroupLabel(text: "Or one of these")
                 HStack(spacing: 10) {
@@ -294,44 +320,19 @@ struct AvatarChoice: View {
         }
         .frame(maxWidth: .infinity)
     }
-
-    @ViewBuilder private var keeps: some View {
-        KeepButton(title: "Keep this animal", isOn: model.kept == .animal) { model.keep(.animal) }
-        KeepButton(title: "Keep these colours", isOn: model.kept == .colours) { model.keep(.colours) }
-    }
-}
-
-/// A switch in the form of a pill: dark with a tick when on.
-struct KeepButton: View {
-    var title: String
-    var isOn: Bool
-    var toggle: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                if isOn { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
-                Text(title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline)
-            .foregroundStyle((isOn ? Neutral.background(scheme) : Neutral.text(scheme)).color)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .frame(minHeight: PixelMetrics.minTapTarget)
-            .background((isOn ? Neutral.text(scheme) : ConnectionColors.surface(scheme)).color, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
 }
 
 struct NameChoice: View {
+    /// The line under the name field, which the screens scroll to when a name is too long (MAR-106).
+    static let reasonID = "name-reason"
+
     @Bindable var model: YourMarcelModel
     var hint: String?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.fieldsDrawnStill) private var still
+    @Environment(\.reportNameLayout) private var report
+    @Environment(\.revealNameReason) private var reveal
+    @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 16) {
@@ -345,6 +346,7 @@ struct NameChoice: View {
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
+                        .focused($typing)
                 }
             }
             .font(.title2.weight(.bold))
@@ -355,14 +357,18 @@ struct NameChoice: View {
             .background(ConnectionColors.surface(scheme).color,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityLabel("Name of your Marcel")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("field", $0) }
             if let line = model.nameLine ?? hint {
                 Text(line)
                     .font(.footnote)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .multilineTextAlignment(.center)
+                    .id(Self.reasonID)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("reason", $0) }
             }
         }
         .frame(maxWidth: .infinity)
+        .onChange(of: typing) { _, on in if on { reveal?() } }
     }
 }
 
@@ -411,4 +417,16 @@ struct ToneChoice: View {
         .overlay { if isOn { shape.strokeBorder(Neutral.text(scheme).color, lineWidth: 2) } }
         .contentShape(shape)
     }
+}
+
+extension EnvironmentValues {
+    /// Tests only: told where a part of the name screen sits on the screen, in window points ("field", "reason",
+    /// "buttons"). Nil in the app, so nothing is reported (MAR-106).
+    @Entry var reportNameLayout: ((String, CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Brings the reason of a too-long name up above the buttons. The screen sets it; the name field calls it when it
+    /// gets the keyboard (MAR-106).
+    @Entry var revealNameReason: (() -> Void)? = nil
 }

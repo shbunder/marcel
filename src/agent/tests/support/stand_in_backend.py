@@ -11,6 +11,15 @@ It listens on 127.0.0.1 only, the one plain-http address the app accepts.
 
 The second adds a job's note to Tess's conversation, as when a job ran while the app was in the background (MAR-67).
 
+Its answers can be held back, to see the app while Marcel is still answering (MAR-103): while a file called `held` is
+in its folder, an answer stops after as many pieces as the file says. 0: nothing of it comes, 1: only "Heard 1.".
+It goes on when the number goes up or the file is gone.
+
+    echo 0 > <its folder>/held
+
+A message with "my calendar" in it makes it ask the phone for the member's calendar (MAR-113), as
+Marcel does. It answers as always once the phone has.
+
 Prints the pairing link, then serves until stopped. It refuses a folder that already holds a family, so it never
 runs on a real family's data.
 """
@@ -18,7 +27,8 @@ runs on a real family's data.
 import argparse
 import asyncio
 import sys
-from collections.abc import Callable, Sequence
+import uuid
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,8 +36,8 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.messages import ModelRequest, ModelSource
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelSource, ToolReturnPart, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
@@ -43,6 +53,51 @@ from tests.support.own_folder import own_folder
 HOST = '127.0.0.1'
 PORT = 7466
 MODEL = 'test'
+HELD = 'held'
+"""The file that holds an answer back. What is in it: how many pieces of the answer may come."""
+
+PHONE_SAID = 'phone-said'
+"""The file with what the phone last answered, as the model reads it. The replies do not repeat it."""
+
+ASKS_THE_PHONE = {'my calendar': 'phone_calendar', 'where I am': 'phone_location'}
+"""Words in a message that make the model ask the phone something before it answers, and what it then asks."""
+
+
+class HeldBack(ScriptedModel):
+    """The scripted model, whose answers wait while a file says so."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+        self._file = folder / HELD
+        self._phone_said = folder / PHONE_SAID
+
+    async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        said = 0
+        async for piece in super().reply(messages, info):
+            while self._held_after(said):
+                await asyncio.sleep(0.05)
+            yield piece
+            said += 1
+
+    async def ask_or_reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        """Asks the phone first when the message just typed says so; its answer comes without a new message."""
+        typed = [part.content for part in messages[-1].parts if isinstance(part, UserPromptPart)]
+        for words, tool in ASKS_THE_PHONE.items():
+            if any(isinstance(text, str) and words in text for text in typed):
+                yield {0: DeltaToolCall(name=tool, json_args='{}', tool_call_id=f'ask-{uuid.uuid4()}')}
+                return
+        for part in messages[-1].parts:
+            if isinstance(part, ToolReturnPart):
+                self._phone_said.write_text(part.model_response_str())
+        async for piece in self.reply(messages, info):
+            yield piece
+
+    def _held_after(self, said: int) -> bool:
+        try:
+            # Empty for a moment while it is being written: held until it says how many.
+            return said >= int(self._file.read_text() or 0)
+        except FileNotFoundError:
+            return False
 
 
 def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
@@ -51,7 +106,7 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
     if family.exists():
         raise FileExistsError(f'{family} holds a family already. The stand-in backend starts in an empty folder.')
     address = f'http://{HOST}:{port}'
-    code = FamilyFile(family).add(name='Tess', connections_token='no-connection-service')
+    code = FamilyFile(family).add(name='Tess')
     settings = Settings(
         data_dir=folder,
         backup_dir=folder / 'backups',
@@ -63,8 +118,8 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
         public_url=address,
     )
     backend = assemble(settings)
-    model = ScriptedModel()
-    backend.agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL)
+    model = HeldBack(folder)
+    backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
 
 

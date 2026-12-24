@@ -32,6 +32,9 @@ public struct ChatScreen: View {
     @State private var hold = FeedHold()
     /// The room above a conversation shorter than the screen.
     @State private var emptySpace: CGFloat = 0
+    /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
+    @State private var grown: Growth?
+    @State private var earlierAnchor: Growth?
     @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
@@ -100,6 +103,13 @@ public struct ChatScreen: View {
         ScrollViewReader { proxy in
             List {
                 Group {
+                    // Scrolled to the top, the messages before the newest page are asked for (MAR-107). Always here, so
+                    // the list keeps the same rows while they load: a row that comes and goes is not asked of the list.
+                    Color.clear.frame(height: 1)
+                        .onAppear {
+                            guard model.olderCursor != nil else { return }
+                            Task { await model.showEarlier() }
+                        }
                     ForEach(Feed.items(model.messages)) { item in
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
@@ -117,6 +127,13 @@ public struct ChatScreen: View {
                 Color.clear.frame(height: 1).id(Self.end).feedRow(EdgeInsets())
             }
             .listStyle(.plain)
+            .overlay(alignment: .top) {
+                if model.earlierFailed {
+                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: "Older messages did not load. Try again") }
+                        .buttonStyle(.plain)
+                        .padding(.top, FeedMetrics.avatar)
+                }
+            }
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.bottom, FeedMetrics.inset, for: .scrollContent)
@@ -133,15 +150,31 @@ public struct ChatScreen: View {
                 } else {
                     following.moved(from: old, to: new)
                 }
-                // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
+                // A row turned out taller or shorter than the list thought, or the word came: still at the end. Shorter
+                // leaves iOS 27 past the end, with nothing to bring it back (MAR-211).
+                if !new.isTheEnd || new.isPastTheEnd, emptySpace == 0, following.isFollowingNow {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }
             .onScrollGeometryChange(for: Room.self, of: { Room($0) }) { _, room in
                 emptySpace = room.emptySpace(now: emptySpace)
             }
+            .onScrollGeometryChange(for: Growth.self, of: { Growth($0) }) { _, new in
+                // Older messages came in above the reader: where it was, now lower by what they add. The list works out
+                // how tall the rows above are in steps, so this follows every step until the member scrolls. Not inside
+                // this layout pass: the list is still adding the rows, and moving it there can fail.
+                if let anchor = earlierAnchor, new.height > anchor.height {
+                    let top = anchor.top + new.height - anchor.height
+                    Task { @MainActor in hold.stay(at: top) }
+                }
+                grown = new
+            }
+            // Where the list stood just before the rows came in: the last place it was seen, before this change.
+            .onChange(of: model.earlierArrivals) { _, _ in earlierAnchor = grown }
+            .onChange(of: model.earlierFailed) { _, failed in if failed { earlierAnchor = nil } }
             .onScrollPhaseChange { _, phase in
+                // The member moves the list: where they are is theirs now.
+                if Following.isByTheMember(phase) { earlierAnchor = nil }
                 if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
             }
             // A new message, or a reply that grew: keep the newest words in view for a member at the bottom. No
@@ -159,6 +192,17 @@ public struct ChatScreen: View {
 
     private func showNews(_ proxy: ScrollViewProxy) {
         if following.shouldShowNews() { goToTheEnd(proxy) }
+    }
+}
+
+/// Where a list is, and how tall its content is (MAR-107).
+struct Growth: Equatable {
+    var top: CGFloat
+    var height: CGFloat
+
+    init(_ geometry: ScrollGeometry) {
+        top = geometry.contentOffset.y
+        height = geometry.contentSize.height
     }
 }
 
@@ -239,5 +283,9 @@ struct StatusWord: View {
     var body: some View {
         PixelText(text, role: .smallLabel)
             .foregroundStyle(Neutral.quiet(scheme).color)
+            // A plate in the screen's own background, so the word reads over a line of text the blur band does not
+            // soften at its foot (MAR-108). With nothing behind it the plate cannot be seen.
+            .padding(.horizontal, PixelMetrics.steps(1))
+            .background(Neutral.background(scheme).color)
     }
 }

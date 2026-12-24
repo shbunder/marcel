@@ -65,7 +65,6 @@ class MemberDeps:
 
     member_id: str
     role: Role
-    connections_token: str
     daily_budget_usd: Decimal | None
     assistant: Assistant
     # What the family calls them. Empty: the model is not told a name.
@@ -78,7 +77,6 @@ class MemberDeps:
         return cls(
             member_id=member.id,
             role=member.role,
-            connections_token=member.connections_token,
             daily_budget_usd=member.daily_budget_usd,
             assistant=member.assistant,
             name=member.name,
@@ -442,7 +440,7 @@ def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
     other provider's by Marcel itself (MODEL-1b)."""
     if not writes_its_own(settings.model):
         return [AnthropicCompaction(token_threshold=settings.compaction_token_threshold)]
-    return own_summaries(window_of(settings.model))
+    return own_summaries(window_of(settings.model), settings.timezone)
 
 
 def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
@@ -496,7 +494,9 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                Budget(name=TURN_BUDGET, tokens=settings.max_tokens_per_turn, window='run'),
+                # Dollars of one message at the model's prices, so tokens read from the cache count at their
+                # price and not in full, as a long conversation's steps do (AUDIT-2).
+                Budget(name=TURN_BUDGET, usd=settings.max_usd_per_turn, window='run'),
             ],
             store=kept.spending or InMemorySpendStore(),
         ),

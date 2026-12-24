@@ -2,7 +2,7 @@
 
 members/<member id>/conversation.sqlite, through the model library's store, which replays Claude's
 messages exactly as they were kept and refuses a save made from a stale copy. What is a member's
-lives in their folder (project/design/data.md): taking a member along or removing them is their
+lives in their folder (Kairos, design/data): taking a member along or removing them is their
 folder, and a key can lock one folder (PRIV-1).
 
 Before DATA-2 all members shared conversations.sqlite at the top of the data folder.
@@ -26,10 +26,11 @@ from pydantic_ai.conversation_store import (
     ConversationRecord,
     ConversationStore,
 )
-from pydantic_ai.messages import CompactionPart, ModelMessage, ToolReturnPart
+from pydantic_ai.messages import CompactionPart, ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
+from marcel_agent.view_changes import ViewChanges
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,62 @@ SPLIT = 'conversations.sqlite.split'
 """Its name once split. Kept, so nothing is lost; removed by the owner once checked (DATA-5)."""
 
 
+PAGE_WINDOW = 4
+"""MAR-107: how much more of the conversation a page is read from, each time the page is not yet in what was read."""
+
+
+def _starts_a_row(entry: ConversationEntry) -> bool:
+    """Whether a page may begin with this entry: a request from the member or a note, never a tool's answer
+    (a reply's words and tool calls are one row with its answers, so a page cut between them would split it)."""
+    message = entry.message
+    return isinstance(message, ModelRequest) and not any(isinstance(part, ToolReturnPart) for part in message.parts)
+
+
+def _end_of_page(entries: list[ConversationEntry], before: str | None) -> int | None:
+    """Where a page ends: the newest entry's place past it when `before` is None, else the place of `before`. None when
+    `before` is not among the entries read."""
+    if before is None:
+        return len(entries)
+    return next((at for at, entry in enumerate(entries) if entry.id == before), None)
+
+
+def _start_of_page(entries: list[ConversationEntry], end: int, limit: int) -> int:
+    """Where a page starts: `limit` entries before its end, moved back to where a row begins."""
+    # A bounded search: it can never loop for ever, so a broken step fails at once (MAR-107).
+    for at in range(max(0, end - limit), 0, -1):
+        if _starts_a_row(entries[at]):
+            return at
+    return 0
+
+
+async def page_of(
+    store: ConversationStore, conversation_id: str, *, scope: str, limit: int, before: str | None
+) -> tuple[list[ConversationEntry], str | None]:
+    """MAR-107: up to about `limit` entries that end just before the entry `before` (the newest when None), and the
+    id of the entry the page begins with, when there are older ones. A page begins where a row begins, so it can
+    hold a little more than `limit`. An unknown `before` in a whole conversation gives nothing."""
+    # MAR-107, exempt by the owner (2026-12-19): the numbers of the first window are a choice, not a rule.
+    # Another number reads more or less of the conversation at once, never a different page.
+    window = max(4 * limit, 100)  # pragma: no mutate
+    while True:
+        entries = await store.load_entries(conversation_id, limit=window, scope=scope) or []
+        whole = len(entries) < window
+        end = _end_of_page(entries, before)
+        if end is None:
+            if whole:
+                return [], None
+            window *= PAGE_WINDOW
+            continue
+        start = _start_of_page(entries, end, limit)
+        if start == 0 and not whole:
+            # The page may start further back than what was read: read more.
+            # MAR-107, exempt by the owner (2026-12-19): the growth factor is a choice, not a rule.
+            # No test tells another factor from this one. A factor of 1 stops the growth: the same entries again.
+            window *= PAGE_WINDOW  # pragma: no mutate
+            continue
+        return entries[start:end], (entries[start].id if start > 0 else None)
+
+
 MODELS_COPY = '/for-the-model'
 """Added to a conversation's id and scope for the copy the model continues from, so it is listed nowhere."""
 
@@ -54,6 +111,8 @@ class MemberConversations:
         self.members_dir = members_dir
         self._two_copies = two_copies
         self._stores: dict[str, SqliteConversationStore] = {}
+        # MAR-161: the number of each change to what the app is shown, in the same database.
+        self.changes = ViewChanges(lambda member_id: folder_of(members_dir, member_id) / CONVERSATION)
 
     def of(self, member_id: str) -> SqliteConversationStore:
         """The member's store. Their folder is made, closed to everyone else, if it is not there yet."""

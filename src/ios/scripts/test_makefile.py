@@ -36,7 +36,9 @@ def copy_of_the_makefile():
 
 def environment(env: dict[str, str] | None) -> dict[str, str]:
     """The environment without any simulator choice, plus what the test adds."""
-    clean = {name: value for name, value in os.environ.items() if name not in ("SIM", "MARCEL_SIMULATOR")}
+    # MAKEFLAGS carries a SIM given on the command line of an outer make into this one: it must go too.
+    drop = ("SIM", "MARCEL_SIMULATOR", "MAKEFLAGS", "MFLAGS")
+    clean = {name: value for name, value in os.environ.items() if name not in drop}
     return {**clean, **(env or {})}
 
 
@@ -91,6 +93,9 @@ class WhichSimulator(unittest.TestCase):
     def test_a_name_given_in_the_shell_is_used(self):
         self.assertEqual(used_simulator(env={"MARCEL_SIMULATOR": "Marcel App Test"}), "stand-in:Marcel_App_Test")
 
+    def test_a_name_given_on_the_command_line_is_used(self):
+        self.assertEqual(used_simulator("MARCEL_SIMULATOR=Marcel Test"), "stand-in:Marcel_Test")
+
     def test_run_with_nothing_given_still_uses_the_everyday_simulator(self):
         self.assertEqual(used_simulator(target="run"), "stand-in:Marcel_Dev")
 
@@ -126,6 +131,10 @@ class TestsNeedAChoice(unittest.TestCase):
     def test_a_simulator_chosen_on_the_command_line_lets_the_tests_run(self):
         out = command_lines("SIM=from-command-line", target="test-MarcelCore")
         self.assertIn("simctl spawn from-command-line", out)
+
+    def test_a_name_chosen_on_the_command_line_lets_the_tests_run(self):
+        out = command_lines("MARCEL_SIMULATOR=Marcel Test", target="test-MarcelCore")
+        self.assertIn("simctl spawn stand-in:Marcel_Test", out)
 
 
 if __name__ == "__main__":

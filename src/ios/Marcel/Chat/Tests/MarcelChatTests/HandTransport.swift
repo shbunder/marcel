@@ -36,6 +36,13 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     /// The turns the chat said it showed to their end, by run id: "r1" is the first message sent (PUSH-3).
     var seen: [String] { lock.withLock { shown } }
 
+    /// The copy on the phone (MAR-141), and whether it was thrown away.
+    var copy: Conversation?
+    private(set) var copyIsForgotten = false
+
+    func held() -> Conversation? { copy }
+    func forget() { copyIsForgotten = true }
+
     /// While set, saying a reply was shown hangs, as on a weak connection, until `answerSeen()`.
     var seenHangs = false
     private var waitingToBeSeen: [CheckedContinuation<Void, Never>] = []
@@ -50,8 +57,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func answerSeen() { for waiting in lock.withLock({ waitingToBeSeen }) { waiting.resume() } }
 
     /// What `conversation()` answers from now on.
-    func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil) {
-        lock.withLock { history = [.success(Conversation(messages: rows, running: running, assistant: assistant))] }
+    func conversationIs(_ rows: [ChatMessage], running: Bool = false, assistant: Assistant? = nil, older: String? = nil) {
+        lock.withLock { history = [.success(Conversation(messages: rows, running: running, assistant: assistant, older: older))] }
     }
     /// Answers these, one load after the other.
     func conversationsAre(_ answers: [Conversation]) { lock.withLock { history = answers.map { .success($0) } } }
@@ -73,10 +80,55 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         return try answer.get()
     }
 
+    /// The pages of older messages the backend gives, one for each request, the last one repeating (MAR-107).
+    private var earlierAnswers: [Result<Conversation, Error>] = []
+    private var askedBefore: [String] = []
+    /// The cursors each older page was asked before, in order.
+    var earlierCursors: [String] { lock.withLock { askedBefore } }
+
+    func earlierPagesAre(_ pages: [([ChatMessage], String?)]) {
+        lock.withLock { earlierAnswers = pages.map { .success(Conversation(messages: $0.0, running: false, older: $0.1)) } }
+    }
+
+    func earlierFails(_ error: Error) { lock.withLock { earlierAnswers = [.failure(error)] } }
+
+    /// While set, an older page is answered only once `releaseEarlier()` is called, so a test can look at the screen first.
+    var holdsEarlier = false
+    private var heldEarlier: [CheckedContinuation<Void, Never>] = []
+
+    func releaseEarlier() {
+        let held = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            defer { heldEarlier = [] }
+            return heldEarlier
+        }
+        for waiting in held { waiting.resume() }
+    }
+
+    func earlier(before cursor: String) async throws -> Conversation {
+        let holds = lock.withLock { () -> Bool in
+            askedBefore.append(cursor)
+            return holdsEarlier
+        }
+        if holds {
+            await withCheckedContinuation { waiting in lock.withLock { heldEarlier.append(waiting) } }
+        }
+        let answer = lock.withLock { () -> Result<Conversation, Error> in
+            earlierAnswers.count > 1 ? earlierAnswers.removeFirst() : earlierAnswers[0]
+        }
+        try Task.checkCancellation()
+        return try answer.get()
+    }
+
     /// Messages the backend has further back than what `conversation()` gives.
     var furtherBack: Set<String> = []
 
-    func has(_ ids: [String]) async throws -> Set<String> { furtherBack.intersection(ids) }
+    /// Happens after messages were looked up and before the answer arrives.
+    var whileLookingUp: (@Sendable () async -> Void)?
+
+    func has(_ ids: [String]) async throws -> Set<String> {
+        await whileLookingUp?()
+        return furtherBack.intersection(ids)
+    }
 
     func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
         let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()

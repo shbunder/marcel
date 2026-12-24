@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -118,6 +119,8 @@ class Running:
             ['uv', 'run', '--quiet', '--project', str(KIT), *(program or _the_example)(self._held.fileno())],
             pass_fds=[self._held.fileno()],
             cwd=KIT,
+            # Its own group: the service runs under `uv`, so a signal to the group reaches the service itself.
+            start_new_session=True,
             env={
                 **os.environ,
                 'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys()),
@@ -147,9 +150,16 @@ class Running:
                 time.sleep(0.2)
         pytest.fail('the kit service did not come up within a minute')
 
+    def freeze(self) -> None:
+        """Stops the program where it is, as a service that takes requests and never answers them (MAR-170)."""
+        os.killpg(self._started.pid, signal.SIGSTOP)
+
     def stop(self) -> None:
-        self._started.terminate()
-        self._started.wait(timeout=10)
+        if self._started.poll() is None:
+            # Continued first, in case a test froze it, so that it can be asked to end.
+            os.killpg(self._started.pid, signal.SIGCONT)
+            self._started.terminate()
+            self._started.wait(timeout=10)
         self._held.close()
 
 
@@ -261,7 +271,6 @@ def _member(member_id: str, role: str) -> dict[str, str]:
         'name': member_id.title(),
         'role': role,
         'token_sha256': hash_token(f'{member_id}-app'),
-        'connections_token': f'{member_id}-connections',
     }
 
 
@@ -470,8 +479,9 @@ def test_a_groups_address_answers_only_for_that_groups_tools(marcel: Marcel) -> 
 
     reply = _ask(marcel, 'ann', 'How much do the notes hold?')
 
-    # The failure reaches the model as a failed result, which it can tell the member about.
-    assert reply_text(reply) == 'The service says: "Unknown tool: \'admin_status\'"'
+    # The failure reaches the model as a failed result, which it can tell the member about. The group's list does
+    # not have the tool, so it is said in words before anything is called (MAR-201).
+    assert 'no longer offers the tool admin_status' in reply_text(reply)
     [answer] = [
         part
         for message in SEEN
@@ -575,6 +585,20 @@ def test_a_service_that_stopped_after_a_group_was_loaded_fails_the_call_with_a_p
         assert logged.exc_info is not None
 
 
+def test_a_service_that_freezes_after_a_group_was_loaded_ends_the_turn_in_words(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Takes the request and never answers it: the turn is answered in seconds, not held to the turn's limit."""
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        _ask(marcel, 'ben', 'What do the notes say?')
+        own_service.freeze()
+
+        reply = _ask(marcel, 'ben', 'What do the notes say?')
+
+        assert reply_text(reply) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+
+
 def test_a_service_that_is_down_when_marcel_starts_shows_one_line_and_loading_it_says_so_plainly(
     nobody: str, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -618,7 +642,6 @@ def test_loading_the_line_of_a_service_that_came_up_meanwhile_says_its_groups_fo
     ben = MemberDeps(
         member_id='ben',
         role='member',
-        connections_token='',
         daily_budget_usd=None,
         assistant=Assistant(),
     )

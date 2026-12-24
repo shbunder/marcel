@@ -62,11 +62,11 @@ struct AvatarTemperament: Sendable {
 }
 
 extension AvatarLook {
-    /// The thirteenth number of the form's seed: the twelve before it chose details that are now fixed per animal, and
-    /// skipping them keeps every code the owner has seen the same avatar.
+    /// Each animal has its own temperament, the same on every phone: a number worked out from its short code.
     var temperament: AvatarTemperament {
-        var numbers = SeededNumbers(seed: UInt32(form))
-        for _ in 0..<12 { _ = numbers.next() }
+        var seed: UInt32 = 0
+        for byte in code.utf8 { seed = seed &* 31 &+ UInt32(byte) }
+        var numbers = SeededNumbers(seed: seed)
         return weighted(AvatarTemperament.all.map { ($0, $0.weight) }, roll: numbers.next())
     }
 }
@@ -102,7 +102,7 @@ final class AvatarBrain {
     /// `dozes: false` keeps it awake however long it is left alone. `random` gives numbers from 0 up to 1.
     init(look: AvatarLook, state: AvatarState = .idle, at time: Int, dozes: Bool = true,
          random: @escaping () -> Double = { .random(in: 0..<1) }) {
-        let temperament = look.temperament, animal = look.species.animal
+        let temperament = look.temperament, animal = look.recipe?.animal ?? .standIn
         self.temperament = temperament
         self.state = state
         self.dozes = dozes
@@ -297,4 +297,11 @@ final class AvatarBrain {
         }
         pose.blinking = now < blinkEnd
     }
+}
+
+extension Int {
+    /// Remainder that is never negative.
+    func mod(_ n: Int) -> Int { ((self % n) + n) % n }
+    /// Division that rounds down, also for negative numbers.
+    func floorDiv(_ n: Int) -> Int { (self - mod(n)) / n }
 }

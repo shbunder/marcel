@@ -26,6 +26,7 @@ final class StubServer: @unchecked Sendable {
 
     struct Request {
         var method: String
+        var host: String?
         var path: String
         /// The path as sent, percent-encoding kept.
         var rawPath: String = ""
@@ -98,7 +99,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         let seen = StubServer.Request(
-            method: request.httpMethod ?? "GET", path: url.path, rawPath: url.path(percentEncoded: true), query: url.query,
+            method: request.httpMethod ?? "GET", host: url.host(), path: url.path,
+            rawPath: url.path(percentEncoded: true), query: url.query,
             headers: request.allHTTPHeaderFields ?? [:], body: request.httpBody ?? Self.read(request.httpBodyStream))
         let answer = server.answer(seen)
         if answer.unreachable {

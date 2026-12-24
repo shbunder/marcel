@@ -598,9 +598,6 @@ def test_an_entry_never_shows_its_value_in_a_repr() -> None:
     assert WORK not in repr(Entry('e1', 'Work', WORK))
 
 
-# Found by the test critic.
-
-
 async def test_a_connector_with_two_lists_is_on_with_an_entry_in_one(keep: Keep) -> None:
     places = Entries('places', 'Places', 'Places to look up the weather for', value='Town')
     service = serve(

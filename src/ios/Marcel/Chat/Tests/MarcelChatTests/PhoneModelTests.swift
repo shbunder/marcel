@@ -10,7 +10,8 @@ import XCTest
 @MainActor
 final class PhoneModelTests: XCTestCase {
     private let link = "https://marcel.example.org/pair#code"
-    private let frog = "frog-00k8-0jeq"
+    private let frog = "frog"
+    private var service: PhoneService!
     private var transport: HandTransport!
     private var client: HandAssistant!
     private var connections: HandConnections!
@@ -24,16 +25,17 @@ final class PhoneModelTests: XCTestCase {
     }
 
     private func phone(answering assistant: Assistant? = .marcel, creates: Bool = false) -> PhoneModel {
-        let pairing = Pairing(service: PhoneService(assistant: assistant), tokens: tokens, backends: backends)
+        service = PhoneService(assistant: assistant)
+        let pairing = Pairing(service: service, tokens: tokens, backends: backends)
         return PhoneModel(pairing: pairing, unsent: unsent, creates: creates,
                           transport: { [transport] _ in transport! }, connections: { [connections] _ in connections! },
                           assistant: { [client] _ in client! })
     }
 
-    func testBeforePairingThereIsNoMemberAndTheAvatarIsThePinkGiraffe() {
+    func testBeforePairingThereIsNoMemberAndTheAvatarIsTheStandIn() {
         let phone = phone()
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertFalse(phone.signedOut)
     }
 
@@ -203,7 +205,7 @@ final class PhoneModelTests: XCTestCase {
         phone.forget()
 
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertEqual(unsent.load(), [])
         XCTAssertNil(try tokens.token())
         XCTAssertNil(self.phone().member, "nor after a restart")
@@ -254,10 +256,164 @@ final class PhoneModelTests: XCTestCase {
         XCTAssertEqual(phone.member?.chat.unsent, [])
         XCTAssertEqual(unsent.load(), [])
     }
+
+    // MARK: An answer that arrives after disconnecting (MAR-117)
+
+    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck")
+
+    /// Disconnects the phone and pairs it with the next member, whose assistant is Pip.
+    private func handOver(_ phone: PhoneModel) async {
+        phone.forget()
+        service.assistant = pip
+        do { try await phone.pair(link) } catch { XCTFail("not paired: \(error)") }
+    }
+
+    /// Nothing of the member before shows or is kept, now or after a restart.
+    private func assertOnlyTheNextMember(_ phone: PhoneModel, file: StaticString = #filePath, line: UInt = #line) {
+        for (when, phone) in [("now", phone), ("after a restart", self.phone())] {
+            XCTAssertEqual(phone.member?.chat.assistant, pip, when, file: file, line: line)
+            XCTAssertEqual(phone.member?.yours.assistant, pip, when, file: file, line: line)
+            XCTAssertEqual(phone.member?.connections.assistantName, "Pip", when, file: file, line: line)
+            XCTAssertEqual(phone.avatar, pip.look, when, file: file, line: line)
+            XCTAssertEqual(phone.member?.chat.messages, [], when, file: file, line: line)
+            XCTAssertEqual(phone.member?.chat.unsent, [], when, file: file, line: line)
+            XCTAssertEqual(phone.member?.chat.status, .here, when, file: file, line: line)
+            XCTAssertFalse(phone.signedOut, when, file: file, line: line)
+        }
+        XCTAssertEqual(backends.load()?.assistant, pip, file: file, line: line)
+        XCTAssertEqual(unsent.load(), [], file: file, line: line)
+        XCTAssertEqual(transport.seen, [], "said about the next member's reply", file: file, line: line)
+    }
+
+    func testALoadThatAnswersAfterDisconnectingChangesNothingOfTheNextPairing() async throws {
+        let phone = try await pairedPhone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        // Marcel is still answering: following that would ask with the next member's sign-in.
+        transport.conversationIs([ChatMessage(id: "1", author: .member, text: "Mine")], running: true,
+                                 assistant: Assistant(name: "Juno", avatar: frog))
+        transport.whileLoading = { @MainActor in await self.handOver(phone) }
+
+        await chat.reload()
+
+        assertOnlyTheNextMember(phone)
+        XCTAssertEqual(transport.follows, 0)
+        XCTAssertEqual(transport.conversationLoads, 1)
+    }
+
+    func testALoadRefusedAfterDisconnectingDoesNotSignTheNextMemberOut() async throws {
+        let phone = try await pairedPhone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        transport.conversationFails(TransportError.signedOut)
+        transport.whileLoading = { @MainActor in await self.handOver(phone) }
+
+        await chat.reload()
+
+        assertOnlyTheNextMember(phone)
+    }
+
+    func testAMessageLookedUpWhileDisconnectingChangesNothingOfTheNextPairing() async throws {
+        _ = try await pairedPhone()
+        unsent.save([UnsentMessage(id: "1", text: "Mine", reason: "r")])
+        let phone = phone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        transport.conversationIs([], assistant: Assistant(name: "Juno", avatar: frog))
+        transport.furtherBack = ["1"]
+        transport.whileLookingUp = { @MainActor in await self.handOver(phone) }
+
+        await chat.reload()
+
+        XCTAssertEqual(chat.unsent.map(\.id), ["1"], "the late answer is not used at all")
+        assertOnlyTheNextMember(phone)
+    }
+
+    func testAMessageIsNotLookedUpWithTheNextMembersSignIn() async throws {
+        _ = try await pairedPhone()
+        unsent.save([UnsentMessage(id: "1", text: "Mine", reason: "r")])
+        let phone = phone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        transport.whileLoading = { @MainActor in await self.handOver(phone) }
+        transport.whileLookingUp = { XCTFail("looked up") }
+
+        await chat.reload()
+
+        assertOnlyTheNextMember(phone)
+    }
+
+    func testAChangeSavedAfterDisconnectingChangesNothingOfTheNextPairing() async throws {
+        for part in YourMarcelModel.Part.allCases {
+            let phone = try await pairedPhone()
+            let yours = try XCTUnwrap(phone.member?.yours)
+            (yours.name, yours.tone) = ("Max", .playful)
+            yours.shuffle()
+            let asked = client.asked.count
+            client.hold()
+            let saving = Task { await yours.save(part) }
+            for _ in 0..<2000 where client.asked.count == asked { try await Task.sleep(for: .milliseconds(1)) }
+            XCTAssertEqual(client.asked.count, asked + 1)
+
+            await handOver(phone)
+            client.release()
+            _ = await saving.value
+
+            assertOnlyTheNextMember(phone)
+        }
+    }
+
+    func testAReplyThatArrivesAfterDisconnectingChangesNothingOfTheNextPairing() async throws {
+        let phone = try await pairedPhone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        chat.draft = "Mine"
+        let turn = chat.send()
+        for _ in 0..<2000 where transport.sent.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        transport.say("Only for")
+        for _ in 0..<2000 where chat.messages.count < 2 { try await Task.sleep(for: .milliseconds(1)) }
+
+        await handOver(phone)
+        transport.say(" you.")
+        transport.finish()
+        await turn?.value
+
+        assertOnlyTheNextMember(phone)
+        XCTAssertEqual(transport.conversationLoads, 0)
+    }
+
+    func testAFollowedReplyStopsWithThePairing() async throws {
+        let phone = try await pairedPhone()
+        let chat = try XCTUnwrap(phone.member?.chat)
+        var half = Reply()
+        half.apply(.runStarted(runId: "r"))
+        half.apply(.text(messageId: "m", delta: "Only for"))
+        transport.latestTurnIs([.reply(half)])
+        transport.followingHangs = true
+        transport.conversationIs([], running: true)
+        let load = Task { await chat.reload() }
+        for _ in 0..<2000 where chat.messages.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+
+        await handOver(phone)
+        await load.value
+
+        XCTAssertTrue(transport.letGo)
+        assertOnlyTheNextMember(phone)
+        XCTAssertEqual(transport.conversationLoads, 1)
+    }
+
+    func testConnectionsListedAfterDisconnectingAreNotTheNextMembers() async throws {
+        let phone = try await pairedPhone()
+        let old = try XCTUnwrap(phone.member?.connections)
+        connections.listIs([Sample.vault])
+        connections.whileListing = { @MainActor in await self.handOver(phone) }
+
+        await old.load()
+
+        XCTAssertEqual(phone.member?.connections.connections, [])
+        assertOnlyTheNextMember(phone)
+    }
 }
 
-private struct PhoneService: PairingService {
+private final class PhoneService: PairingService, @unchecked Sendable {
+    /// What the next pairing is told.
     var assistant: Assistant?
+    init(assistant: Assistant?) { self.assistant = assistant }
     func answer(for link: PairingLink) async throws -> PairingAnswer { PairingAnswer(token: "t", assistant: assistant) }
 }
 

@@ -16,8 +16,8 @@ public struct MemberLook: Equatable, Sendable {
         self.second = second
     }
 
-    /// Until "Create your Marcel" exists, everyone has the pink giraffe.
-    public static let pinkGiraffe = MemberLook(main: PixelColor(0xE57FAB), second: PixelColor(0x49D1AE))
+    /// Until a member has an avatar, the stand-in's colours: the gold and blue of the app icon.
+    public static let standIn = MemberLook(main: PixelColor(0xEBC141), second: PixelColor(0x8FAFFC))
 
     /// What the member taps to act. Always with dark text (`buttonText`).
     public var button: PixelColor { second }
@@ -40,7 +40,7 @@ public struct MemberLook: Equatable, Sendable {
     public var buttonText: PixelColor { Neutral.shadowGrey }
 }
 
-/// The neutral colours of the brand set (`project/design/palette.json`): a plain background and its text.
+/// The neutral colours of the brand set (Kairos, `design/palette`): a plain background and its text.
 public enum Neutral {
     /// Background in light mode; text in dark mode.
     public static let snow = PixelColor(0xFAF5F8)
@@ -61,6 +61,6 @@ public enum Neutral {
 
 extension EnvironmentValues {
     /// The member's look, the one place every screen takes its colours from. Until an avatar is chosen ("Create your
-    /// Marcel"), the pink giraffe's colours stand in, also on screens shown before a member is known.
-    @Entry public var memberLook: MemberLook = .pinkGiraffe
+    /// Marcel"), the stand-in's colours stand in, also on screens shown before a member is known.
+    @Entry public var memberLook: MemberLook = .standIn
 }

@@ -149,6 +149,6 @@ final class SignInScreenTests: XCTestCase {
         await form.send()
 
         let found = VoiceOverTree.elements(of: SignInFormContent(form: form))
-        XCTAssertTrue(found.contains { $0.label.contains("the vault did not accept that password") }, "\(found.map(\.label))")
+        XCTAssertTrue(found.contains { $0.label.contains("The vault did not accept that password.") }, "\(found.map(\.label))")
     }
 }

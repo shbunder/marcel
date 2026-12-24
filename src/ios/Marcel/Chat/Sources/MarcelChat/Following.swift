@@ -32,6 +32,9 @@ struct Following: Equatable {
         /// Only the space under the last message may be below the screen.
         var isTheEnd: Bool { below <= FeedMetrics.inset + 1 }
 
+        /// More than the whole conversation is above the bottom of the screen: a gap that belongs to nothing.
+        var isPastTheEnd: Bool { below < -1 }
+
         /// Whether only the place changed, not the length of the conversation or the room for it.
         func isScrolled(from old: Place) -> Bool {
             abs(length - old.length) < 1 && abs(shown - old.shown) < 1

@@ -24,10 +24,10 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// Opens the conversation, which loads the old messages, as when the app starts.
-    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true) async throws {
+    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true, older: String? = nil) async throws {
         window?.isHidden = true
         transport = HandTransport()
-        transport.conversationIs(messages ?? old)
+        transport.conversationIs(messages ?? old, older: older)
         model = ChatModel(transport: transport)
         let yours = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
         let host = UIHostingController(rootView: ChatScreen(model: model, yours: yours))
@@ -47,7 +47,53 @@ final class ChatScrollTests: XCTestCase {
         ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
     }
 
-    private func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
+    /// What the tests read: where each list on screen stands and how long it is, and what the model holds.
+    private struct Look: Equatable {
+        var lists: [[CGFloat]]
+        var messages: [String]
+        var arriving: [Bool]
+        var unsent: Int
+        var status: ChatModel.Status?
+    }
+
+    private var look: Look {
+        Look(lists: (window.map(scrollViews) ?? []).map {
+                 [$0.contentOffset.y, $0.contentSize.height, $0.bounds.height, $0.adjustedContentInset.top,
+                  $0.adjustedContentInset.bottom]
+             },
+             messages: model?.messages.map(\.text) ?? [], arriving: model?.messages.map(\.isArriving) ?? [],
+             unsent: model?.unsent.count ?? 0, status: model?.status)
+    }
+
+    /// Lets the screen come to rest (MAR-225): what the model holds, and where the list stands and how long it is, the
+    /// same for four looks in a row, 50 ms apart, so at least 200 ms. A fixed time was not enough on a busy Mac: the
+    /// replies and the list's layout took longer to come in than the time waited. Up to 10 seconds; a list that never
+    /// comes to rest goes on to the check, which says what is wrong.
+    private func settle() async {
+        let start = ContinuousClock.now
+        var last = look
+        var still = 0
+        while still < 4, start.duration(to: .now) < .seconds(10) {
+            try? await Task.sleep(for: .milliseconds(50))
+            let now = look
+            still = now == last ? still + 1 : 0
+            last = now
+        }
+    }
+
+    /// Waits until the model is in the state the test goes on from, up to 10 seconds, then lets the screen rest.
+    /// Should it never get there, the check that follows fails.
+    private func until(_ state: () -> Bool) async {
+        let start = ContinuousClock.now
+        while !state(), start.duration(to: .now) < .seconds(10) { try? await Task.sleep(for: .milliseconds(20)) }
+        await settle()
+    }
+
+    /// The reply failed: wait for the model to keep the message.
+    private func failed(_ text: String) async {
+        transport.fail(text)
+        await until { model.unsent.count == 1 }
+    }
 
     /// How much of the conversation is below what is on screen.
     private var below: CGFloat {
@@ -80,7 +126,7 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// Like `assertAtTheEnd`, but first lets the list come to rest. A reload that changes the length of the conversation
-    /// moves the end for a moment (MAR-131: up to about 0.3 s), so the place is read once it has settled, up to 3 seconds.
+    /// moves the end for a moment (MAR-131: up to about 0.3 s), so the place is read once it has settled, for 20 rests.
     /// The limit is the same, and a place that never settles still fails.
     private func settledAtTheEnd(_ when: String, line: UInt = #line) async {
         for _ in 1...20 where !(below <= FeedMetrics.inset + 1 && below >= -1) { await settle() }
@@ -92,10 +138,11 @@ final class ChatScrollTests: XCTestCase {
         assertAtTheEnd("just opened")
     }
 
-    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree.
+    /// How low on the screen a message ends. What just arrived may take a moment to be in the tree. A reply is read a
+    /// paragraph at a time (MAR-104), so the text is looked for last: the newest paragraph is at the foot of the answer.
     private func end(of message: String) async throws -> CGFloat {
         for _ in 1...10 {
-            let found = VoiceOverTree.elements(in: window).first { $0.label.contains(message) }
+            let found = VoiceOverTree.elements(in: window).last { $0.label.contains(message) }
             await settle()
             if let found { return found.object.accessibilityFrame.maxY }
         }
@@ -154,12 +201,42 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// The whole answer then comes in below the screen.
+    /// MAR-107: scrolling to the very top asks for the messages before the newest page. What the member reads stays
+    /// where it was, and nothing shows twice.
+    func testScrollingToTheTopLoadsTheOlderMessagesAndTheReaderStaysPut() async throws {
+        let earlier = (1...12).map {
+            ChatMessage(id: "early\($0)", author: $0.isMultiple(of: 2) ? .marcel : .member,
+                        text: "Earlier \($0). " + String(repeating: "Some words to fill the line. ", count: 6))
+        }
+        try await open(older: "cursor-1")
+        transport.earlierPagesAre([(earlier, nil)])
+        transport.holdsEarlier = true
+
+        // The top comes into view: the older page is asked for, and held until the test lets it in.
+        await scroll(to: -feed.adjustedContentInset.top)
+        await until { !transport.earlierCursors.isEmpty }
+        XCTAssertEqual(transport.earlierCursors, ["cursor-1"], "asked once, when the top came into view")
+        let (offsetBefore, heightBefore) = (feed.contentOffset.y, feed.contentSize.height)
+
+        transport.releaseEarlier()
+        await until { model.messages.count == 24 }
+
+        XCTAssertEqual(model.messages.count, 24, "the twelve earlier messages and the twelve shown")
+        XCTAssertEqual(Set(model.messages.map(\.id)).count, 24, "nothing shows twice")
+        XCTAssertNil(model.olderCursor, "the very first message is shown")
+        // The reader was at the top: the messages that came in above it move it down by exactly what they add.
+        let added = feed.contentSize.height - heightBefore
+        XCTAssertGreaterThan(added, 600, "the twelve earlier messages are long")
+        XCTAssertEqual(feed.contentOffset.y, offsetBefore + added, accuracy: 1, "the reader stayed where they were")
+    }
+
     func testScrolledUpBeforeTheFirstWordsTheConversationStaysPut() async throws {
         try await open()
         model.draft = "Tell me"
         model.send()
         await settle()
         transport.start()
+        await settle()
         await scroll(to: feed.contentOffset.y - 300)
         let reading = feed.contentOffset.y
         await sayMore()
@@ -220,8 +297,7 @@ final class ChatScrollTests: XCTestCase {
         try await open()
         await sendAndHearALongAnswer()
         await scroll(to: 200)
-        transport.fail("Something went wrong.")
-        await settle()
+        await failed("Something went wrong.")
         XCTAssertEqual(model.unsent.count, 1)
         XCTAssertEqual(feed.contentOffset.y, 200, accuracy: 1)
     }
@@ -231,8 +307,7 @@ final class ChatScrollTests: XCTestCase {
         try await open()
         for _ in 1...3 {
             await sendAndHearALongAnswer()
-            transport.fail("Something went wrong.")
-            await settle()
+            await failed("Something went wrong.")
             await settledAtTheEnd("the message failed")
             model.dismiss(try XCTUnwrap(model.unsent.last).id)
             await settle()
@@ -242,7 +317,9 @@ final class ChatScrollTests: XCTestCase {
             transport.conversationIs(Array(old.suffix(count)))
             await model.reload()
             await settle()
-            XCTAssertEqual(model.messages.count, count)
+            // Older messages already shown stay above the newest ones (MAR-107), so the newest ones are checked, not the count.
+            XCTAssertEqual(model.messages.suffix(count).map(\.id), old.suffix(count).map(\.id))
+            XCTAssertEqual(model.messages.map(\.id), old.suffix(model.messages.count).map(\.id))
             await settledAtTheEnd("\(count) messages")
         }
     }
@@ -258,8 +335,7 @@ final class ChatScrollTests: XCTestCase {
                 model.send()
                 transport.start()
                 await sayMore()
-                transport.fail("Something went wrong.")
-                await settle()
+                await failed("Something went wrong.")
                 XCTAssertEqual(model.unsent.count, 1, "the message failed")
                 await scroll(to: feed.contentOffset.y - up)
                 model.dismiss(try XCTUnwrap(model.unsent.last).id)
@@ -280,15 +356,13 @@ final class ChatScrollTests: XCTestCase {
                 model.send()
                 transport.start()
                 await sayMore()
-                transport.fail("Something went wrong.")
-                await settle()
+                await failed("Something went wrong.")
                 XCTAssertEqual(model.unsent.count, 1, "the message failed")
                 await scroll(to: feed.contentOffset.y - up)
                 XCTAssertNotNil(model.tryAgain(try XCTUnwrap(model.unsent.last).id), "the message can be tried again")
                 transport.start()
                 await sayMore()
-                transport.fail("Something went wrong again.")
-                await settle()
+                await failed("Something went wrong again.")
                 XCTAssertGreaterThanOrEqual(below, -1,
                     "\(text.count) characters, \(up) points up, tried again: not past the end")
             }
@@ -435,6 +509,14 @@ final class ChatScrollTests: XCTestCase {
         return following
     }
     private let up = Following.Place(top: 700, below: 300, shown: 600)
+
+    /// iOS 27 can leave a list below its own end when its rows turn out shorter than it thought (MAR-211).
+    func testAGapUnderTheConversationIsPastTheEndAndTheSpaceUnderTheLastMessageIsNot() {
+        for below in [FeedMetrics.inset, 0, -1] {
+            XCTAssertFalse(Following.Place(top: 1000, below: below, shown: 600).isPastTheEnd, "\(below) below")
+        }
+        XCTAssertTrue(Following.Place(top: 1000, below: -1.5, shown: 600).isPastTheEnd)
+    }
 
     func testNothingMovesUnderTheFingerAndWhatWasMissedShowsOnLettingGoAtTheBottom() {
         var following = atTheEnd

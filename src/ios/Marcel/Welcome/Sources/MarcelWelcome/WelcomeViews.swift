@@ -16,6 +16,7 @@ public struct WelcomeView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
+    @Environment(\.dynamicTypeSize) private var textSize
 
     public init(pair: @escaping (String) async throws -> Void) {
         _flow = State(initialValue: WelcomeFlow(pair: pair))
@@ -85,7 +86,9 @@ public struct WelcomeView: View {
                     QRScannerView { code in Task { await flow.scanned(code) } }
                 }
             }
-            .frame(width: 220, height: 220)
+            // With large text the box takes the full width and more height, for the note that there is no camera.
+            .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : 220)
+            .frame(height: textSize.isAccessibilitySize ? 340 : 220)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
@@ -146,7 +149,7 @@ struct Scrolling<Content: View>: View {
     }
 }
 
-/// The member's avatar; before a member is known, the pink giraffe.
+/// The member's avatar; before a member is known, the stand-in (the two eyes on gold).
 struct WelcomeAvatar: View {
     var still: Bool
     @Environment(\.memberAvatar) private var avatar
@@ -213,7 +216,7 @@ struct WelcomeField: View {
 }
 
 /// A button, at least 44 pt tall. The screen's main one is a pill in the member's second colour with bold dark words
-/// (ADR-015: what you tap to act pops; before a member is known the pink giraffe's colours stand in); any other is the
+/// (ADR-015: what you tap to act pops; before a member is known the stand-in's blue buttons stand in); any other is the
 /// neutral field colour with normal words, so one thing pops.
 struct WelcomeButton: View {
     var title: String

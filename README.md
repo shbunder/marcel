@@ -101,8 +101,8 @@ AI provider you chose.
 - Web search.
 - Cards and charts in the conversation.
 
-The [board](project/board.md) has the full list and what is being worked on now. The
-[product description](project/design/product.md) covers the longer plan.
+The board (what is being built now) and the product description (the longer plan) are in Kairos, not in
+this repository.
 
 ## Run it at home
 

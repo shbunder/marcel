@@ -16,12 +16,17 @@ public enum TurnUpdate: Equatable, Sendable {
 public protocol ChatTransport: Sendable {
     /// The conversation so far, oldest first, and whether a reply is still being written.
     func conversation() async throws -> Conversation
-    /// Which of the messages by these ids the backend has, also further back than `conversation` gives.
+    /// The page of messages before `cursor`, which the last `Conversation.older` gave: the older messages, scrolled to
+    /// from the newest one back to the very first (MAR-107). A transport with no history has none.
+    func earlier(before cursor: String) async throws -> Conversation
+    /// Which of the messages by these ids the backend has, also further back than `conversation` gives. Not one that
+    /// waits for the phone's answer.
     func has(_ ids: [String]) async throws -> Set<String>
     /// Sends the member's text as a new message with this id, which the backend keeps it under; the turn's run id is the
     /// same. `earlier` are the ids it was sent under before: when the backend has one of those it throws
-    /// `alreadyArrived` and sends nothing. The stream ends when the turn is over (finished, waiting for an approval, or failed:
-    /// see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
+    /// `alreadyArrived` and sends nothing, unless that one still waits for the phone's answer: then only that answer is
+    /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
+    /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
     func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
@@ -29,6 +34,20 @@ public protocol ChatTransport: Sendable {
     /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
     /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
     func seen(_ runId: String) async
+    /// The newest messages of the copy on this phone, to show before the backend answers (MAR-141). Nil without a copy.
+    func held() -> Conversation?
+    /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
+    func forget()
+}
+
+extension ChatTransport {
+    public func held() -> Conversation? { nil }
+    public func forget() {}
+}
+
+/// A transport that can also say what changed in the conversation after a mark, for the phone's copy (ADR-026).
+public protocol ConversationServer: ChatTransport {
+    func changes(after mark: ConversationMark) async throws -> ConversationChanges
 }
 
 /// Why a turn or a load did not work, in plain words.
@@ -91,6 +110,7 @@ public struct CannedTransport: ChatTransport {
     }
 
     public func conversation() async throws -> Conversation { Conversation(messages: history, running: false) }
+    public func earlier(before cursor: String) async throws -> Conversation { Conversation(messages: [], running: false) }
 
     public func has(_ ids: [String]) async throws -> Set<String> { Set(history.map(\.id)).intersection(ids) }
 
