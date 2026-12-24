@@ -35,6 +35,7 @@ from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
+from marcel_agent.live import Live
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.sent_before import CannotKeepError, SentBefore
@@ -150,6 +151,9 @@ def create_app(
         push=push,
     )
 
+    # The phones' open connections (MAR-164). Ended when the server stops, so the stop does not wait for them.
+    live = Live(conversations, family)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         for service in services:
@@ -160,6 +164,7 @@ def create_app(
             watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
         ):
             yield
+        live.close()
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
@@ -171,7 +176,9 @@ def create_app(
     app.state.turns = main_turns
     app.state.jobs = runs
     app.state.tasks = tasks
+    app.state.live = live
     app.include_router(_conversation(answering, family, conversations, main_turns, push))
+    app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
@@ -644,6 +651,27 @@ def _conversation(
         if after is not None:
             return await _changes_since(conversations, member, after=after, after_entry=after_entry)
         return await _so_far(answering, conversations, turns, member, limit=limit, before=before)
+
+    return door
+
+
+def _changes_stream(family: FamilyFile, live: Live) -> APIRouter:
+    door = APIRouter()
+
+    @door.get('/conversation/changes')
+    async def changes_stream(credentials: _Credentials) -> Response:
+        """A stream of `changed` events, one whenever the member's conversation has a newer change: the number of
+        the newest one. The app then asks `GET /conversation` after its own number (MAR-164, ADR-026 point 8).
+
+        Sent once at the start too. The stream ends when the token is taken back or the server stops.
+        """
+        member = _member_for(family, credentials)
+        assert credentials is not None
+        return StreamingResponse(
+            live.stream(member, credentials.credentials),
+            media_type='text/event-stream',
+            headers={'Cache-Control': 'no-cache'},
+        )
 
     return door
 
