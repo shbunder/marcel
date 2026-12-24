@@ -55,70 +55,53 @@ final class YourMarcelTests: XCTestCase {
 
     // MARK: Picking an avatar
 
-    /// A member with no avatar starts on one of the fifteen, never on the stand-in (which cannot be saved).
-    func testItStartsFromTheMembersOwnAvatarOrOneOfTheFifteen() {
-        XCTAssertTrue(AvatarLook.readyMade.joined().contains(model().avatar))
-        XCTAssertFalse(model().avatar.isStandIn)
+    /// A member starts on their own avatar. With none, or with a code this version no longer knows, they see the
+    /// stand-in and nothing is chosen.
+    func testItStartsFromTheMembersOwnAvatarOrWithNothingChosen() {
         XCTAssertEqual(model(Assistant(name: "Juno", avatar: frog.code)).avatar, frog)
-        let unknown = model(Assistant(name: "Juno", avatar: "dragon"))
-        XCTAssertFalse(unknown.avatar.isStandIn)
-        XCTAssertTrue(AvatarLook.readyMade.joined().contains(unknown.avatar), "a code this version cannot draw")
-    }
-
-    func testAShuffleGivesAnotherAvatarAndThreeOthersToTake() {
-        let model = model()
-        for _ in 0..<50 {
-            let before = model.avatar
-            model.shuffle()
-            XCTAssertNotEqual(model.avatar, before)
-            XCTAssertEqual(model.others.count, 3)
-            XCTAssertEqual(Set(model.others + [model.avatar]).count, 4, "all different")
+        XCTAssertTrue(model(Assistant(name: "Juno", avatar: frog.code)).hasChosenAvatar)
+        for code in [nil, "dragon", "duck-0000-0001"] {
+            let model = model(Assistant(name: "Juno", avatar: code))
+            XCTAssertTrue(model.avatar.isStandIn, "\(String(describing: code))")
+            XCTAssertFalse(model.hasChosenAvatar)
+            XCTAssertFalse(model.canSave(.avatar), "the stand-in is never saved")
         }
     }
 
-    /// Each recipe has its own colours, so four different codes are four different looks.
-    func testTheFourLookDifferent() {
-        let model = model()
-        for _ in 0..<200 {
-            model.shuffle()
-            XCTAssertEqual(Set((model.others + [model.avatar]).map(\.code)).count, 4)
-        }
+    /// The three rows, each with its name, hold the fifteen in the owner's order.
+    func testTheFifteenAreInThreeNamedRows() {
+        XCTAssertEqual(YourMarcelModel.avatarRows.map(\.name), ["Savanna", "Water", "Night and stories"])
+        XCTAssertEqual(YourMarcelModel.avatarRows.map(\.looks), AvatarLook.readyMade)
+        XCTAssertTrue(YourMarcelModel.avatarRows.allSatisfy { $0.looks.count == 5 })
     }
 
-    func testThereAreThreeOthersFromTheStart() {
+    /// A tap chooses an avatar, and the screen's colours are that avatar's at once.
+    func testChoosingAnAvatarTakesItsColoursAtOnce() {
         let model = model()
-        XCTAssertEqual(model.others.count, 3)
-        XCTAssertEqual(Set(model.others + [model.avatar]).count, 4)
+        let duck = AvatarLook(code: "duck")!
+        model.choose(duck)
+        XCTAssertEqual(model.avatar, duck)
+        XCTAssertTrue(model.hasChosenAvatar)
+        XCTAssertEqual(MemberLook(model.avatar), MemberLook(duck))
+        XCTAssertNotEqual(MemberLook(model.avatar), MemberLook(.standIn))
+        model.choose(.standIn)
+        XCTAssertEqual(model.avatar, duck, "the stand-in cannot be chosen")
     }
 
-    /// A shuffle picks another of the fifteen, and never the stand-in.
-    func testTheShuffleOnlyPicksFromTheFifteen() {
-        let model = model()
-        let fifteen = Set(AvatarLook.readyMade.joined().map(\.code))
-        for _ in 0..<100 {
-            model.shuffle()
-            XCTAssertTrue(fifteen.contains(model.avatar.code))
-            XCTAssertTrue(model.others.allSatisfy { fifteen.contains($0.code) })
-        }
-    }
-
-    /// The one you had takes its place, so you can go back to it.
-    func testTakingOneOfTheOthersSwapsThem() {
-        let model = model()
-        model.shuffle()
-        let (had, others) = (model.avatar, model.others)
-
-        model.take(others[1])
-
-        XCTAssertEqual(model.avatar, others[1])
-        XCTAssertEqual(model.others, [others[0], had, others[2]])
+    /// Nothing chosen: the avatar cannot be saved, and nothing is asked of the backend.
+    func testWithNothingChosenNothingIsSaved() async {
+        let model = model(Assistant(name: "Juno", avatar: "dragon"))
+        let went = await model.save(.avatar)
+        XCTAssertFalse(went)
+        XCTAssertEqual(client.asked, [])
+        XCTAssertNil(model.problem)
     }
 
     // MARK: Saving
 
     func testSavingTheAvatarSendsOnlyItsCodeAndTellsTheApp() async {
         let model = model(Assistant(name: "Juno", tone: "warm"))
-        model.take(model.others[0])
+        model.choose(AvatarLook(code: "owl")!)
 
         let went = await model.save(.avatar)
 
@@ -128,13 +111,14 @@ final class YourMarcelTests: XCTestCase {
         XCTAssertEqual(model.assistant, saved.last)
     }
 
-    /// Saving the avatar on screen sends its code, the animal's name, and nothing else.
-    func testSavingTheStartingAvatarSendsItsCode() async {
-        let model = model()
-        let shown = model.avatar
+    /// A member whose code this version no longer knows chooses another, and its code is saved.
+    func testAnUnknownCodeIsReplacedByTheOneChosen() async {
+        let model = model(Assistant(name: "Juno", avatar: "dragon"))
+        model.choose(frog)
         let went = await model.save(.avatar)
         XCTAssertTrue(went)
-        XCTAssertEqual(client.asked, [AssistantChange(avatar: shown.code)])
+        XCTAssertEqual(client.asked, [AssistantChange(avatar: "frog")])
+        XCTAssertEqual(model.assistant.look, frog)
     }
 
     func testWhatDidNotChangeIsNotSent() async {
@@ -193,20 +177,17 @@ final class YourMarcelTests: XCTestCase {
     func testWhileItSavesNothingElseChanges() async {
         let model = model()
         client.hold()
-        let picked = model.others[0]
-        model.take(picked)
-        let others = model.others
+        let picked = AvatarLook(code: "bat")!
+        model.choose(picked)
         let first = Task { await model.save(.avatar) }
         await until { self.client.asked.count == 1 }
         XCTAssertTrue(model.saving)
 
-        model.shuffle()
-        model.take(others[1])
+        model.choose(frog)
         let second = await model.save(.avatar)
 
         XCTAssertFalse(second)
         XCTAssertEqual(model.avatar, picked)
-        XCTAssertEqual(model.others, others)
         client.release()
         let went = await first.value
         XCTAssertTrue(went)
@@ -220,6 +201,7 @@ final class YourMarcelTests: XCTestCase {
 
     func testAPhoneTheServerNoLongerKnowsSignsOut() async {
         let model = model()
+        model.choose(frog)
         client.fails(.signedOut)
         let went = await model.save(.avatar)
         XCTAssertFalse(went)
@@ -233,7 +215,7 @@ final class YourMarcelTests: XCTestCase {
         model.tone = .playful
         _ = await model.save(.tone)
         XCTAssertNotNil(model.problem)
-        model.shuffle()
+        model.choose(AvatarLook(code: "lion")!)
         model.name = "Pip"
         model.tone = .plain
 
@@ -264,7 +246,10 @@ final class YourMarcelTests: XCTestCase {
         let create = CreateMarcel(model: model)
         XCTAssertEqual(create.part, .avatar)
         XCTAssertEqual(create.stepLabel, "Step 1 of 3")
+        await create.next()
+        XCTAssertEqual(create.part, .avatar, "nothing chosen yet")
 
+        model.choose(frog)
         await create.next()
         XCTAssertEqual(create.part, .name)
         XCTAssertEqual(create.stepLabel, "Step 2 of 3")
@@ -277,20 +262,20 @@ final class YourMarcelTests: XCTestCase {
         await create.next()
 
         XCTAssertTrue(create.done)
-        XCTAssertEqual(saved.last, Assistant(name: "Juno", tone: "warm", avatar: model.avatar.code))
-        XCTAssertTrue(AvatarLook.readyMade.joined().contains(model.avatar), "starts on one of the fifteen, never the stand-in")
+        XCTAssertEqual(saved.last, Assistant(name: "Juno", tone: "warm", avatar: "frog"))
     }
 
     func testGoingBackAStepKeepsWhatWasChosen() async {
         let create = CreateMarcel(model: model())
         XCTAssertFalse(create.canGoBack)
+        create.model.choose(frog)
         await create.next()
         XCTAssertTrue(create.canGoBack)
         create.model.name = "Juno"
         create.back()
         XCTAssertEqual(create.part, .avatar)
-        create.model.take(create.model.others[0])
-        let picked = create.model.avatar
+        let picked = AvatarLook(code: "owl")!
+        create.model.choose(picked)
         await create.next()
         XCTAssertEqual(create.part, .name)
         XCTAssertEqual(create.model.name, "Juno")
@@ -300,6 +285,7 @@ final class YourMarcelTests: XCTestCase {
     /// On a slow connection a second tap must not skip a step, nor "Back" be undone when the answer comes.
     func testTappingOnWhileAStepIsSavedDoesNothing() async {
         let create = CreateMarcel(model: model())
+        create.model.choose(frog)
         await create.next()
         create.model.name = "Juno"
         client.hold()
@@ -318,6 +304,7 @@ final class YourMarcelTests: XCTestCase {
     /// A server that cannot save must not keep the member from their conversation.
     func testWhenAStepCannotBeSavedTheMemberCanDoItLater() async {
         let create = CreateMarcel(model: model())
+        create.model.choose(frog)
         XCTAssertFalse(create.canDoItLater)
         client.fails(.unexpected(404))
 
@@ -355,7 +342,7 @@ final class YourMarcelTests: XCTestCase {
 
     func testTheSettingsRows() {
         let rows = SettingsRow.rows(Assistant(name: "Juno", tone: "warm", avatar: "frog"))
-        XCTAssertEqual(rows.map(\.title), ["Avatar", "Name", "Tone"])
+        XCTAssertEqual(rows.map(\.title), ["Look", "Name", "Tone"])
         XCTAssertEqual(rows.map(\.value), ["Frog", "Juno", "Warm"])
         XCTAssertEqual(SettingsRow.rows(Assistant(name: "Marcel", avatar: "giraffe")).map(\.value), ["Giraffe", "Marcel", "Plain"])
         XCTAssertEqual(rows.map(\.part), [.avatar, .name, .tone])

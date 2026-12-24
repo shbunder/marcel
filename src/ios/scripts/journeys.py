@@ -335,7 +335,9 @@ class Tester:
         in the conversation."""
         backend = self.start_backend()
         self.fresh_install("-MarcelPairingLink", backend.pairing_link)
-        self.tap("This is my Marcel")
+        self.tap(GIRAFFE)
+        self.tap("Continue")
+        self.see("Step 2 of 3")
         self.tap("Continue")
         self.tap("Start talking")
         self.see("Message to Marcel")
@@ -598,6 +600,11 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
+# What VoiceOver reads for two of the fifteen on the look step: each avatar is read by its words (MAR-173).
+GIRAFFE = "A golden giraffe with chestnut patches and a bow"
+DUCK = "A yellow duck with an orange bill and a bow"
+
+
 # --- The sixteen journeys -------------------------------------------------------------------------------------------
 
 
@@ -619,7 +626,9 @@ def first_answer(t: Tester) -> None:
     t.type(backend.pairing_link)
     t.tap("Connect")
     t.see("Step 1 of 3")
-    t.tap("This is my Marcel")
+    t.tap(GIRAFFE)
+    t.tap("Continue")
+    t.see("Step 2 of 3")
     t.tap("Continue")
     t.tap("Start talking")
     t.send("Hello from the tester")
@@ -651,9 +660,9 @@ def refused_links(t: Tester) -> None:
 def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
-    animal = t.tap_first("Take the ")
-    t.see(f"{'An' if animal[0] in 'aeiou' else 'A'} {animal}")
-    t.tap("This is my Marcel")
+    t.see("Night and stories")
+    t.tap(DUCK)
+    t.tap("Continue")
     t.tap("Name of your Marcel")
     t.clear()
     t.type("Juno")
@@ -663,8 +672,8 @@ def your_own_marcel(t: Tester) -> None:
     t.tap("Start talking")
     t.see("Message to Juno")
     t.open_sheet("Juno")
-    t.tap("Settings, Avatar, name and tone")
-    t.see(f"Avatar, {animal.capitalize()}")
+    t.tap("Settings, Look, name and tone")
+    t.see("Look, Duck")
     t.see("Name, Juno")
     t.see("Tone, Playful")
 
@@ -717,7 +726,7 @@ def kept_after_restart(t: Tester) -> None:
 def rename_in_settings(t: Tester) -> None:
     t.paired()
     t.open_sheet()
-    t.tap("Settings, Avatar, name and tone")
+    t.tap("Settings, Look, name and tone")
     t.tap("Name, Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -1038,8 +1047,8 @@ JOURNEYS = [
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
-        'Take the gold duck, name it Juno, choose Playful, then open Settings',
-        '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
+        'Tap the yellow duck in the grid, name it Juno, choose Playful, then open Settings',
+        '"Message Juno…" in the field; Settings shows Duck, Juno and Playful', your_own_marcel,
     ),
     Journey(
         "comes-back", "The conversation is there, and up to date, on coming back", "Paired, in the conversation",

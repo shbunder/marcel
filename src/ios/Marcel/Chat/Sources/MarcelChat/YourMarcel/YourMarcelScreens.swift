@@ -68,7 +68,7 @@ struct CreateStepContent: View {
 
     private var line: String {
         switch create.part {
-        case .avatar: "Shuffle until one feels right."
+        case .avatar: "Tap the one that feels right."
         case .name: "Most people keep Marcel. Any name works."
         case .tone: "You can change this any time."
         }
@@ -87,8 +87,7 @@ struct CreateStepButtons: View {
 
     private var title: String {
         switch create.part {
-        case .avatar: "This is my Marcel"
-        case .name: "Continue"
+        case .avatar, .name: "Continue"
         case .tone: "Start talking"
         }
     }
@@ -215,7 +214,7 @@ struct SettingsPartScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
-                PartButtons(part: part, model: model, title: part == .avatar ? "This is my Marcel" : "Save") {
+                PartButtons(part: part, model: model, title: "Save") {
                     Task { if await model.save(part) { back() } }
                 }
                 .padding(ConnectionMetrics.inset)
@@ -270,8 +269,7 @@ struct PartButtons: View {
     var body: some View {
         VStack(spacing: 10) {
             if let problem = model.problem { WarningBox(text: problem) }
-            if part == .avatar { WideButton(title: "Shuffle", isMain: false, isEnabled: !model.saving) { model.shuffle() } }
-            WideButton(title: title, isMain: true, isEnabled: part != .name || model.canSaveName, isBusy: model.saving,
+            WideButton(title: title, isMain: true, isEnabled: model.canSave(part), isBusy: model.saving,
                        action: save)
             if let later { WideButton(title: "Do this later", isMain: false, action: later) }
         }
@@ -279,46 +277,51 @@ struct PartButtons: View {
     }
 }
 
-/// The avatar chosen now, alive, and three others to take instead.
+/// The fifteen in three named rows, still. A tap chooses one; the chosen one has a ring in the button colour (FIRST-2).
 struct AvatarChoice: View {
     var model: YourMarcelModel
-    @State private var taps = 0
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.fieldsDrawnStill) private var still
+
+    /// About 56 points each, as drawn. They do not grow with the text: a row that does not fit wraps.
+    static let box: CGFloat = 56
 
     var body: some View {
-        VStack(spacing: 12) {
-            Group {
-                if still {
-                    AvatarStillView(look: model.avatar, box: 168)
-                } else {
-                    LivingAvatarView(look: model.avatar, state: .idle, box: 168, dozes: false, taps: taps)
-                        .onTapGesture { taps += 1 }
-                }
-            }
-            .accessibilityHidden(true)
-            Text(model.avatar.inWords)
-                .font(.subheadline)
-                .foregroundStyle(Neutral.quiet(scheme).color)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 8) {
-                GroupLabel(text: "Or one of these")
-                HStack(spacing: 10) {
-                    ForEach(model.others, id: \.self) { other in
-                        Button { model.take(other) } label: {
-                            AvatarStillView(look: other, box: 84)
-                                .background(ConnectionColors.surface(scheme).color,
-                                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(YourMarcelModel.avatarRows, id: \.name) { row in
+                VStack(alignment: .leading, spacing: 8) {
+                    GroupLabel(text: row.name)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.box + 4), spacing: 6, alignment: .leading)],
+                              alignment: .leading, spacing: 10) {
+                        ForEach(row.looks, id: \.self) { look in
+                            AvatarCell(look: look, isOn: look == model.avatar) { model.choose(look) }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Take the \(other.shortName)")
                     }
                 }
             }
-            .padding(.top, 8)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One of the fifteen: a button read by its words, "Selected" when it is the chosen one.
+struct AvatarCell: View {
+    var look: AvatarLook
+    var isOn: Bool
+    var choose: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.memberLook) private var member
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        Button(action: choose) {
+            AvatarStillView(look: look, box: AvatarChoice.box)
+                .background(ConnectionColors.surface(scheme).color, in: shape)
+                .padding(2)
+                .overlay { if isOn { shape.strokeBorder(member.button.color, lineWidth: 3) } }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Button(look.inWords, action: choose) }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

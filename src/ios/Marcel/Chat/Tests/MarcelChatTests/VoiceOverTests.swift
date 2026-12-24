@@ -1,5 +1,6 @@
 import AvatarKit
 import MarcelCore
+import PixelKit
 import SwiftUI
 import XCTest
 
@@ -17,6 +18,7 @@ final class VoiceOverTests: XCTestCase {
     /// Step 3 of "Create your Marcel", with `tone` chosen.
     private func toneStep(_ tone: Tone) async -> (YourMarcelModel, [VoiceOverTree.Element]) {
         let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+        model.choose(AvatarLook(code: "frog")!)
         let create = CreateMarcel(model: model)
         await create.next()
         await create.next()
@@ -72,5 +74,62 @@ final class VoiceOverTests: XCTestCase {
     func testTheAvatarReadsItsStatusWordOnce() {
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .thinking, word: "answering") {})
         XCTAssertEqual(found.map(\.label), ["Juno, answering"])
+    }
+
+    // MARK: The look step (MAR-173)
+
+    private let rows = ["Savanna", "Water", "Night and stories"]
+
+    /// What VoiceOver reads on the look step, top to bottom: each row's name as a heading, then its five avatars by
+    /// their words, as buttons.
+    private func expectedLook() -> [String] {
+        zip(rows, AvatarLook.readyMade).flatMap { name, looks in [name] + looks.map(\.inWords) }
+    }
+
+    private func lookStep(_ model: YourMarcelModel) -> [VoiceOverTree.Element] {
+        VoiceOverTree.elements(of: AvatarChoice(model: model).memberAvatar(model.avatar))
+    }
+
+    func testTheLookStepReadsTheRowHeadingsTheAvatarsWordsAndSelected() {
+        let model = YourMarcelModel(assistant: Assistant(name: "Juno", avatar: "giraffe"), client: HandAssistant()) { _ in }
+        let found = lookStep(model)
+        XCTAssertEqual(found.map(\.label), expectedLook())
+        XCTAssertEqual(found.filter(\.isHeader).map(\.label), rows)
+        XCTAssertEqual(found.filter(\.isButton).count, 15)
+        XCTAssertTrue(found.contains { $0.label == "A golden giraffe with chestnut patches and a bow" })
+        XCTAssertEqual(found.filter(\.isSelected).map(\.label), ["A golden giraffe with chestnut patches and a bow"])
+    }
+
+    /// Tapping an avatar chooses it and the screen takes its colours at once; "Continue" then saves its code.
+    func testTappingAnAvatarAndContinueSavesItsCode() async {
+        let client = HandAssistant()
+        let model = YourMarcelModel(assistant: .marcel, client: client) { _ in }
+        let create = CreateMarcel(model: model)
+        let duck = AvatarLook(code: "duck")!
+
+        XCTAssertEqual(lookStep(model).first { $0.label == duck.inWords }?.activate(), true)
+        XCTAssertEqual(model.avatar, duck)
+        XCTAssertEqual(MemberLook(model.avatar), MemberLook(duck), "the colours follow at once")
+        XCTAssertEqual(lookStep(model).filter(\.isSelected).map(\.label), [duck.inWords])
+
+        let buttons = VoiceOverTree.elements(of: CreateStepButtons(create: create).memberAvatar(model.avatar))
+        XCTAssertEqual(buttons.first { $0.label == "Continue" }?.activate(), true)
+        for _ in 0..<2000 where create.part == .avatar { try? await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(client.asked, [AssistantChange(avatar: "duck")])
+        XCTAssertEqual(create.part, .name)
+    }
+
+    /// A member whose saved code the app no longer knows sees the stand-in, and "Look" opens with nothing chosen.
+    func testAnUnknownCodeShowsTheStandInAndNothingChosen() {
+        let dragon = Assistant(name: "Juno", avatar: "dragon")
+        XCTAssertTrue(dragon.look.isStandIn)
+        let model = YourMarcelModel(assistant: dragon, client: HandAssistant()) { _ in }
+        model.startOver()
+        XCTAssertTrue(model.avatar.isStandIn)
+        let found = lookStep(model)
+        XCTAssertEqual(found.map(\.label), expectedLook())
+        XCTAssertTrue(found.filter(\.isSelected).isEmpty, "\(found)")
+        let buttons = VoiceOverTree.elements(of: PartButtons(part: .avatar, model: model, title: "Save") {})
+        XCTAssertEqual(buttons.first { $0.label == "Save" }?.traits.contains(.notEnabled), true, "nothing to save")
     }
 }

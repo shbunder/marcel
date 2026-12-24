@@ -1,3 +1,4 @@
+import AvatarKit
 import MarcelCore
 import PixelKit
 import SwiftUI
@@ -201,6 +202,7 @@ final class LargeTextTests: XCTestCase {
     func testEachStepOfCreatingOpensAtItsTopAtEveryTextSize() async throws {
         for size in DynamicTypeSize.allCases {
             let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+            model.choose(AvatarLook(code: "frog")!)
             let create = CreateMarcel(model: model)
             let screen = CreateMarcelScreen(create: create) {}.dynamicTypeSize(size)
             _ = try XCTUnwrap(scrollView(of: screen, height: 400), "\(size): no scroll view")
@@ -271,6 +273,7 @@ final class LargeTextTests: XCTestCase {
         let keyboardUp: CGFloat = 540
         for size in DynamicTypeSize.allCases {
             let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+            model.choose(AvatarLook(code: "frog")!)
             let create = CreateMarcel(model: model)
             await create.next()
             model.name = String(repeating: "a", count: 31)
