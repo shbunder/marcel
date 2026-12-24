@@ -29,10 +29,12 @@ ADDED = f'Job added: every Monday at 08:00, first on Monday 21 December 2026. {B
 Call = tuple[str, dict[str, object]]
 
 
-def asked(marcel: AppDriver, *calls: Call, model: FunctionModel | None = None) -> list[dict[str, Any]]:
-    """One turn of Ann's in which Marcel makes these calls; the events the app is sent."""
+def asked(
+    marcel: AppDriver, *calls: Call, model: FunctionModel | None = None, token: str = 'ann-app-token'
+) -> list[dict[str, Any]]:
+    """One turn, Ann's unless told, in which Marcel makes these calls; the events the app is sent."""
     with marcel.agent.override(model=model or streaming(*calls)):
-        response = marcel.post_turn('Please', token='ann-app-token')
+        response = marcel.post_turn('Please', token=token)
     assert response.status_code == 200, response.text
     return events_in(response.text)
 
