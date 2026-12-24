@@ -149,7 +149,7 @@ struct Scrolling<Content: View>: View {
     }
 }
 
-/// The member's avatar; before a member is known, the pink giraffe.
+/// The member's avatar; before a member is known, the stand-in (the two eyes on gold).
 struct WelcomeAvatar: View {
     var still: Bool
     @Environment(\.memberAvatar) private var avatar
@@ -216,7 +216,7 @@ struct WelcomeField: View {
 }
 
 /// A button, at least 44 pt tall. The screen's main one is a pill in the member's second colour with bold dark words
-/// (ADR-015: what you tap to act pops; before a member is known the pink giraffe's colours stand in); any other is the
+/// (ADR-015: what you tap to act pops; before a member is known the stand-in's blue buttons stand in); any other is the
 /// neutral field colour with normal words, so one thing pops.
 struct WelcomeButton: View {
     var title: String

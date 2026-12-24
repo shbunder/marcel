@@ -7,8 +7,8 @@ import XCTest
 /// The view in a real window: it moves, and follows its state, its look, its taps and dark mode.
 @MainActor
 final class LivingAvatarScreenTests: XCTestCase {
-    private let duck = AvatarLook(code: "duck-0000-0jeq")!
-    private let bat = AvatarLook(code: "bat-0000-0jeq")!
+    private let duck = AvatarLook(code: "duck")!
+    private let bat = AvatarLook(code: "bat")!
     private var window: UIWindow!
     private var host: UIHostingController<AnyView>!
 
