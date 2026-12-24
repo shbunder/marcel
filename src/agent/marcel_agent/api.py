@@ -16,6 +16,7 @@ from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marcel_agent import history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
@@ -34,6 +35,7 @@ from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
+from marcel_agent.live import Live
 from marcel_agent.notes import Notes
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.sent_before import CannotKeepError, SentBefore
@@ -41,6 +43,10 @@ from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerE
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
 from marcel_agent.view_changes import Change
+
+LARGEST_BODY = 4 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
+model window holds: a million tokens, about four million letters. A longer message could not be answered."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -89,10 +95,10 @@ def _assistant(member: Member) -> _AssistantShown:
 
 @dataclass(frozen=True)
 class Answering:
-    """What answers the member: the one agent, how long a turn may take, the model side chats use, and
-    what the server does on its own while it runs.
+    """What answers the member: the one agent, how long a turn may take, the models side chats and jobs use,
+    and what the server does on its own while it runs.
 
-    `side_chat_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
+    `side_chat_model` and `job_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
     `run_jobs_every` seconds while the server runs; None: not on their own. `backups`: looks at the
     nightly backups from the start and every hour after, and tells the owner of one that stopped
     (OPS-8); None: nobody looks. `tasks_told`: the file that keeps what the owner was told of the connection
@@ -103,6 +109,7 @@ class Answering:
     agent: MarcelAgent
     max_seconds_per_turn: float
     side_chat_model: Model | str | None = None
+    job_model: Model | str | None = field(default=None, kw_only=True)
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
     backups: BackupWatch | None = field(default=None, kw_only=True)
@@ -135,6 +142,7 @@ def create_app(
         turns=main_turns,
         push=push,
         max_seconds=answering.max_seconds_per_turn,
+        model=answering.job_model,
     )
     tasks = TaskWatch(
         services=services,
@@ -144,6 +152,9 @@ def create_app(
         turns=main_turns,
         push=push,
     )
+
+    # The phones' open connections (MAR-164). Ended when the server stops, so the stop does not wait for them.
+    live = Live(conversations, family)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -155,9 +166,11 @@ def create_app(
             watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
         ):
             yield
+        live.close()
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
-    app = FastAPI(openapi_url=None, lifespan=lifespan)
+    app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
+    app.add_middleware(_SignInBeforeBody, family=family)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -165,7 +178,9 @@ def create_app(
     app.state.turns = main_turns
     app.state.jobs = runs
     app.state.tasks = tasks
+    app.state.live = live
     app.include_router(_conversation(answering, family, conversations, main_turns, push))
+    app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
@@ -181,6 +196,37 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     if member is None:
         raise HTTPException(status_code=401, detail='unknown or missing app token')
     return member
+
+
+_NO_TOKEN_NEEDED = frozenset({'/pair', '/health', '/.well-known/jwks.json'})
+"""The addresses of `_without_a_token`."""
+
+
+class _SignInBeforeBody:
+    """Refuses a request that brings a body and no known app token before any of the body is read (MAR-203).
+
+    FastAPI reads a body before it calls the endpoint, which is where the token is otherwise checked.
+    """
+
+    def __init__(self, app: ASGIApp, family: FamilyFile) -> None:
+        self._app = app
+        self._family = family
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'http' and scope['path'] not in _NO_TOKEN_NEEDED:
+            request = Request(scope)
+            if _brings_a_body(request):
+                try:
+                    _member_for(self._family, await _bearer(request))
+                except HTTPException as refused:
+                    answer = JSONResponse({'detail': refused.detail}, status_code=refused.status_code)
+                    await answer(scope, receive, send)
+                    return
+        await self._app(scope, receive, send)
+
+
+def _brings_a_body(request: Request) -> bool:
+    return 'transfer-encoding' in request.headers or request.headers.get('content-length', '0') != '0'
 
 
 @dataclass(frozen=True)
@@ -607,6 +653,27 @@ def _conversation(
         if after is not None:
             return await _changes_since(conversations, member, after=after, after_entry=after_entry)
         return await _so_far(answering, conversations, turns, member, limit=limit, before=before)
+
+    return door
+
+
+def _changes_stream(family: FamilyFile, live: Live) -> APIRouter:
+    door = APIRouter()
+
+    @door.get('/conversation/changes')
+    async def changes_stream(credentials: _Credentials) -> Response:
+        """A stream of `changed` events, one whenever the member's conversation has a newer change: the number of
+        the newest one. The app then asks `GET /conversation` after its own number (MAR-164, ADR-026 point 8).
+
+        Sent once at the start too. The stream ends when the token is taken back or the server stops.
+        """
+        member = _member_for(family, credentials)
+        assert credentials is not None
+        return StreamingResponse(
+            live.stream(member, credentials.credentials),
+            media_type='text/event-stream',
+            headers={'Cache-Control': 'no-cache'},
+        )
 
     return door
 

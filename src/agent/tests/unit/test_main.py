@@ -208,8 +208,11 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
+MODEL_SETTINGS = ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL', 'MARCEL_JOB_MODEL']
+
+
 @pytest.mark.parametrize('key', [None, ''])
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_without_an_anthropic_key_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, setting: str
 ) -> None:
@@ -307,7 +310,7 @@ def test_a_family_using_no_anthropic_model_needs_no_anthropic_key(
     assert TestClient(build()).get('/health').json() == {'status': 'ok'}
 
 
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_with_a_model_the_price_list_does_not_know_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
@@ -387,6 +390,47 @@ def test_the_owners_command_and_the_running_backend_work_on_the_same_family(
     assert let_in.status_code == 204
 
 
+def test_a_new_member_never_gets_what_a_removed_member_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MAR-202: with the owner's own command, the running backend and a real folder on the disk."""
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
+    add_member(['add', 'Ann'])
+    backend = assemble(Settings(fallback_model='none', data_dir=tmp_path), toolsets=[])
+    phone = TestClient(backend.app)
+
+    def paired(*command: str) -> dict[str, str]:
+        capsys.readouterr()
+        add_member(['add', *command])
+        [link] = [line.strip() for line in capsys.readouterr().out.splitlines() if '/pair#' in line]
+        token = phone.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        return {'Authorization': f'Bearer {token}'}
+
+    ben = paired('Ben')
+    with backend.agent.override(model=TestModel(call_tools=['write_memory'])):
+        assert phone.post('/agent', json=turn_body('my secret'), headers=ben).status_code == 200
+    notes = {note: note.read_text() for note in (tmp_path / 'members/ben/memory').rglob('*.md')}
+    assert notes
+    add_member(['remove', 'ben'])
+
+    with pytest.raises(SystemExit) as stopped:
+        add_member(['add', 'Ben'])
+    assert str(stopped.value) == (
+        "Not added: the conversation and files of an earlier member with the id 'ben' are still on the server; "
+        'add --same-person if this is that person coming back, or choose another id with --id'
+    )
+    assert [member.id for member in FamilyFile(tmp_path / 'family.json').members()] == ['ann']
+
+    other = paired('Ben', '--id', 'ben-2')
+    assert phone.get('/conversation', headers=other).json()['messages'] == []
+    assert not list((tmp_path / 'members/ben-2').rglob('*.md'))
+
+    back = paired('Ben', '--same-person')
+    assert 'my secret' in phone.get('/conversation', headers=back).text
+    assert {note: note.read_text() for note in (tmp_path / 'members/ben/memory').rglob('*.md')} == notes
+
+
 def test_a_pairing_link_made_now_runs_out_a_day_from_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
@@ -445,6 +489,13 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     assert '"toolCallName":"read_file"' in side_reply
     [main_error] = [str(record.exc_info[1]) for record in caplog.records if record.exc_info]
     assert 'Anthropic provider' in main_error
+
+
+def test_jobs_run_on_the_configured_job_model(data_dir: Path) -> None:
+    # That a run is answered by the model it is given here is tested in test_job_runs.py.
+    backend = assemble(Settings(data_dir=data_dir, job_model='anthropic:claude-haiku-5-5'), toolsets=[])
+
+    assert backend.app.state.jobs.model == 'anthropic:claude-haiku-5-5'
 
 
 # One connection service. Nothing listens at these addresses.

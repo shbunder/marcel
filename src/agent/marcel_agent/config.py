@@ -24,6 +24,10 @@ class ConnectionService:
 FALLBACKS = {'anthropic': 'anthropic:claude-opus-4-8'}
 """The fallback a family gets when it sets none, by the main model's provider. A provider not here gets none."""
 
+JOB_MODELS = {'anthropic': 'anthropic:claude-sonnet-5-5'}
+"""The model jobs run on when a family sets none, by the main model's provider: a cheaper one, because jobs
+repeat and nobody watches them (JOB-4). A provider not here gets the main model."""
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix='MARCEL_', extra='ignore')
@@ -35,6 +39,9 @@ class Settings(BaseSettings):
     # Used when the main model cannot answer (agent.py, _fallback). Empty: the default for the main model's
     # provider (FALLBACKS), so a family on another provider needs no Anthropic key. `none` turns it off.
     fallback_model: str = ''
+    # The model jobs run on (JOB-4). Empty: the default for the main model's provider (JOB_MODELS), so a
+    # family on another provider needs no Anthropic key.
+    job_model: str = ''
     # Where the family lives, as a time zone name such as Europe/Brussels. Marcel is told the
     # day and the hour in this zone.
     timezone: str = 'UTC'
@@ -63,6 +70,8 @@ class Settings(BaseSettings):
     # Stops one runaway message, whatever the member's daily budget is: the dollars it costs in model calls,
     # where tokens read from the prompt cache cost a tenth of the rest (AUDIT-2).
     max_usd_per_turn: Decimal = Decimal('5')
+    # The same for one run of a job (JOB-4). What it spends counts in its member's daily limit too.
+    max_usd_per_job: Decimal = Decimal('0.50')
     # Ends a turn that is still not finished after this long. Without it, a model or a tool
     # that never answers would keep that member from sending another message.
     max_seconds_per_turn: PositiveFloat = 900
@@ -79,6 +88,12 @@ class Settings(BaseSettings):
             self.fallback_model = ''
         elif not self.fallback_model:
             self.fallback_model = FALLBACKS.get(self.model.partition(':')[0], '')
+        return self
+
+    @model_validator(mode='after')
+    def _the_job_model_follows_the_main_models_provider_unless_told(self) -> Self:
+        if not self.job_model:
+            self.job_model = JOB_MODELS.get(self.model.partition(':')[0], self.model)
         return self
 
     def connection_service(self) -> ConnectionService:
