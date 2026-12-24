@@ -46,11 +46,15 @@ public enum PairingLinkError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .notAPairingLink:
-            "That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who "
-                + "runs Marcel at home."
+            String(localized: """
+                That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who \
+                runs Marcel at home.
+                """, bundle: .module)
         case .notSafe:
-            "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link "
-                + "that starts with https://."
+            String(localized: """
+                This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link \
+                that starts with https://.
+                """, bundle: .module)
         }
     }
 }

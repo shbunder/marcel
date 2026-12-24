@@ -87,14 +87,16 @@ public struct Reply: Equatable, Sendable {
 
     /// Shown in place of an approval until approvals are built, with the assistant's own name.
     public static func approvalsComeLater(assistant name: String) -> String {
-        "\(name) wants to do something; approvals come later."
+        String(localized: "\(name) wants to do something; approvals come later.", bundle: .module)
     }
 
     /// Shown under a stored reply that stopped while it waited for the phone's answer and never got it (MAR-120).
-    public static let waitingForThePhone = "Marcel was waiting for an answer from your phone."
+    public static var waitingForThePhone: String {
+        String(localized: "Marcel was waiting for an answer from your phone.", bundle: .module)
+    }
 
     /// The same, for an assistant called Marcel.
-    public static let approvalsComeLater = approvalsComeLater(assistant: Assistant.marcel.name)
+    public static var approvalsComeLater: String { approvalsComeLater(assistant: Assistant.marcel.name) }
 
     /// The turn this is, from its first event.
     public private(set) var runId: String?

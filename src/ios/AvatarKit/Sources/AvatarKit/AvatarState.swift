@@ -45,19 +45,19 @@ public enum AvatarState: Hashable, Sendable {
     }
 
     /// What VoiceOver reads for the avatar, for an assistant called "Marcel".
-    public var accessibilityDescription: String { accessibilityDescription(name: "Marcel") }
+    public var accessibilityDescription: String { accessibilityDescription(name: "Marcel") } // not shown: a name
 
     /// What VoiceOver reads for the avatar, with the assistant's own name: "Marcel is thinking".
     public func accessibilityDescription(name: String) -> String {
         switch self {
-        case .idle, .mood: "\(name) is free"
-        case .thinking: "\(name) is thinking"
-        case .working(let n): n == 1 ? "\(name) is working on 1 task" : "\(name) is working on \(max(n, 0)) tasks"
-        case .needsYou: "\(name) needs you"
-        case .done: "\(name) is done"
-        case .reading: "\(name) is reading"
-        case .error: "\(name) ran into a problem"
-        case .talking: "\(name) is writing"
+        case .idle, .mood: String(localized: "\(name) is free", bundle: .module)
+        case .thinking: String(localized: "\(name) is thinking", bundle: .module)
+        case .working(let n): String(localized: "\(name) is working on \(max(n, 0)) tasks", bundle: .module)
+        case .needsYou: String(localized: "\(name) needs you", bundle: .module)
+        case .done: String(localized: "\(name) is done", bundle: .module)
+        case .reading: String(localized: "\(name) is reading", bundle: .module)
+        case .error: String(localized: "\(name) ran into a problem", bundle: .module)
+        case .talking: String(localized: "\(name) is writing", bundle: .module)
         }
     }
 }

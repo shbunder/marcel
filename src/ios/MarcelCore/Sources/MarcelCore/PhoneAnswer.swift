@@ -25,9 +25,10 @@ public enum PhoneAnswer: Equatable, Sendable {
             ["place": place, "latitude": Self.aboutAKilometre(latitude),
              "longitude": Self.aboutAKilometre(longitude), "time_zone": timeZone]
         case let .calendar(page): page.json
+        // not shown: words for the model
         case let .notAllowed(what): ["error": "The member has not allowed Marcel to see \(what)."]
         case let .wrongQuestion(sentence): ["error": sentence]
-        case .unknown: ["error": "This phone could not tell where it is just now."]
+        case .unknown: ["error": "This phone could not tell where it is just now."] // not shown: words for the model
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)

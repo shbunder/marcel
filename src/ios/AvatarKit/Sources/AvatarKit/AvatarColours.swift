@@ -174,10 +174,12 @@ struct AvatarPalette: Sendable {
         return near(106, 42) + 0.5 * near(197, 34)
     }
 
-    /// The word for a place on the colour wheel.
+    /// The word for a place on the colour wheel, in English: a name in code, which `AvatarLook.colour(_:beforeANoun:)`
+    /// turns into the member's word for it.
     private static func word(_ wheel: Double) -> String {
         let upTo: [(Double, String)] = [
             (8, "coral"), (38, "orange"), (50, "gold"), (64, "yellow"), (158, "green"), (173, "teal"),
+            // not shown: a name in code, see above
             (188, "turquoise"), (218, "sky blue"), (248, "blue"), (278, "violet"), (308, "purple"),
         ]
         return upTo.first { wheel < $0.0 }?.1 ?? "pink"

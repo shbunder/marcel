@@ -49,18 +49,18 @@ struct AppStart {
 #if DEBUG
 extension AppStart {
     /// `make run-demo` passes this: stand-ins only, nothing stored, no backend needed.
-    static let demoArgument = "-MarcelDemo"
+    static let demoArgument = "-MarcelDemo" // not shown: a launch argument
     /// `-MarcelPairingLink <link>`: pair with this link at the welcome screen, as if it had been pasted. Real pairing,
     /// real Keychain: for pointing the app at a backend on the laptop.
-    static let pairingLinkArgument = "-MarcelPairingLink"
+    static let pairingLinkArgument = "-MarcelPairingLink" // not shown: a launch argument
     /// `-MarcelSay <text>`: send this message once the conversation has loaded.
-    static let sayArgument = "-MarcelSay"
+    static let sayArgument = "-MarcelSay" // not shown: a launch argument
     /// `-MarcelShowSheet`: open the sheet behind the avatar at once.
-    static let sheetArgument = "-MarcelShowSheet"
+    static let sheetArgument = "-MarcelShowSheet" // not shown: a launch argument
     /// `-MarcelCreate`: start with "Create your Marcel". For the demo: on a real backend it changes the member's own.
-    static let createArgument = "-MarcelCreate"
+    static let createArgument = "-MarcelCreate" // not shown: a launch argument
     /// `-MarcelNoLock`: no Face ID or passcode, for a simulator nobody can type a passcode into.
-    static let noLockArgument = "-MarcelNoLock"
+    static let noLockArgument = "-MarcelNoLock" // not shown: a launch argument
 
     /// Read from the launch arguments only, never from a stored setting, and compiled out of release builds: a normal
     /// launch cannot turn any of this on.
@@ -84,8 +84,11 @@ extension AppStart {
         let backend = PairedBackend(address: URL(string: "https://demo.invalid")!,
                                     pairedAt: Date(timeIntervalSinceNow: -86_400 * 3))
         let asked = Date(timeIntervalSinceNow: -600)
+        // not shown: the demo, a debug build's switch (make run-demo), here and below
         let history = [
+            // not shown: the demo
             ChatMessage(id: "demo-1", author: .member, text: "What is the weather like in Ghent?", time: asked),
+            // not shown: the demo
             ChatMessage(id: "demo-2", author: .marcel, text: "Sunny and 12 degrees in Ghent this afternoon.",
                         time: asked, work: Work(steps: ["weather"], started: asked, finished: asked + 6)),
         ]
@@ -96,7 +99,7 @@ extension AppStart {
             assistant: { _ in DemoAssistant() },
             unsent: MemoryUnsentStore(),
             locks: false,
-            firstMessage: "What can you do?")
+            firstMessage: "What can you do?") // not shown: the demo
     }
 }
 
@@ -104,6 +107,7 @@ extension AppStart {
 /// with any values; nothing is sent or kept.
 private actor DemoConnections: ConnectionsClient {
     private var list: [Connection] = {
+        // not shown: the demo's connections
         let answer = #"""
             {"connections": [
               {"id": "media", "name": "Media", "description": "Films and series: look one up, ask for one",
@@ -140,6 +144,7 @@ private actor DemoConnections: ConnectionsClient {
     }
 
     private func change(_ id: String, to state: Connection.State) throws -> Connection {
+        // not shown: the demo
         guard let at = list.firstIndex(where: { $0.id == id }) else { throw ConnectionsError.error("No such connection.") }
         list[at].state = state
         return list[at]

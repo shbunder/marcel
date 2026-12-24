@@ -14,10 +14,11 @@ struct PhoneLocator: PhoneAnswering {
 
     func answer(_ question: Reply.Step) async -> PhoneAnswer {
         switch await Self.position() {
-        case .refused: return .notAllowed(to: "where this phone is")
+        case .refused: return .notAllowed(to: "where this phone is") // not shown: words for the model
         case .nothing: return .unknown
         case let .fix(location):
             let town = await waiting(atMost: Self.patienceForTheTown, otherwise: nil) { await Self.town(of: location) }
+            // not shown: words for the model
             return .located(place: town ?? "unknown place", latitude: location.coordinate.latitude,
                             longitude: location.coordinate.longitude, timeZone: TimeZone.current.identifier)
         }
