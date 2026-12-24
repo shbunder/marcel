@@ -39,6 +39,7 @@ public struct ChatScreen: View {
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
@@ -182,6 +183,11 @@ public struct ChatScreen: View {
             .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
             .onChange(of: model.unsent.count) { showNews(proxy) }
             .onChange(of: emptySpace > 0) { showNews(proxy) }
+            // A member at the end stays there as every row takes its new height (MAR-180).
+            .onChange(of: textSize) {
+                following.textSizeChanged()
+                showNews(proxy)
+            }
         }
     }
 
