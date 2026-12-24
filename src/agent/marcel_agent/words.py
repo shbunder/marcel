@@ -62,8 +62,12 @@ def weekday(at: datetime, language: Language) -> str:
     return _DAYS[at.weekday()] if language == DUTCH else f'{at:%A}'
 
 
-def day(at: datetime, language: Language, *, year: bool = True) -> str:
-    """A day in plain words: "Monday 21 December 2026", or "maandag 21 december 2026"."""
+def day_and_month(at: datetime, language: Language) -> str:
+    """A day without its year: "Monday 21 December", or "maandag 21 december"."""
     month = _MONTHS[at.month - 1] if language == DUTCH else f'{at:%B}'
-    said = f'{weekday(at, language)} {at.day} {month}'
-    return f'{said} {at.year}' if year else said
+    return f'{weekday(at, language)} {at.day} {month}'
+
+
+def day(at: datetime, language: Language) -> str:
+    """A day in plain words: "Monday 21 December 2026", or "maandag 21 december 2026"."""
+    return f'{day_and_month(at, language)} {at.year}'

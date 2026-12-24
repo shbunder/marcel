@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from marcel_agent.words import Said, day, language_of, weekday
+from marcel_agent.words import Said, day, day_and_month, language_of, weekday
 
 
 @pytest.mark.parametrize(
@@ -46,8 +46,8 @@ def test_days_in_both_languages() -> None:
     monday = datetime(2026, 12, 21, 8, 0)
     assert day(monday, 'en') == 'Monday 21 December 2026'
     assert day(monday, 'nl') == 'maandag 21 december 2026'
-    assert day(monday, 'nl', year=False) == 'maandag 21 december'
-    assert day(monday, 'en', year=False) == 'Monday 21 December'
+    assert day_and_month(monday, 'nl') == 'maandag 21 december'
+    assert day_and_month(monday, 'en') == 'Monday 21 December'
     assert weekday(monday, 'nl') == 'maandag'
     assert weekday(datetime(2027, 1, 3), 'nl') == 'zondag'
     assert day(datetime(2027, 1, 3), 'nl') == 'zondag 3 januari 2027'

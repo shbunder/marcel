@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import write_whole
 from marcel_agent.push import Push
-from marcel_agent.words import Said, day
+from marcel_agent.words import DUTCH, ENGLISH, Said, day_and_month
 
 _log = logging.getLogger('marcel_agent')
 
@@ -72,7 +72,7 @@ class BackupWatch:
                 continue
             if now_late:
                 local = made.astimezone(self.timezone)
-                said = _LATE.format(name=name, en=day(local, 'en', year=False), nl=day(local, 'nl', year=False))
+                said = _LATE.format(name=name, en=day_and_month(local, ENGLISH), nl=day_and_month(local, DUTCH))
                 _log.warning(said.en)
             else:
                 said = _AGAIN.format(name=name)
