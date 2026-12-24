@@ -169,7 +169,7 @@ def _filled(asks: str, arguments: dict[str, Any]) -> str | None:
         value = _written(arguments[found[1]])
         # The connection's own words may have the quotes already.
         beside = kept[: found.start()][-1:] + kept[found.end() :][:1]
-        return value if len(beside) == 2 and set(beside) <= set(_QUOTES) else f'“{value}”'
+        return value if len(beside) == 2 and all(mark in _QUOTES for mark in beside) else f'“{value}”'
 
     return _BLANK.sub(blank, kept)
 
@@ -185,7 +185,7 @@ def _written(value: Any) -> str:
     """A value the AI chose, as a question shows it: one plain line, cut short, with no double quotes of its own.
     Characters nobody sees, such as line breaks and those that turn the direction of the text, become spaces."""
     text = value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))
-    seen = ''.join(' ' if unicodedata.category(character)[0] in 'CZ' else character for character in text)
+    seen = ''.join(' ' if unicodedata.category(character).startswith(('C', 'Z')) else character for character in text)
     line = ' '.join(seen.split()).translate(_NO_QUOTES)
     return line if len(line) <= LONGEST_VALUE else f'{line[: LONGEST_VALUE - 1].rstrip()}…'
 
@@ -540,7 +540,7 @@ class KitService:
         if self._kept is None:
             return
         try:
-            write_whole(self._kept, _KEPT.dump_json(_Kept(self.service, copy), by_alias=True))
+            write_whole(self._kept, _KEPT.dump_json(_Kept(self.service, copy)))
         except OSError as error:
             _log.warning('The tools of %s could not be kept in %s', self.service, self._kept, exc_info=error)
 
