@@ -139,11 +139,13 @@ class ListingService:
             assert time.monotonic() < deadline, 'the stand-in service did not start'
             time.sleep(0.02)
 
-    def declare(self, name: str, *, reads: bool) -> None:
-        """Changes, while the service runs, whether it declares the tool as only reading. Its answers stay the same."""
+    def declare(self, name: str, *, reads: bool, **more: str) -> None:
+        """Changes, while the service runs, whether it declares the tool as only reading. Its answers stay the same.
+        `more`: what else it declares, under `marcel/`, such as `asks` and `button`."""
         fn, _, meta = self._declarations[name]
+        said = {f'marcel/{key}': value for key, value in more.items()}
         self._mcp.remove_tool(name)
-        self._mcp.add_tool(fn, name=name, annotations=_READS if reads else None, meta=meta)
+        self._mcp.add_tool(fn, name=name, annotations=_READS if reads else None, meta=meta | said)
 
     def drop(self, name: str) -> None:
         """Takes a tool away while the service runs: it no longer offers it."""

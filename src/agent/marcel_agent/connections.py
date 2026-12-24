@@ -35,7 +35,7 @@ from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolCallPart
-from pydantic_ai.tools import ToolAnnotations, ToolDefinition
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
 from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
@@ -109,7 +109,16 @@ class Declaration:
 def declared(tool: ToolDefinition) -> Declaration:
     """Read one tool's declaration, as the family's connection service describes it."""
     read_only = tool.annotations is not None and tool.annotations.read_only is True
-    meta = (tool.metadata or {}).get('meta') or {}
+    return _declaration(read_only, (tool.metadata or {}).get('meta') or {})
+
+
+def _declared_now(tool: mcp_types.Tool) -> Declaration:
+    """The same, of a tool as the service has just listed it."""
+    read_only = tool.annotations is not None and tool.annotations.read_only_hint is True
+    return _declaration(read_only, tool.meta or {})
+
+
+def _declaration(read_only: bool, meta: dict[str, Any]) -> Declaration:
     return Declaration(
         reads=read_only and _a_whole_reader(meta),
         audience=_audience(meta.get('marcel/for')),
@@ -414,13 +423,6 @@ class _Group(_ConnectionService):
             raise ToolFailed(tool_gone(self._service, name))
         self._ask_first(tool_args, ctx, _declared_now(current))
         return await super().call_tool(name, tool_args, ctx, tool)
-
-
-def _declared_now(tool: mcp_types.Tool) -> Declaration:
-    """Read one tool's declaration as the service has just listed it, the same way as a copy's."""
-    read_only = tool.annotations.read_only_hint if tool.annotations is not None else None
-    annotations = None if read_only is None else ToolAnnotations(read_only=read_only)
-    return declared(ToolDefinition(name=tool.name, annotations=annotations, metadata={'meta': tool.meta}))
 
 
 def tool_gone(service: str, name: str) -> str:
