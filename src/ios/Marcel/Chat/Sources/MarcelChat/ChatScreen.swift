@@ -61,10 +61,10 @@ public struct ChatScreen: View {
                     .background(alignment: .top) { BlurBand(statusBar: statusBar) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Never disabled for typing; only the send button waits for the reply to finish.
-                ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                  focused: $typing, sendEnabled: model.canSend, look: look) {
-                    if model.send() != nil { following.sent() }
+                VStack(spacing: 0) {
+                    // Above the composer, not in the list: a row that comes and goes is not asked of the list (MAR-115).
+                    if let line = model.outOfReachLine { OutOfReachLine(text: line) }
+                    composer
                 }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
@@ -95,6 +95,14 @@ public struct ChatScreen: View {
                     SettingsScreen(model: yours) { place = nil }
                 }
             }
+    }
+
+    /// Never disabled for typing; only the send button waits for the reply to finish.
+    private var composer: some View {
+        ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
+                          focused: $typing, sendEnabled: model.canSend, look: look) {
+            if model.send() != nil { following.sent() }
+        }
     }
 
     /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
@@ -276,6 +284,23 @@ struct ChatAvatarButton: View {
 }
 
 /// "answering", "out of reach", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
+/// Out of reach, in plain words above the composer (MAR-208): readable text, not a small grey word, so a conversation
+/// shown from the phone's copy does not look like lost history.
+struct OutOfReachLine: View {
+    var text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Neutral.text(scheme).color)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FeedMetrics.inset)
+            .padding(.vertical, PixelMetrics.steps(2))
+    }
+}
+
 struct StatusWord: View {
     var text: String
     @Environment(\.colorScheme) private var scheme
