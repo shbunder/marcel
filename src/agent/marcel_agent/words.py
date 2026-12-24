@@ -61,12 +61,12 @@ _MONTHS = (
 
 def weekday(at: datetime, language: Language) -> str:
     """The day of the week: "Monday", or "maandag" (Dutch writes it without a capital)."""
-    return _DAYS[at.weekday()] if language == DUTCH else f'{at:%A}'
+    return f'{at:%A}' if language == ENGLISH else _DAYS[at.weekday()]
 
 
 def day_and_month(at: datetime, language: Language) -> str:
     """A day without its year: "Monday 21 December", or "maandag 21 december"."""
-    month = _MONTHS[at.month - 1] if language == DUTCH else f'{at:%B}'
+    month = f'{at:%B}' if language == ENGLISH else _MONTHS[at.month - 1]
     return f'{weekday(at, language)} {at.day} {month}'
 
 
