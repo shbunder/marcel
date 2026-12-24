@@ -19,7 +19,7 @@ public struct AvatarColour: Hashable, Sendable {
         Color(.sRGB, red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
     }
 
-    /// `#e57fab`
+    /// `#ebc141`
     public var hex: String { String(format: "#%02x%02x%02x", red, green, blue) }
 
     /// The amounts of light behind the three numbers, 0 to 1.
@@ -107,59 +107,87 @@ private func turned(_ degrees: Double) -> Double {
 /// How far `hue` is from `centre`, from -180 to 180.
 private func turn(from centre: Double, to hue: Double) -> Double { turned(hue - centre + 180) - 180 }
 
-/// Every colour an avatar is drawn with. All avatars use the same steps of lightness and intensity; only the two
-/// hues, opposite each other on the colour wheel, change from one to the next.
+/// The contrast between two colours, from 1 (none) to 21 (black on white), as WCAG measures it.
+func contrast(_ a: AvatarColour, _ b: AvatarColour) -> Double {
+    func light(_ c: AvatarColour) -> Double { let (r, g, b) = c.linear; return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    let (x, y) = (light(a), light(b))
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+/// Every colour an avatar is drawn with. Its two colours come from the recipe's wheel angle and shift: the bubble is
+/// the main colour, the buttons and the accessory the opposite, all at the same steps of lightness and intensity.
 struct AvatarPalette: Sendable {
+    enum Background: Sendable { case light, dark }
+
+    /// The chat bubble.
     let main: AvatarColour
+    /// The buttons.
     let second: AvatarColour
-    /// What a person calls the two colours.
-    let words: (main: String, second: String)
+    /// The accessory: the button's hue, 0.12 darker and a quarter less intense (OKLCH); `A` is its shade.
+    let accessory: AvatarColour
+    private let accessoryShade: AvatarColour
     private var inks: [Ink: AvatarColour]
 
-    init(tint: Int) {
-        var numbers = SeededNumbers(seed: UInt32(tint) ^ 0x9E37_79B9)
-        let wheel = (numbers.next() * 24).rounded(.down) * 15
-        let opposite = wheel + 180 + [0, -15, 15][tint % 3]
+    init(wheel: Double, shift: Int) {
         let body = Self.clean(wheel)
         let bodyWheel = body > 50 && body <= 62 ? 42 : body
         let hue = AvatarColour(wheel: bodyWheel).hue
-        let secondHue = AvatarColour(wheel: Self.clean(opposite)).hue
-        words = (Self.word(bodyWheel), Self.word(Self.clean(opposite)))
-
-        func shade(_ lightness: Double, _ intensity: Double, _ hue: Double) -> AvatarColour {
-            AvatarColour(lightness: lightness, intensity: intensity, hue: hue)
-        }
-        let bodyLight = 0.72 + 0.17 * Self.lift(hue)
-        main = shade(bodyLight, 0.135 + 0.02 * Self.lift(hue), hue)
-        second = shade(0.76 + 0.12 * Self.lift(secondHue), 0.125 + 0.02 * Self.lift(secondHue), secondHue)
-        let rosy = abs(turn(from: 5, to: hue)) < 50  // a pink or red body needs a deeper blush
-        inks = Self.fixed.merging([
-            ink("b"): main,
-            // shadows lean cool and purple, highlights lean warm
-            ink("d"): shade(bodyLight - 0.09, 0.145, Self.leaning(hue, to: 290, by: 10)),
-            ink("l"): shade(min(0.96, bodyLight + 0.07), 0.105, Self.leaning(hue, to: 95, by: 8)),
-            ink("o"): shade(0.27, 0.05, Self.leaning(hue, to: 300, by: 25)),
-            ink("a"): second,
-            ink("A"): shade(second.lightness - 0.09, 0.135, Self.leaning(secondHue, to: 290, by: 10)),
-            ink("c"): shade(0.95, 0.035, hue),
-            ink("C"): shade(0.95 - 0.07, 0.035 + 0.02, hue),
-            ink("i"): shade(0.81, 0.1, secondHue),
-            ink("p"): rosy ? shade(0.6, 0.17, 5) : shade(0.74, 0.14, 5),
-        ]) { $1 }
+        let secondHue = AvatarColour(wheel: Self.clean(wheel + 180 + Double(shift))).hue
+        main = AvatarColour(lightness: 0.72 + 0.17 * Self.lift(hue), intensity: 0.135 + 0.02 * Self.lift(hue), hue: hue)
+        let secondLightness = 0.76 + 0.12 * Self.lift(secondHue), secondIntensity = 0.125 + 0.02 * Self.lift(secondHue)
+        second = AvatarColour(lightness: secondLightness, intensity: secondIntensity, hue: secondHue)
+        accessory = AvatarColour(lightness: secondLightness - 0.12, intensity: secondIntensity * 0.75, hue: secondHue)
+        accessoryShade = AvatarColour(lightness: secondLightness - 0.22, intensity: secondIntensity * 0.75 + 0.01,
+                                      hue: secondHue)
+        inks = Self.fixed.merging([ink("a"): accessory, ink("A"): accessoryShade]) { $1 }
+        inks[ink("o")] = AvatarColour(hex: 0x2a1d24)
     }
+
+    /// The stand-in's palette: the two colours of the app icon, gold and blue; its eyes are the dark brown of the icon.
+    private init(main: AvatarColour, second: AvatarColour) {
+        self.main = main
+        self.second = second
+        accessory = second
+        accessoryShade = second
+        inks = Self.fixed
+        inks[ink("o")] = AvatarColour(hex: 0x3a2208)
+        inks[ink("G")] = main
+    }
+
+    static let standIn = AvatarPalette(main: AvatarColour(hex: 0xebc141), second: AvatarColour(hex: 0x8faffc))
 
     func colour(of ink: Ink) -> AvatarColour { inks[ink]! }
 
-    /// On a dark background the outline is 30% of the way to the main colour, so the animal stays whole (ADR-015).
-    var darkMode: AvatarPalette {
-        var dark = self
-        dark.inks[ink("o")] = colour(of: ink("o")).mixed(with: main, 0.3)
-        return dark
+    /// The palette of one recipe: its own natural colours, painted on one background. `main` is the animal's colour
+    /// (not the app's); the outline is #2a1d24, and on a dark background 70% of the way to the animal's colour.
+    func recipe(main animal: AvatarColour, extra: [Character: AvatarColour], background: Background) -> AvatarPalette {
+        let black = AvatarColour(hex: 0x000000), white = AvatarColour(hex: 0xffffff)
+        let outline = AvatarColour(hex: 0x2a1d24)
+        var palette = self
+        func set(_ letter: Character, _ colour: AvatarColour) {
+            if let found = recipeInk(letter) { palette.inks[found] = colour }
+        }
+        set("b", animal)
+        set("B", animal.mixed(with: black, 0.18))
+        set("c", animal.mixed(with: white, 0.55))
+        set("d", AvatarColour(hex: 0x3a2a2e))
+        set("i", animal.mixed(with: AvatarColour(hex: 0xff8fa3), 0.55))
+        set("g", AvatarColour(hex: 0x9a9397))
+        set("y", AvatarColour(hex: 0xf6c344))
+        set("r", AvatarColour(hex: 0xe8435a))
+        set("k", outline)
+        for (letter, colour) in extra {
+            set(letter, colour)
+            set(Character(letter.uppercased()), colour.mixed(with: black, 0.18))
+        }
+        palette.inks[ink("o")] = background == .light ? outline : animal.mixed(with: outline, 0.7)
+        return palette
     }
 
     /// The inks that are the same for every avatar. `S`, the shadow on the ground, is see-through: `shadowOpacity`.
     private static let fixed: [Ink: AvatarColour] = [
         ink("w"): AvatarColour(hex: 0xFFFFFF),
+        ink("c"): AvatarColour(hex: 0xFAF5F8), ink("p"): AvatarColour(hex: 0xF7A6B8),  // the laptop's heart, blush
         ink("r"): AvatarColour(hex: 0xA8324E), ink("R"): AvatarColour(hex: 0xFF8FA6),  // mouth, tongue
         ink("t"): AvatarColour(hex: 0xA5E4FF), ink("T"): AvatarColour(hex: 0x4AA8E8),  // sweat
         ink("y"): AvatarColour(hex: 0xFFD83D),                                         // stars, marks
@@ -174,23 +202,9 @@ struct AvatarPalette: Sendable {
         return near(106, 42) + 0.5 * near(197, 34)
     }
 
-    /// The word for a place on the colour wheel.
-    private static func word(_ wheel: Double) -> String {
-        let upTo: [(Double, String)] = [
-            (8, "coral"), (38, "orange"), (50, "gold"), (64, "yellow"), (158, "green"), (173, "teal"),
-            (188, "turquoise"), (218, "sky blue"), (248, "blue"), (278, "violet"), (308, "purple"),
-        ]
-        return upTo.first { wheel < $0.0 }?.1 ?? "pink"
-    }
-
     /// The band between yellow and green (olive, pear, acid lime) is skipped.
     private static func clean(_ wheel: Double) -> Double {
         let angle = turned(wheel)
         return angle > 62 && angle < 106 ? (angle < 84 ? 58 : 110) : angle
-    }
-
-    private static func leaning(_ hue: Double, to target: Double, by degrees: Double) -> Double {
-        let way = turn(from: hue, to: target)
-        return hue + (way < 0 ? -1 : 1) * min(abs(way), degrees)
     }
 }

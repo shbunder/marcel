@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class PhoneModelTests: XCTestCase {
     private let link = "https://marcel.example.org/pair#code"
-    private let frog = "frog-00k8-0jeq"
+    private let frog = "frog"
     private var service: PhoneService!
     private var transport: HandTransport!
     private var client: HandAssistant!
@@ -32,10 +32,10 @@ final class PhoneModelTests: XCTestCase {
                           assistant: { [client] _ in client! })
     }
 
-    func testBeforePairingThereIsNoMemberAndTheAvatarIsThePinkGiraffe() {
+    func testBeforePairingThereIsNoMemberAndTheAvatarIsTheStandIn() {
         let phone = phone()
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertFalse(phone.signedOut)
     }
 
@@ -205,7 +205,7 @@ final class PhoneModelTests: XCTestCase {
         phone.forget()
 
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertEqual(unsent.load(), [])
         XCTAssertNil(try tokens.token())
         XCTAssertNil(self.phone().member, "nor after a restart")
@@ -259,7 +259,7 @@ final class PhoneModelTests: XCTestCase {
 
     // MARK: An answer that arrives after disconnecting (MAR-117)
 
-    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck-00k8-0jeq")
+    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck")
 
     /// Disconnects the phone and pairs it with the next member, whose assistant is Pip.
     private func handOver(_ phone: PhoneModel) async {

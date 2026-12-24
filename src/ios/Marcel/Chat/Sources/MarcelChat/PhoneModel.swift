@@ -30,7 +30,7 @@ public final class PhoneModel {
     }
 
     /// The avatar every screen shows, with its colours.
-    public var avatar: AvatarLook { member?.chat.assistant.look ?? .pinkGiraffe }
+    public var avatar: AvatarLook { member?.chat.assistant.look ?? .standIn }
 
     /// The backend no longer knows this phone.
     public var signedOut: Bool { member?.signedOut ?? false }
