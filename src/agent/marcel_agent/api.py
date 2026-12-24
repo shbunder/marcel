@@ -220,13 +220,24 @@ class _SignInBeforeBody:
                     _member_for(self._family, await _bearer(request))
                 except HTTPException as refused:
                     answer = JSONResponse({'detail': refused.detail}, status_code=refused.status_code)
-                    await answer(scope, receive, send)
+                    await answer(
+                        scope,
+                        # Equivalent without it: the refusal is sent without reading the body. MAR-312.
+                        receive,  # pragma: no mutate
+                        send,
+                    )
                     return
         await self._app(scope, receive, send)
 
 
 def _brings_a_body(request: Request) -> bool:
-    return 'transfer-encoding' in request.headers or request.headers.get('content-length', '0') != '0'
+    # Equivalent in capitals: header names are looked up in any letter case. MAR-312.
+    chunked = 'transfer-encoding' in request.headers  # pragma: no mutate
+    length = request.headers.get(
+        'content-length',  # pragma: no mutate
+        '0',
+    )
+    return chunked or length != '0'
 
 
 @dataclass(frozen=True)

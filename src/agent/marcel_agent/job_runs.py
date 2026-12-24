@@ -74,7 +74,6 @@ _PROMPT = (
 _PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
 
-_STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
 _REFUSED = 'Nobody was there to give the yes this step needs, so it did not run.'
 _UNANSWERED = 'Nobody was there to answer this question, so it was not answered.'
 _FAILED = 'This job could not be done this time: {instruction}'
@@ -115,7 +114,11 @@ class _Refusal(DenyUnanswered[MemberDeps]):
     async def handle_deferred_tool_calls(
         self, ctx: RunContext[MemberDeps], *, requests: DeferredToolRequests
     ) -> DeferredToolResults | None:
-        result = await super().handle_deferred_tool_calls(ctx, requests=requests)
+        result = await super().handle_deferred_tool_calls(
+            # Equivalent without it: the library's refusal reads only the requests. MAR-312.
+            ctx,  # pragma: no mutate
+            requests=requests,
+        )
         self.refused = self.refused or result is not None
         return result
 
@@ -251,6 +254,8 @@ class JobRuns:
                     _PROMPT.format(instruction=job.instruction, due=_said(job.at), now=_said(self.jobs.now())),
                     model=self.model,
                     deps=MemberDeps.of(member, unattended=True),
+                    # Always an answer: a run nobody watches never ends waiting for the member.
+                    output_type=str,
                     usage_limits=UsageLimits(request_limit=None),
                     # Nobody is there to approve a step that asks first: it is refused, not left waiting (JOB-1).
                     capabilities=[refusal],
@@ -264,8 +269,6 @@ class JobRuns:
                 return _TOO_MUCH.format(instruction=job.instruction), JOB_UNSURE
             _log.exception('A job could not be done')
             return _FAILED.format(instruction=job.instruction), JOB_FAILED
-        if isinstance(result.output, DeferredToolRequests):
-            return _STOPPED.format(instruction=job.instruction), NEEDS_YOU
         # What it found, and what it could not do without a yes, is its answer; the phone is told it needs the member.
         return result.output, NEEDS_YOU if refusal.refused else JOB_DONE
 

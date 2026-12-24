@@ -19,11 +19,12 @@ from typing import Any
 
 import anyio.to_thread
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import CallDeferred, RunContext
 from pydantic_ai.capabilities import Capability
 from pydantic_ai.messages import ModelMessage, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai_harness.ask_user import AskUser
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MemberDeps
 from marcel_agent.config import Settings
@@ -149,6 +150,63 @@ def test_a_job_that_reaches_a_step_needing_a_yes_is_refused_and_tells_what_it_fo
         }
     ]
     assert [body for _, _, body in marcel.pushed] == [NEEDS_YOU]
+
+
+def test_the_model_is_told_nobody_was_there_to_give_a_yes_or_to_answer() -> None:
+    told: dict[str, object] = {}
+
+    async def asks_twice(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        told.update(
+            {
+                part.tool_name: part.content
+                for each in messages
+                for part in each.parts
+                if isinstance(part, ToolReturnPart)
+            }
+        )
+        if told:
+            yield 'I could do neither.'
+            return
+        question = {
+            'header': 'Day',
+            'question': 'Which day?',
+            'options': [{'label': 'Monday', 'description': 'Early.'}, {'label': 'Friday', 'description': 'Late.'}],
+        }
+        yield {
+            0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}', tool_call_id='mail'),
+            1: DeltaToolCall(
+                name='ask_user_question', json_args=json.dumps({'questions': [question]}), tool_call_id='question'
+            ),
+        }
+
+    with start_marcel(connections=[AskUser[MemberDeps](answerer=None)]) as marcel:
+        marcel.jobs.add('ann', 'Mail Luca.', NOW, 'once')
+        with marcel.agent.override(model=FunctionModel(stream_function=asks_twice)):
+            marcel.run_due_jobs()
+
+        assert told == {
+            'send_mail': 'Nobody was there to give the yes this step needs, so it did not run.',
+            'ask_user_question': 'Nobody was there to answer this question, so it was not answered.',
+        }
+        assert stored_notes(marcel) == ['I could do neither.']
+
+
+def test_a_job_never_ends_waiting_for_an_answer_from_outside() -> None:
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain
+    def ask_the_neighbour() -> str:
+        raise CallDeferred
+
+    async def asks(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+        yield {0: DeltaToolCall(name='ask_the_neighbour', json_args='{}')}
+
+    with start_marcel(connections=[Capability(id='neighbour', toolsets=[tools])]) as marcel:
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        with marcel.agent.override(model=FunctionModel(stream_function=asks)):
+            marcel.run_due_jobs()
+
+        assert stored_notes(marcel) == [f'This job could not be done this time: {BINS}']
 
 
 def test_a_job_that_fails_says_so_and_is_not_tried_again_at_once(
