@@ -185,7 +185,8 @@ def _written(value: Any) -> str:
     """A value the AI chose, as a question shows it: one plain line, cut short, with no double quotes of its own.
     Characters nobody sees, such as line breaks and those that turn the direction of the text, become spaces."""
     text = value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))
-    seen = ''.join(' ' if unicodedata.category(character).startswith(('C', 'Z')) else character for character in text)
+    seen = ''.join(' ' if unicodedata.category(character).startswith('C') else character for character in text)
+    # `split` takes every kind of space and line end as one.
     line = ' '.join(seen.split()).translate(_NO_QUOTES)
     return line if len(line) <= LONGEST_VALUE else f'{line[: LONGEST_VALUE - 1].rstrip()}…'
 
