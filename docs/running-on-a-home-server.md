@@ -655,6 +655,13 @@ docker compose logs --timestamps --no-log-prefix marcel-agent \
   | docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.costs
 ```
 
+Below that it counts the gaps between each member's messages over the whole log: up to 5 minutes, 5 to
+60 minutes, and longer than 60 minutes. The prompt cache lives 5 minutes, so after a longer gap the whole
+conversation is read in again at full price. A cache that lives an hour would also cover the middle
+column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
+not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
+approval. The log does not tell jobs and side chats from the main conversation, so their answers count too.
+
 Docker deletes the log when it recreates the container, for example during an update. Run the command
 before you update if you want to keep the numbers.
 
