@@ -21,6 +21,7 @@ from typing import Concatenate, Literal
 from zoneinfo import ZoneInfo
 
 from marcel_agent.files import folder_of, write_whole
+from marcel_agent.words import ENGLISH, Language, Said, day, weekday
 
 MOST_JOBS = 20
 """Jobs a member may have at once."""
@@ -56,13 +57,10 @@ class Job:
     """When it runs next, on the clock where the family lives (no time zone of its own)."""
     repeat: Repeat
 
-    def said(self) -> str:
+    def said(self, language: Language = ENGLISH) -> str:
         """When it runs, in plain words."""
-        day = f'{self.at:%A} {self.at.day} {self.at:%B %Y}'
-        if self.repeat == 'once':
-            return f'once, on {day} at {self.at:%H:%M}'
-        every = 'day' if self.repeat == 'daily' else f'{self.at:%A}'
-        return f'every {every} at {self.at:%H:%M}'
+        when = {'day': day(self.at, language), 'time': f'{self.at:%H:%M}', 'weekday': weekday(self.at, language)}
+        return _WHEN[self.repeat].format(**when).in_(language)
 
     def listed(self) -> str:
         """The job as list_jobs gives it."""
@@ -72,16 +70,28 @@ class Job:
         """What the member is told when the job is kept."""
         return f'Done: {self.said()}{self._next("first on")}. Its id is {self.id}.'
 
-    def added(self) -> str:
-        """The line the app shows when the job is kept, in the server's words (JOB-3)."""
-        return f'Job added: {self.said()}{self._next("first on")}. {self.instruction}'
+    def added(self, language: Language = ENGLISH) -> str:
+        """The line the app shows when the job is kept, in the server's words (JOB-3), in the member's language."""
+        first = self._next(_FIRST_ON.in_(language), language)
+        return _ADDED.in_(language).format(when=f'{self.said(language)}{first}', instruction=self.instruction)
 
-    def cancelled(self) -> str:
-        """The line the app shows when the job is cancelled, in the server's words (JOB-3)."""
-        return f'Job cancelled: {self.said()}. {self.instruction}'
+    def cancelled(self, language: Language = ENGLISH) -> str:
+        """The line the app shows when the job is cancelled, in the server's words (JOB-3), in the member's language."""
+        return _CANCELLED.in_(language).format(when=self.said(language), instruction=self.instruction)
 
-    def _next(self, lead: str) -> str:
-        return '' if self.repeat == 'once' else f', {lead} {self.at:%A} {self.at.day} {self.at:%B %Y}'
+    def _next(self, lead: str, language: Language = ENGLISH) -> str:
+        return '' if self.repeat == 'once' else f', {lead} {day(self.at, language)}'
+
+
+# When a job runs, and the lines the app shows for it (JOB-3), in both languages (MAR-250).
+_WHEN: dict[Repeat, Said] = {
+    'once': Said('once, on {day} at {time}', 'één keer, op {day} om {time}'),
+    'daily': Said('every day at {time}', 'elke dag om {time}'),
+    'weekly': Said('every {weekday} at {time}', 'elke {weekday} om {time}'),
+}
+_FIRST_ON = Said('first on', 'voor het eerst op')
+_ADDED = Said('Job added: {when}. {instruction}', 'Taak toegevoegd: {when}. {instruction}')
+_CANCELLED = Said('Job cancelled: {when}. {instruction}', 'Taak geschrapt: {when}. {instruction}')
 
 
 @dataclass(frozen=True)

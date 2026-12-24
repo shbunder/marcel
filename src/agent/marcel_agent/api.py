@@ -9,12 +9,14 @@ from typing import Annotated, Any, NotRequired, TypedDict
 
 from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import UsageLimits
 from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
 from marcel_agent import history, pairing_page
@@ -41,9 +43,26 @@ from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerE
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
 from marcel_agent.view_changes import Change
+from marcel_agent.words import Language, Said, language_of
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
+
+
+def _language(request: Request) -> Language:
+    """The language the app or browser asked for (MAR-250): what the member reads is in it."""
+    return language_of(request.headers.get('accept-language'))
+
+
+_InTheirLanguage = Annotated[Language, Depends(_language)]
+
+
+async def _in_their_language(request: Request, error: Exception) -> Response:
+    """A refusal whose sentence is given in both languages is sent in the one the request asked for."""
+    assert isinstance(error, StarletteHTTPException)
+    if isinstance(error.detail, Said):
+        error = StarletteHTTPException(error.status_code, error.detail.in_(_language(request)), error.headers)
+    return await http_exception_handler(request, error)
 
 
 class _PairingRequest(BaseModel):
@@ -158,6 +177,7 @@ def create_app(
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan)
+    app.add_exception_handler(StarletteHTTPException, _in_their_language)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -173,7 +193,10 @@ def create_app(
     return app
 
 
-_NO_SERVICE = 'This family has no connection service set up, so there is nothing to sign in to or switch off.'
+_NO_SERVICE = Said(
+    'This family has no connection service set up, so there is nothing to sign in to or switch off.',
+    'Deze familie heeft geen verbindingsdienst, dus er is niets om je bij aan te melden of uit te zetten.',
+)
 
 
 def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | None) -> Member:
@@ -190,26 +213,30 @@ class _Relay:
     family: FamilyFile
     service: KitService | None
 
-    async def listed(self, credentials: _Credentials) -> Response:
+    async def listed(self, request: Request, credentials: _Credentials) -> Response:
         member = _member_for(self.family, credentials)
         if self.service is None:
             return JSONResponse({'connections': []})
-        return _sent(await self.service.screens('/connections', member=member.id, role=member.role))
+        said = await self.service.screens(
+            '/connections', member=member.id, role=member.role, language=_language(request)
+        )
+        return _sent(said)
 
     async def change(
         self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
     ) -> Response:
         """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
         member = _member_for(self.family, credentials)
+        language = _language(request)
         if self.service is None:
-            return JSONResponse({'error': _NO_SERVICE}, status_code=404)
+            return JSONResponse({'error': _NO_SERVICE.in_(language)}, status_code=404)
         if not a_connection_id(connection):
-            return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
+            return JSONResponse({'error': NO_SUCH_CONNECTION.in_(language)}, status_code=404)
         if not names_fit:
-            return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
+            return JSONResponse({'error': NO_SUCH_ENTRY.in_(language)}, status_code=404)
         body = await request.body()
         path = f'/connections/{connection}/{action}'
-        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body))
+        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body, language=language))
 
 
 def _sent(relayed: Relayed) -> Response:
@@ -225,9 +252,9 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
     relay = _Relay(family, service)
 
     @door.get('/connections')
-    async def connections(credentials: _Credentials) -> Response:
+    async def connections(request: Request, credentials: _Credentials) -> Response:
         """The member's connections, with the state of each, as the services list them."""
-        return await relay.listed(credentials)
+        return await relay.listed(request, credentials)
 
     @door.post('/connections/{connection}/sign-in')
     async def sign_in(connection: str, request: Request, credentials: _Credentials) -> Response:
@@ -267,7 +294,7 @@ def _took_too_long(_: RunCancelled) -> None:
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
+    raise TookTooLongError
 
 
 def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
@@ -284,9 +311,9 @@ def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
         return {'status': 'ok'}
 
     @door.get('/pair')
-    async def pairing_link_in_a_browser() -> HTMLResponse:
-        """What a member sees who taps the pairing link instead of pasting it in the app."""
-        return HTMLResponse(pairing_page.PAGE, headers=pairing_page.HEADERS)
+    async def pairing_link_in_a_browser(language: _InTheirLanguage) -> HTMLResponse:
+        """What a member sees who taps the pairing link instead of pasting it in the app, in the browser's language."""
+        return HTMLResponse(pairing_page.page(language), headers=pairing_page.HEADERS)
 
     @door.post('/pair')
     async def pair(request: _PairingRequest) -> dict[str, object]:
@@ -321,12 +348,18 @@ def _own_assistant(family: FamilyFile) -> APIRouter:
     return door
 
 
-def _deps(member: Member) -> MemberDeps:
-    return MemberDeps.of(member)
+def _deps(member: Member, language: Language) -> MemberDeps:
+    return MemberDeps.of(member, language=language)
 
 
-_HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
-_CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
+_HAD_BEFORE = Said(
+    'Marcel already has this message. Load the conversation to see it, or send it as a new message.',
+    'Marcel heeft dit bericht al. Laad het gesprek om het te zien, of stuur het als een nieuw bericht.',
+)
+_CANNOT_KEEP = Said(
+    'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.',
+    'Marcel kan nu geen berichten bijhouden, dus dit bericht kreeg geen antwoord. Probeer het later opnieuw.',
+)
 
 
 @dataclass(frozen=True)
@@ -338,7 +371,7 @@ class _Conversation:
     turns: Turns
     sent_before: SentBefore
     # What a new message is refused with while the one before it is being answered.
-    still_answering: str
+    still_answering: Said
 
     async def answer(
         self,
@@ -533,10 +566,11 @@ def _conversation(
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
-        response = await PlainAdapter.dispatch_request(
+        language = _language(request)
+        response = await PlainAdapter.speaking(language).dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member),
+            deps=_deps(member, language),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
             conversation_store=conversations.for_the_model(member.id),
@@ -564,12 +598,14 @@ def _conversation(
         return Response(status_code=204)
 
     @door.put('/push', status_code=204)
-    async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
-        """Where Apple reaches this member's phone, kept with the phone it came from."""
+    async def give_push_address(
+        given: _PushAddressGiven, credentials: _Credentials, language: _InTheirLanguage
+    ) -> Response:
+        """Where Apple reaches this member's phone, kept with the phone it came from and its language, which the
+        notifications are in."""
         member = member_for(credentials)
-        push.addresses.keep(
-            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
-        )
+        to = PushAddress(given.address, sandbox=given.sandbox, language=language)
+        push.addresses.keep(member.id, to, token_sha256=member.token_sha256)
         return Response(status_code=204)
 
     @door.get('/agent')
@@ -611,7 +647,7 @@ def _conversation(
     return door
 
 
-_NO_SIDE_CHAT = 'There is no side chat with that id.'
+_NO_SIDE_CHAT = Said('There is no side chat with that id.', 'Er is geen zijgesprek met die id.')
 
 # One line of plain text or more, without the spaces around it.
 _NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGEST_NOTE)]
@@ -723,10 +759,11 @@ def _side_chat_turns(
     async def run_side_chat(side_chat_id: str, request: Request, credentials: _Credentials) -> Response:
         """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
         member, record = await found(credentials, side_chat_id)
-        response = await PlainAdapter.dispatch_request(
+        language = _language(request)
+        response = await PlainAdapter.speaking(language).dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member),
+            deps=_deps(member, language),
             model=answering.side_chat_model,
             conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
@@ -770,9 +807,16 @@ def _side_chat_turns(
     return door
 
 
-_STILL_ANSWERING = 'Marcel is still answering your last message'
-_STILL_ANSWERING_ON_THE_SIDE = 'Marcel is still answering your last message in this side chat'
-_MAIN_STILL_ANSWERING = 'Marcel is still answering in your conversation. Send it again when the answer is done.'
-_MAIN_WAITS_FOR_AN_ANSWER = (
-    'Your conversation is waiting for your answer to a question. Answer it, then send this again.'
+_STILL_ANSWERING = Said('Marcel is still answering your last message', 'Marcel is nog bezig met je vorige bericht')
+_STILL_ANSWERING_ON_THE_SIDE = Said(
+    'Marcel is still answering your last message in this side chat',
+    'Marcel is nog bezig met je vorige bericht in dit zijgesprek',
+)
+_MAIN_STILL_ANSWERING = Said(
+    'Marcel is still answering in your conversation. Send it again when the answer is done.',
+    'Marcel is nog aan het antwoorden in je gesprek. Stuur het opnieuw als dat antwoord klaar is.',
+)
+_MAIN_WAITS_FOR_AN_ANSWER = Said(
+    'Your conversation is waiting for your answer to a question. Answer it, then send this again.',
+    'Je gesprek wacht op je antwoord op een vraag. Beantwoord die, en stuur dit dan opnieuw.',
 )

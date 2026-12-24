@@ -44,6 +44,7 @@ from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import JobRefusedError, Jobs, job_line
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
+from marcel_agent.words import ENGLISH, Language
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
@@ -71,9 +72,11 @@ class MemberDeps:
     name: str = ''
     # A job running on its own (JOB-1), with nobody watching: some tools are then hidden.
     unattended: bool = False
+    # The language the member's phone asked for (MAR-250): the lines the server writes for them are in it.
+    language: Language = ENGLISH
 
     @classmethod
-    def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
+    def of(cls, member: Member, *, unattended: bool = False, language: Language = ENGLISH) -> 'MemberDeps':
         return cls(
             member_id=member.id,
             role=member.role,
@@ -81,6 +84,7 @@ class MemberDeps:
             assistant=member.assistant,
             name=member.name,
             unattended=unattended,
+            language=language,
         )
 
     def block(self) -> str:
@@ -280,7 +284,7 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             except JobRefusedError as refused:
                 return str(refused)
             undo.append(partial(jobs.cancel, ctx.deps.member_id, job.id))
-            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
+            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added(ctx.deps.language)))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
             """The jobs the person has asked you to do later: each one's id, when it runs, and what it does."""
@@ -296,7 +300,9 @@ class KeepJobs(AbstractCapability[MemberDeps]):
                 return f'There is no job {job_id}.'
             undo.append(partial(jobs.put_back, ctx.deps.member_id, cancelled))
             job = cancelled.job
-            return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            return ToolReturn(
+                f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled(ctx.deps.language))
+            )
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 

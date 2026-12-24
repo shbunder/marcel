@@ -41,6 +41,7 @@ from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionTools
 from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
 from marcel_agent.family import Role
 from marcel_agent.notes import ISSUER, Notes
+from marcel_agent.words import ENGLISH, Language, Said
 
 MANY_GROUPS = 15
 """Above this many groups for one member, the AI is shown only their names, and a tool to search them."""
@@ -572,23 +573,27 @@ class KitService:
 
     # The app's connection screens, relayed. Plain web requests, never tools: the model sees none of it.
 
-    async def screens(self, path: str, *, member: str, role: str, body: bytes | None = None) -> 'Relayed':
+    async def screens(
+        self, path: str, *, member: str, role: str, body: bytes | None = None, language: Language = ENGLISH
+    ) -> 'Relayed':
         """Ask the service's connection screens at `path` (under /connections) for this member: GET
         without a body, POST with one. The body and the answer are passed on unchanged, and so is
         the answer's status when it is one the kit promises. The member's app token never travels:
-        only a note signed for them."""
+        only a note signed for them. The member's `language` goes along as `Accept-Language`, and
+        marcel-agent's own sentences here are in it (MAR-250)."""
         method = 'GET' if body is None else 'POST'
+        headers = {**_JSON, 'Accept-Language': language}
         async with httpx2.AsyncClient(
             auth=self._note(member, role), transport=self._transport, timeout=SCREENS_WAIT
         ) as client:
             try:
-                answer = await client.request(method, f'{self.origin}{path}', content=body, headers=_JSON)
+                answer = await client.request(method, f'{self.origin}{path}', content=body, headers=headers)
             except httpx2.HTTPError as error:
                 _log.warning('%s did not answer %s %s at %s', self.service, method, path, self.origin, exc_info=error)
-                return Relayed.error(503, SCREENS_NOT_ANSWERING)
+                return Relayed.error(503, SCREENS_NOT_ANSWERING.in_(language))
         if answer.status_code not in _PASSED_ON:
             _log.warning('%s answered %s %s with %s', self.service, method, path, answer.status_code)
-            return Relayed.error(503, SCREENS_CANNOT_USE)
+            return Relayed.error(503, SCREENS_CANNOT_USE.in_(language))
         return Relayed(answer.status_code, answer.content)
 
     async def health(self) -> bytes:
@@ -608,17 +613,22 @@ class KitService:
 
 SCREENS_WAIT = 20.0
 """Seconds the service is given to answer a connection screen. A sign-in may ask an outside service first."""
-SCREENS_NOT_ANSWERING = 'The connection service is not answering right now. Nothing was changed. Try again in a moment.'
-SCREENS_CANNOT_USE = (
+SCREENS_NOT_ANSWERING = Said(
+    'The connection service is not answering right now. Nothing was changed. Try again in a moment.',
+    'De verbindingsdienst antwoordt nu niet. Er is niets veranderd. Probeer het zo meteen opnieuw.',
+)
+SCREENS_CANNOT_USE = Said(
     'The connection service gave an answer Marcel could not use. Nothing is known to have changed. '
-    'If it keeps happening, tell whoever looks after the family server.'
+    'If it keeps happening, tell whoever looks after the family server.',
+    'De verbindingsdienst gaf een antwoord waar Marcel niets mee kan. Voor zover bekend is er niets veranderd. '
+    'Blijft het gebeuren, laat het dan weten aan wie de server van de familie beheert.',
 )
 _PASSED_ON = frozenset({200, 400, 403, 404, 422})
 """The statuses the kit promises its connection screens answer with, other than 401."""
 
 
-NO_SUCH_CONNECTION = 'There is no connection with that name.'
-NO_SUCH_ENTRY = 'There is no list or entry with that name.'
+NO_SUCH_CONNECTION = Said('There is no connection with that name.', 'Er is geen verbinding met die naam.')
+NO_SUCH_ENTRY = Said('There is no list or entry with that name.', 'Er is geen lijst of item met die naam.')
 
 
 @dataclass(frozen=True)
