@@ -4,6 +4,9 @@
 !/.env
 .env.local
 .env.*.local
+# What `make deploy-prod` put live, with its settings (src/agent/factory/deploy_prod.py).
+/docker-compose.override.yml
+/.marcel-live/
 data/
 *.sqlite
 # Except a made-up conversation the tests keep from an older library version (BE-17).

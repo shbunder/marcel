@@ -7,6 +7,7 @@ AGENT := src/agent
 KIT := src/kit
 
 .PHONY: help install fmt check check-agent check-kit check-all land prove promote image mutation run audit \
+	deploy-dev deploy-prod rollback \
 	test-marcel-start test-marcel-update test-marcel-stop
 
 help:
@@ -47,6 +48,18 @@ promote:  ## Move main to the commit that make prove passed, and to no other: ma
 
 image:  ## Build marcel-agent's image from a commit on main: make image COMMIT=1a2b3c4d (without: the newest)
 	cd $(AGENT) && uv run python -m factory.image $(COMMIT)
+
+deploy-dev:  ## Put the newest next on the test Marcel, or the one before back when it does not start: a step of the flow
+	cd $(AGENT) && uv run python -m factory.deploy_dev
+
+# Going back over a change to how the data is stored: only when the owner says so.
+DESPITE := $(if $(filter yes,$(DESPITE_DATA_CHANGE)),--despite-data-change)
+
+deploy-prod:  ## For the owner, by hand: put a proven commit of main on the family's Marcel [COMMIT=1a2b3c4d]
+	cd $(AGENT) && uv run python -m factory.deploy_prod deploy $(COMMIT) $(DESPITE)
+
+rollback:  ## For the owner, by hand: put the version before back on the family's Marcel
+	cd $(AGENT) && uv run python -m factory.deploy_prod rollback $(DESPITE)
 
 test-marcel-start:  ## Start the test Marcel beside the live one (port 7421, the made-up family)
 	cd $(AGENT) && uv run python -m factory.marcel_test start
