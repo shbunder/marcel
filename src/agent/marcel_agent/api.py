@@ -50,7 +50,8 @@ _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
 
 def _language(request: Request) -> Language:
     """The language the app or browser asked for (MAR-250): what the member reads is in it."""
-    return language_of(request.headers.get('accept-language'))
+    # Header names are the same in any case (RFC 9110), so a planted change of case changes nothing.
+    return language_of(request.headers.get('accept-language'))  # pragma: no mutate
 
 
 _InTheirLanguage = Annotated[Language, Depends(_language)]

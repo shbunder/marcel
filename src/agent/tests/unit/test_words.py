@@ -25,6 +25,9 @@ from marcel_agent.words import Said, day, day_and_month, language_of, weekday
         ('en;q=0.5, nl;q=0.8', 'nl'),
         ('fr, nl;q=0.7, en;q=0.6', 'nl'),
         ('fr, de', 'en'),
+        # Without a weight a language weighs 1, as much as q=1: then the first one counts.
+        ('en;q=1, nl', 'en'),
+        ('nl, en;q=1', 'nl'),
         # A weight that does not read as one, or of 0, is not wanted.
         ('nl;q=x, en;q=0.1', 'en'),
         ('nl;q=0', 'en'),

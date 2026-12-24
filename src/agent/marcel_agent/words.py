@@ -20,8 +20,10 @@ DUTCH: Language = 'nl'
 def language_of(accept_language: str | None) -> Language:
     """The language of an `Accept-Language` header: Dutch when `nl` (or `nl-BE` and the like) is wanted most of the
     two, English otherwise, also when the header is missing or names neither."""
+    if not accept_language:
+        return ENGLISH
     wanted: list[tuple[float, int, str]] = []
-    for place, part in enumerate((accept_language or '').split(',')):
+    for place, part in enumerate(accept_language.split(',')):
         tag, _, rest = part.strip().partition(';')
         weight = 1.0
         if rest.strip().startswith('q='):
