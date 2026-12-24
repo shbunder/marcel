@@ -150,16 +150,16 @@ def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
 # Fixed text too, for the same reasons as INSTRUCTIONS. It stands in a block of its own because a conversation
 # stored before it existed then gets it as an added line, instead of with a changed start (INTEL-1).
 NEWER_WORD = """\
-Days, times and places get changed, and a website, a file or a calendar can go on showing the old ones.
-Before you act on one, such as putting it in a calendar, booking it or passing it on, look for newer word on it \
-in the person's mail and messages, if you have tools to read them, even when the first source looks complete.
-If two sources differ, find out which is newer, use that one, and tell the person you work for, \
+Things change, and a source can go on giving an old answer.
+Before you act on what one source says, or pass it on, check whether another source you can reach has newer word \
+on it, even when the first one looks complete.
+If sources differ, find out which is newer, use that one, and tell the person you work for, \
 in your answer to them, what changed."""
 
 
 @dataclass(kw_only=True)
 class LookForNewerWord(AbstractCapability[MemberDeps]):
-    """Tells the model to check for a newer answer before it acts on a day, a time or a place."""
+    """Tells the model to check for a newer answer before it acts on what one source says."""
 
     # Keys the block in the stored conversation. Changing it would announce the text again.
     id: str | None = 'newer_word'
@@ -528,7 +528,7 @@ def build_agent(
         *_summaries(settings),
         # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),
-        # Before acting on a day, a time or a place: is there newer word on it?
+        # Before acting on what one source says: is there newer word on it?
         LookForNewerWord(),
         # The fixed text above cannot say what day it is. This adds the day and the hour beside
         # it, and when the hour moves on it adds a line to the conversation instead of changing

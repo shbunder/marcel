@@ -310,7 +310,7 @@ async def test_the_model_is_told_its_name_and_tone_after_the_fixed_text_and_befo
     assert told.index(INSTRUCTIONS.strip()) < told.index(block) < told.index('Europe/Brussels')
 
 
-async def test_the_model_is_told_to_look_for_newer_word_before_it_acts_on_a_date_after_the_fixed_text() -> None:
+async def test_the_model_is_told_to_look_for_newer_word_before_it_acts_after_the_fixed_text() -> None:
     """INTEL-1: a school site can still show a trip on its old day, when a newer mail gives the new one."""
     seen: list[str] = []
 
