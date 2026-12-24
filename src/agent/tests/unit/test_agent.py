@@ -20,6 +20,7 @@ from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 from marcel_agent.agent import (
     INSTRUCTIONS,
     MARCELS_OWN_TOOLS,
+    NEWER_WORD,
     Kept,
     MarcelAgent,
     MemberDeps,
@@ -307,6 +308,26 @@ async def test_the_model_is_told_its_name_and_tone_after_the_fixed_text_and_befo
     [told] = seen
     block = assistant_block(Assistant('Juno', 'playful'))
     assert told.index(INSTRUCTIONS.strip()) < told.index(block) < told.index('Europe/Brussels')
+
+
+async def test_the_model_is_told_to_look_for_newer_word_before_it_acts_after_the_fixed_text() -> None:
+    """INTEL-1: a school site can still show a trip on its old day, when a newer mail gives the new one."""
+    seen: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions or '')
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=FunctionModel(reply)):
+        first = await agent.run('Hi', deps=ANN)
+        await agent.run('Hi again', deps=ANN, message_history=first.all_messages())
+        await agent.run('Hi', deps=BEN)
+
+    assert all(told.index(INSTRUCTIONS.strip()) < told.index(NEWER_WORD) for told in seen)
+    # The same bytes for everyone, once: otherwise the prompt cache is lost.
+    assert [told.count(NEWER_WORD) for told in seen] == [1, 1, 1]
+    assert NEWER_WORD not in INSTRUCTIONS
 
 
 async def test_each_member_is_told_the_name_of_their_own_assistant() -> None:

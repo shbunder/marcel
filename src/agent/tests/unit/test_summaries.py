@@ -222,12 +222,12 @@ def test_a_model_the_price_list_gives_no_window_for_has_none(model_name: str) ->
     ('model_name', 'sent', 'summaries'),
     [
         # 65% of the 128,000 tokens assumed for a model the price list gives no window for is 83,200,
-        # and the new message adds about 400.
-        ('mistral:mistral-large-latest', 82_700, 0),
-        ('mistral:mistral-large-latest', 82_900, 1),
+        # and the new message adds about 500.
+        ('mistral:mistral-large-latest', 82_600, 0),
+        ('mistral:mistral-large-latest', 82_800, 1),
         # 65% of GPT-5's 400,000: 260,000.
-        ('openai:gpt-5', 259_500, 0),
-        ('openai:gpt-5', 259_700, 1),
+        ('openai:gpt-5', 259_400, 0),
+        ('openai:gpt-5', 259_600, 1),
     ],
 )
 async def test_a_conversation_is_summarised_once_it_passes_65_percent_of_its_models_window(
