@@ -305,6 +305,10 @@ its copies has worked, the backup touches an empty file there, named after it:
 touch ~/marcel-backups/harry.last-backup     # the last line of harry's backup, run only when the copy worked
 ```
 
+A service made with Marcel's connection kit has a backup command that does both: it copies the
+service's data folder and key into a dated copy, and touches the stamp only when that worked (see
+[A nightly backup](make-your-family-service.md#a-nightly-backup)).
+
 The file's time is when the last copy was made. The notification names the backup after the file:
 "The nightly backup of harry has not worked since …". Use letters, digits, `-` and `_` in the
 name, and not `marcel`. To stop watching a backup, delete its file. marcel-agent never changes these
