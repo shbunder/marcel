@@ -10,7 +10,7 @@
 ## Install and check
 
 ```sh
-make install     # installs the pinned libraries and turns on the git hook
+make install     # installs the pinned libraries
 make check       # the fast gates of marcel-agent and the connection kit
 make check-all   # the above plus mutation testing
 ```
@@ -41,10 +41,10 @@ If `make check` passes, your setup works. The checks never call a real model, so
    make run                       # http://127.0.0.1:7420
    ```
 
-   marcel-agent looks for the connection service at `http://localhost:7430/mcp`. If yours is
-   somewhere else, set `MARCEL_CONNECTIONS_URL`. With an older-style service (one that takes each
-   member's own connections token), marcel-agent can only answer messages while that service is
-   running. A service built with the kit may be down.
+   marcel-agent looks for the family's connection service at `http://localhost:7430/mcp`. If yours is
+   somewhere else, set `MARCEL_CONNECTIONS_URL`. It also needs `MARCEL_CONNECTIONS_SERVICE`, the name the
+   service was built with; without it marcel-agent does not start. The service may be down: marcel-agent
+   then answers without its tools and says so.
 
    [A service built with the kit](#a-service-built-with-the-kit) explains how to try the kit's
    example service.
@@ -126,7 +126,7 @@ If `make check` passes, your setup works. The checks never call a real model, so
      ```sh
      curl -s -X PATCH http://127.0.0.1:7420/assistant \
        -H "Authorization: Bearer <the app token>" -H "Content-Type: application/json" \
-       -d '{"name":"Juno","tone":"warm","avatar":"giraffe-00k8-0jeq"}'
+       -d '{"name":"Juno","tone":"warm","avatar":"giraffe"}'
      ```
 
      Leave out what stays as it was. The answer is the assistant as it is now; a value that is
@@ -159,11 +159,13 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
-| `MARCEL_CONNECTIONS_URL` | The connection service's address: a family's own service built with the connection kit (`src/kit`), or an older-style service such as the older Harry [`http://localhost:7430/mcp`] |
-| `MARCEL_CONNECTIONS_SERVICE` | For a kit service: its name, as written in `Service('<name>', ...)`. Then every call carries a note signed by marcel-agent naming the member and that service. Leave it empty for an older-style service, which gets each member's own connections token instead [empty] |
-| `MARCEL_CONNECTIONS` | Further connection services, used beside the one above, as a JSON list: `[{"url": "http://harry:7430/mcp", "service": "harry"}]`. Leave `"service"` out for one reached with each member's own token (at most one such service). See [running on a home server](running-on-a-home-server.md#two-connection-services-side-by-side) [empty] |
+| `MARCEL_CONNECTIONS_URL` | The family's connection service's address: a service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
+| `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Every call carries a note signed by marcel-agent naming the member and that name. Required: marcel-agent does not start without it [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
-| `MARCEL_MAX_TOKENS_PER_TURN` | Stops one runaway turn [400000] |
+| `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. Not the daily limit, which is per member and per day [5] |
+
+`MARCEL_CONNECTIONS` is no longer read: marcel-agent has one connection service. A settings file
+that still has it stops the start with one sentence saying what to change. Remove the line and start again.
 
 Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`
 when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
@@ -215,8 +217,7 @@ calls go to the group's own address as well.
 Marcel keeps answering when a service is down. A service that takes more than five seconds to open a
 session, or opens it and then takes more than five seconds to list its tools, counts as down too, so a
 message can take that much longer while one hangs. So does one that answers with an error when asked for
-its tools. A tool call itself may take longer. A gateway that refuses the member's token is not down: the
-message then fails with an error.
+its tools. A tool call itself may take longer.
 
 If a kit service was already down when marcel-agent started, the AI sees the line "Not answering right
 now" for it, and marcel-agent tries again at every message. If the AI loads a group or calls a tool while the service is down, it is told that the service
@@ -245,7 +246,7 @@ src/agent/
                    not part of the product
   tests/
     acceptance/      what Marcel must do, seen from the phone. Owned by the project owner.
-    pair/            marcel-agent beside a small stand-in gateway (`gateway.py`), and beside the kit's example service, each started as its own program
+    pair/            marcel-agent beside the kit's example service, started as its own program
     unit/            everything else
     support/         the scripted stand-in model and the app driver used by tests
 ```
@@ -255,8 +256,9 @@ src/agent/
 - Write the failing test first. Run one file with
   `cd src/agent && uv run pytest tests/unit/test_family.py -q`.
 - Add a library with `cd src/agent && uv add <name>`. Don't edit `pyproject.toml` by hand.
-- Before you commit, `make check` must pass; the git hook runs the gate of each part you
-  changed.
+- Before you finish, `make check` must pass. Committing starts no check by itself; the Stop hook
+  of Claude Code runs the gate of each part you changed, and `make land` checks again before
+  anything goes to `next`. Main moves only by `make promote`, after `make prove`.
 - The model library changes often, so its two packages are pinned to exact versions. Upgrade both
   together and run `make check-all` afterwards. The tests open a conversation and a memory note that
   were saved with an older version (`tests/support/kept/`). They fail if an upgrade can no longer read

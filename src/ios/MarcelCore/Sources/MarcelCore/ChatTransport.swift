@@ -34,6 +34,20 @@ public protocol ChatTransport: Sendable {
     /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
     /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
     func seen(_ runId: String) async
+    /// The newest messages of the copy on this phone, to show before the backend answers (MAR-141). Nil without a copy.
+    func held() -> Conversation?
+    /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
+    func forget()
+}
+
+extension ChatTransport {
+    public func held() -> Conversation? { nil }
+    public func forget() {}
+}
+
+/// A transport that can also say what changed in the conversation after a mark, for the phone's copy (ADR-026).
+public protocol ConversationServer: ChatTransport {
+    func changes(after mark: ConversationMark) async throws -> ConversationChanges
 }
 
 /// Why a turn or a load did not work, in plain words.

@@ -11,9 +11,7 @@ import pytest
 from factory import land
 from factory.land import AGENT, APP, KIT, Report, land_branches, main, plan, run_checks
 
-AT_NIGHT = 'The full run on all files is at night.'
-NONE_PLANTED = f'planted bugs in: no file, none that gets them was changed. {AT_NIGHT}'
-AGENT_ALL, KIT_ALL = 'make -C src/agent mutation', 'make -C src/kit mutation'
+NOT_ON_MAIN = 'Not on main yet. make prove, then make promote, puts it there.'
 
 
 def git(folder: Path, *words: str) -> str:
@@ -44,7 +42,7 @@ class Repo:
         for package, source in (('agent', 'marcel_agent'), ('kit', 'marcel_kit')):
             settings = f'[tool.mutmut]\nsource_paths = ["{source}"]\n'
             commit(self.folder, f'src/{package}/pyproject.toml', settings)
-        git(self.folder, 'push', 'origin', 'main')
+        git(self.folder, 'push', 'origin', 'main', 'main:next')
         self.seen: list[tuple[tuple[str, ...], frozenset[str]]] = []
         self.before_verdict: Callable[[], None] = lambda: None
 
@@ -59,25 +57,26 @@ class Repo:
         git(self.folder, 'checkout', 'main')
         return name
 
-    def push_to_main(self, path: str) -> None:
-        """Somebody else puts a change on main, from a folder of their own."""
+    def push_to_next(self, path: str) -> None:
+        """Somebody else puts a change on next, from a folder of their own."""
         other = self.origin.parent / f'other-{path.replace("/", "-")}'
         git(self.origin.parent, 'clone', str(self.origin), str(other))
         self.make_mine(other)
+        git(other, 'checkout', '-B', 'next', 'origin/next')
         commit(other, path, 'theirs\n')
-        git(other, 'push', 'origin', 'main')
+        git(other, 'push', 'origin', 'next')
 
     def check(self, tree: Path, checks: tuple[str, ...]) -> bool:
         """The stand-in: a tree with a file called bad-something fails."""
-        assert str(tree) == str(self.folder / '.claude/worktrees/landing')
+        assert str(tree) == str(self.folder / '.git/marcel-landing')
         files = frozenset(path.name for path in tree.rglob('*.py'))
         self.seen.append((checks, files))
         self.before_verdict()
         self.before_verdict = lambda: None
         return not any(name.startswith('bad') for name in files)
 
-    def on_main(self) -> set[str]:
-        return set(git(self.origin, 'ls-tree', '-r', '--name-only', 'main').splitlines())
+    def on_next(self) -> set[str]:
+        return set(git(self.origin, 'ls-tree', '-r', '--name-only', 'next').splitlines())
 
 
 @pytest.fixture(autouse=True)
@@ -114,29 +113,20 @@ def tree(tmp_path: Path) -> Path:
     ('files', 'checks'),
     [
         (['docs/board.md', 'docs/x.md', 'CLAUDE.md'], ()),
-        (
-            ['src/agent/marcel_agent/jobs.py', 'src/agent/marcel_agent/api.py'],
-            (AGENT, 'make -C src/agent mutation-changed PLANT_IN="marcel_agent/api.py marcel_agent/jobs.py"'),
-        ),
+        (['src/agent/marcel_agent/jobs.py', 'src/agent/marcel_agent/api.py'], (AGENT,)),
         (['src/agent/Dockerfile'], (AGENT,)),
         (['src/ios/Marcel/App.swift', 'README.md'], (APP,)),
         # The agent's tests start real kit services; the kit runs the agent's factory scripts.
-        (
-            ['src/kit/marcel_kit/serve.py'],
-            (KIT, AGENT, 'make -C src/kit mutation-changed PLANT_IN="marcel_kit/serve.py"'),
-        ),
-        (
-            ['src/agent/factory/crap.py'],
-            (KIT, AGENT, 'make -C src/agent mutation-changed PLANT_IN="factory/crap.py"'),
-        ),
+        (['src/kit/marcel_kit/serve.py'], (KIT, AGENT)),
+        (['src/agent/factory/crap.py'], (KIT, AGENT)),
         (['src/ios/x', 'src/kit/x'], (KIT, AGENT, APP)),
-        (['src/agent/tests/conftest.py'], (AGENT, AGENT_ALL)),
-        (['src/agent/factory/plant.py'], (KIT, AGENT, KIT_ALL, AGENT_ALL)),
-        (None, (KIT, AGENT, APP, KIT_ALL, AGENT_ALL)),
+        (['src/agent/tests/conftest.py'], (AGENT,)),
+        (['src/agent/factory/plant.py'], (KIT, AGENT)),
+        (None, (KIT, AGENT, APP)),
     ],
 )
-def test_what_changed_decides_what_is_checked(tree: Path, files: list[str] | None, checks: tuple[str, ...]) -> None:
-    assert plan(tree, files).checks == checks
+def test_what_changed_decides_what_is_checked(files: list[str] | None, checks: tuple[str, ...]) -> None:
+    assert plan(files) == checks
 
 
 def test_every_check_but_the_planting_is_run_in_full() -> None:
@@ -147,31 +137,16 @@ def test_every_check_but_the_planting_is_run_in_full() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ('files', 'planted'),
-    [
-        (['src/agent/marcel_agent/api.py'], ('src/agent/marcel_agent/api.py',)),
-        (
-            ['src/kit/uv.lock', 'src/agent/marcel_agent/api.py'],
-            ('all files of src/kit', 'src/agent/marcel_agent/api.py'),
-        ),
-        (['src/agent/Dockerfile'], ()),
-    ],
-)
-def test_it_knows_where_bugs_were_planted(tree: Path, files: list[str], planted: tuple[str, ...]) -> None:
-    assert plan(tree, files).planted == planted
-
-
 def test_finished_branches_are_checked_once_together_and_land(repo: Repo) -> None:
     one, two = repo.branch('one', 'src/agent/one.py'), repo.branch('two', 'src/agent/two.py')
 
     report = land_branches(repo.folder, [one, two], repo.check)
 
     assert repo.seen == [((AGENT,), frozenset({'shared.py', 'one.py', 'two.py'}))]
-    assert {'src/agent/one.py', 'src/agent/two.py'} <= repo.on_main()
+    assert {'src/agent/one.py', 'src/agent/two.py'} <= repo.on_next()
     assert report.landed == ('one', 'two')
-    assert report.lines() == ['landed: one', 'landed: two', NONE_PLANTED]
-    assert git(repo.origin, 'log', '--merges', '--format=%s', 'main').splitlines() == ['Land two', 'Land one']
+    assert report.lines() == ['landed on next: one', 'landed on next: two', NOT_ON_MAIN]
+    assert git(repo.origin, 'log', '--merges', '--format=%s', 'next').splitlines() == ['Land two', 'Land one']
 
 
 def test_the_newest_main_is_read_from_what_git_fetched(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -199,8 +174,8 @@ def test_a_branch_that_fails_is_found_and_the_others_land(repo: Repo) -> None:
 
     assert (sorted(report.landed), report.failed, report.clashed) == (['one', 'two'], ('bad',), ())
     assert 'FAILED the checks: bad' in report.lines()
-    assert 'src/agent/bad.py' not in repo.on_main()
-    assert {'src/agent/one.py', 'src/agent/two.py'} <= repo.on_main()
+    assert 'src/agent/bad.py' not in repo.on_next()
+    assert {'src/agent/one.py', 'src/agent/two.py'} <= repo.on_next()
 
 
 def test_a_branch_that_clashes_is_named_and_the_others_land(repo: Repo) -> None:
@@ -211,13 +186,13 @@ def test_a_branch_that_clashes_is_named_and_the_others_land(repo: Repo) -> None:
     report = land_branches(repo.folder, ['one', 'two', 'three'], repo.check)
 
     assert (report.landed, report.failed, report.clashed) == (('one', 'three'), (), ('two',))
-    assert 'CLASHES with main or a branch before it: two' in report.lines()
-    assert git(repo.origin, 'show', 'main:src/agent/shared.py') == 'one'
+    assert 'CLASHES with next or a branch before it: two' in report.lines()
+    assert git(repo.origin, 'show', 'next:src/agent/shared.py') == 'one'
 
 
 def test_a_branch_that_clashes_alone_is_named(repo: Repo) -> None:
     repo.branch('one', 'src/agent/shared.py', 'one\n')
-    repo.push_to_main('src/agent/shared.py')
+    repo.push_to_next('src/agent/shared.py')
 
     assert land_branches(repo.folder, ['one'], repo.check) == Report(clashed=('one',))
     assert repo.seen == []
@@ -261,48 +236,6 @@ def test_reports_add_up() -> None:
     assert both == Report(('a', 'e'), ('b', 'f'), ('c', 'g'), ('d', 'h'), ('x', 'y', 'z'))
 
 
-def test_the_landing_says_where_bugs_were_planted(repo: Repo) -> None:
-    repo.branch('one', 'src/agent/marcel_agent/one.py')
-    repo.branch('two', 'src/agent/marcel_agent/two.py')
-
-    report = land_branches(repo.folder, ['one', 'two'], repo.check)
-
-    files = 'src/agent/marcel_agent/one.py, src/agent/marcel_agent/two.py'
-    assert report.lines() == ['landed: one', 'landed: two', f'planted bugs in: {files}. {AT_NIGHT}']
-
-
-def test_the_files_of_others_on_main_are_not_done_for_an_old_branch(repo: Repo) -> None:
-    repo.branch('one', 'src/agent/marcel_agent/one.py')
-    repo.push_to_main('src/agent/marcel_agent/theirs.py')
-
-    assert land_branches(repo.folder, ['one'], repo.check).planted == ('src/agent/marcel_agent/one.py',)
-
-
-def test_a_bug_nobody_noticed_in_a_changed_file_stops_the_landing(repo: Repo) -> None:
-    repo.branch('one', 'src/agent/marcel_agent/one.py')
-
-    report = land_branches(repo.folder, ['one'], lambda _tree, checks: 'mutation' not in checks[-1])
-
-    assert (report.lines(), 'src/agent/marcel_agent/one.py' in repo.on_main()) == (['FAILED the checks: one'], False)
-
-
-def test_moving_the_shared_test_set_up_away_does_every_file(repo: Repo) -> None:
-    commit(repo.folder, 'src/agent/tests/conftest.py', 'shared\n')
-    git(repo.folder, 'push', 'origin', 'main')
-    git(repo.folder, 'checkout', '-b', 'one')
-    git(repo.folder, 'mv', 'src/agent/tests/conftest.py', 'src/agent/tests/other.py')
-    git(repo.folder, 'commit', '-m', 'move')
-    git(repo.folder, 'checkout', 'main')
-
-    assert land_branches(repo.folder, ['one'], repo.check).planted == ('all files of src/agent',)
-
-
-def test_a_file_name_git_would_quote_is_still_checked(repo: Repo) -> None:
-    repo.branch('one', 'src/agent/marcel_agent/café.py')
-
-    assert land_branches(repo.folder, ['one'], repo.check).planted == ('all files of src/agent',)
-
-
 def test_everything_is_checked_when_git_cannot_tell_what_changed(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     real = land._try_git
 
@@ -310,12 +243,12 @@ def test_everything_is_checked_when_git_cannot_tell_what_changed(repo: Repo, mon
         return real(folder, 'no-such-command') if words[0] == 'diff' else real(folder, *words)
 
     monkeypatch.setattr(land, '_try_git', no_diff)
-    repo.before_verdict = lambda: repo.push_to_main('docs/theirs.md')
+    repo.before_verdict = lambda: repo.push_to_next('docs/theirs.md')
     branch = repo.branch('words', 'docs/board.md')
     land_branches(repo.folder, [branch], repo.check)
 
     # Once for the branch, and once more for what came to main meanwhile.
-    assert [checks for checks, _ in repo.seen] == [(KIT, AGENT, APP, KIT_ALL, AGENT_ALL)] * 2
+    assert [checks for checks, _ in repo.seen] == [(KIT, AGENT, APP)] * 2
 
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
     assert land_branches(repo.folder, [branch], repo.check) == Report(needs_mac=True)
@@ -333,7 +266,7 @@ def test_without_xcodebuild_a_group_with_an_app_change_lands_nothing(
     """Also when the branch with the app change clashes, and so is not in what would be checked."""
     repo.branch('one', also)
     repo.branch('app', 'src/ios/App.swift', 'another\n')
-    before = git(repo.origin, 'rev-parse', 'main')
+    before = git(repo.origin, 'rev-parse', 'next')
     asked: list[str] = []
     monkeypatch.setattr(land.shutil, 'which', asked.append)
 
@@ -341,13 +274,13 @@ def test_without_xcodebuild_a_group_with_an_app_change_lands_nothing(
 
     assert (report.lines(), repo.seen, set(asked)) == ([NEEDS_A_MAC], [], {'xcodebuild'})
     assert report.landed == ()
-    assert git(repo.origin, 'rev-parse', 'main') == before
+    assert git(repo.origin, 'rev-parse', 'next') == before
 
 
 def test_without_xcodebuild_other_work_still_lands(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     """Also when somebody else put an app change on main after the branch was made."""
     repo.branch('one', 'src/agent/one.py')
-    repo.push_to_main('src/ios/App.swift')
+    repo.push_to_next('src/ios/App.swift')
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
 
     assert land_branches(repo.folder, ['one'], repo.check).landed == ('one',)
@@ -375,7 +308,7 @@ def _two_common_points(repo: Repo, monkeypatch: pytest.MonkeyPatch, own: str | N
     git(repo.folder, 'checkout', 'left')
     git(repo.folder, 'merge', '--no-ff', '-m', 'left gets right', right)
     git(repo.folder, 'branch', '-f', 'main', 'HEAD')
-    git(repo.folder, 'push', 'origin', 'main')
+    git(repo.folder, 'push', 'origin', 'main', 'main:next')
     assert len(git(repo.folder, 'merge-base', '--all', 'main', 'one').split()) == 2
     assert 'src/ios/App.swift' in git(repo.folder, 'diff', '--name-only', 'main...one').split()
     return 'one'
@@ -394,28 +327,28 @@ def test_a_branch_with_two_common_points_that_changes_the_app_is_refused_without
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     branch = _two_common_points(repo, monkeypatch, 'src/ios/Own.swift')
-    before = git(repo.origin, 'rev-parse', 'main')
+    before = git(repo.origin, 'rev-parse', 'next')
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
 
     report = land_branches(repo.folder, [branch], repo.check)
 
     assert (report.lines(), repo.seen) == ([NEEDS_A_MAC], [])
-    assert git(repo.origin, 'rev-parse', 'main') == before
+    assert git(repo.origin, 'rev-parse', 'next') == before
 
 
 def test_without_xcodebuild_a_backend_change_that_clashes_with_main_is_named_as_a_clash(
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo.branch('one', 'src/agent/shared.py', 'mine\n')
-    repo.push_to_main('src/agent/shared.py')
+    repo.push_to_next('src/agent/shared.py')
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
 
     assert land_branches(repo.folder, ['one'], repo.check) == Report(clashed=('one',))
 
 
 UNMERGEABLE = (
-    'NOTHING landed: {names} cannot be merged with main, so it cannot be told whether it changes the app (src/ios/), '
-    'and this machine has no xcodebuild. Fix the conflicts with main, or land it on a Mac.'
+    'NOTHING landed: {names} cannot be merged with next, so it cannot be told whether it changes the app (src/ios/), '
+    'and this machine has no xcodebuild. Fix the conflicts with next, or land it on a Mac.'
 )
 
 
@@ -449,7 +382,7 @@ def test_without_xcodebuild_every_branch_git_cannot_merge_is_named(repo: Repo, m
 
 def _app_file_on_main(repo: Repo) -> None:
     commit(repo.folder, 'src/ios/App.swift', 'app\n')
-    git(repo.folder, 'push', 'origin', 'main')
+    git(repo.folder, 'push', 'origin', 'main', 'main:next')
 
 
 def _branch_by(repo: Repo, name: str, *words: str) -> str:
@@ -486,7 +419,7 @@ def test_without_xcodebuild_an_app_change_that_clashes_with_main_is_refused(
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo.branch('app', 'src/ios/App.swift', 'mine\n')
-    repo.push_to_main('src/ios/App.swift')
+    repo.push_to_next('src/ios/App.swift')
     monkeypatch.setattr(land.shutil, 'which', lambda _name: None)
 
     assert land_branches(repo.folder, ['app'], repo.check) == Report(needs_mac=True)
@@ -507,18 +440,18 @@ def test_a_change_to_the_board_lands_without_checks(repo: Repo) -> None:
 
 def test_words_added_to_main_meanwhile_do_not_undo_a_passed_check(repo: Repo) -> None:
     repo.branch('one', 'src/agent/one.py')
-    repo.before_verdict = lambda: repo.push_to_main('docs/board.md')
+    repo.before_verdict = lambda: repo.push_to_next('docs/board.md')
 
     report = land_branches(repo.folder, ['one'], repo.check)
 
     assert (len(repo.seen), report.landed) == (1, ('one',))
-    assert {'docs/board.md', 'src/agent/one.py'} <= repo.on_main()
-    assert git(repo.origin, 'log', '-1', '--format=%s', 'main') == 'Land on the newest main'
+    assert {'docs/board.md', 'src/agent/one.py'} <= repo.on_next()
+    assert git(repo.origin, 'log', '-1', '--format=%s', 'next') == 'Land on the newest next'
 
 
 def test_code_added_to_main_meanwhile_is_checked_together_with_the_branch(repo: Repo) -> None:
     repo.branch('one', 'src/agent/one.py')
-    repo.before_verdict = lambda: repo.push_to_main('src/agent/theirs.py')
+    repo.before_verdict = lambda: repo.push_to_next('src/agent/theirs.py')
 
     report = land_branches(repo.folder, ['one'], repo.check)
 
@@ -531,18 +464,18 @@ def test_it_gives_up_when_main_never_stands_still(repo: Repo, monkeypatch: pytes
     numbers = iter(range(9))
 
     def check(tree: Path, checks: tuple[str, ...]) -> bool:
-        repo.push_to_main(f'src/agent/theirs{next(numbers)}.py')
+        repo.push_to_next(f'src/agent/theirs{next(numbers)}.py')
         return True
 
     report = land_branches(repo.folder, ['one'], check)
 
     assert (next(numbers), report.landed, report.unsettled) == (3, (), ('one',))
-    assert report.lines() == ['NOT landed, main kept changing, try again: one']
+    assert report.lines() == ['NOT landed, next kept changing, try again: one']
 
 
 def test_what_an_earlier_landing_left_behind_is_not_tested(repo: Repo) -> None:
     land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check)
-    tree = repo.folder / '.claude/worktrees/landing'
+    tree = repo.folder / '.git/marcel-landing'
     (tree / 'src/agent/leftover.py').write_text('')
     (tree / 'src/agent/shared.py').write_text('half a change')
 
@@ -570,7 +503,34 @@ def test_it_can_be_started_from_a_builders_copy(repo: Repo) -> None:
 
     land_branches(repo.folder / '.claude/worktrees/a/src', ['one'], repo.check)
 
-    assert (repo.folder / '.claude/worktrees/landing/src/agent/one.py').exists()
+    assert (repo.folder / '.git/marcel-landing/src/agent/one.py').exists()
+
+
+def test_the_main_clones_claude_folder_holds_nothing_during_or_after_a_landing(repo: Repo) -> None:
+    """MAR-222: Kairos starts no session where `.claude` differs from main, so a landing leaves nothing there."""
+    seen: list[tuple[bool, bool]] = []
+
+    def check(tree: Path, checks: tuple[str, ...]) -> bool:
+        claude = repo.folder / '.claude'
+        seen.append((claude.exists(), tree.is_relative_to(claude)))
+        return True
+
+    report = land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], check)
+
+    assert (report.landed, seen, (repo.folder / '.claude').exists()) == (('one',), [(False, False)], False)
+
+
+def test_a_landing_on_a_machine_with_the_old_folder_works_and_takes_it_away(repo: Repo) -> None:
+    """MAR-222: before this change a landing kept its folder in `.claude/worktrees/landing`."""
+    git(repo.folder, 'worktree', 'add', '--detach', '.claude/worktrees/landing')
+    (repo.folder / '.claude/worktrees/landing/src/agent/leftover.py').write_text('')
+
+    report = land_branches(repo.folder, [repo.branch('one', 'src/agent/one.py')], repo.check)
+
+    assert report.landed == ('one',)
+    assert 'leftover.py' not in repo.seen[-1][1]
+    assert not (repo.folder / '.claude').exists()
+    assert '.claude' not in git(repo.folder, 'worktree', 'list')
 
 
 def test_run_from_a_git_hook_it_still_uses_its_own_folder(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -585,9 +545,35 @@ def test_two_landings_do_not_run_at_once(repo: Repo) -> None:
     repo.branch('one', 'src/agent/one.py')
     with (repo.folder / '.git/marcel-landing.lock').open('w') as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        with pytest.raises(SystemExit, match=r'^Another landing is running\. Try again when it is done\.$'):
+        with pytest.raises(
+            SystemExit, match=r'^Another landing, proof or promotion is running\. Try again when it is done\.$'
+        ):
             land_branches(repo.folder, ['one'], repo.check)
     assert repo.seen == []
+
+
+def test_a_landing_started_twice_puts_a_branch_on_next_once(repo: Repo) -> None:
+    """Broken off after the push, or started again by mistake: the branch is named as skipped, not put there again."""
+    one = repo.branch('one', 'src/agent/one.py')
+    main_before = git(repo.origin, 'rev-parse', 'main')
+
+    first = land_branches(repo.folder, [one], repo.check)
+    second = land_branches(repo.folder, [one], repo.check)
+
+    assert (first.landed, second) == (('one',), Report(already=('one',)))
+    assert second.lines() == ['skipped, already on next: one']
+    assert len(repo.seen) == 1
+    assert git(repo.origin, 'log', '--merges', '--format=%s', 'next').splitlines().count('Land one') == 1
+    assert git(repo.origin, 'rev-parse', 'main') == main_before
+
+
+def test_a_branch_already_on_next_and_one_new_one_land_the_new_one(repo: Repo) -> None:
+    one, two = repo.branch('one', 'src/agent/one.py'), repo.branch('two', 'src/agent/two.py')
+    land_branches(repo.folder, [one], repo.check)
+
+    report = land_branches(repo.folder, [one, two], repo.check)
+
+    assert report == Report(landed=('two',), already=('one',))
 
 
 def test_a_branch_that_does_not_exist_stops_it_before_any_check(repo: Repo) -> None:
@@ -634,10 +620,33 @@ def test_the_command_lands_the_branches_it_is_given(
     monkeypatch.setattr(land, 'run_checks', repo.check)
 
     assert main(['one']) == 0
-    assert capsys.readouterr().out == f'landed: one\n{NONE_PLANTED}\n'
+    assert capsys.readouterr().out == f'landed on next: one\n{NOT_ON_MAIN}\n'
     assert main(['bad']) == 1
     assert capsys.readouterr().out == 'FAILED the checks: bad\n'
     repo.branch('two', 'src/agent/two.py')
     assert main(['two', 'bad']) == 1
+    with pytest.raises(SystemExit):
+        main([])
+
+
+def test_kairos_names_the_branches_and_they_are_fetched_from_github_first(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kairos starts the landing with KAIROS_BRANCHES: each branch is fetched from GitHub first, then landed."""
+    one = repo.branch('one', 'src/agent/one.py')
+    git(repo.folder, 'push', 'origin', one)
+    git(repo.folder, 'branch', '-D', one)
+    monkeypatch.chdir(repo.folder)
+    monkeypatch.setenv('KAIROS_BRANCHES', one)
+    monkeypatch.setattr(land, 'run_checks', repo.check)
+
+    assert main([]) == 0
+
+    assert 'src/agent/one.py' in repo.on_next()
+
+
+def test_without_branches_named_or_given_the_landing_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv('KAIROS_BRANCHES', raising=False)
+
     with pytest.raises(SystemExit):
         main([])

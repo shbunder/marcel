@@ -1,82 +1,74 @@
 import Foundation
 
-/// The nine animals an avatar can be.
-public enum AvatarSpecies: String, CaseIterable, Sendable {
-    case giraffe, crocodile, frog, rabbit, narwhal, axolotl, octopus, bat, duck
-}
-
-/// Which avatar a member has: an animal, a form (its temperament) and a tint (its two colours). Written as a short
-/// code, `giraffe-00k8-0jeq`; the same code is the same avatar on every phone.
+/// Which avatar a member has: one of the fifteen ready-made animals, named by its short code (`giraffe`). The code never
+/// changes. A member without one, a code the app does not know, or a recipe that breaks a rule, gets the stand-in: the
+/// two square eyes on gold (the app icon).
 public struct AvatarLook: Hashable, Sendable {
-    public let species: AvatarSpecies
-    let form: Int
-    let tint: Int
+    /// The short code, `giraffe`; empty for the stand-in.
+    public let code: String
+    /// The recipe drawn; nil for the stand-in.
+    let recipe: AvatarRecipe?
 
-    /// Form and tint are four characters each, 0–9 and a–z.
-    static let span = 36 * 36 * 36 * 36
+    /// The fifteen, in the owner's order: three rows of five (FIRST-2a shows them as a grid).
+    public static let readyMade: [[AvatarLook]] = [
+        ["giraffe", "elephant", "rhino", "lion", "tiger"],
+        ["duck", "frog", "axolotl", "crocodile", "narwhal"],
+        ["hedgehog", "raccoon", "owl", "bat", "unicorn"],
+    ].map { row in row.map { AvatarLook(bundled: $0) } }
 
-    init(species: AvatarSpecies, form: Int, tint: Int) {
-        self.species = species
-        self.form = form
-        self.tint = tint
+    /// What a member without an avatar sees.
+    public static let standIn = AvatarLook(code: "", recipe: nil)
+
+    private init(code: String, recipe: AvatarRecipe?) {
+        self.code = code
+        self.recipe = recipe
     }
 
-    /// Reads a code. Nil when it is not one, or names an animal this version does not know.
+    /// The bundled recipe for one of the fifteen. Never nil for those: the bundle is checked by the tests.
+    private init(bundled code: String) {
+        let data = Bundle.module.url(forResource: code, withExtension: "json", subdirectory: "recipes")
+            .flatMap { try? Data(contentsOf: $0) }
+        self.init(code: code, recipe: data.flatMap { try? AvatarRecipe.read($0) })
+    }
+
+    /// Reads a code. Nil when it is not one of the fifteen (an old code, or one this version does not know).
     public init?(code: String) {
-        let parts = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            .split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 3, let species = AvatarSpecies(rawValue: String(parts[0])),
-              let form = Self.number(parts[1]), let tint = Self.number(parts[2])
-        else { return nil }
-        self.init(species: species, form: form, tint: tint)
+        let name = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard Self.readyMade.joined().contains(where: { $0.code == name }) else { return nil }
+        self.init(bundled: name)
     }
 
-    public var code: String { "\(species.rawValue)-\(Self.text(form))-\(Self.text(tint))" }
-
-    /// The colour of its body: the member's message bubble is a soft tint of it (ADR-015).
-    public var main: AvatarColour { AvatarPalette(tint: tint).main }
-    /// The opposite colour, on its markings: what the member taps has this colour (ADR-015).
-    public var second: AvatarColour { AvatarPalette(tint: tint).second }
-
-    /// What a shuffle leaves as it is.
-    public enum Kept: Sendable { case animal, colours }
-
-    /// Any avatar.
-    public static func shuffled(using generator: inout some RandomNumberGenerator) -> AvatarLook {
-        AvatarLook(species: AvatarSpecies.allCases.randomElement(using: &generator)!,
-                   form: .random(in: 0..<span, using: &generator), tint: .random(in: 0..<span, using: &generator))
+    /// The look for a stored code: the stand-in when there is none, or it is not one the app knows.
+    public static func forCode(_ code: String?) -> AvatarLook {
+        code.flatMap { AvatarLook(code: $0) } ?? .standIn
     }
 
-    public static func shuffled() -> AvatarLook {
-        var generator = SystemRandomNumberGenerator()
-        return shuffled(using: &generator)
+    /// The look for a recipe's text (the format of `Resources/recipes`). The stand-in when it breaks a rule.
+    public static func read(recipeJSON: String) -> AvatarLook {
+        guard let recipe = try? AvatarRecipe.read(Data(recipeJSON.utf8)) else { return .standIn }
+        return AvatarLook(code: recipe.name, recipe: recipe)
     }
 
-    /// Another avatar that keeps this one's animal, in two other colours, or its colours, on another animal.
-    public func shuffled(keeping kept: Kept, using generator: inout some RandomNumberGenerator) -> AvatarLook {
-        var new: AvatarLook
-        repeat {
-            new = Self.shuffled(using: &generator)
-        } while kept == .animal ? (new.main, new.second) == (main, second) : new.species == species
-        return switch kept {
-        case .animal: AvatarLook(species: species, form: new.form, tint: new.tint)
-        case .colours: AvatarLook(species: new.species, form: new.form, tint: tint)
-        }
-    }
+    /// Whether this is the stand-in rather than one of the animals.
+    public var isStandIn: Bool { recipe == nil }
 
-    public func shuffled(keeping kept: Kept) -> AvatarLook {
-        var generator = SystemRandomNumberGenerator()
-        return shuffled(keeping: kept, using: &generator)
-    }
+    /// The chat bubble's colour; the stand-in's is the icon's gold.
+    public var main: AvatarColour { palette.main }
+    /// The buttons' colour, the opposite of the bubble's; the stand-in's is the icon's blue.
+    public var second: AvatarColour { palette.second }
 
-    private static func number(_ text: Substring) -> Int? {
-        let known = text.utf8.allSatisfy { (48...57).contains($0) || (97...122).contains($0) }
-        return text.count == 4 && known ? Int(text, radix: 36) : nil
-    }
+    /// The colours of this look; the stand-in's are the icon's.
+    var palette: AvatarPalette { recipe?.light ?? .standIn }
 
-    private static func text(_ number: Int) -> String {
-        let digits = String(number, radix: 36)
-        return String(repeating: "0", count: 4 - digits.count) + digits
+    /// The animal's name, for a person (`giraffe`); empty for the stand-in.
+    public var shortName: String { code }
+
+    /// The stand-in is not one of the animals, so it is the only look without a name.
+    public static func == (lhs: AvatarLook, rhs: AvatarLook) -> Bool { lhs.code == rhs.code && lhs.isStandIn == rhs.isStandIn }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(code)
+        hasher.combine(isStandIn)
     }
 }
 

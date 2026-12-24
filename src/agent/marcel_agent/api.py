@@ -16,6 +16,7 @@ from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marcel_agent import history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
@@ -23,7 +24,6 @@ from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
     NO_SUCH_ENTRY,
-    ConnectionScreens,
     KitService,
     Relayed,
     a_connection_id,
@@ -43,6 +43,10 @@ from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerE
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
 from marcel_agent.view_changes import Change
+
+LARGEST_BODY = 4 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
+model window holds: a million tokens, about four million letters. A longer message could not be answered."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -123,9 +127,8 @@ def create_app(
     push: Push,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
-    """`services`: the family's connection services built with the kit, in the order they are listed.
-    Each one's tools are read once when the server starts, before the first request is answered. The
-    app's connection screens are relayed to them all.
+    """`services`: the family's connection service built with the kit, if it has one. Its tools are read once
+    when the server starts, before the first request is answered. The app's connection screens are relayed to it.
 
     `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
     key it keeps the phones' addresses and sends nothing."""
@@ -164,7 +167,8 @@ def create_app(
         live.close()
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
-    app = FastAPI(openapi_url=None, lifespan=lifespan)
+    app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
+    app.add_middleware(_SignInBeforeBody, family=family)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -178,7 +182,7 @@ def create_app(
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
-    app.include_router(_connection_screens(family, ConnectionScreens(services) if services else None))
+    app.include_router(_connection_screens(family, services[0] if services else None))
     return app
 
 
@@ -192,45 +196,77 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     return member
 
 
+_NO_TOKEN_NEEDED = frozenset({'/pair', '/health', '/.well-known/jwks.json'})
+"""The addresses of `_without_a_token`."""
+
+
+class _SignInBeforeBody:
+    """Refuses a request that brings a body and no known app token before any of the body is read (MAR-203).
+
+    FastAPI reads a body before it calls the endpoint, which is where the token is otherwise checked.
+    """
+
+    def __init__(self, app: ASGIApp, family: FamilyFile) -> None:
+        self._app = app
+        self._family = family
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'http' and scope['path'] not in _NO_TOKEN_NEEDED:
+            request = Request(scope)
+            if _brings_a_body(request):
+                try:
+                    _member_for(self._family, await _bearer(request))
+                except HTTPException as refused:
+                    answer = JSONResponse({'detail': refused.detail}, status_code=refused.status_code)
+                    await answer(scope, receive, send)
+                    return
+        await self._app(scope, receive, send)
+
+
+def _brings_a_body(request: Request) -> bool:
+    return 'transfer-encoding' in request.headers or request.headers.get('content-length', '0') != '0'
+
+
 @dataclass(frozen=True)
 class _Relay:
-    """Sends the app's connection screens on to the family's connection services, for the member asking."""
+    """Sends the app's connection screens on to the family's connection service, for the member asking."""
 
     family: FamilyFile
-    screens: ConnectionScreens | None
+    service: KitService | None
 
     async def listed(self, credentials: _Credentials) -> Response:
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'connections': []})
-        return _sent(await self.screens.listed(member=member.id, role=member.role))
+        return _sent(await self.service.screens('/connections', member=member.id, role=member.role))
 
     async def change(
         self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
     ) -> Response:
         """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'error': _NO_SERVICE}, status_code=404)
         if not a_connection_id(connection):
             return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
         if not names_fit:
             return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
         body = await request.body()
-        return _sent(await self.screens.changed(connection, action, member=member.id, role=member.role, body=body))
+        path = f'/connections/{connection}/{action}'
+        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body))
 
 
 def _sent(relayed: Relayed) -> Response:
     return Response(relayed.content, status_code=relayed.status, media_type='application/json')
 
 
-def _connection_screens(family: FamilyFile, screens: ConnectionScreens | None) -> APIRouter:
+def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRouter:
     """The app's connection screens, relayed to the family's connection services for the member.
 
     Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
     """
     door = APIRouter()
-    relay = _Relay(family, screens)
+    relay = _Relay(family, service)
 
     @door.get('/connections')
     async def connections(credentials: _Credentials) -> Response:

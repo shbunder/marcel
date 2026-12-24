@@ -349,7 +349,6 @@ def _owner() -> dict[str, str]:
         'name': 'Ann',
         'role': 'owner',
         'token_sha256': hash_token(_TOKEN),
-        'connections_token': 'eval-gateway',
     }
 
 
@@ -385,7 +384,7 @@ def _set_up(task: Task, data: Path, member: Path, world: MadeUpFamily | None) ->
     if world is not None:
         shutil.copy2(world.key_file, data / KEY_FILE)
         # Only the made-up family, whatever services the owner's own settings list, and its day in Gent.
-        made_up = {'connections_url': world.address, 'connections_service': NAME, 'connections': ''}
+        made_up = {'connections_url': world.address, 'connections_service': NAME}
         settings = settings.model_copy(update={**made_up, 'timezone': GENT})
     if task.history:
         member.mkdir(parents=True, exist_ok=True)

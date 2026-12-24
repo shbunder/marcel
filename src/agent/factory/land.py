@@ -1,16 +1,20 @@
-"""Put finished branches on main, after every check, without touching anybody's folder.
+"""Put finished branches on `next`, after every fast check, without touching anybody's folder or main.
 
     make land BRANCHES="story/kit-13 story/app-9"
 
-The branches are merged onto the newest main in a folder kept for this, `.claude/worktrees/landing`,
-and checked once, together. Passed: exactly what was checked goes to main on GitHub. Failed:
-each is checked again alone, so the good ones land and the bad one is named.
+The branches are merged onto the newest `next` in a folder kept for this, `.git/marcel-landing`: inside
+git's own folder, so `git status` shows nothing of it, and not under `.claude`, where Kairos starts no
+session. They are checked once, together. Passed: exactly what was checked goes to `next` on GitHub.
+Failed: each is checked again alone, so the good ones land and the bad one is named.
 
-What the branches change decides what is checked: marcel-agent, the kit, the app, or nothing for
-words only. Bugs are planted only in the files they changed (factory/plant.py says which); the full
-run on all files is at night. A group that changes the app lands only on a machine with Xcode.
+Nothing lands on main here. `make prove` plants bugs in what is on `next` and not on main, and `make
+promote` moves main to the commit that passed it (factory/prove.py, factory/promote.py). A branch that is
+already on `next` is not put there again: it is named as skipped, so a landing started twice is harmless.
 
-When somebody changes main during the checks, words are taken in; code means checking again.
+What the branches change decides what is checked: marcel-agent, the kit, the app, or nothing for words
+only. A group that changes the app lands only on a machine with Xcode.
+
+When somebody changes `next` during the checks, words are taken in; code means checking again.
 """
 
 import argparse
@@ -24,11 +28,14 @@ import tempfile
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from itertools import chain, compress
+from itertools import compress
 from pathlib import Path
 
 from factory.plant import files_to_plant
 
+MAIN = 'main'
+NEXT = 'next'
+"""Where landings go, and what the family's Marcel runs on, once proven."""
 KIT = 'make -C src/kit check'
 AGENT = 'make -C src/agent check other-provider'
 APP = 'make -C src/ios check'
@@ -38,8 +45,9 @@ _NEEDS_A_MAC = (
     'NOTHING landed: this group changes the app (src/ios/), and this machine has no xcodebuild. Land it on a Mac.'
 )
 _UNMERGEABLE = (
-    'NOTHING landed: {names} cannot be merged with main, so it cannot be told whether it changes the app (src/ios/), '
-    'and this machine has no xcodebuild. Fix the conflicts with main, or land it on a Mac.'
+    'NOTHING landed: {names} cannot be merged with {target}, so it cannot be told whether it changes the app '
+    '(src/ios/), '
+    'and this machine has no xcodebuild. Fix the conflicts with {target}, or land it on a Mac.'
 )
 
 type Checker = Callable[[Path, tuple[str, ...]], bool]
@@ -48,7 +56,7 @@ type Checker = Callable[[Path, tuple[str, ...]], bool]
 
 @dataclass(frozen=True)
 class Plan:
-    """What a change needs before it may land."""
+    """What a change needs before it may be proven: the planting is `make prove`'s, not the landing's."""
 
     checks: tuple[str, ...]
     planted: tuple[str, ...]
@@ -72,20 +80,13 @@ def _touches(changed: list[str] | None, *folders: str) -> bool:
     return changed is None or any(path.startswith(folders) for path in changed)
 
 
-def plan(tree: Path, changed: list[str] | None) -> Plan:
-    """The checks a change to these files needs, the slow planting last. marcel-agent's tests start
-    real kit services, and the kit is measured by the scripts in this folder, so each of those two
-    needs both."""
+def plan(changed: list[str] | None) -> tuple[str, ...]:
+    """The checks a landing of these files needs. marcel-agent's tests start real kit services, and the kit
+    is measured by the scripts in this folder, so each of those two needs both. No bug is planted here."""
     kit = _touches(changed, 'src/kit/', 'src/agent/factory/')
     agent = kit or _touches(changed, 'src/agent/')
     app = _touches(changed, 'src/ios/')
-    checks = tuple(compress((KIT, AGENT, APP), (kit, agent, app)))
-    packages = compress(('src/kit', 'src/agent'), (kit, agent))
-    planting = [_planting(tree, package, changed) for package in packages]
-    return Plan(
-        checks + tuple(chain.from_iterable(part.checks for part in planting)),
-        tuple(chain.from_iterable(part.planted for part in planting)),
-    )
+    return tuple(compress((KIT, AGENT, APP), (kit, agent, app)))
 
 
 def _clean_environment() -> dict[str, str]:
@@ -117,19 +118,31 @@ def _git(folder: Path, *words: str) -> str:
     return done.stdout.strip()
 
 
+def newest(folder: Path, branch: str) -> str:
+    """The commit `branch` is at on GitHub, as git fetched it just now."""
+    _git(folder, 'fetch', 'origin', branch)
+    return _git(folder, 'rev-parse', 'FETCH_HEAD')
+
+
+def changed_files(folder: Path, *between: str) -> list[str] | None:
+    """The files, a moved one under both its names. None when git cannot tell."""
+    done = _try_git(folder, 'diff', '--name-only', '--no-renames', '-z', *between)
+    return done.stdout.split('\0')[:-1] if done.returncode == 0 else None
+
+
 @dataclass(frozen=True)
 class Report:
     landed: tuple[str, ...] = ()
     failed: tuple[str, ...] = ()
     clashed: tuple[str, ...] = ()
     unsettled: tuple[str, ...] = ()
-    """Passed, but main kept changing while they were checked."""
-    planted: tuple[str, ...] = ()
-    """Where bugs were planted, for what landed."""
+    """Passed, but `next` kept changing while they were checked."""
+    already: tuple[str, ...] = ()
+    """Already on `next` from an earlier landing: not checked again, not put there again."""
     needs_mac: bool = False
     """The group changes the app, and this machine cannot check that. Nothing of it was tried."""
     unmergeable: tuple[str, ...] = ()
-    """Branches git cannot merge with main, on a machine that cannot check the app. Nothing was tried."""
+    """Branches git cannot merge with `next`, on a machine that cannot check the app. Nothing was tried."""
 
     def __add__(self, other: 'Report') -> 'Report':
         return Report(
@@ -137,42 +150,56 @@ class Report:
             self.failed + other.failed,
             self.clashed + other.clashed,
             self.unsettled + other.unsettled,
-            tuple(dict.fromkeys(self.planted + other.planted)),
+            tuple(dict.fromkeys(self.already + other.already)),
         )
 
     def lines(self) -> list[str]:
         if self.needs_mac:
             return [_NEEDS_A_MAC]
         if self.unmergeable:
-            return [_UNMERGEABLE.format(names=', '.join(self.unmergeable))]
+            return [_UNMERGEABLE.format(names=', '.join(self.unmergeable), target=NEXT)]
         kinds = (
-            ('landed', self.landed),
+            ('landed on next', self.landed),
             ('FAILED the checks', self.failed),
-            ('CLASHES with main or a branch before it', self.clashed),
-            ('NOT landed, main kept changing, try again', self.unsettled),
+            ('CLASHES with next or a branch before it', self.clashed),
+            ('NOT landed, next kept changing, try again', self.unsettled),
+            ('skipped, already on next', self.already),
         )
         lines = [f'{says}: {name}' for says, names in kinds for name in names]
         if self.landed:
-            places = ', '.join(self.planted) or 'no file, none that gets them was changed'
-            lines.append(f'planted bugs in: {places}. The full run on all files is at night.')
+            lines.append('Not on main yet. make prove, then make promote, puts it there.')
         return lines
 
 
 @contextmanager
 def _one_at_a_time(home: Path) -> Generator[None]:
-    """The lock goes by itself when the landing ends, however it ends."""
+    """The lock goes by itself when the landing ends, however it ends. Prove and promote take it too: they
+    use the same folder."""
     with (home / 'marcel-landing.lock').open('w') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit('Another landing is running. Try again when it is done.') from None
+            raise SystemExit('Another landing, proof or promotion is running. Try again when it is done.') from None
         yield
 
 
+_OLD_LANDING = Path('.claude', 'worktrees', 'landing')
+"""Where landings kept their folder until MAR-222. Kairos starts no session where `.claude` differs from main."""
+
+
 def _landing_folder(home: Path) -> Path:
-    tree = home.parent / '.claude' / 'worktrees' / 'landing'
+    """Called with the lock held, so no landing is using the old folder. `home` is git's own folder."""
+    main = home.parent
+    old = main / _OLD_LANDING
+    if old.exists():
+        _git(main, 'worktree', 'remove', '--force', str(old))
+    for folder in (old.parent, old.parent.parent):
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    _git(main, 'worktree', 'prune')
+    tree = home / 'marcel-landing'
     if not tree.exists():
-        _git(home.parent, 'worktree', 'add', '--detach', str(tree))
+        _git(main, 'worktree', 'add', '--detach', str(tree))
     return tree
 
 
@@ -180,10 +207,6 @@ def _landing_folder(home: Path) -> Path:
 class _Landing:
     tree: Path
     check: Checker
-
-    def _newest_main(self) -> str:
-        _git(self.tree, 'fetch', 'origin', 'main')
-        return _git(self.tree, 'rev-parse', 'FETCH_HEAD')
 
     def _merge(self, base: str, branches: Sequence[str]) -> list[str]:
         """The folder at `base` with each branch merged in. Gives back the ones that fit."""
@@ -197,58 +220,65 @@ class _Landing:
                 _git(self.tree, 'merge', '--abort')
         return fits
 
-    def _changed(self, *between: str) -> list[str] | None:
-        """The files, a moved one under both its names. None when git cannot tell."""
-        done = _try_git(self.tree, 'diff', '--name-only', '--no-renames', '-z', *between)
-        return done.stdout.split('\0')[:-1] if done.returncode == 0 else None
-
-    def _merged_tree(self, main: str, branch: str) -> str | None:
-        """The tree of the branch merged onto main. A clash still gives a tree, with the clashing files in
+    def _merged_tree(self, target: str, branch: str) -> str | None:
+        """The tree of the branch merged onto `target`. A clash still gives a tree, with the clashing files in
         it, so the app files that clash are seen too. None when git cannot merge at all."""
         # Two commits, no flag: git's usage line makes --write-tree the default for them, and git 2.43
         # gives the same tree with and without it (MAR-155). The two-commit mode came in git 2.38.
-        written = _try_git(self.tree, 'merge-tree', main, branch).stdout.split()
+        written = _try_git(self.tree, 'merge-tree', target, branch).stdout.split()
         return written[0] if written else None
 
     def _no_mac_here(self, branches: Sequence[str]) -> Report | None:
         """Why the group cannot be checked on this machine, if it cannot. Each branch is looked at on its
-        own: a clash is not in the merged folder. What the branch brings to main decides, not
-        `main...branch`, which picks one of several common points and so counts main's own changes since
+        own: a clash is not in the merged folder. What the branch brings to `next` decides, not
+        `next...branch`, which picks one of several common points and so counts next's own changes since
         then as the branch's."""
         if shutil.which('xcodebuild'):
             return None
-        main = self._newest_main()
+        target = newest(self.tree, NEXT)
         unmergeable = []
         for branch in branches:
-            tree = self._merged_tree(main, branch)
+            tree = self._merged_tree(target, branch)
             if tree is None:
                 unmergeable.append(branch)
-            elif _touches(self._changed(main, tree), 'src/ios/'):
+            elif _touches(changed_files(self.tree, target, tree), 'src/ios/'):
                 return Report(needs_mac=True)
         return Report(unmergeable=tuple(unmergeable)) if unmergeable else None
 
     def _push(self, base: str) -> bool:
-        """What was checked goes to main. Words that came to main meanwhile are taken in first."""
-        newest = self._newest_main()
-        if newest != base and (
-            plan(self.tree, self._changed(base, newest)).checks
-            or _try_git(self.tree, 'merge', '-m', 'Land on the newest main', newest).returncode != 0
+        """What was checked goes to `next`. Words that came to next meanwhile are taken in first."""
+        newer = newest(self.tree, NEXT)
+        if newer != base and (
+            plan(changed_files(self.tree, base, newer))
+            or _try_git(self.tree, 'merge', '-m', f'Land on the newest {NEXT}', newer).returncode != 0
         ):
             return False
-        return _try_git(self.tree, 'push', 'origin', 'HEAD:main').returncode == 0
+        return _try_git(self.tree, 'push', 'origin', f'HEAD:refs/heads/{NEXT}').returncode == 0
 
     def together(self, branches: Sequence[str]) -> Report:
-        """One check for all of them. If it fails, each one that fits is reported as failed."""
+        """One check for all of them. If it fails, each one that fits is reported as failed. A branch that is
+        already on next is skipped and named: a landing started again after it broke off does no harm."""
+        todo, already = list(branches), ()
         for _ in range(_TRIES):
-            base = self._newest_main()
-            fits = self._merge(base, branches)
-            clashed = tuple(branch for branch in branches if branch not in fits)
-            needed = plan(self.tree, self._changed(f'{base}..HEAD'))
-            if needed.checks and not self.check(self.tree, needed.checks):
-                return Report(failed=tuple(fits), clashed=clashed)
+            base = newest(self.tree, NEXT)
+            todo, already = self._not_on(base, branches)
+            if not todo:
+                return Report(already=already)
+            fits = self._merge(base, todo)
+            clashed = tuple(branch for branch in todo if branch not in fits)
+            needed = plan(changed_files(self.tree, f'{base}..HEAD'))
+            if needed and not self.check(self.tree, needed):
+                return Report(failed=tuple(fits), clashed=clashed, already=already)
             if self._push(base):
-                return Report(landed=tuple(fits), clashed=clashed, planted=needed.planted)
-        return Report(unsettled=tuple(branches))
+                return Report(landed=tuple(fits), clashed=clashed, already=already)
+        return Report(unsettled=tuple(todo), already=already)
+
+    def _not_on(self, base: str, branches: Sequence[str]) -> tuple[list[str], tuple[str, ...]]:
+        """The branches still to land, and the ones already on `base`."""
+        already = tuple(
+            b for b in branches if _try_git(self.tree, 'merge-base', '--is-ancestor', b, base).returncode == 0
+        )
+        return [b for b in branches if b not in already], already
 
     def land(self, branches: Sequence[str]) -> Report:
         if refused := self._no_mac_here(branches):
@@ -256,13 +286,18 @@ class _Landing:
         report = self.together(branches)
         if len(report.failed) > 1:
             alone = [self.together([branch]) for branch in report.failed]
-            return sum(alone, Report(clashed=report.clashed))
+            return sum(alone, Report(clashed=report.clashed, already=report.already))
         return report
+
+
+def home_of(start: Path) -> Path:
+    """git's own folder of the copy of the repository `start` is in: the same for every copy."""
+    return Path(_git(start, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
 
 
 def land_branches(start: Path, branches: Sequence[str], check: Checker) -> Report:
     """`start`: any folder in any copy of the repository."""
-    home = Path(_git(start, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    home = home_of(start)
     for branch in branches:
         if _try_git(home, 'rev-parse', f'refs/heads/{branch}').returncode != 0:
             raise SystemExit(f'There is no branch called {branch}.')
@@ -270,16 +305,28 @@ def land_branches(start: Path, branches: Sequence[str], check: Checker) -> Repor
         return _Landing(_landing_folder(home), check).land(branches)
 
 
+def fetch_from_github(folder: Path, branches: Sequence[str]) -> None:
+    """Each branch as GitHub has it now, into this copy, so a branch built on another machine can land here."""
+    for branch in branches:
+        _git(folder, 'fetch', '--no-tags', 'origin', f'+refs/heads/{branch}:refs/heads/{branch}')
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument('branches', nargs='+')
-    branches = parser.parse_args(argv).branches
+    parser.add_argument('branches', nargs='*')
+    asked = parser.parse_args(argv).branches
+    # Kairos starts the landing with KAIROS_BRANCHES, a space-separated list. Then the branches are fetched here first.
+    branches = asked or os.environ.get('KAIROS_BRANCHES', '').split()
+    if not branches:
+        parser.error('name the branches to land, or set KAIROS_BRANCHES')
     # Not mutated: without a folder, git runs in this same one.
     here = Path.cwd()  # pragma: no mutate
+    if not asked:
+        fetch_from_github(here, branches)  # pragma: no mutate
     report = land_branches(here, branches, run_checks)  # pragma: no mutate
     for line in report.lines():
         print(line)  # noqa: T201
-    return 0 if len(report.landed) == len(branches) else 1
+    return 0 if len(report.landed) + len(report.already) == len(branches) else 1
 
 
 if __name__ == '__main__':  # pragma: no cover
