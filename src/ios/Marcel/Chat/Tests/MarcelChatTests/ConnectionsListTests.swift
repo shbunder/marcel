@@ -34,7 +34,9 @@ final class ConnectionsListTests: XCTestCase {
         XCTAssertEqual(model.subtitle, "Only Juno uses your sign-ins.")
     }
 
-    func testGroupsComeInTheSpecsOrderEachOnlyWhenItHasAConnectionRowsInTheAnswersOrder() async {
+    /// MAR-210: at most three groups, Needs you, On and Available, each only when it has a connection, rows in the
+    /// answer's order. What is not for this member (only for the owner, not for children) is not shown at all.
+    func testThreeGroupsAtMostAndWhatIsNotForThisMemberIsNotShown() async {
         let model = await loaded([
             Sample.make("kids", .notForChildren),
             Sample.make("admin", .ownerOnly),
@@ -46,13 +48,16 @@ final class ConnectionsListTests: XCTestCase {
             Sample.make("photos", .off),
         ])
 
-        XCTAssertEqual(model.groups.map(\.label), [
-            "Needs you", "On", "Switch on", "Waiting for the owner", "Only for the owner", "Not for children",
-        ])
+        XCTAssertEqual(model.groups.map(\.label), ["Needs you", "On", "Available"])
         XCTAssertEqual(model.groups.map { $0.rows.map(\.id) }, [
-            ["bank"], ["media", "notes"], ["vault", "photos"], ["mail"], ["admin"], ["kids"],
+            ["bank"], ["media", "notes"], ["mail", "vault", "photos"],
         ])
-        XCTAssertEqual(model.groups.map(\.isNeedsYou), [true, false, false, false, false, false])
+        XCTAssertEqual(model.groups.map(\.isNeedsYou), [true, false, false])
+    }
+
+    func testAListOfOnlyWhatIsNotForThisMemberShowsNoGroup() async {
+        let model = await loaded([Sample.make("admin", .ownerOnly), Sample.make("kids", .notForChildren)])
+        XCTAssertEqual(model.groups, [])
     }
 
     func testEachRowsSecondLineAndRightSide() async {
@@ -62,19 +67,15 @@ final class ConnectionsListTests: XCTestCase {
             Sample.make("notes", .on),
             Sample.make("vault", .off),
             Sample.make("mail", .waitingForOwner),
-            Sample.make("admin", .ownerOnly),
-            Sample.make("kids", .notForChildren),
         ])
         let rows = model.groups.flatMap(\.rows)
 
         XCTAssertEqual(rows.map(\.secondLine), [
             "Stopped on 12 December", "No sign-in needed", "About notes", "About vault",
-            "The owner sets it up for the family first", "For the person who runs Marcel at home",
-            "For the adults in the family",
+            "The owner sets it up for the family first",
         ])
-        XCTAssertEqual(rows.map(\.trailing), [.signIn, .chevron, .chevron, .chevron, .chevron, .nothing, .nothing])
-        XCTAssertEqual(rows.map(\.isAvailable), [true, true, true, true, true, false, false])
-        XCTAssertEqual(rows.map(\.isDimmed), [false, false, false, false, false, true, true])
+        XCTAssertEqual(rows.map(\.trailing), [.signIn, .chevron, .chevron, .chevron, .chevron])
+        XCTAssertEqual(rows.map(\.isDimmed), [false, false, false, false, false])
     }
 
     func testAStopWithoutATimeSaysStopped() async {
@@ -82,21 +83,22 @@ final class ConnectionsListTests: XCTestCase {
         XCTAssertEqual(model.groups.first?.rows.first?.secondLine, "Stopped")
     }
 
-    func testAnUnknownStateOrKindIsAGreyedRowWithItsDescriptionThatStillOpens() async {
+    /// A connection this version does not understand comes last under Available, greyed, and still opens: its page
+    /// says to update the app. One that is not for this member stays hidden, understood or not.
+    func testAnUnknownStateOrKindIsAGreyedRowAtTheEndOfAvailableThatStillOpens() async {
         let model = await loaded([
-            Sample.make("vault", .off),
             Sample.make("paused", .unknown("paused")),
+            Sample.make("vault", .off),
             Sample.make("passkey", .off, kind: .unknown("passkey")),
             Sample.make("kids", .notForChildren, kind: .unknown("passkey")),
         ])
 
-        XCTAssertEqual(model.groups.map(\.label), ["Switch on", "Not for children", nil])
-        let last = model.groups.last!.rows
-        XCTAssertEqual(last.map(\.id), ["paused", "passkey"])
-        XCTAssertEqual(last.map(\.secondLine), ["About paused", "About passkey"])
-        XCTAssertEqual(last.map(\.isDimmed), [true, true])
-        XCTAssertEqual(last.map(\.isAvailable), [true, true])
-        XCTAssertEqual(last.map(\.trailing), [.chevron, .chevron])
+        XCTAssertEqual(model.groups.map(\.label), ["Available"])
+        let rows = model.groups.last!.rows
+        XCTAssertEqual(rows.map(\.id), ["vault", "paused", "passkey"])
+        XCTAssertEqual(rows.map(\.secondLine), ["About vault", "About paused", "About passkey"])
+        XCTAssertEqual(rows.map(\.isDimmed), [false, true, true])
+        XCTAssertEqual(rows.map(\.trailing), [.chevron, .chevron, .chevron])
     }
 
     func testTheIconIsTheNamedSymbolOrAPlugWhenMissingOrUnknown() {
@@ -144,7 +146,7 @@ final class ConnectionsListTests: XCTestCase {
         client.listIs([Sample.vault])
         await model.load()
         XCTAssertEqual(model.phase, .loaded)
-        XCTAssertEqual(model.groups.map(\.label), ["Switch on"])
+        XCTAssertEqual(model.groups.map(\.label), ["Available"])
     }
 
     func testAnotherRefusalShowsItsOwnSentence() async {

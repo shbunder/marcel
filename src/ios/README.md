@@ -141,6 +141,11 @@ VoiceOver on the avatar, "Juno is out of reach" when a message was not answered.
 it is Marcel. "Marcel" stays the name of the app and of the family's home server: the welcome and lock screens,
 "the person who runs Marcel at home", "Marcel's server".
 
+A small mark of three pixel dots on the avatar's lower right says it opens a menu (MAR-210); it turns orange when a
+connection needs the member, and VoiceOver then says "1 connection needs you". VoiceOver's hint on the avatar: "Opens
+the menu: your connections, settings and this phone". The connections are loaded when the conversation opens, so the
+mark is right before the menu is opened.
+
 Tapping the avatar opens a sheet, only as tall as what is in it: at the top the avatar and the assistant's name with
 a close button, then one card with four rows, each with a small sign and a grey second line. "Connections" (see
 below), "Settings", "This phone" (the backend's address, and since when it is paired) and "Disconnect this phone" ("You need a
@@ -181,10 +186,10 @@ has no code for any one connection: every screen is drawn from the backend's `GE
 connection added on the home server shows up without an app update. The screens follow Kairos's design page `design/experience`,
 "Building the connection screens (KIT-4b)", word for word:
 
-- **The list**, grouped: Needs you, On, Switch on, Waiting for the owner, Only for the owner, Not for children. Each
-  group shows only when it has a connection; rows keep the answer's order. Each row has the connection's icon (an Apple
-  SF Symbol; a plain plug when there is none or the phone does not have it). The last two groups are greyed and cannot
-  be tapped. The list loads each time it opens and on pull down. While loading: a small spinner. None: "No connections
+- **The list**, in at most three groups (MAR-210): Needs you, On, and Available (off, or waiting for the owner).
+  What is not for this member (only for the owner, not for children) is not shown. Each group shows only when it has
+  a connection; rows keep the answer's order. Each row has the connection's icon (an Apple SF Symbol; a plain plug
+  when there is none or the phone does not have it). The list loads each time it opens and on pull down. While loading: a small spinner. None: "No connections
   yet. The person who runs Marcel at home adds them." Out of reach: an amber box and "Try again".
 - **One connection**, per state: off (what it does, how you sign in, "Switch on and sign in"), on (what was given,
   never the values; "Sign in again" and "Switch off"), stopped (when and why, "Sign in again"), waiting for the owner.
@@ -195,7 +200,7 @@ connection added on the home server shows up without an app update. The screens 
   outlines them. After a sign-in that works: the avatar, "<name> is on", and "Back to the conversation".
 - **Switch off** asks first, in a sheet: "Keep it on", "Switch off", or "Switch off and forget what Marcel learned".
   The owner of a family connection gets "Switch off for everyone" instead.
-- A state or sign-in kind this version does not know shows greyed, last in the list, and its screen says "This version
+- A state or sign-in kind this version does not know shows greyed, last under Available, and its screen says "This version
   of the app cannot switch it on yet." It never stops the list from loading.
 
 What a member types to sign in is sent once. The app does not log or store it, and it clears the fields after a

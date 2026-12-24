@@ -55,7 +55,8 @@ final class VoiceOverTests: XCTestCase {
     func testTheAvatarIsOneButtonWithTheAssistantsName() {
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil) {})
         XCTAssertEqual(found.map(\.label), ["Juno"])
-        XCTAssertEqual(found.first?.hint, "Shows your connections, settings and this phone")
+        XCTAssertEqual(found.first?.hint, "Opens the menu: your connections, settings and this phone")
+        XCTAssertEqual(found.first?.value, "")
         XCTAssertEqual(found.first?.isButton, true)
         XCTAssertEqual(found.first?.isHeader, true)
     }
@@ -72,5 +73,16 @@ final class VoiceOverTests: XCTestCase {
     func testTheAvatarReadsItsStatusWordOnce() {
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .thinking, word: "answering") {})
         XCTAssertEqual(found.map(\.label), ["Juno, answering"])
+    }
+
+    /// MAR-210: when a connection needs the member, the avatar says so, as its orange mark shows it.
+    func testTheAvatarSaysHowManyConnectionsNeedTheMember() {
+        for (count, said) in [(1, "1 connection needs you"), (2, "2 connections need you")] {
+            let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil,
+                                                                    needsYou: count) {})
+            XCTAssertEqual(found.map(\.label), ["Juno"])
+            XCTAssertEqual(found.first?.value, said)
+            XCTAssertEqual(found.first?.hint, "Opens the menu: your connections, settings and this phone")
+        }
     }
 }

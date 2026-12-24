@@ -96,38 +96,36 @@ public final class ConnectionsModel {
         }
     }
 
-    /// The groups in the spec's order, each only when it has a connection, rows in the answer's order. Connections
-    /// this version does not understand come last, under no label, greyed.
+    /// At most three groups (MAR-210): Needs you, On, Available, each only when it has a connection, rows in the
+    /// answer's order. What is not for this member (only for the owner, not for children) is not shown at all.
+    /// Connections this version does not understand come last under Available, greyed: their page says to update.
     public var groups: [ConnectionGroup] {
-        let order: [(Connection.State?, String?)] = [
-            (.stopped, "Needs you"), (.on, "On"), (.off, "Switch on"),
-            (.waitingForOwner, "Waiting for the owner"), (.ownerOnly, "Only for the owner"),
-            (.notForChildren, "Not for children"), (nil, nil),
-        ]
-        return order.compactMap { state, label in
-            let rows = connections.filter { Self.group(of: $0) == state }.map { row($0) }
-            return rows.isEmpty ? nil : ConnectionGroup(label: label, isNeedsYou: state == .stopped, rows: rows)
+        let shown = connections.filter { Self.group(of: $0) != nil }
+        let order: [(Group, String)] = [(.needsYou, "Needs you"), (.on, "On"), (.available, "Available")]
+        return order.compactMap { group, label in
+            let inGroup = shown.filter { Self.group(of: $0) == group }
+            let rows = (inGroup.filter(\.isUnderstood) + inGroup.filter { !$0.isUnderstood }).map { row($0) }
+            return rows.isEmpty ? nil : ConnectionGroup(label: label, isNeedsYou: group == .needsYou, rows: rows)
         }
     }
 
-    /// Which group a connection is listed under; nil for the last, unlabelled one.
-    private static func group(of connection: Connection) -> Connection.State? {
+    private enum Group { case needsYou, on, available }
+
+    /// Which group a connection is listed under; nil when it is not for this member.
+    private static func group(of connection: Connection) -> Group? {
         switch connection.state {
-        case .ownerOnly, .notForChildren: connection.state
-        case _ where !connection.isUnderstood: nil
-        default: connection.state
+        case .ownerOnly, .notForChildren: nil
+        case _ where !connection.isUnderstood: .available
+        case .stopped: .needsYou
+        case .on: .on
+        default: .available
         }
     }
 
     private func row(_ connection: Connection) -> ConnectionRow {
-        let closed = connection.state == .ownerOnly || connection.state == .notForChildren
         let second: String
         let trailing: ConnectionRow.Trailing
         switch connection.state {
-        case .ownerOnly:
-            (second, trailing) = ("For the person who runs Marcel at home", .nothing)
-        case .notForChildren:
-            (second, trailing) = ("For the adults in the family", .nothing)
         case _ where !connection.isUnderstood:
             (second, trailing) = (connection.description, .chevron)
         case .stopped:
@@ -139,8 +137,8 @@ public final class ConnectionsModel {
         default:
             (second, trailing) = (connection.description, .chevron)
         }
-        return ConnectionRow(connection: connection, secondLine: second, trailing: trailing, isAvailable: !closed,
-                             isDimmed: closed || !connection.isUnderstood)
+        return ConnectionRow(connection: connection, secondLine: second, trailing: trailing,
+                             isDimmed: !connection.isUnderstood)
     }
 
     // MARK: One connection
@@ -181,13 +179,12 @@ public final class ConnectionsModel {
 
 /// One group of the list: a small grey label in the pixel font, and its rows in one rounded card.
 public struct ConnectionGroup: Equatable, Identifiable, Sendable {
-    /// Nil for the connections this version does not understand.
-    public var label: String?
+    public var label: String
     /// "Needs you" has a small amber square before its label.
     public var isNeedsYou: Bool
     public var rows: [ConnectionRow]
 
-    public var id: String { label ?? "" }
+    public var id: String { label }
 }
 
 /// One row: the icon, the name in semibold, a grey second line, and what is on the right.
@@ -196,14 +193,11 @@ public struct ConnectionRow: Equatable, Identifiable, Sendable {
         /// A small "Sign in" button, for a stopped connection.
         case signIn
         case chevron
-        case nothing
     }
 
     public var connection: Connection
     public var secondLine: String
     public var trailing: Trailing
-    /// Whether it can be tapped. VoiceOver says "not available" when not.
-    public var isAvailable: Bool
     /// Shown at 60% strength.
     public var isDimmed: Bool
 

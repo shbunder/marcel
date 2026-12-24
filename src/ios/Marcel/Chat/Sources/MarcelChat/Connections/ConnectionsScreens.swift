@@ -87,7 +87,7 @@ struct ConnectionsListContent: View {
             case .loaded:
                 ForEach(model.groups) { group in
                     VStack(alignment: .leading, spacing: 8) {
-                        if let label = group.label { GroupLabel(text: label, needsYou: group.isNeedsYou) }
+                        GroupLabel(text: group.label, needsYou: group.isNeedsYou)
                         RowCard(items: group.rows) { row in ConnectionRowView(row: row, open: open) }
                     }
                 }
@@ -120,9 +120,7 @@ struct ConnectionRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!row.isAvailable)
             .accessibilityElement(children: .combine)
-            .accessibilityValue(row.isAvailable ? "" : "not available")
         } second: {
             if row.trailing == .signIn {
                 Button { open(.form(row.id)) } label: {
