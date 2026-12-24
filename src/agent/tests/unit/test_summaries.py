@@ -852,6 +852,20 @@ def test_no_day_is_made_up_when_no_message_the_member_sent_has_a_time() -> None:
     assert last_sent(_exchanges(2, sent_last=10)) is None
 
 
+# 25 hours apart, so their dates always differ: the computer's own zone can never pass for both.
+@pytest.mark.parametrize('timezone', ['Pacific/Kiritimati', 'Pacific/Pago_Pago'])
+async def test_the_summarys_today_is_the_day_where_the_family_lives(timezone: str) -> None:
+    model = StandIn()
+    settings = GPT_5.model_copy(update={'timezone': timezone})
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=_answering(model)):
+        await agent.run('the new message', message_history=_exchanges(10, sent_last=270_000), deps=ANN)
+
+    now = model.answered[0][-1].timestamp
+    assert now is not None
+    assert _texts(model.summaries[0]).endswith(f'Today is {_day(now.astimezone(ZoneInfo(timezone)))}.')
+
+
 async def test_the_summary_is_told_the_day_and_the_date_of_each_message() -> None:
     """MAR-157: "21 March" said in December is next year's, which only somebody who knows the day can tell."""
     model = StandIn()
