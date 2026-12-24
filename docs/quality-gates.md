@@ -95,6 +95,12 @@ One planted bug that is not caught fails its job, and so the night; the other jo
 one job of 10 to 16 minutes. The number of jobs is written only in `check.yml`: a longer or shorter list there
 is all it takes, and every file is still in one group.
 
+As one job the night took 107 minutes on 18 December 2026, 236 on the 21st and 204 on the 23rd. In 6 groups the
+heaviest is expected to take about 100 minutes. That is an estimate from a sample of planted bugs, not a
+measured night; the measured time of each job comes here once `check.yml` runs the groups. Each job
+first runs the tests up to twice, one at a time, before it plants a bug, so twice as many jobs do not take half
+the time.
+
 The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
 lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
 on a Mac. To see what a branch brings to main, the landing merges it onto the newest main with
