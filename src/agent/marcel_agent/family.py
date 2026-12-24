@@ -26,9 +26,10 @@ Role = Literal['owner', 'parent', 'member']
 Tone = Literal['plain', 'warm', 'playful']
 
 _LONGEST_ASSISTANT_NAME = 30
-# The app's code for an avatar: the animal, its temperament and its colours. Which animals there are
-# is the app's to know, so a new one needs no new server.
-_AVATAR = re.compile(r'[a-z]{1,20}-[0-9a-z]{4}-[0-9a-z]{4}')
+# The app's code for an avatar: the animal's name. Which animals there are is the app's to know, so a new
+# one needs no new server. The groups after it are of codes from before the ready-made animals: a family
+# file can still hold one, and the app shows its stand-in for it.
+_AVATAR = re.compile(r'[a-z]{1,20}(-[0-9a-z]{4}-[0-9a-z]{4})?')
 # Control characters, and the two Unicode characters that end a line or a paragraph.
 _NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
 
@@ -90,7 +91,7 @@ class Assistant:
         object.__setattr__(self, 'name', _assistant_name(self.name))
         _tone(self.tone)
         if self.avatar is not None and not _AVATAR.fullmatch(self.avatar):
-            raise ValueError('an avatar is a code like giraffe-00k8-0jeq')
+            raise ValueError('an avatar is a code like giraffe')
 
     def changed(self, *, name: str | None = None, tone: str | None = None, avatar: str | None = None) -> 'Assistant':
         """This assistant with what is given changed. What is not given stays as it was."""

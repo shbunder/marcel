@@ -439,6 +439,15 @@ class Tester:
             raise Failed(f'"{words}" is not on screen after {timeout:g} s.\n{self.on_screen()}')
         return found
 
+    def see_animal(self, animal: str) -> None:
+        """Waits until this animal is the one shown, in words: "A golden lion with a bandana"."""
+
+        def shown(elements: list[hands.Element]) -> Optional[hands.Element]:
+            return next((e for e in elements if e.label.startswith(("A ", "An ")) and animal in e.label), None)
+
+        if self.look_for(shown, 10.0) is None:
+            raise Failed(f"The animal shown is not the {animal}.\n{self.on_screen()}")
+
     def phone_answers(self, *parts: str) -> None:
         """The phone tells the backend all of this, within IN_TIME seconds by the clock. Does not look at the screen:
         on a busy Mac one look can take longer than that."""
@@ -652,7 +661,7 @@ def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
     animal = t.tap_first("Take the ")
-    t.see(f"{'An' if animal[0] in 'aeiou' else 'A'} {animal}")
+    t.see_animal(animal)
     t.tap("This is my Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -1038,7 +1047,7 @@ JOURNEYS = [
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
-        'Take the gold duck, name it Juno, choose Playful, then open Settings',
+        'Take one of the three other animals, name it Juno, choose Playful, then open Settings',
         '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
     ),
     Journey(
