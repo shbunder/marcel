@@ -70,6 +70,11 @@ def day_and_month(at: datetime, language: Language) -> str:
     return f'{weekday(at, language)} {at.day} {month}'
 
 
+def day_and_month_in_both(at: datetime) -> Said:
+    """A day without its year in both languages, for a sentence written before anyone asks in which."""
+    return Said(day_and_month(at, ENGLISH), day_and_month(at, DUTCH))
+
+
 def day(at: datetime, language: Language) -> str:
     """A day in plain words: "Monday 21 December 2026", or "maandag 21 december 2026"."""
     return f'{day_and_month(at, language)} {at.year}'
