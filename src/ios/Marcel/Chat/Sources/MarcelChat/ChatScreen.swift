@@ -129,7 +129,7 @@ public struct ChatScreen: View {
             .listStyle(.plain)
             .overlay(alignment: .top) {
                 if model.earlierFailed {
-                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: "Older messages did not load. Try again") }
+                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: String(localized: "Older messages did not load. Try again", bundle: .module)) }
                         .buttonStyle(.plain)
                         .padding(.top, FeedMetrics.avatar)
                 }
@@ -270,7 +270,7 @@ struct ChatAvatarButton: View {
         // One button in words for VoiceOver. Without it, VoiceOver tools find the avatar's own "Marcel is free" and the
         // status word inside the button, as buttons of their own.
         .accessibilityRepresentation { Button(word.map { "\(name), \($0)" } ?? name, action: open) }
-        .accessibilityHint("Shows your connections, settings and this phone")
+        .accessibilityHint(String(localized: "Shows your connections, settings and this phone", bundle: .module))
         .accessibilityAddTraits(.isHeader)
     }
 }

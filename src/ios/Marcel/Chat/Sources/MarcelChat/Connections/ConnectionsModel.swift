@@ -40,15 +40,17 @@ public final class ConnectionsModel {
         self.calendar = calendar
     }
 
-    public let title = "Connections"
+    public var title: String { String(localized: "Connections", bundle: .module) }
 
     public var subtitle: String {
         assistantName == Assistant.marcel.name
-            ? "Only your Marcel uses your sign-ins."
-            : "Only \(assistantName) uses your sign-ins."
+            ? String(localized: "Only your Marcel uses your sign-ins.", bundle: .module)
+            : String(localized: "Only \(assistantName) uses your sign-ins.", bundle: .module)
     }
 
-    public let emptySentence = "No connections yet. The person who runs Marcel at home adds them."
+    public var emptySentence: String {
+        String(localized: "No connections yet. The person who runs Marcel at home adds them.", bundle: .module)
+    }
 
     /// Loads the list. A list already shown stays until the new answer replaces it.
     public func load() async {
@@ -90,9 +92,9 @@ public final class ConnectionsModel {
     /// Under "Connections" in the sheet behind the avatar.
     public var sheetLine: String {
         switch needsYou {
-        case 0: "Your sign-ins"
-        case 1: "1 needs signing in again"
-        case let count: "\(count) need signing in again"
+        case 0: String(localized: "Your sign-ins", bundle: .module)
+        case 1: String(localized: "1 needs signing in again", bundle: .module)
+        case let count: String(localized: "\(count) need signing in again", bundle: .module)
         }
     }
 
@@ -100,9 +102,11 @@ public final class ConnectionsModel {
     /// this version does not understand come last, under no label, greyed.
     public var groups: [ConnectionGroup] {
         let order: [(Connection.State?, String?)] = [
-            (.stopped, "Needs you"), (.on, "On"), (.off, "Switch on"),
-            (.waitingForOwner, "Waiting for the owner"), (.ownerOnly, "Only for the owner"),
-            (.notForChildren, "Not for children"), (nil, nil),
+            (.stopped, String(localized: "Needs you", bundle: .module)), (.on, String(localized: "On", bundle: .module)),
+            (.off, String(localized: "Switch on", bundle: .module)),
+            (.waitingForOwner, String(localized: "Waiting for the owner", bundle: .module)),
+            (.ownerOnly, String(localized: "Only for the owner", bundle: .module)),
+            (.notForChildren, String(localized: "Not for children", bundle: .module)), (nil, nil),
         ]
         return order.compactMap { state, label in
             let rows = connections.filter { Self.group(of: $0) == state }.map { row($0) }
@@ -125,17 +129,17 @@ public final class ConnectionsModel {
         let trailing: ConnectionRow.Trailing
         switch connection.state {
         case .ownerOnly:
-            (second, trailing) = ("For the person who runs Marcel at home", .nothing)
+            (second, trailing) = (String(localized: "For the person who runs Marcel at home", bundle: .module), .nothing)
         case .notForChildren:
-            (second, trailing) = ("For the adults in the family", .nothing)
+            (second, trailing) = (String(localized: "For the adults in the family", bundle: .module), .nothing)
         case _ where !connection.isUnderstood:
             (second, trailing) = (connection.description, .chevron)
         case .stopped:
             (second, trailing) = (ConnectionPage.stoppedOn(connection, calendar), .signIn)
         case .on where connection.signIn.kind == .none:
-            (second, trailing) = ("No sign-in needed", .chevron)
+            (second, trailing) = (String(localized: "No sign-in needed", bundle: .module), .chevron)
         case .waitingForOwner:
-            (second, trailing) = ("The owner sets it up for the family first", .chevron)
+            (second, trailing) = (String(localized: "The owner sets it up for the family first", bundle: .module), .chevron)
         default:
             (second, trailing) = (connection.description, .chevron)
         }

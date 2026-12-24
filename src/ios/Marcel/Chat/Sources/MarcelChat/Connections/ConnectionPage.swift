@@ -58,8 +58,10 @@ public struct ConnectionPage: Equatable, Sendable {
     /// Top to bottom. For a connection that is on, side by side.
     public var buttons: [Button]
 
-    public static let lock = "Your sign-in goes straight to your family's Marcel at home and is kept locked there. "
-        + "The AI never sees it."
+    public static var lock: String {
+        String(localized: "Your sign-in goes straight to your family's Marcel at home and is kept locked there. The AI never sees it.",
+               bundle: .module)
+    }
 
     public init(_ connection: Connection, assistant: String, calendar: Calendar) {
         let name = connection.name
@@ -68,64 +70,75 @@ public struct ConnectionPage: Equatable, Sendable {
         let own = fields.filter { $0.per != .family }
         title = name
         subtitle = connection.description
-        tools = connection.reads.map { ToolRow(summary: $0.summary, how: "Without asking") }
-            + connection.writes.map { ToolRow(summary: $0.summary, how: "Asks you first") }
+        tools = connection.reads.map { ToolRow(summary: $0.summary, how: String(localized: "Without asking", bundle: .module)) }
+            + connection.writes.map { ToolRow(summary: $0.summary, how: String(localized: "Asks you first", bundle: .module)) }
         buttons = []
 
         guard connection.isUnderstood else {
-            body = .notInThisVersion("This version of the app cannot switch it on yet.")
+            body = .notInThisVersion(String(localized: "This version of the app cannot switch it on yet.", bundle: .module))
             return
         }
         switch connection.state {
         case .off where connection.signIn.kind == .oauth:
-            body = .off(signing: Line(title: "At \(name) itself",
-                                      detail: "In a secure window. \(assistant) never sees your password"),
-                        lock: Self.lock, laterNote: "Signing in at \(name) comes in a later version.")
-            buttons = [Button(title: "Switch on and continue to \(name)", action: .none, isMain: true,
+            body = .off(signing: Line(title: String(localized: "At \(name) itself", bundle: .module),
+                                      detail: String(localized: "In a secure window. \(assistant) never sees your password",
+                                                     bundle: .module)),
+                        lock: Self.lock,
+                        laterNote: String(localized: "Signing in at \(name) comes in a later version.", bundle: .module))
+            buttons = [Button(title: String(localized: "Switch on and continue to \(name)", bundle: .module), action: .none,
+                              isMain: true,
                               isEnabled: false)]
         case .off:
-            body = .off(signing: Line(title: "You fill in", detail: Self.joined(fields.map(\.label))),
+            body = .off(signing: Line(title: String(localized: "You fill in", bundle: .module), detail: Self.joined(fields.map(\.label))),
                         lock: Self.lock, laterNote: nil)
-            buttons = [Button(title: family.isEmpty ? "Switch on and sign in" : "Set up for the family",
+            buttons = [Button(title: family.isEmpty ? String(localized: "Switch on and sign in", bundle: .module) : String(localized: "Set up for the family", bundle: .module),
                               action: .openForm, isMain: true)]
         case .on:
             body = .on(given: own.map(Self.given), family: family.map(Self.given))
             switch connection.signIn.kind {
             case .form:
-                buttons = [Button(title: own.isEmpty ? "Change" : "Sign in again", action: .openForm, isMain: false),
-                           Button(title: "Switch off", action: .switchOff, isMain: false)]
+                buttons = [Button(title: own.isEmpty ? String(localized: "Change", bundle: .module) : String(localized: "Sign in again", bundle: .module), action: .openForm,
+                                  isMain: false),
+                           Button(title: Self.switchOff, action: .switchOff, isMain: false)]
             case .oauth:
-                buttons = [Button(title: "Switch off", action: .switchOff, isMain: false)]
+                buttons = [Button(title: Self.switchOff, action: .switchOff, isMain: false)]
             default:
                 break
             }
         case .stopped:
             subtitle = Self.stoppedOn(connection, calendar)
-            body = .stopped(bold: "\(name) stopped working: \(Self.sentence(connection.stopped?.reason ?? ""))",
-                            text: "That happens when a password was changed or withdrawn.",
-                            note: "Until you sign in again, \(assistant) cannot use \(name). Nothing was lost.")
-            buttons = [Button(title: "Sign in again", action: .openForm, isMain: true),
-                       Button(title: "Switch off", action: .switchOff, isMain: false)]
+            let reason = Self.sentence(connection.stopped?.reason ?? "")
+            body = .stopped(bold: String(localized: "\(name) stopped working: \(reason)", bundle: .module),
+                            text: String(localized: "That happens when a password was changed or withdrawn.", bundle: .module),
+                            note: String(localized: "Until you sign in again, \(assistant) cannot use \(name). Nothing was lost.",
+                                         bundle: .module))
+            buttons = [Button(title: String(localized: "Sign in again", bundle: .module), action: .openForm, isMain: true),
+                       Button(title: Self.switchOff, action: .switchOff, isMain: false)]
         case .waitingForOwner:
-            subtitle = "Not set up yet"
-            body = .waiting(text: "\(name) is not set up for your family yet. The owner does that once, for "
-                                + "everyone. After that you can switch it on here.",
-                            lock: "There is nothing for you to fill in.")
+            subtitle = String(localized: "Not set up yet", bundle: .module)
+            body = .waiting(text: String(localized: "\(name) is not set up for your family yet. The owner does that once, for everyone. After that you can switch it on here.",
+                                         bundle: .module),
+                            lock: String(localized: "There is nothing for you to fill in.", bundle: .module))
         case .ownerOnly:
-            body = .notAvailable("For the person who runs Marcel at home")
+            body = .notAvailable(String(localized: "For the person who runs Marcel at home", bundle: .module))
         case .notForChildren, .unknown:
-            body = .notAvailable("For the adults in the family")
+            body = .notAvailable(String(localized: "For the adults in the family", bundle: .module))
         }
     }
 
+    private static var switchOff: String { String(localized: "Switch off", bundle: .module) }
+
     private static func given(_ field: Connection.Field) -> Given {
-        Given(label: field.label, value: field.secret ? "Kept locked" : "Given")
+        Given(label: field.label, value: field.secret ? String(localized: "Kept locked", bundle: .module)
+                                                      : String(localized: "Given", bundle: .module))
     }
 
     /// "A", "A and B", "A, B and C".
     static func joined(_ words: [String]) -> String {
         guard words.count > 1 else { return words.first ?? "" }
-        return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
+        let first = words.dropLast().joined(separator: ", ")
+        let last = words[words.count - 1]
+        return String(localized: "\(first) and \(last)", bundle: .module)
     }
 
     /// Words from a service standing on their own: a capital first, a full stop last. A first word with a capital further
@@ -141,15 +154,16 @@ public struct ConnectionPage: Equatable, Sendable {
         return ".!?".contains(last) ? text : text + "."
     }
 
-    /// "Stopped on 12 December", in the phone's time zone; "Stopped" when the time is not known.
+    /// "Stopped on 12 December", in the phone's time zone and the app's language ("Gestopt op 12 december");
+    /// "Stopped" when the time is not known.
     static func stoppedOn(_ connection: Connection, _ calendar: Calendar) -> String {
-        guard let at = connection.stopped?.at else { return "Stopped" }
+        guard let at = connection.stopped?.at else { return String(localized: "Stopped", bundle: .module) }
         let format = DateFormatter()
-        format.locale = Locale(identifier: "en_GB")
+        format.locale = AppLanguage.locale
         format.calendar = calendar
         format.timeZone = calendar.timeZone
         format.dateFormat = "d MMMM"
-        return "Stopped on \(format.string(from: at))"
+        return String(localized: "Stopped on \(format.string(from: at))", bundle: .module)
     }
 }
 
@@ -167,15 +181,19 @@ public struct SwitchOffSheet: Equatable, Sendable {
 
     public init(_ connection: Connection, assistant: String) {
         let name = connection.name
-        title = "Switch off \(name)?"
+        title = String(localized: "Switch off \(name)?", bundle: .module)
         if connection.signIn.fields.contains(where: { $0.per == .family }) {
-            text = "You set this up for the whole family. Switching it off switches it off for everyone, and removes "
-                + "what you filled in from your family's Marcel."
-            choices = [Choice(title: "Keep it on", forget: nil), Choice(title: "Switch off for everyone", forget: false)]
+            text = String(localized: "You set this up for the whole family. Switching it off switches it off for everyone, and removes what you filled in from your family's Marcel.",
+                          bundle: .module)
+            choices = [Choice(title: String(localized: "Keep it on", bundle: .module), forget: nil),
+                       Choice(title: String(localized: "Switch off for everyone", bundle: .module), forget: false)]
         } else {
-            text = "\(assistant) stops using \(name), and your sign-in is removed from your family's Marcel."
-            choices = [Choice(title: "Keep it on", forget: nil), Choice(title: "Switch off", forget: false),
-                       Choice(title: "Switch off and forget what \(assistant) learned", forget: true)]
+            text = String(localized: "\(assistant) stops using \(name), and your sign-in is removed from your family's Marcel.",
+                          bundle: .module)
+            choices = [Choice(title: String(localized: "Keep it on", bundle: .module), forget: nil),
+                       Choice(title: String(localized: "Switch off", bundle: .module), forget: false),
+                       Choice(title: String(localized: "Switch off and forget what \(assistant) learned", bundle: .module),
+                              forget: true)]
         }
     }
 }

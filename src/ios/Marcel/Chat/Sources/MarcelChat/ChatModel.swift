@@ -103,10 +103,10 @@ public final class ChatModel {
     }
 
     /// What the empty message field says: "Message Juno…".
-    public var placeholder: String { "Message \(assistantName)…" }
+    public var placeholder: String { String(localized: "Message \(assistantName)…", bundle: .module) }
 
     /// What VoiceOver reads for the message field.
-    public var fieldLabel: String { "Message to \(assistantName)" }
+    public var fieldLabel: String { String(localized: "Message to \(assistantName)", bundle: .module) }
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -118,9 +118,9 @@ public final class ChatModel {
     public var statusWord: String? {
         switch status {
         case .here: nil
-        case .answering: "answering"
-        case .outOfReach: "out of reach"
-        case .problem: "ran into a problem"
+        case .answering: String(localized: "answering", bundle: .module)
+        case .outOfReach: String(localized: "out of reach", bundle: .module)
+        case .problem: String(localized: "ran into a problem", bundle: .module)
         }
     }
 

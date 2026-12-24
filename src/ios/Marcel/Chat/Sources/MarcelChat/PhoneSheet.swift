@@ -20,25 +20,27 @@ struct PhoneSheetRow: Identifiable, Equatable {
                      timeZone: TimeZone = .autoupdatingCurrent) -> [PhoneSheetRow] {
         var rows: [PhoneSheetRow] = []
         if let connectionsLine {
-            rows.append(PhoneSheetRow(id: .connections, sign: "link", title: "Connections", line: connectionsLine,
+            rows.append(PhoneSheetRow(id: .connections, sign: "link", title: String(localized: "Connections", bundle: .module),
+                                      line: connectionsLine,
                                       opens: true))
         }
-        rows.append(PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Avatar, name and tone",
+        rows.append(PhoneSheetRow(id: .settings, sign: "gearshape", title: String(localized: "Settings", bundle: .module),
+                                  line: String(localized: "Avatar, name and tone", bundle: .module),
                                   opens: true))
-        rows.append(PhoneSheetRow(id: .thisPhone, sign: "iphone", title: "This phone",
+        rows.append(PhoneSheetRow(id: .thisPhone, sign: "iphone", title: String(localized: "This phone", bundle: .module),
                                   line: thisPhone(phone, locale: locale, timeZone: timeZone), opens: false))
-        rows.append(PhoneSheetRow(id: .disconnect, sign: "iphone.slash", title: "Disconnect this phone",
-                                  line: "You need a new link to connect again", opens: true))
+        rows.append(PhoneSheetRow(id: .disconnect, sign: "iphone.slash", title: String(localized: "Disconnect this phone", bundle: .module),
+                                  line: String(localized: "You need a new link to connect again", bundle: .module), opens: true))
         return rows
     }
 
     private static func thisPhone(_ phone: PairedBackend?, locale: Locale, timeZone: TimeZone) -> String {
-        guard let phone else { return "Not connected" }
+        guard let phone else { return String(localized: "Not connected", bundle: .module) }
         let address = PhoneSheet.address(phone.address)
         guard let since = phone.pairedAt else { return address }
         var style = Date.FormatStyle(date: .long, time: .omitted, locale: locale)
         style.timeZone = timeZone
-        return "\(address) · since \(since.formatted(style))"
+        return String(localized: "\(address) · since \(since.formatted(style))", bundle: .module)
     }
 }
 
@@ -73,10 +75,10 @@ struct PhoneSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .task { await connections?.load() }
-        .confirmationDialog("Disconnect this phone?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive, action: disconnect)
+        .confirmationDialog(String(localized: "Disconnect this phone?", bundle: .module), isPresented: $confirming, titleVisibility: .visible) {
+            Button(String(localized: "Disconnect", bundle: .module), role: .destructive, action: disconnect)
         } message: {
-            Text("To connect it again you need a new link from the person who runs Marcel at home.")
+            Text("To connect it again you need a new link from the person who runs Marcel at home.", bundle: .module)
         }
         .background(Neutral.background(scheme).color.ignoresSafeArea())
         .presentationDetents(Self.detents(height: height))
@@ -129,7 +131,7 @@ struct PhoneSheetContent: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Close")
+                .accessibilityLabel(String(localized: "Close", bundle: .module))
             }
             RowCard(items: rows) { row in
                 SheetRowView(row: row) { tap(row.id) }

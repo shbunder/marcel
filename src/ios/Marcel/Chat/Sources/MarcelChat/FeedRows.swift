@@ -27,7 +27,7 @@ struct UserBubble: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You said: \(text)")
+        .accessibilityLabel(String(localized: "You said: \(text)", bundle: .module))
     }
 }
 
@@ -98,7 +98,7 @@ struct WorkLine: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(open ? "Hides the steps" : "Lists the steps")
+            .accessibilityHint(open ? String(localized: "Hides the steps", bundle: .module) : String(localized: "Lists the steps", bundle: .module))
             if open {
                 ForEach(Array(work.steps.enumerated()), id: \.offset) { _, step in
                     Text(step)
@@ -147,7 +147,7 @@ struct UnsentRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let why = line.whatHappened {
                 Button { showsWhy.toggle() } label: {
-                    Text("What happened")
+                    Text("What happened", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(Neutral.quiet(scheme).color)
                         .underline()
@@ -155,7 +155,7 @@ struct UnsentRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(showsWhy ? "Hides the reason" : "Shows the reason")
+                .accessibilityHint(showsWhy ? String(localized: "Hides the reason", bundle: .module) : String(localized: "Shows the reason", bundle: .module))
                 if showsWhy {
                     Text(why)
                         .font(.footnote)
@@ -166,7 +166,7 @@ struct UnsentRow: View {
             HStack(spacing: 8) {
                 if line.offersTryAgain {
                     Button(action: retry) {
-                        Text("Try again")
+                        Text("Try again", bundle: .module)
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(look.buttonText.color)
                             .padding(.horizontal, 16)
@@ -176,7 +176,7 @@ struct UnsentRow: View {
                     .disabled(!canRetry)
                     .opacity(canRetry ? 1 : 0.45)
                 }
-                Button("Dismiss", action: dismiss)
+                Button(String(localized: "Dismiss", bundle: .module), action: dismiss)
                     .font(.subheadline)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .padding(.horizontal, 12)
@@ -195,7 +195,7 @@ struct LinkActions: ViewModifier {
 
     func body(content: Content) -> some View {
         links.reduce(AnyView(content)) { view, link in
-            AnyView(view.accessibilityAction(named: "Open \(link.title)") { open(link.url) })
+            AnyView(view.accessibilityAction(named: String(localized: "Open \(link.title)", bundle: .module)) { open(link.url) })
         }
     }
 }

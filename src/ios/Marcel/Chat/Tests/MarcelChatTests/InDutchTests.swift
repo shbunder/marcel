@@ -1,0 +1,207 @@
+import AvatarKit
+import MarcelCore
+import PixelKit
+import SwiftUI
+import XCTest
+
+@testable import MarcelChat
+
+/// The conversation, the sheet, Settings and the connection screens on a phone set to Dutch (MAR-250): nothing on them
+/// is English from the app's catalogs, and every large-text check of `LargeTextTests` holds in Dutch too.
+///
+/// Run in Dutch by `make -C src/ios test-dutch` (the runner is told `MARCEL_LANGUAGE=nl`); in the English run they skip.
+/// Texts that come from the server or a connection (a connection's name, its fields, a refusal) are data, not the app's.
+@MainActor
+final class InDutchTests: LargeTextTests {
+    override func setUp() async throws {
+        try await super.setUp()
+        try XCTSkipUnless(Locale.preferredLanguages.first?.hasPrefix("nl") == true, "runs in Dutch only: make test-dutch")
+    }
+
+    // MARK: What counts as English
+
+    /// The app's English texts that have another Dutch: MarcelChat's own and those of the packages that draw on its
+    /// screens, each as a pattern in which a value (%@, %lld) stands for any words.
+    private static let english: [(key: String, pattern: NSRegularExpression)] = {
+        let own = AppLanguage.bundle
+        let beside = own.bundleURL.deletingLastPathComponent()
+        let bundles = [own] + ["MarcelCore_MarcelCore", "PixelKit_PixelKit", "AvatarKit_AvatarKit"].compactMap {
+            Bundle(url: beside.appendingPathComponent("\($0).bundle"))
+        }
+        var found: [(String, NSRegularExpression)] = []
+        for bundle in bundles {
+            guard let path = bundle.path(forResource: "Localizable", ofType: "strings", inDirectory: nil,
+                                         forLocalization: "nl"),
+                  let dutch = NSDictionary(contentsOfFile: path) as? [String: String] else { continue }
+            for (key, value) in dutch where value != key {
+                let words = key.replacingOccurrences(of: #"%(\d+\$)?(@|lld|ld|d)"#, with: "", options: .regularExpression)
+                guard words.range(of: #"[A-Za-z]{2,}"#, options: .regularExpression) != nil else { continue }
+                let pattern = NSRegularExpression.escapedPattern(for: key)
+                    .replacingOccurrences(of: #"%(\d+\\\$)?(@|lld|ld|d)"#, with: ".+", options: .regularExpression)
+                if let regex = try? NSRegularExpression(pattern: "^\(pattern)$") { found.append((key, regex)) }
+            }
+        }
+        return found
+    }()
+
+    /// The English text `text` is, or one of its parts separated by a comma, if any.
+    private func englishIn(_ text: String) -> String? {
+        let parts = [text] + text.components(separatedBy: ", ")
+        for part in parts where !part.isEmpty {
+            let range = NSRange(part.startIndex..., in: part)
+            if let hit = Self.english.first(where: { $0.pattern.firstMatch(in: part, range: range) != nil }) {
+                return "\(part) (English: \(hit.key))"
+            }
+        }
+        return nil
+    }
+
+    private func assertDutch(_ texts: [String], _ screen: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(texts.isEmpty, "\(screen): nothing was read", file: file, line: line)
+        for text in texts {
+            if let english = englishIn(text) {
+                XCTFail("\(screen): \(english)", file: file, line: line)
+            }
+        }
+    }
+
+    private func read(_ view: some View) -> [String] {
+        VoiceOverTree.elements(of: view).flatMap { [$0.label, $0.value, $0.hint] + $0.actions }.filter { !$0.isEmpty }
+    }
+
+    func testTheCatalogsAreReadInDutch() {
+        XCTAssertFalse(Self.english.isEmpty, "no Dutch catalog was found")
+        XCTAssertEqual(String(localized: "Try again", bundle: AppLanguage.bundle), "Opnieuw proberen")
+    }
+
+    // MARK: The conversation
+
+    func testTheConversationsOwnWordsAreDutch() async {
+        let transport = HandTransport()
+        let model = ChatModel(transport: transport, assistant: Assistant(name: "Juno"))
+        var texts = [model.placeholder, model.fieldLabel]
+        model.draft = "Hoe laat is het?"
+        let turn = model.send()
+        for _ in 0..<200 where !transport.sent.contains("Hoe laat is het?") {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        transport.reconnecting()
+        for _ in 0..<200 where model.status != .outOfReach {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(model.status, .outOfReach)
+        texts.append(model.statusWord ?? "")
+        texts += read(ChatAvatarButton(name: "Juno", avatar: .thinking, word: model.statusWord) {})
+        turn?.cancel()
+
+        let calendar = Calendar.current
+        let now = Date()
+        texts.append(DayLine.text(for: now, now: now, calendar: calendar))
+        texts.append(DayLine.text(for: now.addingTimeInterval(-86_400), now: now, calendar: calendar))
+        texts += read(DayLineView(text: DayLine.text(for: now, now: now, calendar: calendar)))
+
+        let failed = UnsentMessage(text: "Boek de tandarts", reason: "De verbinding brak af.")
+        texts += read(UnsentRow(message: failed, look: .pinkGiraffe, canRetry: true, retry: {}, dismiss: {}))
+        texts.append(FailureLine(failed).sentence)
+
+        let work = Work(steps: ["agenda"], started: now.addingTimeInterval(-6), finished: now)
+        texts += read(MarcelReply(text: "Je hebt morgen niets.", work: work, jobLines: []))
+        assertDutch(texts, "the conversation")
+        XCTAssertEqual(FailureLine(failed).sentence, String(localized: "That didn't work. Your message is kept on this phone, so you can try again.", bundle: AppLanguage.bundle))
+    }
+
+    // MARK: The sheet and Settings
+
+    func testTheSheetIsDutch() {
+        let phone = PairedBackend(address: URL(string: "https://marcel.example")!, pairedAt: Date())
+        let connections = ConnectionsModel(client: HandConnections())
+        let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: connections.sheetLine)
+        let texts = rows.flatMap { [$0.title, $0.line] }
+            + read(PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in }))
+        assertDutch(texts, "the sheet")
+        XCTAssertTrue(rows.contains { $0.line.contains("sinds") }, "\(rows.map(\.line))")
+    }
+
+    func testSettingsAndCreatingYourMarcelAreDutch() async {
+        let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+        var texts = SettingsRow.rows(.marcel).flatMap { [$0.title] }
+            + read(SettingsContent(assistant: .marcel, back: {}, open: { _ in }))
+        let create = CreateMarcel(model: model)
+        for _ in 0..<3 {
+            texts += read(CreateStepContent(create: create).environment(\.fieldsDrawnStill, true))
+            texts.append(create.model.trimmedName)
+            await create.next()
+            model.name = "Juno"
+        }
+        texts += Tone.allCases.flatMap { [$0.title, $0.about, $0.example, $0.spoken] }
+        assertDutch(texts.filter { $0 != "Marcel" && $0 != "Juno" }, "Settings")
+    }
+
+    // MARK: The connection screens
+
+    private func connections(_ list: [Connection]) async -> ConnectionsModel {
+        let client = HandConnections()
+        client.listIs(list)
+        let model = ConnectionsModel(client: client, assistantName: "Juno")
+        await model.load()
+        return model
+    }
+
+    func testTheConnectionListIsDutch() async {
+        let stopped = Sample.make("files", .stopped, stopped: .init(at: Date(), reason: "het wachtwoord werd gewijzigd"))
+        let model = await connections([Sample.vault, Sample.make("mail", .on), stopped,
+                                       Sample.make("media", .waitingForOwner), Sample.make("admin", .ownerOnly),
+                                       Sample.make("bank", .notForChildren)])
+        var texts = [model.title, model.subtitle, model.sheetLine, model.emptySentence]
+        texts += model.groups.compactMap(\.label)
+        texts += model.groups.flatMap(\.rows).map(\.secondLine)
+        texts += read(ConnectionsListContent(model: model, back: {}, open: { _ in }))
+        for row in model.groups.flatMap(\.rows) {
+            texts += read(ConnectionRowView(row: row) { _ in })
+        }
+        assertDutch(texts, "the list")
+    }
+
+    func testEachConnectionPageIsDutch() async {
+        let stopped = Sample.make("files", .stopped, stopped: .init(at: Date(), reason: "het wachtwoord werd gewijzigd"))
+        let all = [Sample.vault, Sample.make("mail", .on), Sample.make("drive", .off, kind: .oauth), stopped,
+                   Sample.make("media", .waitingForOwner), Sample.make("admin", .ownerOnly),
+                   Sample.make("family", .off, fields: [Sample.server, Sample.key, Sample.username])]
+        let model = await connections(all)
+        for connection in all {
+            guard let page = model.page(connection.id) else { XCTFail(connection.id); continue }
+            var texts = page.buttons.map(\.title) + page.tools.map(\.how)
+            texts += read(ConnectionDetailContent(page: page))
+            texts += read(ConnectionButtons(page: page) { _ in })
+            if page.subtitle != connection.description { texts.append(page.subtitle) }
+            assertDutch(texts, connection.id)
+        }
+        XCTAssertTrue(model.page("files")?.subtitle.hasPrefix("Gestopt op") == true, model.page("files")?.subtitle ?? "")
+    }
+
+    func testTheFormAndWhatFollowsAreDutch() async throws {
+        let family = Sample.make("family", .off, fields: [Sample.server, Sample.key, Sample.username, Sample.password])
+        let model = await connections([Sample.vault, family])
+        for id in ["vault", "family"] {
+            let form = try XCTUnwrap(model.form(id))
+            var texts = [form.title, form.lock, form.buttonTitle, form.switchedOnTitle, form.switchedOnLine]
+            texts += form.sections.compactMap(\.label)
+            texts += form.sections.flatMap(\.fields).compactMap(form.linkTitle)
+            texts += read(SignInFormContent(form: form))
+            texts += read(SignInFormButton(form: form))
+            if id == "family" { texts.append(form.subtitle) }
+            assertDutch(texts.filter { !$0.hasPrefix("Vault") && !$0.hasPrefix("Family") }, "the form of \(id)")
+        }
+    }
+
+    func testTheSwitchOffSheetIsDutch() async throws {
+        let family = Sample.make("family", .on, fields: [Sample.server, Sample.key])
+        let model = await connections([Sample.make("vault", .on), family])
+        for id in ["vault", "family"] {
+            let sheet = try XCTUnwrap(model.switchOffSheet(id))
+            let texts = [sheet.title, sheet.text] + sheet.choices.map(\.title)
+                + read(SwitchOffSheetView(sheet: sheet, model: model, id: id, close: {}))
+            assertDutch(texts, "switching \(id) off")
+        }
+    }
+}

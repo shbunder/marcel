@@ -62,15 +62,15 @@ struct CreateStepContent: View {
                 ScreenHeader(title: create.part.title(create.model), subtitle: line, back: nil)
             }
             PartContent(part: create.part, model: create.model,
-                        nameHint: "You can change the name later in Settings.")
+                        nameHint: String(localized: "You can change the name later in Settings.", bundle: .module))
         }
     }
 
     private var line: String {
         switch create.part {
-        case .avatar: "Shuffle until one feels right."
-        case .name: "Most people keep Marcel. Any name works."
-        case .tone: "You can change this any time."
+        case .avatar: String(localized: "Shuffle until one feels right.", bundle: .module)
+        case .name: String(localized: "Most people keep Marcel. Any name works.", bundle: .module)
+        case .tone: String(localized: "You can change this any time.", bundle: .module)
         }
     }
 }
@@ -87,9 +87,9 @@ struct CreateStepButtons: View {
 
     private var title: String {
         switch create.part {
-        case .avatar: "This is my Marcel"
-        case .name: "Continue"
-        case .tone: "Start talking"
+        case .avatar: String(localized: "This is my Marcel", bundle: .module)
+        case .name: String(localized: "Continue", bundle: .module)
+        case .tone: String(localized: "Start talking", bundle: .module)
         }
     }
 }
@@ -138,9 +138,9 @@ struct SettingsContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            ScreenHeader(title: "Settings", back: back)
+            ScreenHeader(title: String(localized: "Settings", bundle: .module), back: back)
             VStack(alignment: .leading, spacing: 8) {
-                GroupLabel(text: "Your Marcel")
+                GroupLabel(text: String(localized: "Your Marcel", bundle: .module))
                 RowCard(items: SettingsRow.rows(assistant)) { row in
                     SettingsRowView(row: row, avatar: assistant.look) { open(row.part) }
                 }
@@ -215,7 +215,7 @@ struct SettingsPartScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
-                PartButtons(part: part, model: model, title: part == .avatar ? "This is my Marcel" : "Save") {
+                PartButtons(part: part, model: model, title: part == .avatar ? String(localized: "This is my Marcel", bundle: .module) : String(localized: "Save", bundle: .module)) {
                     Task { if await model.save(part) { back() } }
                 }
                 .padding(ConnectionMetrics.inset)
@@ -270,10 +270,10 @@ struct PartButtons: View {
     var body: some View {
         VStack(spacing: 10) {
             if let problem = model.problem { WarningBox(text: problem) }
-            if part == .avatar { WideButton(title: "Shuffle", isMain: false, isEnabled: !model.saving) { model.shuffle() } }
+            if part == .avatar { WideButton(title: String(localized: "Shuffle", bundle: .module), isMain: false, isEnabled: !model.saving) { model.shuffle() } }
             WideButton(title: title, isMain: true, isEnabled: part != .name || model.canSaveName, isBusy: model.saving,
                        action: save)
-            if let later { WideButton(title: "Do this later", isMain: false, action: later) }
+            if let later { WideButton(title: String(localized: "Do this later", bundle: .module), isMain: false, action: later) }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("buttons", $0) }
     }
@@ -307,7 +307,7 @@ struct AvatarChoice: View {
                 VStack(spacing: 8) { keeps }
             }
             VStack(spacing: 8) {
-                GroupLabel(text: "Or one of these")
+                GroupLabel(text: String(localized: "Or one of these", bundle: .module))
                 HStack(spacing: 10) {
                     ForEach(model.others, id: \.self) { other in
                         Button { model.take(other) } label: {
@@ -316,7 +316,7 @@ struct AvatarChoice: View {
                                             in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Take the \(other.shortName)")
+                        .accessibilityLabel(String(localized: "Take the \(other.shortName)", bundle: .module))
                     }
                 }
             }
@@ -326,8 +326,8 @@ struct AvatarChoice: View {
     }
 
     @ViewBuilder private var keeps: some View {
-        KeepButton(title: "Keep this animal", isOn: model.kept == .animal) { model.keep(.animal) }
-        KeepButton(title: "Keep these colours", isOn: model.kept == .colours) { model.keep(.colours) }
+        KeepButton(title: String(localized: "Keep this animal", bundle: .module), isOn: model.kept == .animal) { model.keep(.animal) }
+        KeepButton(title: String(localized: "Keep these colours", bundle: .module), isOn: model.kept == .colours) { model.keep(.colours) }
     }
 }
 
@@ -377,7 +377,7 @@ struct NameChoice: View {
                 if still {
                     Text(model.name)
                 } else {
-                    TextField("Name", text: $model.name)
+                    TextField(String(localized: "Name", bundle: .module), text: $model.name)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
@@ -391,7 +391,7 @@ struct NameChoice: View {
             .frame(maxWidth: .infinity, minHeight: 60)
             .background(ConnectionColors.surface(scheme).color,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .accessibilityLabel("Name of your Marcel")
+            .accessibilityLabel(String(localized: "Name of your Marcel", bundle: .module))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("field", $0) }
             if let line = model.nameLine ?? hint {
                 Text(line)
