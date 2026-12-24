@@ -42,6 +42,7 @@ from marcel_agent.family import FamilyFile, Member
 from marcel_agent.jobs import Job, Jobs, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
+from marcel_agent.words import Said
 
 _log = logging.getLogger(__name__)
 
@@ -69,6 +70,14 @@ _PROMPT = (
 )
 _PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
+
+_ON_THE_PHONE = {
+    JOB_DONE: Said(JOB_DONE, 'Heeft iets gedaan wat je vroeg.'),
+    NEEDS_YOU: Said(NEEDS_YOU, 'Iets wat je vroeg, heeft jou nodig.'),
+    JOB_FAILED: Said(JOB_FAILED, 'Iets wat je vroeg, kon niet gebeuren.'),
+    JOB_UNSURE: Said(JOB_UNSURE, 'Iets wat je vroeg, is misschien niet gebeurd.'),
+}
+"""Each of those in both languages (MAR-250). The jobs file keeps the English; the phone gets its own language."""
 
 _STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
 _FAILED = 'This job could not be done this time: {instruction}'
@@ -212,7 +221,7 @@ class JobRuns:
             # The fixed words only, never what the file says: an earlier Marcel may have had other words.
             # Not told unless Apple took it: then they are tried again at the next round.
             body = next((body for body in _PRESSING if body in says), JOB_DONE)
-            if not await self.push.answered(member, body=body):
+            if not await self.push.answered(member, body=_ON_THE_PHONE[body]):
                 return
             self._phone_told.update(waits)
         self.jobs.phone_told(member.id, list(waits))

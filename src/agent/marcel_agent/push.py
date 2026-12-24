@@ -2,7 +2,8 @@
 
 The phone gives its push address after pairing. When a turn ends and no app is following it, the
 member's phone is told through Apple's push service. The notification says only that the assistant
-answered, never what: what is in a notification passes through Apple.
+answered, never what: what is in a notification passes through Apple. It is in the language the phone
+gave with its address (MAR-250).
 """
 
 import json
@@ -19,21 +20,24 @@ import httpx2
 import jwt
 
 from marcel_agent.family import Member
+from marcel_agent.words import ENGLISH, Language, Said, language_of
 
 _log = logging.getLogger(__name__)
 
-ANSWERED = 'Answered your message.'
+ANSWERED = Said('Answered your message.', 'Heeft je bericht beantwoord.')
 
-GO_ON = 'Open Marcel to go on.'
+GO_ON = Said('Open Marcel to go on.', 'Open Marcel om verder te gaan.')
 """PUSH-2: the reply stopped at a step that needs the phone, or the member's yes, and waits for the app."""
 
 
 @dataclass(frozen=True)
 class PushAddress:
-    """Where Apple reaches one phone. `sandbox`: an app built from Xcode, reached at Apple's test address."""
+    """Where Apple reaches one phone. `sandbox`: an app built from Xcode, reached at Apple's test address.
+    `language`: the phone's, which its notifications are in."""
 
     address: str
     sandbox: bool
+    language: Language = ENGLISH
 
 
 class Outcome(Enum):
@@ -63,7 +67,12 @@ class PushAddresses:
 
     def keep(self, member_id: str, to: PushAddress, *, token_sha256: str) -> None:
         kept = self._read()
-        kept[member_id] = {'address': to.address, 'sandbox': to.sandbox, 'token_sha256': token_sha256}
+        kept[member_id] = {
+            'address': to.address,
+            'sandbox': to.sandbox,
+            'language': to.language,
+            'token_sha256': token_sha256,
+        }
         self._write(kept)
 
     def _write(self, kept: dict[str, dict[str, object]]) -> None:
@@ -79,7 +88,9 @@ class PushAddresses:
         record = self._read().get(member_id)
         if record is None or record['token_sha256'] != token_sha256:
             return None
-        return PushAddress(str(record['address']), sandbox=bool(record['sandbox']))
+        # An address kept before MAR-250 has no language: English, as everything was then.
+        language = language_of(str(record.get('language', ENGLISH)))
+        return PushAddress(str(record['address']), sandbox=bool(record['sandbox']), language=language)
 
     def forget(self, member_id: str, to: PushAddress) -> None:
         kept = self._read()
@@ -97,13 +108,13 @@ class Push:
         # None: no key from Apple yet, so nothing is sent; the addresses are kept all the same.
         self.sender = sender
 
-    async def answered(self, member: Member, *, body: str = ANSWERED) -> bool:
-        """`body`: one of the fixed texts, never anything Marcel said. True only when Apple took it: anything
-        else is tried again at a later look, and an address Apple says is gone is forgotten."""
+    async def answered(self, member: Member, *, body: Said = ANSWERED) -> bool:
+        """`body`: one of the fixed texts, never anything Marcel said, sent in the phone's language. True only when
+        Apple took it: anything else is tried again at a later look, and an address Apple says is gone is forgotten."""
         to = self.addresses.of(member.id, token_sha256=member.token_sha256)
         if self.sender is None or to is None:
             return False
-        outcome = await self.sender.send(to, title=member.assistant.name, body=body)
+        outcome = await self.sender.send(to, title=member.assistant.name, body=body.in_(to.language))
         if outcome is Outcome.GONE:
             self.addresses.forget(member.id, to)
         return outcome is Outcome.SENT

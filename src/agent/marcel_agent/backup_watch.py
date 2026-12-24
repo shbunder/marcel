@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import write_whole
 from marcel_agent.push import Push
+from marcel_agent.words import Said, day
 
 _log = logging.getLogger('marcel_agent')
 
@@ -70,11 +71,12 @@ class BackupWatch:
             if now_late == (name in late):
                 continue
             if now_late:
-                said = f'The nightly backup of {name} has not worked since {self._day(made)}.'
-                _log.warning(said)
+                local = made.astimezone(self.timezone)
+                said = _LATE.format(name=name, en=day(local, 'en', year=False), nl=day(local, 'nl', year=False))
+                _log.warning(said.en)
             else:
-                said = f'The nightly backup of {name} works again.'
-                _log.info(said)
+                said = _AGAIN.format(name=name)
+                _log.info(said.en)
             # Noted only once Apple took it: one it did not take is tried again at the next look.
             if not await self._tell_the_owner(said):
                 continue
@@ -84,17 +86,21 @@ class BackupWatch:
                 late.discard(name)
             _write(self.told, late)
 
-    def _day(self, at: datetime) -> str:
-        local = at.astimezone(self.timezone)
-        return f'{local:%A} {local.day} {local:%B}'
-
-    async def _tell_the_owner(self, said: str) -> bool:
+    async def _tell_the_owner(self, said: Said) -> bool:
         """True when every owner's phone was told."""
         told = True
         for member in self.family.members():
             if member.role == 'owner':
                 told = await self.push.answered(member, body=said) and told
         return told
+
+
+# What the owner's phone is told, in its language (MAR-250). The day is filled in for each.
+_LATE = Said(
+    'The nightly backup of {name} has not worked since {en}.',
+    'De nachtelijke back-up van {name} werkt niet meer sinds {nl}.',
+)
+_AGAIN = Said('The nightly backup of {name} works again.', 'De nachtelijke back-up van {name} werkt weer.')
 
 
 def _newest_copy(folder: Path) -> datetime | None:
