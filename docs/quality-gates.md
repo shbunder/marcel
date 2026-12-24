@@ -172,7 +172,7 @@ above and a ticket key from Kairos.
   plain sentences. They go through the same endpoint the app uses. They belong to the owner:
   a coding agent changes them only when the owner asks, and never loosens one.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
-- **Real-model checks** (`tests/evals/`): forty-five tasks a member would expect of Marcel, run
+- **Real-model checks** (`tests/evals/`): fifty-eight tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
   the app's endpoint. Nine of them start in three weeks of a member's conversation
@@ -206,7 +206,17 @@ above and a ticket key from Kairos.
   The report gives one line per run: passed, failed (and which check), or stopped by the cap;
   its cost; and the tokens sent and read from the cache. It ends with how many tasks passed every
   one of their runs, which is what counts, and how many of those kept apart did. What Marcel said and did in each run
-  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. Answers vary, so `--times`
+  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. To see what got worse since the
+  last full run (every task, none stopped by the cap), which costs nothing:
+
+  ```sh
+  cd src/agent && uv run python -m tests.evals.compare
+  ```
+
+  It lists the tasks that passed every run last time and fail now, writes the whole comparison to
+  `summary.md` in the newest run's folder, and ends with 1 when a task got worse. `--last <folder>`
+  compares with a run kept elsewhere, such as in another copy of the code. Only runs made since this
+  command exists can be compared: the runner now ends each with a `run.json`. Answers vary, so `--times`
   runs each task more than once. It uses the models and the key marcel-agent itself would use
   (`ANTHROPIC_API_KEY`). The runner itself is tested with the scripted model
   (`tests/unit/test_evals.py`). Every other test uses a scripted stand-in model, so they are

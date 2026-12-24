@@ -20,6 +20,10 @@ What the phone is to be told is kept in the job file with what the job did, unti
 that cannot be written, or a restart, puts it off and does not lose it. Only a stop between telling the
 phone and writing that down tells it twice: twice is better than never (MAR-73).
 
+A job of the whole family (JOB-6) runs as the owner who added it, in one line with that owner's own jobs: their
+daily limit pays, and what it did goes to their conversation and their phone. When that member is no owner any
+more, the family's first owner takes their place.
+
 Jobs run inside marcel-agent's one process, never beside it: the memory store has one writer.
 """
 
@@ -42,7 +46,7 @@ from pydantic_ai_harness.deny_unanswered import DenyUnanswered
 from marcel_agent.agent import MarcelAgent, MemberDeps, spent_its_own_limit
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
-from marcel_agent.jobs import Job, Jobs, UnreadableJobsError
+from marcel_agent.jobs import FAMILY, Job, Jobs, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
 
@@ -175,13 +179,14 @@ class JobRuns:
         """Each member's due jobs run one after the other, and apart from other members': one member's
         long job holds up no one else's. A member whose jobs still run is left until they are done."""
         members = {member.id: member for member in self.family.members()}
+        familys = self._familys_due(list(members.values()))
         started: list[asyncio.Task[None]] = []
-        for member_id in self.jobs.members():
+        for member_id in sorted({*self.jobs.members(), *familys}):
             member = members.get(member_id)
             if member is None or member_id in self._working:
                 continue
             try:
-                due = self.jobs.due_of(member_id)
+                due = self.jobs.due_of(member_id) + familys.get(member_id, [])
                 to_tell = self.jobs.outcomes(member_id) or self.jobs.phone_waits(member_id)
             except UnreadableJobsError as error:
                 _log.error('%s; they are skipped', error)
@@ -192,6 +197,22 @@ class JobRuns:
                 task.add_done_callback(functools.partial(self._done, member_id))
                 started.append(task)
         return started
+
+    def _familys_due(self, members: list[Member]) -> dict[str, list[Job]]:
+        """The family's due jobs, by the owner each runs as."""
+        try:
+            due = self.jobs.due_of(FAMILY)
+        except UnreadableJobsError as error:
+            _log.error('%s; they are skipped', error)
+            return {}
+        owners = [member.id for member in members if member.role == 'owner']
+        if not owners:
+            # Only in a family file made by hand. They wait, and hold up nobody's own jobs.
+            return {}
+        runs_as: dict[str, list[Job]] = {}
+        for job in due:
+            runs_as.setdefault(job.by if job.by in owners else owners[0], []).append(job)
+        return runs_as
 
     def _done(self, member_id: str, task: asyncio.Task[None]) -> None:
         del self._working[member_id]

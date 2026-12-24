@@ -48,7 +48,7 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
-from marcel_agent.jobs import JobRefusedError, Jobs, job_line
+from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -262,7 +262,10 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked.
 
     A turn that fails is not kept, and the member is told so: its job changes are then taken back too, as
-    the line the app showed for each goes with the turn (JOB-3)."""
+    the line the app showed for each goes with the turn (JOB-3).
+
+    A job can be the whole family's (JOB-6): only an owner sees, adds or cancels those. The role is the
+    server's, never what the model says."""
 
     jobs: Jobs
     # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
@@ -286,8 +289,16 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     def get_toolset(self) -> FunctionToolset[MemberDeps]:
         jobs, undo = self.jobs, self._undo
 
+        def lists(ctx: RunContext[MemberDeps]) -> list[str]:
+            """Whose jobs this member may see and cancel."""
+            return [ctx.deps.member_id, FAMILY] if ctx.deps.role == 'owner' else [ctx.deps.member_id]
+
         def schedule_job(
-            ctx: RunContext[MemberDeps], instruction: str, first_time: str, repeat: str = 'once'
+            ctx: RunContext[MemberDeps],
+            instruction: str,
+            first_time: str,
+            repeat: str = 'once',
+            for_the_family: bool = False,
         ) -> str | ToolReturn:
             """Have something done for the person later, on your own: once, or again every day or week.
 
@@ -301,21 +312,26 @@ class KeepJobs(AbstractCapability[MemberDeps]):
                 instruction: What to do then, in full: it must make sense without this conversation.
                 first_time: When it runs first, on the clock where the family lives, as 2026-12-21 08:00.
                 repeat: once, daily or weekly.
+                for_the_family: True only when the person asks for a job of the whole family instead of one of
+                    their own. Only the family's owner can; the answer still comes to the owner alone.
             """
+            if for_the_family and ctx.deps.role != 'owner':
+                return "Only the family's owner can add a job for the family."
             try:
                 at = datetime.fromisoformat(first_time)
             except ValueError:
                 return 'Give the time as 2026-12-21 08:00, where the family lives.'
             try:
-                job = jobs.add(ctx.deps.member_id, instruction, at, repeat)
+                job = jobs.add(ctx.deps.member_id, instruction, at, repeat, family=for_the_family)
             except JobRefusedError as refused:
                 return str(refused)
-            undo.append(partial(jobs.cancel, ctx.deps.member_id, job.id))
+            undo.append(partial(jobs.cancel, FAMILY if for_the_family else ctx.deps.member_id, job.id))
             return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
-            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does."""
-            return '\n'.join(job.listed() for job in jobs.of(ctx.deps.member_id)) or 'There are no jobs.'
+            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does.
+            For the family's owner, the jobs of the whole family too."""
+            return '\n'.join(job.listed() for whose in lists(ctx) for job in jobs.of(whose)) or 'There are no jobs.'
 
         def cancel_job(ctx: RunContext[MemberDeps], job_id: str) -> str | ToolReturn:
             """Cancel a job the person asked for, so it does not run again.
@@ -323,11 +339,12 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             Args:
                 job_id: The job's id, as list_jobs gives it.
             """
-            if (cancelled := jobs.cancel(ctx.deps.member_id, job_id)) is None:
-                return f'There is no job {job_id}.'
-            undo.append(partial(jobs.put_back, ctx.deps.member_id, cancelled))
-            job = cancelled.job
-            return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            for whose in lists(ctx):
+                if (cancelled := jobs.cancel(whose, job_id)) is not None:
+                    undo.append(partial(jobs.put_back, whose, cancelled))
+                    job = cancelled.job
+                    return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            return f'There is no job {job_id}.'
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 
