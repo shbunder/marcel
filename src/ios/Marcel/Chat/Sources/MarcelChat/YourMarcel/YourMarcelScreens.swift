@@ -279,7 +279,7 @@ struct PartButtons: View {
     }
 }
 
-/// The avatar chosen now, alive; what to keep in the next shuffle; and three others to take instead.
+/// The avatar chosen now, alive, and three others to take instead.
 struct AvatarChoice: View {
     var model: YourMarcelModel
     @State private var taps = 0
@@ -302,10 +302,6 @@ struct AvatarChoice: View {
                 .foregroundStyle(Neutral.quiet(scheme).color)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { keeps }.fixedSize()
-                VStack(spacing: 8) { keeps }
-            }
             VStack(spacing: 8) {
                 GroupLabel(text: "Or one of these")
                 HStack(spacing: 10) {
@@ -323,37 +319,6 @@ struct AvatarChoice: View {
             .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder private var keeps: some View {
-        KeepButton(title: "Keep this animal", isOn: model.kept == .animal) { model.keep(.animal) }
-        KeepButton(title: "Keep these colours", isOn: model.kept == .colours) { model.keep(.colours) }
-    }
-}
-
-/// A switch in the form of a pill: dark with a tick when on.
-struct KeepButton: View {
-    var title: String
-    var isOn: Bool
-    var toggle: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                if isOn { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
-                Text(title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline)
-            .foregroundStyle((isOn ? Neutral.background(scheme) : Neutral.text(scheme)).color)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .frame(minHeight: PixelMetrics.minTapTarget)
-            .background((isOn ? Neutral.text(scheme) : ConnectionColors.surface(scheme)).color, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

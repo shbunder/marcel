@@ -10,7 +10,7 @@
 ## Install and check
 
 ```sh
-make install     # installs the pinned libraries and turns on the git hook
+make install     # installs the pinned libraries
 make check       # the fast gates of marcel-agent and the connection kit
 make check-all   # the above plus mutation testing
 ```
@@ -126,7 +126,7 @@ If `make check` passes, your setup works. The checks never call a real model, so
      ```sh
      curl -s -X PATCH http://127.0.0.1:7420/assistant \
        -H "Authorization: Bearer <the app token>" -H "Content-Type: application/json" \
-       -d '{"name":"Juno","tone":"warm","avatar":"giraffe-00k8-0jeq"}'
+       -d '{"name":"Juno","tone":"warm","avatar":"giraffe"}'
      ```
 
      Leave out what stays as it was. The answer is the assistant as it is now; a value that is
@@ -256,8 +256,9 @@ src/agent/
 - Write the failing test first. Run one file with
   `cd src/agent && uv run pytest tests/unit/test_family.py -q`.
 - Add a library with `cd src/agent && uv add <name>`. Don't edit `pyproject.toml` by hand.
-- Before you commit, `make check` must pass; the git hook runs the gate of each part you
-  changed.
+- Before you finish, `make check` must pass. Committing starts no check by itself; the Stop hook
+  of Claude Code runs the gate of each part you changed, and `make land` checks again before
+  anything goes to `next`. Main moves only by `make promote`, after `make prove`.
 - The model library changes often, so its two packages are pinned to exact versions. Upgrade both
   together and run `make check-all` afterwards. The tests open a conversation and a memory note that
   were saved with an older version (`tests/support/kept/`). They fail if an upgrade can no longer read
