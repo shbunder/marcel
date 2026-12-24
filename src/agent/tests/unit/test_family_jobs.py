@@ -200,6 +200,15 @@ def test_the_owners_own_jobs_and_the_familys_run_in_one_round_and_are_told_once(
     assert len(marcel.pushed) == 1
 
 
+def test_a_job_of_the_family_that_runs_leaves_the_owners_own_jobs_as_they_are(marcel: AppDriver) -> None:
+    own = marcel.jobs.add('ann', 'Say hello.', MONDAY, 'once')
+    marcel.jobs.add('ann', MENU, NOW, 'weekly', family=True)
+
+    marcel.run_due_jobs()
+
+    assert marcel.jobs.of('ann') == [own]
+
+
 def test_with_two_owners_it_runs_for_the_one_who_added_it(two_owners: AppDriver) -> None:
     two_owners.jobs.add('ben', MENU, NOW, 'once', family=True)
 
