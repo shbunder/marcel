@@ -21,7 +21,7 @@ from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from marcel_agent.agent import INSTRUCTIONS, Kept, MemberDeps, assistant_block, build_agent, member_block
+from marcel_agent.agent import INSTRUCTIONS, NEWER_WORD, Kept, MemberDeps, assistant_block, build_agent, member_block
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import Assistant, Member
@@ -232,6 +232,10 @@ async def test_a_conversation_stored_before_goes_on_and_is_told_the_name_once(tm
     assert _text(new).count(TOLD_ANN) == 1
     assert newer[: len(new)] == new
     assert _text(newer).count(TOLD_ANN) == 1
+    # So is the text on newer word, which this conversation was stored without too (INTEL-1).
+    newer_word = NEWER_WORD.splitlines()[0]
+    assert newer_word not in _text([first.get('system'), new[:stored]])
+    assert _text(new).count(newer_word) == _text(newer).count(newer_word) == 1
 
 
 def _text(sent: object) -> str:
