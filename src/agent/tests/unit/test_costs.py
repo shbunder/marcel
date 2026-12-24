@@ -9,14 +9,16 @@ from pydantic_ai.usage import RequestUsage
 from marcel_agent.costs import Answer, answers_in, day_reports, main, report
 
 
-def _usage(at: str, model: str, member: str, counts: tuple[int, int, int, int], provider: str = '') -> str:
+def _usage(
+    at: str, model: str, member: str, counts: tuple[int, int, int, int], provider: str = '', run: str = ''
+) -> str:
     """One usage line, as `docker compose logs --timestamps --no-log-prefix marcel-agent` prints it.
-    Lines logged before MODEL-1 name no provider."""
+    Lines logged before MODEL-1 name no provider, and before JOB-4 not whether a message or a job ran."""
     sent, write, read, output = counts
     named = f' provider={provider}' if provider else ''
     return (
         f'{at} INFO marcel_agent.agent: model answered: model={model}{named} finish=stop member={member} '
-        f'input={sent} cache_write={write} cache_read={read} output={output}'
+        f'input={sent} cache_write={write} cache_read={read} output={output}' + (f' run={run}' if run else '')
     )
 
 
@@ -46,6 +48,7 @@ def test_only_the_usage_lines_are_read_with_their_time_and_counts() -> None:
         cache_write=20000,
         cache_read=0,
         output=500,
+        job=False,
     )
     # The input count holds what was read from and written to the cache; "new" is the rest.
     assert answers[1].new == 0
@@ -132,16 +135,39 @@ def test_a_model_without_a_known_price_is_counted_but_not_priced() -> None:
     assert day.answers == 1
 
 
+HEADER = (
+    'day         member  for       answers  new  cache_write  cache_read  output  cold  pauses>5m  largest  dollars'
+)
+
+
 def test_the_report_is_one_line_per_member_and_day_and_a_total() -> None:
     printed = report(answers_in(LOG.splitlines()))
 
     assert printed.splitlines() == [
-        'day         member  answers  new  cache_write  cache_read  output  cold  pauses>5m  largest  dollars',
-        '2026-12-14  ann     3        0    43000        20000       900     2     1          22000    0.24',
-        '2026-12-14  ben     1        1000 0            0           1000    1     0          1000     0.03',
-        '2026-12-15  ann     1        10   0            0           10      0     0          10       0.00',
+        HEADER,
+        '2026-12-14  ann     messages  3        0    43000        20000       900     2     1          22000    0.24',
+        '2026-12-14  ben     messages  1        1000 0            0           1000    1     0          1000     0.03',
+        '2026-12-15  ann     messages  1        10   0            0           10      0     0          10       0.00',
         'total: 5 answers, $0.27',
     ]
+
+
+def test_a_members_jobs_have_a_line_of_their_own_marked_as_jobs() -> None:
+    lines = [
+        _usage('2026-12-14T08:00:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic', 'message'),
+        _usage('2026-12-14T08:01:00Z', 'claude-sonnet-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic', 'job'),
+        _usage('2026-12-14T08:10:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic', 'message'),
+        _usage('2026-12-14T08:11:00Z', 'claude-sonnet-5-5', 'ben', (1000, 0, 0, 1000), 'anthropic', 'job'),
+    ]
+
+    printed = report(answers_in(lines)).splitlines()
+
+    assert [line.split()[:4] for line in printed[1:-1]] == [
+        ['2026-12-14', 'ann', 'messages', '2'],
+        ['2026-12-14', 'ann', 'jobs', '1'],
+        ['2026-12-14', 'ben', 'jobs', '1'],
+    ]
+    assert printed[-1].startswith('total: 4 answers, ')
 
 
 def test_a_pause_of_exactly_five_minutes_is_one_the_cache_lives_through() -> None:
@@ -163,7 +189,7 @@ def test_the_report_says_which_models_it_could_not_price() -> None:
     other = UNPRICED.replace('some-new-model', 'another-model')
 
     assert report(answers_in([UNPRICED, other])).splitlines()[-3:] == [
-        '2026-12-14  ann     2        200  0            0           20      0     0          100      ?',
+        '2026-12-14  ann     messages  2        200  0            0           20      0     0          100      ?',
         'total: 2 answers, $0.00',
         'not priced: another-model, some-new-model',
     ]

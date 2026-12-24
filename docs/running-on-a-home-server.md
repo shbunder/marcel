@@ -99,6 +99,22 @@ MARCEL_SIDE_CHAT_MODEL=anthropic:claude-sonnet-5-5
 
 Leave it out, or empty, and side chats use the same model as the conversation (`MARCEL_MODEL`).
 
+## Jobs, their model and their limit
+
+A job is something a member asked Marcel to do later or on a schedule. Jobs run on a cheaper model than
+the conversation, Claude Sonnet, and one run may cost at most $0.50 in model calls. A job that reaches
+that limit stops, and its message in the conversation says so. What a job spends also counts in the
+daily limit of the member who asked for it.
+
+To change either, set it in `.env.local` and run `docker compose up -d`:
+
+```sh
+MARCEL_JOB_MODEL=anthropic:claude-opus-5-5
+MARCEL_MAX_USD_PER_JOB=1
+```
+
+If `MARCEL_MODEL` is not a Claude model and `MARCEL_JOB_MODEL` is empty, jobs use `MARCEL_MODEL`.
+
 ## Changing or removing a member
 
 ```sh
@@ -646,7 +662,7 @@ repository:
 ## What it costs
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
-The command below adds them up per member and day (UTC). It prints the number of answers, the tokens by
+The command below adds them up per member and day (UTC), with the member's jobs on a line of their own. It prints the number of answers, the tokens by
 how they are billed, how often the prompt cache had expired, the number of pauses longer than five
 minutes, the largest prompt and the cost in dollars:
 
@@ -670,7 +686,7 @@ assistant's name and one of these texts:
 | "Did something you asked for." | A job ran |
 | "Something you asked for needs you." | A job left out a step that needs the member's yes. Its message in the conversation tells what it found and what it did not do |
 | "Something you asked for could not be done." | A job failed |
-| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered, or the job reached the most one job may cost |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.
