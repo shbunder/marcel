@@ -7,6 +7,10 @@ starts or ends. A job missed while the server was down is due once when it is ba
 time. The same file keeps what each started job did until it is in the member's conversation
 (JOB-2), and what the member's phone is still to be told of it (MAR-73). Running a job, and deciding
 when it is too late to run, is `job_runs.py`'s work; this module keeps the list.
+
+A job can also be the whole family's (JOB-6). Those are in one file at the top of the data folder,
+family-jobs.json, in the same form. Only an owner adds or cancels one, which the job tools check, and it
+runs as an owner: what it did is kept in that owner's own file, like that of their own jobs.
 """
 
 import functools
@@ -34,6 +38,12 @@ _REPEATS: dict[str, Repeat] = {'once': 'once', 'daily': 'daily', 'weekly': 'week
 _STEP: dict[Repeat, timedelta] = {'daily': timedelta(days=1), 'weekly': timedelta(days=7)}
 _FILE = 'jobs.json'
 
+FAMILY = '/family'
+"""Whose the family's jobs are, where a member's id stands for a member's. Never a member's id: that names a
+folder, so it has no slash."""
+
+_FAMILY_FILE = 'family-jobs.json'
+
 JOB_LINE = 'job_change'
 """The kind of line the app shows when a job is added or cancelled (JOB-3)."""
 
@@ -55,6 +65,8 @@ class Job:
     at: datetime
     """When it runs next, on the clock where the family lives (no time zone of its own)."""
     repeat: Repeat
+    by: str = ''
+    """The owner who added it, when it is the family's (JOB-6). Empty: a member's own."""
 
     def said(self) -> str:
         """When it runs, in plain words."""
@@ -66,19 +78,25 @@ class Job:
 
     def listed(self) -> str:
         """The job as list_jobs gives it."""
-        return f'{self.id}: {self.said()}{self._next("next on")}. {self.instruction}'
+        return f'{self.id}{self._for()}: {self.said()}{self._next("next on")}. {self.instruction}'
 
     def promised(self) -> str:
         """What the member is told when the job is kept."""
-        return f'Done: {self.said()}{self._next("first on")}. Its id is {self.id}.'
+        return f'Done{self._for()}: {self.said()}{self._next("first on")}. Its id is {self.id}.'
 
     def added(self) -> str:
         """The line the app shows when the job is kept, in the server's words (JOB-3)."""
-        return f'Job added: {self.said()}{self._next("first on")}. {self.instruction}'
+        return f'{self._kind()} added: {self.said()}{self._next("first on")}. {self.instruction}'
 
     def cancelled(self) -> str:
         """The line the app shows when the job is cancelled, in the server's words (JOB-3)."""
-        return f'Job cancelled: {self.said()}. {self.instruction}'
+        return f'{self._kind()} cancelled: {self.said()}. {self.instruction}'
+
+    def _for(self) -> str:
+        return ', for the family' if self.by else ''
+
+    def _kind(self) -> str:
+        return 'Family job' if self.by else 'Job'
 
     def _next(self, lead: str) -> str:
         return '' if self.repeat == 'once' else f', {lead} {self.at:%A} {self.at.day} {self.at:%B %Y}'
@@ -123,7 +141,7 @@ def _one_at_a_time[**P, R](change: Callable[Concatenate['Jobs', P], R]) -> Calla
 
 
 class Jobs:
-    """Every member's jobs. `now`: the clock, for the tests."""
+    """Every member's jobs, and the family's under `FAMILY`. `now`: the clock, for the tests."""
 
     def __init__(self, members_dir: Path, timezone: str, *, now: Callable[[], datetime] | None = None) -> None:
         self.members_dir = members_dir
@@ -147,8 +165,13 @@ class Jobs:
         conversation before the phone is told, and the phone can be told while the note waits (MAR-73)."""
         return self._read(member_id)[2]
 
+    def _file(self, member_id: str) -> Path:
+        if member_id == FAMILY:
+            return self.members_dir.parent / _FAMILY_FILE
+        return folder_of(self.members_dir, member_id) / _FILE
+
     def _read(self, member_id: str) -> tuple[list[Job], list[Outcome], dict[str, str]]:
-        kept = folder_of(self.members_dir, member_id) / _FILE
+        kept = self._file(member_id)
         if not kept.exists():
             return [], [], {}
         try:
@@ -162,6 +185,7 @@ class Jobs:
                     instruction=job['instruction'],
                     at=datetime.strptime(job['at'], _MINUTE),
                     repeat=_REPEATS[job['repeat']],
+                    by=job.get('by', ''),
                 )
                 for job in read['jobs']
             ]
@@ -169,12 +193,14 @@ class Jobs:
             # Not kept before MAR-73.
             phone = dict(read.get('phone', {}))
         except (OSError, ValueError, KeyError, TypeError) as error:
-            raise UnreadableJobsError(f"{member_id}'s jobs cannot be read") from error
+            whose = 'the family' if member_id == FAMILY else member_id
+            raise UnreadableJobsError(f"{whose}'s jobs cannot be read") from error
         return jobs, outcomes, phone
 
     @_one_at_a_time
-    def add(self, member_id: str, instruction: str, at: datetime, repeat: str) -> Job:
-        """`at`: on the clock where the family lives, unless it carries a time zone of its own. To the minute."""
+    def add(self, member_id: str, instruction: str, at: datetime, repeat: str, *, family: bool = False) -> Job:
+        """`at`: on the clock where the family lives, unless it carries a time zone of its own. To the minute.
+        `family`: a job of the whole family, which this member, an owner, adds."""
         if at.tzinfo is not None:
             at = at.astimezone(self.zone)
         at = at.replace(tzinfo=None, second=0, microsecond=0)
@@ -186,11 +212,14 @@ class Jobs:
         now = self.now()
         if at < now:
             raise JobRefusedError(f'That time has passed: it is now {now:%A} {now.day} {now:%B %Y, %H:%M}.')
-        jobs, outcomes, phone = self._read(member_id)
+        whose = FAMILY if family else member_id
+        jobs, outcomes, phone = self._read(whose)
         if len(jobs) >= MOST_JOBS:
-            raise JobRefusedError(f'You already have {MOST_JOBS} jobs, the most there can be. Cancel one first.')
-        job = Job(id=f'job-{uuid.uuid4().hex[:6]}', instruction=instruction, at=at, repeat=kind)
-        self._keep(member_id, [*jobs, job], outcomes, phone)
+            have = 'The family already has' if family else 'You already have'
+            raise JobRefusedError(f'{have} {MOST_JOBS} jobs, the most there can be. Cancel one first.')
+        by = member_id if family else ''
+        job = Job(id=f'job-{uuid.uuid4().hex[:6]}', instruction=instruction, at=at, repeat=kind, by=by)
+        self._keep(whose, [*jobs, job], outcomes, phone)
         return job
 
     @_one_at_a_time
@@ -230,9 +259,12 @@ class Jobs:
         self._move_on(member_id, job, text, phone)
 
     def _move_on(self, member_id: str, job: Job, text: str | None, says: str | None) -> str | None:
-        """What `start` and `skip` share: the job moved on, and what is known of it already, in one write."""
+        """What `start` and `skip` share: the job moved on, and what is known of it already, in one write. For a
+        job of the family these are two files, and what is known of it is written first: a stop between the two
+        may tell of the job twice, and loses nothing."""
         now = self.now()
-        jobs, outcomes, phone = self._read(member_id)
+        own, outcomes, phone = self._read(member_id)
+        jobs = self._read(FAMILY)[0] if job.by else own
         if all(kept.id != job.id for kept in jobs):
             return None
         moved: list[Job] = []
@@ -248,7 +280,9 @@ class Jobs:
         run = f'run-{uuid.uuid4().hex}'
         if says is not None:
             phone[run] = says
-        self._keep(member_id, moved, [*outcomes, Outcome(run, job.instruction, text)], phone)
+        self._keep(member_id, own if job.by else moved, [*outcomes, Outcome(run, job.instruction, text)], phone)
+        if job.by:
+            self._keep(FAMILY, moved, [], {})
         return run
 
     @_one_at_a_time
@@ -273,14 +307,22 @@ class Jobs:
         self._keep(member_id, jobs, outcomes, {run: says for run, says in phone.items() if run not in runs})
 
     def _keep(self, member_id: str, jobs: list[Job], outcomes: list[Outcome], phone: dict[str, str]) -> None:
-        folder = folder_of(self.members_dir, member_id)
-        folder.mkdir(mode=0o700, exist_ok=True)
+        file = self._file(member_id)
+        file.parent.mkdir(mode=0o700, exist_ok=True)
         kept = {
-            'jobs': [{**asdict(job), 'at': f'{job.at:{_MINUTE}}'} for job in jobs],
+            'jobs': [_record(job) for job in jobs],
             'outcomes': [asdict(told) for told in outcomes],
             'phone': phone,
         }
-        write_whole(folder / _FILE, json.dumps(kept).encode())
+        write_whole(file, json.dumps(kept).encode())
+
+
+def _record(job: Job) -> dict[str, str]:
+    record = {**asdict(job), 'at': f'{job.at:{_MINUTE}}'}
+    if not job.by:
+        # Only a job of the family says who added it.
+        del record['by']
+    return record
 
 
 def _utc_now() -> datetime:

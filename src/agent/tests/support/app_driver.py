@@ -385,8 +385,10 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 def members_folder() -> Path:
     """Where a Marcel keeps its members' folders: a new place each. A test of a restart replaces this, so the
-    second Marcel finds what the first one left."""
-    return Path(tempfile.mkdtemp())
+    second Marcel finds what the first one left. In a data folder of its own, where the family's jobs go (JOB-6)."""
+    folder = Path(tempfile.mkdtemp()) / 'members'
+    folder.mkdir()
+    return folder
 
 
 @contextmanager
