@@ -300,18 +300,23 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             repeat: str = 'once',
             for_the_family: bool = False,
         ) -> str | ToolReturn:
-            """Have something done for the person later, on your own: once, or again every day or week.
+            """Have something done for the person later, on your own: once, or again every day, every week,
+            or every weekday (Monday to Friday, not at the weekend).
 
             At that time you run `instruction` in a short run of your own, apart from this conversation
-            and with nobody watching. Then you cannot ask the person anything or change your notes about
-            them; what you answer is added to this conversation, and their phone is told. For reminders
-            ("remind me every Monday at 8 to put the bins out") and checks later ("tomorrow morning, see
-            whether my parcel shipped").
+            and with nobody watching. What you answer then is added to this conversation, and their phone is
+            told. For reminders ("remind me every Monday at 8 to put the bins out") and checks later
+            ("tomorrow morning, see whether my parcel shipped").
+
+            A job has your other tools, but it cannot read the phone's calendar or the phone's place, change
+            your notes about the person, make or cancel jobs, or ask the person anything. Never promise
+            those. When what the person asks for would need one of them, still keep the job for the rest, and
+            say in your answer what it leaves out.
 
             Args:
                 instruction: What to do then, in full: it must make sense without this conversation.
                 first_time: When it runs first, on the clock where the family lives, as 2026-12-21 08:00.
-                repeat: once, daily or weekly.
+                repeat: once, daily, weekly or weekdays.
                 for_the_family: True only when the person asks for a job of the whole family instead of one of
                     their own. Only the family's owner can; the answer still comes to the owner alone.
             """
