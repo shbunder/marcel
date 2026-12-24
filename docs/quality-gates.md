@@ -87,6 +87,25 @@ The full run on every product file is done every night on GitHub (`.github/workf
 `make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
 not at the landing. So update the family's live Marcel only from a commit on which a full run has passed.
 
+GitHub stops a job after 6 hours, so the night's full run of marcel-agent is made to be split over jobs that
+run side by side (MAR-197). `src/agent/factory/night_groups.py` splits the product files: the longest file
+first, each to the group with the fewest lines so far. Every file is in exactly one group, and a new file is
+placed by itself; there is no list to edit. One job runs one group, with the same bar as `make mutation`:
+
+```sh
+make -C src/agent mutation-group GROUP=2 GROUPS=6
+```
+
+One planted bug that is not caught fails its job, and so the night; the other jobs still finish. The kit stays
+one job of 10 to 16 minutes. The number of jobs is written only in `check.yml`: a longer or shorter list there
+is all it takes, and every file is still in one group.
+
+As one job the night took 107 minutes on 18 December 2026, 236 on the 21st and 204 on the 23rd. In 6 groups the
+heaviest is expected to take about 100 minutes. That is an estimate from a sample of planted bugs, not a
+measured night; the measured time of each job comes here once `check.yml` runs the groups. Each job
+first runs the tests up to twice, one at a time, before it plants a bug, so twice as many jobs do not take half
+the time.
+
 The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
 lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
 on a Mac. To see what a branch brings to main, the landing merges it onto the newest main with
