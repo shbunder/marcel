@@ -1,0 +1,447 @@
+"""Every text the app shows has Dutch (MAR-250). Run after the app and the packages are built: `make -C src/ios strings`.
+
+Three checks, each a list of what is wrong, with file and line:
+
+1. Each String Catalog (`Localizable.xcstrings`, `InfoPlist.xcstrings`) has a Dutch translation for every entry, and for
+   every plural form of it.
+2. Each text the compiler marked for translation (the `.stringsdata` files the build writes, one per Swift file) is in
+   its own package's catalog. That is every literal handed to `Text`, `Button`, `String(localized:)`,
+   `LocalizedStringResource`, `accessibilityLabel` and the like. In a package the literal must be followed by
+   `bundle: .module`: without it iOS looks in the app's own catalog, misses, and shows the English.
+3. A sentence or a word in the code that the compiler did not mark: an English text passed around as a plain `String`
+   never reaches a catalog and would show in English. Text that is not shown to the member (a log line, a header, words
+   for the model) carries the comment `// not shown: <why>` on its line, or on the line above a literal that spans
+   several lines. `#Preview` blocks are left out: they are not in the app.
+
+Without arguments it checks every package of the app; `--root` checks another folder laid out the same way (the tests).
+`--sync` first adds each newly marked text to its catalog (Apple's `xcstringstool sync`), for you to give it its Dutch.
+`--fill <catalog> <dutch.json>` writes Dutch into a catalog from a file of `{"English key": "Dutch"}`; a plural is
+`{"one": "…", "other": "…"}`, and `null` marks a text that is the same in every language (a name, a sign).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+IOS = Path(__file__).resolve().parents[1]
+LANGUAGE = "nl"
+NOT_SHOWN = "// not shown:"
+
+# Each part of the app with text: its Swift sources and its catalogs. The app's InfoPlist catalog holds the reasons iOS
+# shows when it asks a permission.
+PARTS = {
+    "PixelKit": ("PixelKit/Sources/PixelKit", ["Localizable.xcstrings"]),
+    "AvatarKit": ("AvatarKit/Sources/AvatarKit", ["Localizable.xcstrings"]),
+    "MarcelCore": ("MarcelCore/Sources/MarcelCore", ["Localizable.xcstrings"]),
+    "MarcelChat": ("Marcel/Chat/Sources/MarcelChat", ["Localizable.xcstrings"]),
+    "MarcelWelcome": ("Marcel/Welcome/Sources/MarcelWelcome", ["Localizable.xcstrings"]),
+    "Marcel": ("Marcel/App", ["Localizable.xcstrings", "InfoPlist.xcstrings"]),
+}
+
+# The permission reasons iOS shows: each must be in InfoPlist.xcstrings, in Dutch.
+INFO_PLIST_KEYS = [
+    "NSCalendarsFullAccessUsageDescription",
+    "NSCameraUsageDescription",
+    "NSFaceIDUsageDescription",
+    "NSLocationWhenInUseUsageDescription",
+    "NSRemindersFullAccessUsageDescription",
+]
+
+# The app's own target looks texts up in the app's bundle; every other part in its own (`bundle: .module`).
+APP = "Marcel"
+BUNDLE_AFTER = re.compile(r"\s*,\s*(?:table(?:Name)?:\s*[^,]+,\s*)?bundle:")
+
+# On a line with one of these, a literal is a name for a machine, not text for the member.
+MACHINE_CONTEXT = re.compile(
+    r"forHTTPHeaderField|accessibilityIdentifier\(|Logger\(|\blog\.|\blogger\.|fatalError\(|preconditionFailure\(|"
+    r"precondition\(|assert(ionFailure)?\(|\bprint\(|NSPredicate\(|UserDefaults|forResource:|systemName:|"
+    r"Notification\.Name\(|DateFormatter|dateFormat|\.custom\(|setValue\(|tableName:|table:"
+)
+
+
+@dataclass(frozen=True)
+class Problem:
+    where: str
+    what: str
+
+    def __str__(self) -> str:
+        return f"{self.where}: {self.what}"
+
+
+@dataclass(frozen=True)
+class Literal:
+    line: int
+    column: int
+    text: str  # the literal's content with each interpolation replaced by %@
+    end_line: int
+    end: int  # where in the source the literal ends, after its closing quote
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 1. The catalogs
+
+
+def _translated(unit: dict | None) -> bool:
+    return bool(unit) and unit.get("state") in ("translated", None) and bool(unit.get("value", "").strip())
+
+
+def _complete(localization: dict) -> bool:
+    """Whether one language's entry is translated, in every plural or device form it has."""
+    if "stringUnit" in localization and not _translated(localization["stringUnit"]):
+        return False
+    for forms in localization.get("variations", {}).values():
+        for form in forms.values():
+            if not _complete(form):
+                return False
+    if "substitutions" in localization:
+        for substitution in localization["substitutions"].values():
+            if not _complete(substitution):
+                return False
+    return "stringUnit" in localization or "variations" in localization
+
+
+def catalog_gaps(catalog: Path) -> list[Problem]:
+    """Each entry of the catalog without a complete Dutch translation."""
+    data = json.loads(catalog.read_text())
+    gaps = []
+    for key, entry in data.get("strings", {}).items():
+        if entry.get("shouldTranslate") is False:
+            continue
+        dutch = entry.get("localizations", {}).get(LANGUAGE)
+        if not dutch or not _complete(dutch):
+            gaps.append(Problem(str(catalog), f"no Dutch for {key!r}"))
+    return gaps
+
+
+def catalog_keys(catalog: Path) -> set[str]:
+    """The keys still in use: an entry the last sync marked stale is no longer in the code."""
+    entries = json.loads(catalog.read_text()).get("strings", {})
+    return {key for key, entry in entries.items() if entry.get("extractionState") != "stale"}
+
+
+def stale(catalog: Path) -> list[Problem]:
+    entries = json.loads(catalog.read_text()).get("strings", {})
+    return [
+        Problem(str(catalog), f"{key!r} is no longer in the code: remove it")
+        for key, entry in entries.items()
+        if entry.get("extractionState") == "stale"
+    ]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 2. What the compiler marked
+
+
+def newest_data(build: Path, sources: Path) -> dict[Path, Path]:
+    """For each Swift file under `sources` that was built, the newest `.stringsdata` the build wrote for it."""
+    newest: dict[Path, Path] = {}
+    for data in build.rglob("*.stringsdata"):
+        try:
+            source = Path(json.loads(data.read_text())["source"]).resolve()
+        except (ValueError, KeyError, OSError):
+            continue
+        if source.is_relative_to(sources) and (
+            source not in newest or data.stat().st_mtime > newest[source].stat().st_mtime
+        ):
+            newest[source] = data
+    return newest
+
+
+def marked(build: Path, sources: Path) -> tuple[dict[Path, list[tuple[str, int, int]]], list[Problem]]:
+    """For each Swift file under `sources`, the texts the compiler marked for translation: (key, line, column).
+
+    Read from the newest `.stringsdata` the build wrote for the file. A file without one, or with one older than the
+    file, has not been built since it changed: that is a problem too, as the check cannot see its texts.
+    """
+    newest = newest_data(build, sources)
+    found: dict[Path, list[tuple[str, int, int]]] = {}
+    problems = []
+    for swift in sorted(sources.rglob("*.swift")):
+        data = newest.get(swift.resolve())
+        if data is None:
+            problems.append(Problem(str(swift), "not built, so its texts cannot be checked: build first"))
+            continue
+        if data.stat().st_mtime < swift.stat().st_mtime:
+            problems.append(Problem(str(swift), "changed since it was built: build again"))
+        entries = json.loads(data.read_text()).get("tables", {})
+        found[swift.resolve()] = [
+            (entry["key"], entry["location"]["startingLine"], entry["location"]["startingColumn"])
+            for table in entries.values()
+            for entry in table
+        ]
+    return found, problems
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 3. Text the compiler did not mark
+
+
+def literals(source: str) -> tuple[list[Literal], list[tuple[int, int]]]:
+    """The string literals in Swift source, outside comments, and the line spans of `#Preview` blocks."""
+    found: list[Literal] = []
+    previews: list[tuple[int, int]] = []
+    i, line, column = 0, 1, 1
+    n = len(source)
+    depth = 0
+    preview_at: list[tuple[int, int]] = []  # (brace depth when the preview's block opened, first line)
+    waiting_preview = False
+
+    def advance(count: int) -> None:
+        nonlocal i, line, column
+        for _ in range(count):
+            if source[i] == "\n":
+                line += 1
+                column = 1
+            else:
+                column += 1
+            i += 1
+
+    def read_string() -> Literal:
+        """Reads the literal starting at i (at its `#`s or quote), returning it with interpolations as %@."""
+        start_line, start_column = line, column
+        hashes = 0
+        while source[i] == "#":
+            hashes += 1
+            advance(1)
+        multi = source.startswith('"""', i)
+        quote = '"""' if multi else '"'
+        advance(len(quote))
+        closing = quote + "#" * hashes
+        escape = "\\" + "#" * hashes
+        text = []
+        while i < n:
+            if source.startswith(closing, i):
+                advance(len(closing))
+                break
+            if source.startswith(escape, i):
+                advance(len(escape))
+                if i < n and source[i] == "(":
+                    advance(1)
+                    read_interpolation()
+                    text.append("%@")
+                elif i < n:
+                    text.append({"n": "\n", "t": "\t"}.get(source[i], source[i]))
+                    advance(1)
+                continue
+            text.append(source[i])
+            advance(1)
+        content = "".join(text)
+        if multi:
+            content = content.strip("\n")
+        return Literal(start_line, start_column, content, line, i)
+
+    def read_interpolation() -> None:
+        """Skips an interpolation's expression up to its closing parenthesis, strings inside it included."""
+        parens = 1
+        while i < n and parens:
+            c = source[i]
+            if c == '"' or (c == "#" and source[i:].lstrip("#").startswith('"')):
+                read_string()
+                continue
+            if c == "(":
+                parens += 1
+            elif c == ")":
+                parens -= 1
+            advance(1)
+
+    while i < n:
+        c = source[i]
+        if source.startswith("//", i):
+            while i < n and source[i] != "\n":
+                advance(1)
+            continue
+        if source.startswith("/*", i):
+            nesting = 0
+            while i < n:
+                if source.startswith("/*", i):
+                    nesting += 1
+                    advance(2)
+                elif source.startswith("*/", i):
+                    nesting -= 1
+                    advance(2)
+                    if not nesting:
+                        break
+                else:
+                    advance(1)
+            continue
+        if source.startswith("#Preview", i):
+            waiting_preview = True
+            advance(len("#Preview"))
+            continue
+        if c == '"' or (c == "#" and source[i:].lstrip("#").startswith('"')):
+            literal = read_string()
+            if not preview_at and not waiting_preview:
+                found.append(literal)
+            continue
+        if c == "{":
+            if waiting_preview:
+                preview_at.append((depth, line))
+                waiting_preview = False
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if preview_at and preview_at[-1][0] == depth:
+                previews.append((preview_at.pop()[1], line))
+        advance(1)
+    return found, previews
+
+
+WORD = re.compile(r"[A-Za-zÀ-ÿ]{2,}")
+
+
+def reads_as_text(text: str) -> bool:
+    """Whether a literal looks like words for a person rather than a name for a machine."""
+    bare = text.replace("%@", "")
+    if not WORD.search(bare):
+        return False
+    # An address, a path, a file, a key or a format: no spaces and a dot, slash, colon or underscore in it.
+    if " " not in bare.strip() and re.search(r"[./:_=@{}\[\]<>]", bare):
+        return False
+    # A plain identifier such as "username", "giraffe" or "needsYou": machine names are lower camel case.
+    if re.fullmatch(r"[a-z][A-Za-z0-9-]*", bare):
+        return False
+    # A constant such as "SIGNED_OUT" or "GET".
+    if re.fullmatch(r"[A-Z0-9_-]+", bare):
+        return False
+    return True
+
+
+def unmarked(swift: Path, marks: list[tuple[str, int, int]]) -> list[Problem]:
+    """Each literal in the file that reads as text, is not marked for translation, and is not said to be not shown."""
+    source = swift.read_text()
+    lines = source.splitlines()
+    at = {(line, column) for _, line, column in marks}
+    found, _ = literals(source)
+    problems = []
+    for literal in found:
+        if (literal.line, literal.column) in at or not reads_as_text(literal.text):
+            continue
+        here = lines[literal.line - 1]
+        above = lines[literal.line - 2] if literal.line > 1 else ""
+        span = lines[literal.line - 1 : literal.end_line]
+        if NOT_SHOWN in here or NOT_SHOWN in above.strip()[:len(NOT_SHOWN)] or any(NOT_SHOWN in s for s in span):
+            continue
+        if MACHINE_CONTEXT.search(here):
+            continue
+        problems.append(Problem(f"{swift}:{literal.line}", f"English not marked for translation: {literal.text!r}"))
+    return problems
+
+
+def without_bundle(swift: Path, marks: list[tuple[str, int, int]]) -> list[Problem]:
+    """Each marked literal in a package's file that is not followed by `bundle:`, so is looked up in the app's bundle."""
+    source = swift.read_text()
+    found, _ = literals(source)
+    by_start = {(literal.line, literal.column): literal for literal in found}
+    problems = []
+    for key, line, column in marks:
+        literal = by_start.get((line, column))
+        if literal is None:  # in a #Preview block
+            continue
+        if not BUNDLE_AFTER.match(source, literal.end):
+            problems.append(Problem(f"{swift}:{line}", f"{key!r} is looked up in the app's bundle: add bundle: .module"))
+    return problems
+
+
+def in_preview(swift: Path, line: int, cache: dict[Path, list[tuple[int, int]]]) -> bool:
+    if swift not in cache:
+        cache[swift] = literals(swift.read_text())[1]
+    return any(first <= line <= last for first, last in cache[swift])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def check(root: Path, build: Path, parts: dict[str, tuple[str, list[str]]] = PARTS) -> list[Problem]:
+    problems: list[Problem] = []
+    previews: dict[Path, list[tuple[int, int]]] = {}
+    for name, (folder, catalogs) in parts.items():
+        sources = (root / folder).resolve()
+        paths = [sources / catalog for catalog in catalogs]
+        for path in paths:
+            if not path.exists():
+                problems.append(Problem(str(path), f"{name} has no catalog"))
+            else:
+                problems += catalog_gaps(path)
+        localizable = sources / "Localizable.xcstrings"
+        keys = catalog_keys(localizable) if localizable.exists() else set()
+        found, not_built = marked(build, sources)
+        problems += not_built
+        for swift, marks in found.items():
+            for key, line, _ in marks:
+                if key not in keys and not in_preview(swift, line, previews):
+                    problems.append(Problem(f"{swift}:{line}", f"{key!r} is not in {name}'s catalog"))
+            problems += unmarked(swift, marks)
+            if name != APP:
+                problems += without_bundle(swift, marks)
+        if localizable.exists():
+            problems += stale(localizable)
+        info = sources / "InfoPlist.xcstrings"
+        if "InfoPlist.xcstrings" in catalogs and info.exists():
+            have = catalog_keys(info)
+            problems += [Problem(str(info), f"no {key}") for key in INFO_PLIST_KEYS if key not in have]
+    return problems
+
+
+def sync(root: Path, build: Path, parts: dict[str, tuple[str, list[str]]] = PARTS) -> None:
+    """Adds each text the compiler marked to its part's catalog, and marks the ones no longer in the code stale."""
+    for folder, _ in parts.values():
+        sources = (root / folder).resolve()
+        data = [str(path) for path in newest_data(build, sources).values()]
+        catalog = sources / "Localizable.xcstrings"
+        if data and catalog.exists():
+            subprocess.run(["xcrun", "xcstringstool", "sync", str(catalog), "--stringsdata", *data], check=True)
+
+
+def fill(catalog: Path, dutch: dict[str, str | dict[str, str] | None]) -> None:
+    """Writes Dutch into the catalog: a text, the plural forms of one, or None for a text never translated."""
+    data = json.loads(catalog.read_text())
+    entries = data.setdefault("strings", {})
+    for key, value in dutch.items():
+        entry = entries.setdefault(key, {})
+        if entry.get("extractionState") == "stale":
+            del entry["extractionState"]
+        if value is None:
+            entry["shouldTranslate"] = False
+            entry.get("localizations", {}).pop(LANGUAGE, None)
+            continue
+        entry.pop("shouldTranslate", None)
+        localizations = entry.setdefault("localizations", {})
+        if isinstance(value, dict):
+            forms = {form: {"stringUnit": {"state": "translated", "value": text}} for form, text in value.items()}
+            localizations[LANGUAGE] = {"variations": {"plural": forms}}
+        else:
+            localizations[LANGUAGE] = {"stringUnit": {"state": "translated", "value": value}}
+    catalog.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--root", type=Path, default=IOS)
+    parser.add_argument("--build", type=Path, default=None, help="where the build wrote its .stringsdata")
+    parser.add_argument("--sync", action="store_true", help="add newly marked texts to the catalogs first")
+    parser.add_argument("--fill", nargs=2, type=Path, metavar=("CATALOG", "DUTCH_JSON"), help="write Dutch in")
+    arguments = parser.parse_args(argv)
+    if arguments.fill:
+        fill(arguments.fill[0], json.loads(arguments.fill[1].read_text()))
+        return 0
+    build = arguments.build or arguments.root / ".build"
+    if arguments.sync:
+        sync(arguments.root, build)
+    problems = check(arguments.root, build)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        print(f"{len(problems)} texts without Dutch, see above. src/ios/README.md, 'Languages'.", file=sys.stderr)
+        return 1
+    print("strings: every text the app shows has Dutch")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

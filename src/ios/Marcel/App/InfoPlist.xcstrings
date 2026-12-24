@@ -1,0 +1,109 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "CFBundleDisplayName": {
+      "comment": "The app's name, the same in every language.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel"
+          }
+        }
+      },
+      "shouldTranslate": false
+    },
+    "NSCalendarsFullAccessUsageDescription": {
+      "comment": "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel leest je agenda alleen als een vraag erom vraagt, zoals wat je morgen hebt. Het leest, verandert nooit iets en bewaart niets op de telefoon."
+          }
+        }
+      }
+    },
+    "NSCameraUsageDescription": {
+      "comment": "Marcel uses the camera once, to read the pairing code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel uses the camera once, to read the pairing code."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel gebruikt de camera één keer, om de koppelcode te lezen."
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription": {
+      "comment": "Marcel asks for Face ID before it opens, so only you can read your chat.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel asks for Face ID before it opens, so only you can read your chat."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel vraagt om Face ID voor het opent, zodat alleen jij je gesprek kunt lezen."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription": {
+      "comment": "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel vraagt alleen waar je telefoon is als een vraag erom vraagt, zoals het weer hier. Het krijgt je gemeente en een plek tot op ongeveer een kilometer, nooit je straat."
+          }
+        }
+      }
+    },
+    "NSRemindersFullAccessUsageDescription": {
+      "comment": "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel leest je herinneringen alleen als een vraag erom vraagt, zoals wat er deze week nog moet gebeuren. Het leest, verandert nooit iets en bewaart niets op de telefoon."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

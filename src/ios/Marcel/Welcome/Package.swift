@@ -5,6 +5,8 @@ import PackageDescription
 
 let package = Package(
     name: "MarcelWelcome",
+    // English is the language the code is written in; Localizable.xcstrings holds the Dutch (MAR-250).
+    defaultLocalization: "en",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [.library(name: "MarcelWelcome", targets: ["MarcelWelcome"])],
     dependencies: [
@@ -17,7 +19,8 @@ let package = Package(
             dependencies: [
                 .product(name: "PixelKit", package: "PixelKit"),
                 .product(name: "AvatarKit", package: "AvatarKit"),
-            ]
+            ],
+            resources: [.process("Localizable.xcstrings")]
         ),
         .testTarget(name: "MarcelWelcomeTests", dependencies: ["MarcelWelcome"], exclude: ["__Snapshots__"]),
     ]

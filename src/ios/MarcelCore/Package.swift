@@ -6,10 +6,12 @@ import PackageDescription
 
 let package = Package(
     name: "MarcelCore",
+    // English is the language the code is written in; Localizable.xcstrings holds the Dutch (MAR-250).
+    defaultLocalization: "en",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [.library(name: "MarcelCore", targets: ["MarcelCore"])],
     targets: [
-        .target(name: "MarcelCore"),
+        .target(name: "MarcelCore", resources: [.process("Localizable.xcstrings")]),
         // Fixtures/: event streams and a conversation recorded from a real marcel-agent, read by path.
         .testTarget(name: "MarcelCoreTests", dependencies: ["MarcelCore"], exclude: ["Fixtures"]),
     ]

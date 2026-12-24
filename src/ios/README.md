@@ -20,6 +20,7 @@ Config/             the app's Info.plist additions (the app icon)
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
+scripts/strings.py    checks that every text the app shows has Dutch ("Languages")
 scripts/journeys.py   the fourteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
@@ -41,7 +42,9 @@ Run them from the repo root.
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
 | `make -C src/ios journeys` | The fourteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
-| `make -C src/ios check` | `app`, `test-scripts`, then `test` |
+| `make -C src/ios strings` | Fails for any text the app shows without Dutch (see "Languages") |
+| `make -C src/ios test-dutch` | The tests that read the screens in Dutch, as on a phone set to Dutch |
+| `make -C src/ios check` | `app`, `strings`, `test-scripts`, `test`, then `test-dutch` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
 
@@ -209,6 +212,45 @@ for a stopped connection (the design's "Not now" list).
 
 After pairing, the app asks for Face ID or the phone's passcode when it opens, and again after five minutes
 away. A phone without a passcode is never locked.
+
+## Languages
+
+The app speaks English and Dutch, following the phone's language (Settings → General → Language & Region). A phone in
+any other language gets English. Each package, and the app target, has a String Catalog, `Localizable.xcstrings`, next
+to its Swift files; the reasons iOS shows when it asks a permission are in `Marcel/App/InfoPlist.xcstrings`. The app
+tells marcel-agent its language with every request (`Accept-Language`), so the server's sentences come in it too.
+
+How a text gets its Dutch:
+
+- The English in the code is the key, unchanged. A Dutch entry is added for it in the catalog.
+- In a package, every text names its bundle, or iOS looks in the app's catalog and shows the English:
+  `String(localized: "Try again", bundle: .module)` for a `String`, `Text("Try again", bundle: .module)` for a `Text`.
+  Where SwiftUI takes a text without a bundle (`Button("…")`, `.accessibilityLabel("…")`, `Label`, `TextField`), give
+  it `String(localized: …, bundle: .module)`. The app target's own texts need no bundle.
+- A value inside a text is an interpolation: `String(localized: "Message \(name)…", bundle: .module)` has the key
+  `Message %@…`. A number that changes the words (1 step, 2 steps) is a plural in the catalog.
+- Dates and numbers are formatted with the phone's locale (`.formatted()`), never a fixed one, except what goes to
+  the server.
+- Text that is not shown to the member (a log line, a header, words for the model) has `// not shown: <why>` on its
+  line, or on the line above a literal over several lines.
+
+`make -C src/ios strings`, part of `make check`, fails for any text without Dutch: an entry in a catalog without it, a
+text the compiler marked for translation that is not in its catalog or names no bundle, and English in the code that
+is not marked at all. It reads what the last `make app` wrote, so build first. After changing texts:
+
+```
+make -C src/ios app
+python3 src/ios/scripts/strings.py --sync     # adds the new keys to the catalogs and lists what lacks Dutch
+python3 src/ios/scripts/strings.py --fill src/ios/MarcelCore/Sources/MarcelCore/Localizable.xcstrings dutch.json
+```
+
+where `dutch.json` is `{"English key": "Dutch"}`; a plural is `{"one": "…", "other": "…"}`, and `null` marks a text that
+is the same in every language. Opening a catalog in Xcode works as well.
+
+The Dutch is plain and informal (`je`), as the English is, and reads well in Flanders as in the Netherlands. It runs
+about a fifth longer than the English: `make -C src/ios test-dutch`, part of `make check`, runs each package's
+`InDutchTests` as on a phone set to Dutch, among them the large-text checks. Every other test runs in English whatever
+the simulator's language (`Tools/SimTestRunner` sets it; `MARCEL_LANGUAGE=nl` changes it).
 
 ## How the app talks to the backend
 
