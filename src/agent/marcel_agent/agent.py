@@ -440,7 +440,7 @@ def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
     other provider's by Marcel itself (MODEL-1b)."""
     if not writes_its_own(settings.model):
         return [AnthropicCompaction(token_threshold=settings.compaction_token_threshold)]
-    return own_summaries(window_of(settings.model))
+    return own_summaries(window_of(settings.model), settings.timezone)
 
 
 def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
