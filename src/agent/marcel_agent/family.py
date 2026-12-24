@@ -177,11 +177,15 @@ class FamilyFile:
         daily_budget_usd: Decimal | None = None,
         member_id: str | None = None,
         assistant: Assistant = Assistant(),
+        same_person: bool = False,
     ) -> str:
         """Add a member and return the code that pairs their phone. The code is shown this once.
 
         The first member of a family is its owner; after that a new member is a plain member
         unless a role is given.
+
+        Someone who was removed left their conversation, memory and jobs in the folder of their id. So an
+        id with a folder is refused, unless `same_person` says that it is they who come back (MAR-202).
         """
         name = name.strip()
         if not name:
@@ -192,6 +196,7 @@ class FamilyFile:
         with self._changing() as members:
             if any(member.id == new_id for member in members):
                 raise ValueError(f'there is already a member with the id {new_id!r}; choose another id')
+            self._check_what_is_left(new_id, same_person)
             member = Member(
                 id=new_id,
                 name=name,
@@ -272,13 +277,28 @@ class FamilyFile:
     def remove(self, member_id: str) -> Member:
         """Take this member out of the family. Their phone is let in no longer.
 
-        Their conversation and memory are kept elsewhere and are not touched.
+        Their conversation and memory are kept elsewhere and are not touched: `add` gives them back
+        only to the same person.
         """
         with self._changing() as members:
             member = _named(members, member_id)
             _keep_an_owner(member, None, members)
             self._write(tuple(other for other in members if other is not member))
         return member
+
+    def _check_what_is_left(self, new_id: str, same_person: bool) -> None:
+        # The folder `files.MEMBERS` names; this module is in the same layer as that one and cannot import it.
+        left = (self._path.parent / 'members' / new_id).exists()
+        if left and not same_person:
+            raise ValueError(
+                f'the conversation and files of an earlier member with the id {new_id!r} are still on the server; '
+                'add --same-person if this is that person coming back, or choose another id with --id'
+            )
+        if same_person and not left:
+            raise ValueError(
+                f'nothing of an earlier member with the id {new_id!r} is on the server; '
+                'give the id they had with --id, or leave out --same-person'
+            )
 
     @contextmanager
     def _changing(self) -> Generator[tuple[Member, ...]]:

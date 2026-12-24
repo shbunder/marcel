@@ -119,7 +119,25 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members r
   A new name reaches the assistant with the member's next message, and the app shows it the
   next time it loads the conversation.
 - `remove` takes the member out of the family and blocks their phone. Their conversation and Marcel's
-  notes about them stay on the server. The only owner cannot be removed.
+  notes about them stay on the server, in `members/<member id>/`. The only owner cannot be removed.
+
+### Adding someone with the name of a removed member
+
+A member's id is made from their name, and what a removed member left is kept under their id. So
+`add "Ben"` is refused while the folder of an earlier Ben is still there. Say which of the two it is:
+
+```sh
+# The same Ben comes back, and gets their own conversation, notes, files and jobs again.
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ben" --same-person
+# Another Ben, who starts empty, under an id of their own.
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ben" --id ben-2
+```
+
+- Use `--same-person` only for the person themselves: whoever pairs with that link can read
+  everything the earlier member said to Marcel.
+- If they had an id other than their name, give it too: `add "Dee" --id dee-2 --same-person`.
+- Role, daily limit, and the assistant's name, tone and avatar are not kept after a removal. Give the
+  first four again with `add`; the member picks the avatar in the app.
 
 ## Network access
 
