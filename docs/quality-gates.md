@@ -163,6 +163,9 @@ Sometimes the mutation tool marks a planted bug as "suspicious", which means tha
 failed. `make mutation` runs those again separately and reports that it did. If a bug is suspicious
 twice, the gate fails.
 
+A run that ended early, or was repeated for some files only, leaves planted bugs that were never tried.
+The gate fails then too and says how many. Run `make mutation` again to try them all.
+
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
 above and a ticket key from Kairos.
 

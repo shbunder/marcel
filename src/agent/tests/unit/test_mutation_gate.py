@@ -46,6 +46,24 @@ def test_fails_and_says_what_got_through(tmp_path: Path, capsys: pytest.CaptureF
     )
 
 
+def test_fails_and_says_how_many_were_never_tried(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """MAR-297: the tool leaves bugs it never tried out of its report, so they only show against the total."""
+    stats = {'killed': 3600, 'skipped': 11, 'survived': 2, 'timeout': 1, 'total': 5543}
+
+    assert main([_stats_file(tmp_path, stats)]) == 1
+    assert capsys.readouterr().out == (
+        'Mutation testing: 3611 of 5543 planted bugs caught or exempt.\n'
+        '  2 survived. List them with: uv run mutmut results\n'
+        '  1 timeout. List them with: uv run mutmut results\n'
+        '  1929 not tried. List them with: uv run mutmut results\n'
+    )
+
+
+def test_one_bug_never_tried_is_enough_to_fail(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([_stats_file(tmp_path, {'killed': 2, 'total': 3})]) == 1
+    assert '  1 not tried.' in capsys.readouterr().out
+
+
 ONE, TWO = 'app.a.x_one__mutmut_1', 'app.a.x_two__mutmut_1'
 
 
