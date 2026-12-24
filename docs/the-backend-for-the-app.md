@@ -8,7 +8,7 @@ The code is the authority: `src/agent/marcel_agent/api.py` and the tests in `src
 ## Who is asking
 
 Every address below except the four under "Without a token" needs the member's app token. A missing or
-unknown token gets `401`. An app token is
+unknown token gets `401`, before anything of the request's body is read. An app token is
 given once, by pairing, and is kept only as a hash on the server.
 
 marcel-agent answers each member from their own conversation, memory and files. The token decides
@@ -123,6 +123,8 @@ Apple's push service. `204`. The address is kept with the phone it came from.
 ## Errors
 
 - `401`: no token, or an unknown one. The app returns to pairing.
+- `413`: the request's body is over 4 MiB (4,194,304 bytes), on any address. It is refused without being read
+  whole. That is about what the largest model window holds, so a longer message could not be answered.
 - `404`, `409`, `422`: a missing thing, a request in the wrong state, or a body that does not fit. The
   `detail` (or `error`) is one sentence.
 - `503`: the connection service is out of reach or gave an answer that could not be used.

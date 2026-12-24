@@ -16,6 +16,7 @@ from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marcel_agent import history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
@@ -41,6 +42,10 @@ from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerE
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
 from marcel_agent.view_changes import Change
+
+LARGEST_BODY = 4 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
+model window holds: a million tokens, about four million letters. A longer message could not be answered."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -157,7 +162,8 @@ def create_app(
             yield
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
-    app = FastAPI(openapi_url=None, lifespan=lifespan)
+    app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
+    app.add_middleware(_SignInBeforeBody, family=family)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -181,6 +187,37 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     if member is None:
         raise HTTPException(status_code=401, detail='unknown or missing app token')
     return member
+
+
+_NO_TOKEN_NEEDED = frozenset({'/pair', '/health', '/.well-known/jwks.json'})
+"""The addresses of `_without_a_token`."""
+
+
+class _SignInBeforeBody:
+    """Refuses a request that brings a body and no known app token before any of the body is read (MAR-203).
+
+    FastAPI reads a body before it calls the endpoint, which is where the token is otherwise checked.
+    """
+
+    def __init__(self, app: ASGIApp, family: FamilyFile) -> None:
+        self._app = app
+        self._family = family
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'http' and scope['path'] not in _NO_TOKEN_NEEDED:
+            request = Request(scope)
+            if _brings_a_body(request):
+                try:
+                    _member_for(self._family, await _bearer(request))
+                except HTTPException as refused:
+                    answer = JSONResponse({'detail': refused.detail}, status_code=refused.status_code)
+                    await answer(scope, receive, send)
+                    return
+        await self._app(scope, receive, send)
+
+
+def _brings_a_body(request: Request) -> bool:
+    return 'transfer-encoding' in request.headers or request.headers.get('content-length', '0') != '0'
 
 
 @dataclass(frozen=True)
