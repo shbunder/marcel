@@ -1,11 +1,16 @@
 """A marcel-agent to try the iPhone app against on this laptop (APP-TEST-1).
 
 The real backend with the tests' scripted stand-in model: free, and the same answer every time
-("Heard 1. Last: <what you typed>"). A family of one, Tess, in a new empty folder, and no connection service.
+("Heard 1. Last: <what you typed>"). A family of one, Tess, in a new empty folder, and no connection
+service unless you ask for one.
 That folder goes when the backend stops, unless you named one with --folder.
 It listens on 127.0.0.1 only, the one plain-http address the app accepts.
 
-    cd src/agent && uv run python -m tests.support.stand_in_backend [--port 7466] [--folder <an empty folder>]
+    cd src/agent && uv run python -m tests.support.stand_in_backend [--port 7466] [--connections]
+        [--folder <an empty folder>]
+
+--connections also starts the kit's example service (src/kit/example) as its own program and joins the two, to try
+connections in the app: its "Vault" takes any username and the password it prints. Both stop together (MAR-185).
 
     uv run python -m tests.support.stand_in_backend --folder <its folder> --add-note "The bins go out tonight."
 
@@ -28,8 +33,8 @@ import argparse
 import asyncio
 import sys
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import nullcontext
+from collections.abc import AsyncIterator, Callable, Generator, Sequence
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -40,14 +45,17 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelSource, ToolRe
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.config import Settings
+from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS
 from marcel_agent.job_runs import JobNotePart
 from marcel_agent.main import assemble
 from marcel_agent.members import pairing_link
+from marcel_agent.notes import KEY_FILE, Notes
 from marcel_agent.summaries import writes_its_own
 from tests.support.app_driver import MAIN_MODEL, ScriptedModel
+from tests.support.example_service import PASSWORD, SERVICE, Running
 from tests.support.own_folder import own_folder
 
 HOST = '127.0.0.1'
@@ -100,11 +108,18 @@ class HeldBack(ScriptedModel):
             return False
 
 
-def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
-    """The backend, with its data in `folder`, and the link that pairs the app with it as Tess."""
+def _family_file(folder: Path) -> Path:
+    """Where the family goes. Refused when there is one already."""
     family = folder / 'family.json'
     if family.exists():
         raise FileExistsError(f'{family} holds a family already. The stand-in backend starts in an empty folder.')
+    return family
+
+
+def start(folder: Path, *, port: int, connections: str | None = None) -> tuple[FastAPI, str]:
+    """The backend, with its data in `folder`, and the link that pairs the app with it as Tess.
+    `connections`: the MCP address of the kit's example service; left out, no connection service."""
+    family = _family_file(folder)
     address = f'http://{HOST}:{port}'
     code = FamilyFile(family).add(name='Tess')
     settings = Settings(
@@ -117,10 +132,25 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
         fallback_model='none',
         public_url=address,
     )
-    backend = assemble(settings)
+    # The service knows this folder's key, so the notes are signed with that one.
+    notes = Notes.in_folder(folder)
+    services = [KitService(connections, service=SERVICE, notes=notes)] if connections else []
+    backend = assemble(settings, services=services)
     model = HeldBack(folder)
     backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
+
+
+@contextmanager
+def example_service(folder: Path) -> Generator[str]:
+    """The kit's example service, knowing the key of the backend in `folder`. Gives its MCP address."""
+    _family_file(folder)
+    Notes.in_folder(folder).public_keys()
+    running = Running(folder / KEY_FILE)
+    try:
+        yield running.address
+    finally:
+        running.stop()
 
 
 async def add_note(folder: Path, text: str) -> None:
@@ -140,15 +170,22 @@ def main(argv: Sequence[str] | None = None, *, serve: Callable[..., object] = uv
         '--folder', help='an empty folder for its data; left out, a temporary one that goes when it stops'
     )
     parser.add_argument('--add-note', metavar='TEXT', help='add this note to the conversation in --folder, and stop')
+    parser.add_argument('--connections', action='store_true', help="also start the kit's example service, joined to it")
     args = parser.parse_args(argv)
     if args.add_note is not None:
         if not args.folder:
             parser.error('--add-note needs --folder, the folder of the backend')
         asyncio.run(add_note(Path(args.folder), args.add_note))
         return
-    with nullcontext(Path(args.folder)) if args.folder else own_folder('marcel-stand-in-') as folder:
-        app, link = start(folder, port=args.port)
+    with ExitStack() as running:
+        folder = Path(args.folder) if args.folder else running.enter_context(own_folder('marcel-stand-in-'))
+        service = running.enter_context(example_service(folder)) if args.connections else None
+        app, link = start(folder, port=args.port, connections=service)
         sys.stdout.write(f'Pair the app with: {link}\nIts data is in {folder}\n')
+        if service:
+            sys.stdout.write(
+                f'The example service is at {service}. Its Vault takes any username, password {PASSWORD}\n'
+            )
         sys.stdout.flush()
         serve(app, host=HOST, port=args.port)
 

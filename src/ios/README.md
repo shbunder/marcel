@@ -73,6 +73,20 @@ example with `export MARCEL_SIMULATOR="Marcel App Test"`, or the check stops wit
 `make run` also tries to open the Simulator app so you can see and tap the phone. On a Mac whose Xcode has no
 Simulator app, the app still runs but there is no window. Use `make screenshot` to see it.
 
+### Trying connections
+
+One command starts a throwaway Marcel with the scripted model, joined to the connection kit's example service. It
+costs nothing, prints a pairing link, and takes both and their data away when you stop it (Ctrl-C):
+
+```sh
+cd src/agent && uv run python -m tests.support.stand_in_backend --connections
+```
+
+Pair a simulator of your own with the link ("Paste the link"). Then: avatar, Connections, Vault, "Switch on and sign
+in", with any username and the password the command prints. The largest text size:
+`xcrun simctl ui <its id> content_size accessibility-extra-extra-extra-large`. Tapping from the command line is in
+[docs/testing-the-app.md](../../docs/testing-the-app.md).
+
 ### Why the build does not use Xcode's test command
 
 On the owner's Mac the installed simulator is older than Xcode's iOS version, and Xcode then offers no simulator to

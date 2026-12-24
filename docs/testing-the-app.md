@@ -36,7 +36,7 @@ cd src/agent && uv run python -m tests.support.stand_in_backend
 ```
 
 It is the real marcel-agent with the tests' stand-in model: it costs nothing and always answers
-`Heard <n>. Last: <what you typed>`. It makes a family of one, Tess, in a new empty folder, has no connections,
+`Heard <n>. Last: <what you typed>`. It makes a family of one, Tess, in a new empty folder, has no connections unless you ask for them (below),
 listens on `127.0.0.1:7466` (`--port` to change it), and prints the link that pairs the app:
 
 ```
@@ -51,6 +51,15 @@ from it, and the app then refuses the link with "That is not a Marcel pairing li
 `https://`, which Safari keeps. `hands.py` cannot read the Share sheet: take a screenshot to find Copy on it.
 
 Never pair the app with the live Marcel or use the owner's link or token for testing.
+
+To try connections, add `--connections`. The kit's example service (`src/kit/example`) then runs beside the backend,
+joined to it, and both stop together (Ctrl-C):
+
+```sh
+cd src/agent && uv run python -m tests.support.stand_in_backend --connections
+```
+
+In the app: avatar, Connections, Vault, "Switch on and sign in". Any username works, with the password the command prints.
 
 To see what the app does with something that arrives while it is in the background, go to the home screen
 (`axe button home --udid <the simulator's id>`) and add a job's note to the conversation of the running stand-in. Its

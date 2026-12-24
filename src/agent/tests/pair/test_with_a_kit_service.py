@@ -9,18 +9,12 @@ see what the model saw.
 """
 
 import asyncio
-import base64
 import json
 import os
 import re
 import shutil
-import signal
 import socket
-import subprocess
-import tempfile
-import time
-import urllib.request
-from collections.abc import AsyncIterator, Callable, Generator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -52,11 +46,8 @@ from marcel_agent.family import Assistant, hash_token
 from marcel_agent.main import build_backend
 from marcel_agent.notes import KEY_FILE, Notes
 from tests.support.app_driver import events_in, reply_text, turn_body
+from tests.support.example_service import PASSWORD, SERVICE, Running, the_example
 from tests.support.held_port import address_of, hold_a_port, refusing
-
-# Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
-KIT = next(folder / 'src' / 'kit' for folder in Path(__file__).parents if (folder / 'src' / 'kit').is_dir())
-SERVICE = 'example-family'
 
 # What the stand-in model does for each message: the group it loads, and the call it makes.
 CALLS: dict[str, tuple[str, str, dict[str, Any]]] = {
@@ -97,70 +88,6 @@ def marcels_key(tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp('key')
     Notes.in_folder(folder).public_keys()
     return folder / KEY_FILE
-
-
-def _the_example(fd: int) -> list[str]:
-    return ['uvicorn', '--factory', 'example.service:service.app', '--fd', str(fd)]
-
-
-class Running:
-    """The kit's example service, running as its own program, knowing marcel-agent's public key."""
-
-    def __init__(
-        self, key: Path, held: socket.socket | None = None, *, program: Callable[[int], list[str]] | None = None
-    ) -> None:
-        """`held`: the port to run on; left out, a free one. `program`: what to run, given the
-        file descriptor of the socket it listens on; left out, the kit's example service."""
-        self._held = held or hold_a_port()
-        self.port: int = self._held.getsockname()[1]
-        self._base = address_of(self._held)
-        self.address = f'{self._base}/mcp'
-        self._started = subprocess.Popen(
-            ['uv', 'run', '--quiet', '--project', str(KIT), *(program or _the_example)(self._held.fileno())],
-            pass_fds=[self._held.fileno()],
-            cwd=KIT,
-            # Its own group: the service runs under `uv`, so a signal to the group reaches the service itself.
-            start_new_session=True,
-            env={
-                **os.environ,
-                'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys()),
-                # The example keeps sign-ins, so it starts only with a family key and a folder.
-                'MARCEL_KIT_SECRET_KEY': base64.urlsafe_b64encode(os.urandom(32)).decode(),
-                # A folder of its own: each start has a new family key, which could not read another's files.
-                'MARCEL_KIT_DATA': tempfile.mkdtemp(prefix='kit-data-', dir=key.parent),
-            },
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
-            self._wait_until_up()
-        except BaseException:
-            self.stop()
-            raise
-
-    def _wait_until_up(self) -> None:
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            assert self._started.poll() is None, 'the kit service stopped while starting'
-            try:
-                with urllib.request.urlopen(f'{self._base}/health', timeout=1) as answer:
-                    if json.load(answer)['status'] == 'ok':
-                        return
-            except OSError:
-                time.sleep(0.2)
-        pytest.fail('the kit service did not come up within a minute')
-
-    def freeze(self) -> None:
-        """Stops the program where it is, as a service that takes requests and never answers them (MAR-170)."""
-        os.killpg(self._started.pid, signal.SIGSTOP)
-
-    def stop(self) -> None:
-        if self._started.poll() is None:
-            # Continued first, in case a test froze it, so that it can be asked to end.
-            os.killpg(self._started.pid, signal.SIGCONT)
-            self._started.terminate()
-            self._started.wait(timeout=10)
-        self._held.close()
 
 
 @pytest.fixture(scope='module')
@@ -366,7 +293,7 @@ def test_no_other_program_can_take_the_port_while_the_service_starts(marcels_key
         with pytest.raises(OSError, match='Address already in use'):
             HTTPServer(('127.0.0.1', port), BaseHTTPRequestHandler)
         refused.append(port)
-        return _the_example(fd)
+        return the_example(fd)
 
     running = Running(marcels_key, program=while_another_wants_it)
     running.stop()
@@ -666,8 +593,6 @@ def test_a_service_that_marcel_agent_signs_for_by_the_wrong_name_lets_nothing_in
 
 # The app's connection screens, relayed for the member.
 
-PASSWORD = 'open-sesame'
-"""The one password the example's pretend vault accepts."""
 VAULT_LOGIN = {'username': 'ben-at-the-vault', 'password': PASSWORD}
 
 
