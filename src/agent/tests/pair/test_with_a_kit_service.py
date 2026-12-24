@@ -271,7 +271,6 @@ def _member(member_id: str, role: str) -> dict[str, str]:
         'name': member_id.title(),
         'role': role,
         'token_sha256': hash_token(f'{member_id}-app'),
-        'connections_token': f'{member_id}-connections',
     }
 
 
@@ -480,8 +479,9 @@ def test_a_groups_address_answers_only_for_that_groups_tools(marcel: Marcel) -> 
 
     reply = _ask(marcel, 'ann', 'How much do the notes hold?')
 
-    # The failure reaches the model as a failed result, which it can tell the member about.
-    assert reply_text(reply) == 'The service says: "Unknown tool: \'admin_status\'"'
+    # The failure reaches the model as a failed result, which it can tell the member about. The group's list does
+    # not have the tool, so it is said in words before anything is called (MAR-201).
+    assert 'no longer offers the tool admin_status' in reply_text(reply)
     [answer] = [
         part
         for message in SEEN
@@ -642,7 +642,6 @@ def test_loading_the_line_of_a_service_that_came_up_meanwhile_says_its_groups_fo
     ben = MemberDeps(
         member_id='ben',
         role='member',
-        connections_token='',
         daily_budget_usd=None,
         assistant=Assistant(),
     )

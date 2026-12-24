@@ -96,6 +96,19 @@ class Keep:
         found = [Caller(**record[CALLER]) for record in records if CALLER in record]
         return sorted(found, key=lambda caller: caller.member)
 
+    def files(self) -> list[Path]:
+        """Every kept file: one per member, and the family's."""
+        names = (path for path in sorted(self.folder.glob('*')) if path.is_file())
+        return [path for path in names if path.name == _file_name(None) or _A_MEMBER_FILE.fullmatch(path.name)]
+
+    def opens(self, path: Path) -> bool:
+        """Whether the key opens this kept file."""
+        try:
+            self._fernet.decrypt(path.read_bytes())
+        except InvalidToken:
+            return False
+        return True
+
     def folder_of(self, whose: str | None, connection: str) -> 'Folder':
         """The data folder of one connector, for one member (or, given None, the family)."""
         return Folder(self.data / 'connectors' / connection / _file_name(whose))

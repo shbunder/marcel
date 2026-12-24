@@ -39,6 +39,7 @@ public struct ChatScreen: View {
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
@@ -150,8 +151,9 @@ public struct ChatScreen: View {
                 } else {
                     following.moved(from: old, to: new)
                 }
-                // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
+                // A row turned out taller or shorter than the list thought, or the word came: still at the end. Shorter
+                // leaves iOS 27 past the end, with nothing to bring it back (MAR-211).
+                if !new.isTheEnd || new.isPastTheEnd, emptySpace == 0, following.isFollowingNow {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }
@@ -181,6 +183,11 @@ public struct ChatScreen: View {
             .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
             .onChange(of: model.unsent.count) { showNews(proxy) }
             .onChange(of: emptySpace > 0) { showNews(proxy) }
+            // A member at the end stays there as every row takes its new height (MAR-180).
+            .onChange(of: textSize) {
+                following.textSizeChanged()
+                showNews(proxy)
+            }
         }
     }
 

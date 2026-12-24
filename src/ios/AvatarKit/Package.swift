@@ -1,6 +1,5 @@
 // swift-tools-version: 6.0
-// AvatarKit: plays the pixel avatar's sprite sheet. The bundled sheets in Sources/AvatarKit/Resources are the pink
-// giraffe the owner approved, in a light and a dark version: the stand-in avatar until avatars are drawn by code.
+// AvatarKit: draws the pixel avatars from their recipes (Sources/AvatarKit/Resources/recipes), one file per animal.
 import PackageDescription
 
 let package = Package(
@@ -10,10 +9,7 @@ let package = Package(
     targets: [
         .target(
             name: "AvatarKit",
-            resources: [
-                .copy("Resources/marcel-giraffe.png"), .copy("Resources/marcel-giraffe.json"),
-                .copy("Resources/marcel-giraffe-dark.png"), .copy("Resources/marcel-giraffe-dark.json"),
-            ]
+            resources: [.copy("Resources/recipes")]
         ),
         .testTarget(name: "AvatarKitTests", dependencies: ["AvatarKit"], exclude: ["__Snapshots__", "Fixtures"]),
     ]

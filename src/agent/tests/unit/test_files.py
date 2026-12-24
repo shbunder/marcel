@@ -38,14 +38,12 @@ pytestmark = pytest.mark.anyio
 ANN = MemberDeps(
     member_id='ann',
     role='owner',
-    connections_token='ann-gateway',
     daily_budget_usd=Decimal('5'),
     assistant=Assistant(),
 )
 BEN = MemberDeps(
     member_id='ben',
     role='member',
-    connections_token='ben-gateway',
     daily_budget_usd=None,
     assistant=Assistant(),
 )
@@ -467,7 +465,6 @@ async def test_a_member_id_that_is_not_a_plain_name_gets_no_folder(data_dir: Pat
     odd = MemberDeps(
         member_id=member_id,
         role='member',
-        connections_token='odd-gateway',
         daily_budget_usd=None,
         assistant=Assistant(),
     )

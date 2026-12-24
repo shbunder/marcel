@@ -6,35 +6,35 @@ import XCTest
 /// The colours that follow the member's Marcel (ADR-015): a soft bubble, full-colour buttons with dark text, and
 /// neutral everything else.
 final class MemberLookTests: XCTestCase {
-    private let giraffe = MemberLook.pinkGiraffe
+    private let standIn = MemberLook.standIn
 
-    func testThePinkGiraffeHasTheDecidedTwoColours() {
-        XCTAssertEqual(giraffe.main.description, "#e57fab")
-        XCTAssertEqual(giraffe.second.description, "#49d1ae")
+    func testTheStandInHasTheIconsTwoColours() {
+        XCTAssertEqual(standIn.main.description, "#ebc141")
+        XCTAssertEqual(standIn.second.description, "#8faffc")
     }
 
     func testTheBubbleIsATintOfTheMainColourHalfWayInLightAnd70PercentInDark() {
-        // #e57fab half way to snow #faf5f8, and 70% of the way to shadow grey #262425.
-        XCTAssertEqual(giraffe.bubble(.light).description, "#f0bad2")
-        XCTAssertEqual(giraffe.bubble(.dark).description, "#5f3f4d")
+        // #ebc141 half way to snow #faf5f8, and 70% of the way to shadow grey #262425.
+        XCTAssertEqual(standIn.bubble(.light).description, "#f3db9d")
+        XCTAssertEqual(standIn.bubble(.dark).description, "#61532d")
     }
 
     func testWhatTheMemberTapsTakesTheSecondColourAndMarcelsSignsTheMain() {
-        XCTAssertEqual(giraffe.button, giraffe.second, "send, Try again, Do it")
-        XCTAssertEqual(giraffe.sign, giraffe.main, "Marcel's own small signs")
-        XCTAssertNotEqual(giraffe.button, giraffe.sign)
+        XCTAssertEqual(standIn.button, standIn.second, "send, Try again, Do it")
+        XCTAssertEqual(standIn.sign, standIn.main, "Marcel's own small signs")
+        XCTAssertNotEqual(standIn.button, standIn.sign)
     }
 
     func testBubbleAndButtonColoursAreSeparateValues() {
-        let look = MemberLook(main: PixelColor(0xE57FAB), second: PixelColor(0x5E807F))
+        let look = MemberLook(main: PixelColor(0xEBC141), second: PixelColor(0x5E807F))
         XCTAssertEqual(look.button, PixelColor(0x5E807F))
-        XCTAssertEqual(look.bubble(.light), MemberLook.pinkGiraffe.bubble(.light), "the second colour does not tint the bubble")
+        XCTAssertEqual(look.bubble(.light), MemberLook.standIn.bubble(.light), "the second colour does not tint the bubble")
     }
 
     func testTextOnTheBubbleIsDarkInLightModeAndLightInDarkMode() {
-        XCTAssertEqual(giraffe.bubbleText(.light), Neutral.shadowGrey)
-        XCTAssertEqual(giraffe.bubbleText(.dark), Neutral.snow)
-        XCTAssertEqual(giraffe.buttonText, Neutral.shadowGrey, "dark text on the full colour, in both modes")
+        XCTAssertEqual(standIn.bubbleText(.light), Neutral.shadowGrey)
+        XCTAssertEqual(standIn.bubbleText(.dark), Neutral.snow)
+        XCTAssertEqual(standIn.buttonText, Neutral.shadowGrey, "dark text on the full colour, in both modes")
     }
 
     func testTheNeutralsAreTheBrandOnes() {
@@ -60,8 +60,8 @@ final class MemberLookTests: XCTestCase {
             let pairs: [(String, PixelColor, PixelColor)] = [
                 ("text on background", Neutral.text(scheme), Neutral.background(scheme)),
                 ("quiet text on background", Neutral.quiet(scheme), Neutral.background(scheme)),
-                ("text on the bubble", giraffe.bubbleText(scheme), giraffe.bubble(scheme)),
-                ("text on a button", giraffe.buttonText, giraffe.button),
+                ("text on the bubble", standIn.bubbleText(scheme), standIn.bubble(scheme)),
+                ("text on a button", standIn.buttonText, standIn.button),
             ]
             for (name, text, ground) in pairs {
                 let ratio = text.contrast(with: ground)
@@ -82,8 +82,8 @@ final class MemberLookTests: XCTestCase {
         }
     }
 
-    func testEveryScreenReadsOneLookAndUntilAnAvatarIsChosenItIsThePinkGiraffe() {
-        XCTAssertEqual(EnvironmentValues().memberLook, .pinkGiraffe)
+    func testEveryScreenReadsOneLookAndUntilAnAvatarIsChosenItIsTheStandIn() {
+        XCTAssertEqual(EnvironmentValues().memberLook, .standIn)
         var values = EnvironmentValues()
         let chosen = MemberLook(main: PixelColor(0x5E807F), second: PixelColor(0xF6AA1C))
         values.memberLook = chosen

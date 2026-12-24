@@ -65,7 +65,6 @@ class MemberDeps:
 
     member_id: str
     role: Role
-    connections_token: str
     daily_budget_usd: Decimal | None
     assistant: Assistant
     # What the family calls them. Empty: the model is not told a name.
@@ -78,7 +77,6 @@ class MemberDeps:
         return cls(
             member_id=member.id,
             role=member.role,
-            connections_token=member.connections_token,
             daily_budget_usd=member.daily_budget_usd,
             assistant=member.assistant,
             name=member.name,
@@ -147,6 +145,31 @@ class AnnounceAssistant(AbstractCapability[MemberDeps]):
 
 def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
     return InstructionPart(ctx.deps.block(), on_change='append')
+
+
+# Fixed text too, for the same reasons as INSTRUCTIONS. It stands in a block of its own because a conversation
+# stored before it existed then gets it as an added line, instead of with a changed start (INTEL-1).
+NEWER_WORD = """\
+Things change, and a source can go on giving an old answer.
+Before you act on what one source says, or pass it on, check whether another source you can reach has newer word \
+on it, even when the first one looks complete.
+If sources differ, find out which is newer, use that one, and tell the person you work for, \
+in your answer to them, what changed."""
+
+
+@dataclass(kw_only=True)
+class LookForNewerWord(AbstractCapability[MemberDeps]):
+    """Tells the model to check for a newer answer before it acts on what one source says."""
+
+    # Keys the block in the stored conversation. Changing it would announce the text again.
+    id: str | None = 'newer_word'
+
+    def get_instructions(self) -> Callable[[RunContext[MemberDeps]], InstructionPart]:
+        return _look_for_newer_word
+
+
+def _look_for_newer_word(ctx: RunContext[MemberDeps]) -> InstructionPart:
+    return InstructionPart(NEWER_WORD, on_change='append')
 
 
 @dataclass(kw_only=True)
@@ -442,7 +465,7 @@ def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
     other provider's by Marcel itself (MODEL-1b)."""
     if not writes_its_own(settings.model):
         return [AnthropicCompaction(token_threshold=settings.compaction_token_threshold)]
-    return own_summaries(window_of(settings.model))
+    return own_summaries(window_of(settings.model), settings.timezone)
 
 
 def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
@@ -496,13 +519,17 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                Budget(name=TURN_BUDGET, tokens=settings.max_tokens_per_turn, window='run'),
+                # Dollars of one message at the model's prices, so tokens read from the cache count at their
+                # price and not in full, as a long conversation's steps do (AUDIT-2).
+                Budget(name=TURN_BUDGET, usd=settings.max_usd_per_turn, window='run'),
             ],
             store=kept.spending or InMemorySpendStore(),
         ),
         *_summaries(settings),
         # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),
+        # Before acting on what one source says: is there newer word on it?
+        LookForNewerWord(),
         # The fixed text above cannot say what day it is. This adds the day and the hour beside
         # it, and when the hour moves on it adds a line to the conversation instead of changing
         # what was already sent, so the prompt cache and the stored conversation stay valid.

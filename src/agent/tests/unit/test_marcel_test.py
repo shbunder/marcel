@@ -47,7 +47,7 @@ def folders(setup: dict[str, Any]) -> set[str]:
 
 def settings_files(setup: dict[str, Any], beside: Path) -> set[Path]:
     files = [file for service in setup['services'].values() for file in service.get('env_file', [])]
-    return {(beside / file['path']).resolve() for file in files}
+    return {(beside / file['path'].replace('${HOME}', HOME)).resolve() for file in files}
 
 
 def test_the_test_marcel_has_names_of_its_own() -> None:
@@ -73,9 +73,7 @@ def test_the_test_marcel_reads_settings_files_of_its_own() -> None:
     live, test = settings_files(LIVE, REPO), settings_files(TEST, SETUP)
 
     assert live == {REPO / '.env', REPO / '.env.local'}
-    assert test == {SETUP / 'settings.env', SETUP / '.env.local'}
-    # The private one is kept out of git, as the live one is.
-    assert '.env.local' in (REPO / '.gitignore').read_text().splitlines()
+    assert test == {SETUP / 'settings.env', marcel_test.settings_file(Path(HOME))}
     # The made-up family gets neither: it has no use for the model's key.
     assert 'env_file' not in TEST['services']['made-up-family']
 
@@ -83,11 +81,11 @@ def test_the_test_marcel_reads_settings_files_of_its_own() -> None:
 def test_the_made_up_family_is_its_only_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     # `environment` wins over both settings files, so a private file copied from the live Marcel's changes nothing.
     fixed = TEST['services']['marcel-test']['environment']
-    assert fixed.keys() == {'MARCEL_CONNECTIONS_URL', 'MARCEL_CONNECTIONS_SERVICE', 'MARCEL_CONNECTIONS'}
+    assert fixed.keys() == {'MARCEL_CONNECTIONS_URL', 'MARCEL_CONNECTIONS_SERVICE'}
     for name, value in fixed.items():
         monkeypatch.setenv(name, value)
 
-    assert Settings().connection_services() == (ConnectionService('http://made-up-family:7430/mcp', 'made-up-family'),)
+    assert Settings().connection_service() == ConnectionService('http://made-up-family:7430/mcp', 'made-up-family')
 
 
 def test_the_setup_says_nothing_else() -> None:
@@ -112,7 +110,10 @@ def test_the_folders_and_files_are_each_in_their_place() -> None:
         ('${HOME}/marcel-test-backups', '/backup'),
     ]
     # The last one wins.
-    assert [file['path'] for file in marcel['env_file']] == ['settings.env', '.env.local']
+    assert [file['path'] for file in marcel['env_file']] == [
+        'settings.env',
+        '${HOME}/.config/marcel-test/env.local',
+    ]
 
 
 def test_the_committed_settings_hold_no_secret_and_nothing_of_the_live_one() -> None:
@@ -148,20 +149,16 @@ class Docker:
         self.home = home
         self.fails_at = fails_at
         self.asked: list[str] = []
-        self.typed: list[str | None] = []
 
-    def __call__(self, command: Sequence[str], typed: str | None = None) -> int:
+    def __call__(self, command: Sequence[str]) -> int:
         assert command[:6] == ('docker', 'compose', '-p', 'marcel-test', '-f', str(marcel_test.SETUP / 'compose.yml'))
         rest = command[6:]
         self.asked.append(' '.join(rest))
-        self.typed.append(typed)
         if self.fails_at and self.fails_at in rest:
             return 3
         if 'add' in rest:
             name, _, member_id = rest[rest.index('add') + 1 :][:3]
-            FamilyFile(self.home / '.marcel-test/family.json').add(
-                name=name, member_id=member_id, connections_token=(typed or '').strip()
-            )
+            FamilyFile(self.home / '.marcel-test/family.json').add(name=name, member_id=member_id)
         return 0
 
 
@@ -176,14 +173,17 @@ UP = 'up -d --wait'
 
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home folder, and a setup folder with the private settings in it."""
-    setup = tmp_path / 'setup'
-    setup.mkdir()
-    (setup / '.env.local').touch()
-    monkeypatch.setattr(marcel_test, 'SETUP', setup)
+    """A home folder with the private settings in it, and a setup folder."""
+    monkeypatch.setattr(marcel_test, 'SETUP', tmp_path / 'setup')
     home = tmp_path / 'home'
-    home.mkdir()
+    marcel_test.settings_file(home).parent.mkdir(parents=True)
+    marcel_test.settings_file(home).touch()
     return home
+
+
+def made_in(home: Path) -> list[str]:
+    """What stands in the home folder beside the settings the owner made."""
+    return sorted(folder.name for folder in home.iterdir() if folder.name != '.config')
 
 
 def test_the_first_start_makes_the_folders_and_the_members(home: Path) -> None:
@@ -192,17 +192,15 @@ def test_the_first_start_makes_the_folders_and_the_members(home: Path) -> None:
     assert main(['start'], home=home, run=docker) == 0
 
     assert docker.asked == [*ADDED, UP]
-    # The command asks for a connections token. The made-up family's service takes signed notes, so any will do.
-    assert docker.typed == ['made-up\n', 'made-up\n', 'made-up\n', None]
-    assert sorted(folder.name for folder in home.iterdir()) == ['.marcel-test', 'marcel-test-backups']
-    assert {stat.S_IMODE(folder.stat().st_mode) for folder in home.iterdir()} == {0o700}
+    assert made_in(home) == ['.marcel-test', 'marcel-test-backups']
+    assert {stat.S_IMODE((home / folder).stat().st_mode) for folder in made_in(home)} == {0o700}
 
 
 def test_left_out_the_home_folder_is_the_one_of_whoever_starts_it(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('HOME', str(home))
 
     assert main(['start'], run=Docker(home)) == 0
-    assert sorted(folder.name for folder in home.iterdir()) == ['.marcel-test', 'marcel-test-backups']
+    assert made_in(home) == ['.marcel-test', 'marcel-test-backups']
 
 
 def test_who_is_there_already_is_read_from_the_file_marcel_agent_keeps(
@@ -263,7 +261,7 @@ def test_stop_takes_the_containers_away_and_keeps_the_folders(home: Path) -> Non
 
 @pytest.mark.parametrize('action', ['start', 'update'])
 def test_without_private_settings_it_says_what_to_make_and_does_nothing(home: Path, action: str) -> None:
-    settings = marcel_test.SETUP / '.env.local'
+    settings = marcel_test.settings_file(home)
     settings.unlink()
     docker = Docker(home)
 
@@ -274,11 +272,11 @@ def test_without_private_settings_it_says_what_to_make_and_does_nothing(home: Pa
         f"{settings} is missing. Make it, readable by you only, with the test Marcel's own ANTHROPIC_API_KEY in it."
     )
     assert docker.asked == []
-    assert list(home.iterdir()) == []
+    assert made_in(home) == []
 
 
 def test_stop_needs_no_private_settings_of_its_own_making(home: Path) -> None:
-    (marcel_test.SETUP / '.env.local').unlink()
+    marcel_test.settings_file(home).unlink()
 
     assert main(['stop'], home=home, run=Docker(home)) == 0
 
@@ -292,8 +290,8 @@ def test_an_unknown_command_is_refused(home: Path) -> None:
     assert docker.asked == []
 
 
-def test_a_command_gets_what_is_typed_and_gives_its_exit_code() -> None:
-    assert marcel_test.run_command(['sh', '-c', 'read word && [ "$word" = hello ] && exit 7'], 'hello\n') == 7
+def test_a_command_gives_its_exit_code() -> None:
+    assert marcel_test.run_command(['sh', '-c', 'exit 7']) == 7
     assert marcel_test.run_command(['true']) == 0
 
 

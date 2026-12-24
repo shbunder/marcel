@@ -26,9 +26,10 @@ Role = Literal['owner', 'parent', 'member']
 Tone = Literal['plain', 'warm', 'playful']
 
 _LONGEST_ASSISTANT_NAME = 30
-# The app's code for an avatar: the animal, its temperament and its colours. Which animals there are
-# is the app's to know, so a new one needs no new server.
-_AVATAR = re.compile(r'[a-z]{1,20}-[0-9a-z]{4}-[0-9a-z]{4}')
+# The app's code for an avatar: the animal's name. Which animals there are is the app's to know, so a new
+# one needs no new server. The groups after it are of codes from before the ready-made animals: a family
+# file can still hold one, and the app shows its stand-in for it.
+_AVATAR = re.compile(r'[a-z]{1,20}(-[0-9a-z]{4}-[0-9a-z]{4})?')
 # Control characters, and the two Unicode characters that end a line or a paragraph.
 _NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
 
@@ -90,7 +91,7 @@ class Assistant:
         object.__setattr__(self, 'name', _assistant_name(self.name))
         _tone(self.tone)
         if self.avatar is not None and not _AVATAR.fullmatch(self.avatar):
-            raise ValueError('an avatar is a code like giraffe-00k8-0jeq')
+            raise ValueError('an avatar is a code like giraffe')
 
     def changed(self, *, name: str | None = None, tone: str | None = None, avatar: str | None = None) -> 'Assistant':
         """This assistant with what is given changed. What is not given stays as it was."""
@@ -108,8 +109,6 @@ class Member:
     role: Role
     # SHA-256 of the token this member's app sends. Empty until their phone has paired.
     token_sha256: str
-    # This member's own token for the connections gateway.
-    connections_token: str
     # What this member may spend per day, in US dollars. None means no limit.
     daily_budget_usd: Decimal | None = None
     # Waiting for this member's phone. None once it has paired.
@@ -174,16 +173,19 @@ class FamilyFile:
         self,
         *,
         name: str,
-        connections_token: str,
         role: Role | None = None,
         daily_budget_usd: Decimal | None = None,
         member_id: str | None = None,
         assistant: Assistant = Assistant(),
+        same_person: bool = False,
     ) -> str:
         """Add a member and return the code that pairs their phone. The code is shown this once.
 
         The first member of a family is its owner; after that a new member is a plain member
         unless a role is given.
+
+        Someone who was removed left their conversation, memory and jobs in the folder of their id. So an
+        id with a folder is refused, unless `same_person` says that it is they who come back (MAR-202).
         """
         name = name.strip()
         if not name:
@@ -194,12 +196,12 @@ class FamilyFile:
         with self._changing() as members:
             if any(member.id == new_id for member in members):
                 raise ValueError(f'there is already a member with the id {new_id!r}; choose another id')
+            self._check_what_is_left(new_id, same_person)
             member = Member(
                 id=new_id,
                 name=name,
                 role=role or ('member' if members else 'owner'),
                 token_sha256='',
-                connections_token=connections_token,
                 daily_budget_usd=daily_budget_usd,
                 pairing=waiting,
                 assistant=assistant,
@@ -275,13 +277,28 @@ class FamilyFile:
     def remove(self, member_id: str) -> Member:
         """Take this member out of the family. Their phone is let in no longer.
 
-        Their conversation and memory are kept elsewhere and are not touched.
+        Their conversation and memory are kept elsewhere and are not touched: `add` gives them back
+        only to the same person.
         """
         with self._changing() as members:
             member = _named(members, member_id)
             _keep_an_owner(member, None, members)
             self._write(tuple(other for other in members if other is not member))
         return member
+
+    def _check_what_is_left(self, new_id: str, same_person: bool) -> None:
+        # The folder `files.MEMBERS` names; this module is in the same layer as that one and cannot import it.
+        left = (self._path.parent / 'members' / new_id).exists()
+        if left and not same_person:
+            raise ValueError(
+                f'the conversation and files of an earlier member with the id {new_id!r} are still on the server; '
+                'add --same-person if this is that person coming back, or choose another id with --id'
+            )
+        if same_person and not left:
+            raise ValueError(
+                f'nothing of an earlier member with the id {new_id!r} is on the server; '
+                'give the id they had with --id, or leave out --same-person'
+            )
 
     @contextmanager
     def _changing(self) -> Generator[tuple[Member, ...]]:
@@ -300,8 +317,7 @@ class FamilyFile:
         # Written beside the real file and then swapped in, so a crash never leaves half a family.
         fresh = self._path.with_name(f'{self._path.name}.new')
         fresh.unlink(missing_ok=True)
-        # Closed to everyone but its owner from the moment it exists: it holds every member's
-        # connections token.
+        # Closed to everyone but its owner from the moment it exists: it holds every member's app token hash.
         with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as file:
             json.dump([_record_from_member(member) for member in members], file)
             # On the disk before the swap, so a power cut cannot leave an empty file in its place.
@@ -377,7 +393,6 @@ def _member_from_record(record: dict[str, Any]) -> Member:
         name=_required(record, 'name'),
         role=_role(_required(record, 'role')),
         token_sha256=record.get('token_sha256') or '',
-        connections_token=_required(record, 'connections_token'),
         daily_budget_usd=None if budget is None else _amount(budget),
         pairing=None if waiting is None else _pairing(waiting),
         # A family file from before assistants had names: each member's is Marcel, in a plain tone.
@@ -392,7 +407,6 @@ def _record_from_member(member: Member) -> dict[str, Any]:
         'name': member.name,
         'role': member.role,
         'token_sha256': member.token_sha256,
-        'connections_token': member.connections_token,
         'daily_budget_usd': None if budget is None else str(budget),
         'pairing': None
         if waiting is None
