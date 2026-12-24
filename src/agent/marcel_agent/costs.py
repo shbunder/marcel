@@ -208,15 +208,11 @@ _COLUMNS = (
 )
 
 
-def _row(cells: Iterable[object]) -> str:
-    return ''.join(str(cell).ljust(_COLUMNS[at][1]) for at, cell in enumerate(cells))
-
-
 _GAP_COLUMNS = (('member', 8), ('<=5m', 6), ('5-60m', 7), ('>60m', 0))
 
 
-def _gap_row(cells: Iterable[object]) -> str:
-    return ''.join(str(cell).ljust(width) for cell, (_, width) in zip(cells, _GAP_COLUMNS, strict=True))
+def _row(cells: Iterable[object], columns: tuple[tuple[str, int], ...] = _COLUMNS) -> str:
+    return ''.join(str(cell).ljust(columns[at][1]) for at, cell in enumerate(cells))
 
 
 def _gap_lines(answers: list[Answer]) -> list[str]:
@@ -228,9 +224,9 @@ def _gap_lines(answers: list[Answer]) -> list[str]:
     )
     return [
         'gaps between messages, whole log',
-        _gap_row(name for name, _ in _GAP_COLUMNS),
+        _row((name for name, _ in _GAP_COLUMNS), _GAP_COLUMNS),
         *(
-            _gap_row((member, those.under_5_minutes, those.from_5_to_60, those.over_60))
+            _row((member, those.under_5_minutes, those.from_5_to_60, those.over_60), _GAP_COLUMNS)
             for member, those in (*gaps.items(), ('all', everyone))
         ),
     ]
