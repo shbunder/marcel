@@ -6,7 +6,8 @@
 Reads the usage line logged for every model answer (`LogUsage` in agent.py: counts only, never
 content) and prints one line per member and day (UTC): the answers, the tokens by how they are
 billed, the dollars, how often the cache had gone cold, the pauses longer than the cache lives,
-and the largest prompt. These numbers set when to compact and how long the cache should live
+and the largest prompt. Below it, the gaps between each member's messages over the whole log, sorted by
+which cache lives through them (AUDIT-3). These numbers set when to compact and how long the cache should live
 (Kairos, design/context-and-memory).
 """
 
@@ -22,7 +23,7 @@ from genai_prices import Usage, calc_price
 
 _LINE = re.compile(
     r'^(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* .*model answered: model=(?P<model>\S+)'
-    r'(?: provider=(?P<provider>\S+))? finish=\S+ '
+    r'(?: provider=(?P<provider>\S+))? finish=(?P<finish>\S+) '
     r'member=(?P<member>\S+) input=(?P<input>\d+) cache_write=(?P<write>\d+) cache_read=(?P<read>\d+) '
     r'output=(?P<output>\d+)'
 )
@@ -33,6 +34,7 @@ _BEFORE_PROVIDERS = 'anthropic'
 # Below this a prompt is not cached at all, so reading nothing from the cache is not a cold cache.
 _SMALLEST_CACHED = 512
 _CACHE_LIVES = timedelta(minutes=5)
+_LONG_CACHE_LIVES = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,8 @@ class Answer:
     cache_write: int
     cache_read: int
     output: int
+    # The model stopped to call a tool: its next answer goes on with the same message.
+    calls_tool: bool = False
 
     @property
     def day(self) -> str:
@@ -97,6 +101,7 @@ def answers_in(lines: Iterable[str]) -> list[Answer]:
                 cache_write=write,
                 cache_read=read,
                 output=int(found['output']),
+                calls_tool=found['finish'] == 'tool_call',
             )
         )
     return answers
@@ -143,13 +148,41 @@ def _day_report(day: str, member: str, those: list[Answer]) -> DayReport:
         cache_read=sum(answer.cache_read for answer in those),
         output=sum(answer.output for answer in those),
         cold=sum(answer.cold for answer in those),
-        pauses_over_5_minutes=sum(
-            datetime.fromisoformat(later.at) - datetime.fromisoformat(earlier.at) > _CACHE_LIVES
-            for earlier, later in pairwise(those)
-        ),
+        pauses_over_5_minutes=sum(_between(earlier, later) > _CACHE_LIVES for earlier, later in pairwise(those)),
         largest_prompt=max(answer.sent for answer in those),
         dollars=_dollars(those),
     )
+
+
+def _between(earlier: Answer, later: Answer) -> timedelta:
+    return datetime.fromisoformat(later.at) - datetime.fromisoformat(earlier.at)
+
+
+@dataclass(frozen=True)
+class Gaps:
+    """Gaps between messages. A gap of exactly 5 or 60 minutes is one that cache lives through."""
+
+    under_5_minutes: int
+    from_5_to_60: int
+    over_60: int
+
+
+def gaps_of(answers: Iterable[Answer]) -> dict[str, Gaps]:
+    """Each member's gaps over the whole log, so a night counts too; the day reports stop at midnight."""
+    ordered = sorted(answers, key=lambda answer: (answer.member, answer.at))
+    return {
+        member: _sorted_gaps(list(pairwise(those)))
+        for member, those in groupby(ordered, key=lambda answer: answer.member)
+    }
+
+
+def _sorted_gaps(pairs: list[tuple[Answer, Answer]]) -> Gaps:
+    # A short gap after a tool call is a step within one message. A long one is a wait, for the member's
+    # yes or for their next message, and the cache went cold in it all the same.
+    short = [earlier for earlier, later in pairs if _between(earlier, later) <= _CACHE_LIVES and not earlier.calls_tool]
+    long = [_between(earlier, later) for earlier, later in pairs if _between(earlier, later) > _CACHE_LIVES]
+    over_60 = sum(gap > _LONG_CACHE_LIVES for gap in long)
+    return Gaps(under_5_minutes=len(short), from_5_to_60=len(long) - over_60, over_60=over_60)
 
 
 def _dollars(those: list[Answer]) -> Decimal | None:
@@ -175,12 +208,32 @@ _COLUMNS = (
 )
 
 
-def _row(cells: Iterable[object]) -> str:
-    return ''.join(str(cell).ljust(_COLUMNS[at][1]) for at, cell in enumerate(cells))
+_GAP_COLUMNS = (('member', 8), ('<=5m', 6), ('5-60m', 7), ('>60m', 0))
+
+
+def _row(cells: Iterable[object], columns: tuple[tuple[str, int], ...] = _COLUMNS) -> str:
+    return ''.join(str(cell).ljust(columns[at][1]) for at, cell in enumerate(cells))
+
+
+def _gap_lines(answers: list[Answer]) -> list[str]:
+    gaps = gaps_of(answers)
+    everyone = Gaps(
+        under_5_minutes=sum(those.under_5_minutes for those in gaps.values()),
+        from_5_to_60=sum(those.from_5_to_60 for those in gaps.values()),
+        over_60=sum(those.over_60 for those in gaps.values()),
+    )
+    return [
+        'gaps between messages, whole log',
+        _row((name for name, _ in _GAP_COLUMNS), _GAP_COLUMNS),
+        *(
+            _row((member, those.under_5_minutes, those.from_5_to_60, those.over_60), _GAP_COLUMNS)
+            for member, those in (*gaps.items(), ('all', everyone))
+        ),
+    ]
 
 
 def report(answers: list[Answer]) -> str:
-    """The table, a total, and the models it could not price."""
+    """The table, a total, the models it could not price, and the gaps between messages."""
     lines = [_row(name for name, _ in _COLUMNS)]
     for day in day_reports(answers):
         dollars = '?' if day.dollars is None else f'{day.dollars:.2f}'
@@ -207,7 +260,7 @@ def report(answers: list[Answer]) -> str:
     unpriced = sorted({answer.model for answer in answers if answer.dollars is None})
     if unpriced:
         lines.append(f'not priced: {", ".join(unpriced)}')
-    return '\n'.join(lines)
+    return '\n'.join([*lines, '', *_gap_lines(answers)])
 
 
 def main() -> None:
