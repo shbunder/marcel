@@ -1,6 +1,7 @@
 import re
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -208,6 +209,13 @@ def test_marcel_agent_starts_from_the_committed_values_alone(monkeypatch: pytest
     assert settings.connection_service() == ConnectionService('http://host.docker.internal:7440/mcp', 'harry')
     # The image puts the data and the backups in its own folders; the committed file leaves them there.
     assert settings.data_dir == Path('data')
+
+
+def test_the_guide_names_the_connection_services_port_that_the_committed_env_has() -> None:
+    guide = (REPO / 'docs/running-on-a-home-server.md').read_text()
+    port = urlsplit(_committed_env()['MARCEL_CONNECTIONS_URL']).port
+
+    assert re.findall(r'The default is port (\d+) on the server', guide) == [str(port)]
 
 
 def test_marcel_agent_reads_the_committed_env_and_then_the_local_one() -> None:
