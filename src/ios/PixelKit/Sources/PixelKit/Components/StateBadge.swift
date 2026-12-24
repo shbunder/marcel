@@ -10,26 +10,26 @@ public struct StateBadge: View {
         /// What the badge shows (drawn in capitals).
         public var title: String {
             switch self {
-            case .queued: "Queued"
-            case .starting: "Starting"
-            case .working: "Working"
-            case .needsYou: "Your OK"
-            case .ready: "Ready"
-            case .done: "Done"
-            case .failed: "Failed"
-            case .stopped: "Stopped"
-            case .silent: "Quiet"
-            case .unknown: "Unknown"
+            case .queued: String(localized: "Queued", bundle: .module)
+            case .starting: String(localized: "Starting", bundle: .module)
+            case .working: String(localized: "Working", bundle: .module)
+            case .needsYou: String(localized: "Your OK", bundle: .module)
+            case .ready: String(localized: "Ready", bundle: .module)
+            case .done: String(localized: "Done", bundle: .module)
+            case .failed: String(localized: "Failed", bundle: .module)
+            case .stopped: String(localized: "Stopped", bundle: .module)
+            case .silent: String(localized: "Quiet", bundle: .module)
+            case .unknown: String(localized: "Unknown", bundle: .module)
             }
         }
 
         /// What VoiceOver says.
         public var spokenTitle: String {
             switch self {
-            case .needsYou: "Needs your OK"
-            case .ready: "Ready for review"
-            case .silent: "Gone quiet"
-            case .unknown: "State unknown"
+            case .needsYou: String(localized: "Needs your OK", bundle: .module)
+            case .ready: String(localized: "Ready for review", bundle: .module)
+            case .silent: String(localized: "Gone quiet", bundle: .module)
+            case .unknown: String(localized: "State unknown", bundle: .module)
             default: title
             }
         }

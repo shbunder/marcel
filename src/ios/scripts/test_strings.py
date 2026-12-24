@@ -161,6 +161,22 @@ class TheCheck(unittest.TestCase):
         os.utime(package.swift, (later, later))
         self.assertEqual(package.problems(), ["changed since it was built: build again"])
 
+    def test_a_file_compiled_again_with_the_same_texts_is_up_to_date(self) -> None:
+        package = self.package('Text("Close", bundle: .module)\n', [("Close", 1, 6)], {"Close": entry("Sluiten")})
+        data = package.build / "View.stringsdata"
+        later = time.time() + 60
+        os.utime(package.swift, (later, later))
+        (package.build / "View.d").write_text("")
+        os.utime(package.build / "View.d", (later + 1, later + 1))
+        self.assertEqual(package.problems(), [])
+        self.assertTrue(data.exists())
+
+    def test_columns_are_counted_in_bytes_as_the_compiler_does(self) -> None:
+        swift = 'let t = ok ? String(localized: "Connecting…", bundle: .module) : String(localized: "Connect", bundle: .module)\n'
+        marks = [("Connecting…", 1, 32), ("Connect", 1, 86)]
+        catalog = {"Connecting…": entry("Verbinden…"), "Connect": entry("Verbinden")}
+        self.assertEqual(self.package(swift, marks, catalog).problems(), [])
+
     def test_a_file_never_built_fails(self) -> None:
         package = self.package("let x = 1\n", [], {})
         (package.sources / "Other.swift").write_text("let x = 1\n")

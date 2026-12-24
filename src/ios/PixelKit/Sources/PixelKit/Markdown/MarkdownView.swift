@@ -29,20 +29,20 @@ public struct MarkdownView: View {
         let theme = PixelTheme(scheme)
         VStack(alignment: .leading, spacing: PixelMetrics.steps(5)) {
             if parts.isEmpty {
-                PixelText("This document is empty.", role: .body).foregroundStyle(theme.muted.color)
+                PixelText(String(localized: "This document is empty.", bundle: .module), role: .body).foregroundStyle(theme.muted.color)
             }
             ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                 block(part, theme: theme)
                 ForEach(Array(part.links.enumerated()), id: \.offset) { _, link in
                     Button { openURL(link.url) } label: {
-                        PixelText("Open \(link.title) →", role: .smallLabel)
+                        PixelText(String(localized: "Open \(link.title) →", bundle: .module), role: .smallLabel)
                             .foregroundStyle(ProjectChip.Tone.blue.color(in: theme).color)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(minHeight: PixelMetrics.minTapTarget, alignment: .leading)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Open \(link.title) in Safari")
+                    .accessibilityLabel(String(localized: "Open \(link.title) in Safari", bundle: .module))
                 }
             }
         }
@@ -125,7 +125,7 @@ enum MarkdownInline {
     static func text(_ spans: [ItemMarkdown.Span], size: CGFloat, theme: PixelTheme) -> Text {
         var result = Text(verbatim: "")
         for span in spans {
-            result = Text("\(result)\(piece(span, size: size, theme: theme))")
+            result = Text("\(result)\(piece(span, size: size, theme: theme))", bundle: .module)
         }
         return result
     }
@@ -206,7 +206,7 @@ struct MarkdownTable: View {
                 .pixelBox(fill: theme.card, line: theme.line, shadow: nil, border: PixelMetrics.thinBorder)
             }
             if more > 0 {
-                PixelText("…and \(more.formatted(.number.locale(Locale(identifier: "en_GB")))) more \(more == 1 ? "row" : "rows").",
+                PixelText(String(localized: "…and \(more) more rows.", bundle: .module),
                           role: .detail)
                     .foregroundStyle(theme.muted.color)
             }

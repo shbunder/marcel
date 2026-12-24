@@ -29,7 +29,7 @@ public final class WelcomeFlow {
     public func paste() { go(.paste) }
     public func back() { go(.choose) }
 
-    public var buttonTitle: String { working ? "Connecting…" : "Connect" }
+    public var buttonTitle: String { working ? String(localized: "Connecting…", bundle: .module) : String(localized: "Connect", bundle: .module) }
     public var canConnect: Bool { !working && !Self.trimmed(pasted).isEmpty }
 
     /// "Connect": pairs with the pasted link.

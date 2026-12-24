@@ -20,13 +20,13 @@ public struct ChatHeader<Trailing: View>: View {
     @Environment(\.colorScheme) private var scheme
 
     public init(_ title: String, subtitle: String? = nil, spoken: String? = nil, subtitleSpoken: String? = nil,
-                back: (() -> Void)? = nil, backLabel: String = "Back", @ViewBuilder trailing: () -> Trailing) {
+                back: (() -> Void)? = nil, backLabel: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
         self.spoken = spoken
         self.subtitleSpoken = subtitleSpoken
         self.back = back
-        self.backLabel = backLabel
+        self.backLabel = backLabel ?? String(localized: "Back", bundle: .module)
         self.trailing = trailing()
     }
 
@@ -35,7 +35,7 @@ public struct ChatHeader<Trailing: View>: View {
         HStack(alignment: .center, spacing: 6) {
             if let back {
                 Button(action: back) {
-                    Text("‹")
+                    Text(verbatim: "‹")
                         .font(.title.weight(.semibold))
                         .foregroundStyle(palette.ink.color)
                         .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
@@ -83,7 +83,7 @@ public struct ChatHeader<Trailing: View>: View {
 
 extension ChatHeader where Trailing == EmptyView {
     public init(_ title: String, subtitle: String? = nil, spoken: String? = nil, subtitleSpoken: String? = nil,
-                back: (() -> Void)? = nil, backLabel: String = "Back") {
+                back: (() -> Void)? = nil, backLabel: String? = nil) {
         self.init(title, subtitle: subtitle, spoken: spoken, subtitleSpoken: subtitleSpoken, back: back,
                   backLabel: backLabel) { EmptyView() }
     }
@@ -245,8 +245,8 @@ public struct TrackerButton: View {
     }
 
     public var body: some View {
-        ChatPillButton("Open tracker", kind: .started) { openURL(url) }
-            .accessibilityHint("Opens the project's tracker")
+        ChatPillButton(String(localized: "Open tracker", bundle: .module), kind: .started) { openURL(url) }
+            .accessibilityHint(String(localized: "Opens the project's tracker", bundle: .module))
     }
 
     /// The tracker's address when it is one the app may open (http or https with a host), else nil: nothing shows.
@@ -281,10 +281,10 @@ public struct ChatComposerField<Accessory: View>: View {
     @Environment(\.colorScheme) private var scheme
 
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
-                focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
+                focused: FocusState<Bool>.Binding? = nil, sendLabel: String? = nil, sendEnabled: Bool = true,
                 look: MemberLook? = nil, send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
         self.look = look
-        self.sendLabel = sendLabel
+        self.sendLabel = sendLabel ?? String(localized: "Send", bundle: .module)
         self.sendEnabled = sendEnabled
         _text = text
         self.placeholder = placeholder
@@ -392,13 +392,13 @@ extension ChatPalette {
     /// The text pairs the chat-look screens add (S-18.6), held to 4.5:1 by PixelKit's `ChatScreensTests`.
     public var screenTextPairs: [(name: String, text: PixelColor, on: PixelColor)] {
         var pairs: [(String, PixelColor, PixelColor)] = [
-            ("ink on ground", ink, well), ("muted on ground", muted, well), ("ink on header", ink, card),
-            ("muted on header", muted, card),
+            ("ink on ground", ink, well), ("muted on ground", muted, well), ("ink on header", ink, card),  // not shown: a name in the contrast tests
+            ("muted on header", muted, card),  // not shown: a name in the contrast tests
         ]
         for kind in ChatCardKind.allCases {
-            pairs.append(("\(kind) badge text", ChatBadge.text(kind, in: self), ChatBadge.fill(kind, in: self)))
-            pairs.append(("\(kind) pill on card", kind.label(in: self), card))
-            pairs.append(("\(kind) label on ground", kind.label(in: self), well))
+            pairs.append(("\(kind) badge text", ChatBadge.text(kind, in: self), ChatBadge.fill(kind, in: self)))  // not shown: a name in the contrast tests
+            pairs.append(("\(kind) pill on card", kind.label(in: self), card))  // not shown: a name in the contrast tests
+            pairs.append(("\(kind) label on ground", kind.label(in: self), well))  // not shown: a name in the contrast tests
         }
         return pairs
     }
@@ -407,7 +407,7 @@ extension ChatPalette {
 extension ChatComposerField where Accessory == EmptyView {
     /// A composer with nothing above the field.
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
-                focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
+                focused: FocusState<Bool>.Binding? = nil, sendLabel: String? = nil, sendEnabled: Bool = true,
                 look: MemberLook? = nil, send: @escaping () -> Void) {
         self.init(text: text, placeholder: placeholder, fieldLabel: fieldLabel, still: still, focused: focused,
                   sendLabel: sendLabel, sendEnabled: sendEnabled, look: look, send: send, accessory: { EmptyView() })
