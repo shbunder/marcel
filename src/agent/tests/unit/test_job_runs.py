@@ -125,12 +125,16 @@ def test_a_job_run_cannot_change_notes_schedule_jobs_or_ask_the_phone(marcel: Ap
     } == HIDDEN_WHEN_UNATTENDED
 
 
-def test_a_job_that_reaches_a_step_needing_a_yes_stops_and_says_it_needs_the_member(marcel: AppDriver) -> None:
-    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+def test_a_job_that_reaches_a_step_needing_a_yes_is_refused_and_tells_what_it_found(marcel: AppDriver) -> None:
+    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
+            # The step was refused, and the run goes on: what it found, and what it could not do without a yes.
+            yield 'The parcel arrives Tuesday. I could not mail Luca without your yes, so I did not.'
+            return
         yield {0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}')}
 
     phone(marcel)
-    marcel.jobs.add('ann', 'Mail Luca that Ann is coming.', NOW, 'once')
+    marcel.jobs.add('ann', 'Mail Luca when the parcel comes.', NOW, 'once')
 
     with marcel.agent.override(model=FunctionModel(stream_function=wants_to_mail)):
         marcel.run_due_jobs()
@@ -138,8 +142,8 @@ def test_a_job_that_reaches_a_step_needing_a_yes_stops_and_says_it_needs_the_mem
     assert marcel.outbox == []
     assert job_notes(marcel) == [
         {
-            'instruction': 'Mail Luca that Ann is coming.',
-            'text': 'This job reached a step that needs your yes, so it stopped: Mail Luca that Ann is coming.',
+            'instruction': 'Mail Luca when the parcel comes.',
+            'text': 'The parcel arrives Tuesday. I could not mail Luca without your yes, so I did not.',
         }
     ]
     assert [body for _, _, body in marcel.pushed] == [NEEDS_YOU]
@@ -1270,7 +1274,10 @@ def test_of_two_due_jobs_each_runs_once_and_keeps_its_own_answer(
 def test_a_job_that_needs_a_yes_is_still_told_so_when_that_could_not_be_written_at_once(
     marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
+            yield 'I could not mail Luca without your yes, so I did not.'
+            return
         yield {0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}')}
 
     phone(marcel)

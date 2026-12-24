@@ -31,10 +31,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pydantic_ai import DeferredToolRequests, RunContext
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.messages import AgentStreamEvent, DataCapabilityPart, ModelMessage, ModelRequest, ModelSource
 from pydantic_ai.usage import UsageLimits
+from pydantic_ai_harness.deny_unanswered import DenyUnanswered
 
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.conversations import MemberConversations
@@ -71,6 +72,8 @@ _PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
 
 _STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
+_REFUSED = 'Nobody was there to give the yes this step needs, so it did not run.'
+_UNANSWERED = 'Nobody was there to answer this question, so it was not answered.'
 _FAILED = 'This job could not be done this time: {instruction}'
 _MISSED = 'This job was missed: it was due on {due}. {instruction}'
 # Nothing tells whether the server stopped before the job was done or just after, so it says neither.
@@ -96,6 +99,21 @@ class JobNotePart(
     # (JOB-2b), and the note is not kept a second time (MAR-39). Never sent to the model. None on a note kept
     # before JOB-2b.
     run: str | None = None
+
+
+@dataclass(kw_only=True)
+class _Refusal(DenyUnanswered[MemberDeps]):
+    """Refuses, in a job run on its own, each step that asks the member first, so the step does not run and the
+    run goes on to say what it found. Records whether it refused any, so the member's phone is told (JOB-1)."""
+
+    refused: bool = False
+
+    async def handle_deferred_tool_calls(
+        self, ctx: RunContext[MemberDeps], *, requests: DeferredToolRequests
+    ) -> DeferredToolResults | None:
+        result = await super().handle_deferred_tool_calls(ctx, requests=requests)
+        self.refused = self.refused or result is not None
+        return result
 
 
 def job_note_in(message: ModelMessage) -> JobNotePart | None:
@@ -220,12 +238,15 @@ class JobRuns:
 
     async def _run(self, member: Member, job: Job) -> tuple[str, str]:
         """What the job answered, and what the member's phone is told."""
+        refusal = _Refusal(message=_REFUSED, question_message=_UNANSWERED)
         try:
             async with asyncio.timeout(self.max_seconds):
                 result = await self.agent.run(
                     _PROMPT.format(instruction=job.instruction, due=_said(job.at), now=_said(self.jobs.now())),
                     deps=MemberDeps.of(member, unattended=True),
                     usage_limits=UsageLimits(request_limit=None),
+                    # Nobody is there to approve a step that asks first: it is refused, not left waiting (JOB-1).
+                    capabilities=[refusal],
                     # Streamed, like a member's own turn.
                     event_stream_handler=_ignore,
                 )
@@ -234,7 +255,8 @@ class JobRuns:
             return _FAILED.format(instruction=job.instruction), JOB_FAILED
         if isinstance(result.output, DeferredToolRequests):
             return _STOPPED.format(instruction=job.instruction), NEEDS_YOU
-        return result.output, JOB_DONE
+        # What it found, and what it could not do without a yes, is its answer; the phone is told it needs the member.
+        return result.output, NEEDS_YOU if refusal.refused else JOB_DONE
 
     async def _tell(self, member_id: str) -> None:
         """Adds what the member's jobs did after everything already in their conversation, so its prompt cache

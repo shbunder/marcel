@@ -496,6 +496,8 @@ After the first time, use `make deploy-prod` instead of the steps under Updating
 
 ## Updating
 
+After your first `make deploy-prod`, use that command instead of these steps.
+
 ```sh
 docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup   # a copy first
 git rev-parse --short=8 HEAD                                    # write this down: the commit to go back to
@@ -666,7 +668,7 @@ assistant's name and one of these texts:
 | "Answered your message." | The reply is ready |
 | "Open Marcel to go on." | Marcel is waiting for the phone (location or calendar) or for the member's approval |
 | "Did something you asked for." | A job ran |
-| "Something you asked for needs you." | A job is waiting for the member |
+| "Something you asked for needs you." | A job left out a step that needs the member's yes. Its message in the conversation tells what it found and what it did not do |
 | "Something you asked for could not be done." | A job failed |
 | "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
 
