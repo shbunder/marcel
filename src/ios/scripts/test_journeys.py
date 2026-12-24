@@ -721,10 +721,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheSixteen(unittest.TestCase):
-    def test_are_sixteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 16)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 16)
+class TheSeventeen(unittest.TestCase):
+    def test_are_seventeen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 17)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 17)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 
