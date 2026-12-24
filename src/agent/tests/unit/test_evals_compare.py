@@ -164,6 +164,9 @@ def test_the_runner_keeps_whether_a_run_was_full(
         ]
 
     monkeypatch.chdir(tmp_path)
+    # Its own model, whatever the environment says: the tests also run as another provider.
+    monkeypatch.setenv('MARCEL_MODEL', 'anthropic:claude-opus-5-5')
+    monkeypatch.setenv('MARCEL_FALLBACK_MODEL', 'none')
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'not-a-key')
     monkeypatch.setattr(run, 'run_all', every_task_passes)
 
