@@ -316,7 +316,7 @@ struct AvatarChoice: View {
                                             in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Take the \(other.shortName)", bundle: .module))
+                        .accessibilityLabel(String(localized: "Take \(other.shortNameWithThe)", bundle: .module))
                     }
                 }
             }

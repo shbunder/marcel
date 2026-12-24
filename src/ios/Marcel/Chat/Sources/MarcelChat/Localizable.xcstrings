@@ -987,7 +987,7 @@
         }
       }
     },
-    "Take the %@": {
+    "Take %@": {
       "localizations": {
         "nl": {
           "stringUnit": {
