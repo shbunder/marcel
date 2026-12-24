@@ -1,10 +1,10 @@
-"""The sixteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The seventeen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all sixteen
+    python3 src/ios/scripts/journeys.py                  all seventeen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import re
 import shutil
@@ -57,7 +58,15 @@ NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 """Ctrl-C and a plain kill."""
+DUTCH = ["-AppleLanguages", "(nl)", "-AppleLocale", "nl_BE"]
+"""The app as on a phone set to Dutch (MAR-250). iOS's own questions stay in the simulator's language. Its keyboard is
+then Belgian (AZERTY), on which AXe types other signs than it means ("a" becomes "q"): every text is pasted."""
+STAND_IN_REPLY = ("You said: ", "Heard ")
+"""How the stand-in backend's scripted model answers: Marcel's reply, not a text of the app or the server."""
 COMMAND_A, BACKSPACE = ("227", "4"), "42"
+COMMAND_V = ("227", "25")
+ALLOW_PASTE = "Allow Paste"
+"""iOS asks whether the app may paste what another app put on the clipboard; here the simulator's own bridge."""
 """The keys that select everything in a field and delete it."""
 
 
@@ -409,7 +418,7 @@ class Tester:
         )
         return found.label[len(start):]
 
-    def open_sheet(self, name: str = "Marcel") -> None:
+    def open_sheet(self, name: str = "Marcel", sees: str = "Disconnect this phone") -> None:
         """Taps the avatar at the top of the conversation: the button with the assistant's name."""
 
         def avatar(elements: list[hands.Element]) -> Optional[hands.Element]:
@@ -417,10 +426,28 @@ class Tester:
             return next((button for button in buttons if button.label.split(",")[0] == name), None)
 
         self._tap(avatar, f'"{name}", the avatar,', 10.0)
-        self.see("Disconnect this phone")
+        self.see(sees)
+
+    def no_english(self, where: str) -> None:
+        """Fails when a text of the app, in the English its catalogs translate, is on screen; keeps a picture of it
+        under .build/journeys/in-dutch for whoever reads the Dutch."""
+        os.makedirs(os.path.join(self.pictures, "in-dutch"), exist_ok=True)
+        number = len(os.listdir(os.path.join(self.pictures, "in-dutch"))) + 1
+        self.picture(os.path.join(self.pictures, "in-dutch", f"{number:02d}-{where.replace(' ', '-')}.png"))
+        elements, _ = self.phone.screen()
+        found = english_on(elements, english_texts())
+        if found:
+            raise Failed(f"English on {where}: {found}.\n{self.on_screen()}")
 
     def type(self, text: str) -> None:
         self.phone.axe("type", text)
+
+    def paste(self, text: str) -> None:
+        """Puts the text on the simulator's clipboard and pastes it into the field that has focus, as a member pastes
+        a link: whatever the keyboard's layout. iOS asks first whether the app may paste it, and is told yes."""
+        self.phone.run(["sh", "-c", 'printf %s "$0" | xcrun simctl pbcopy "$1"', text, self.phone.udid])
+        self.phone.axe("key-combo", "--modifiers", COMMAND_V[0], "--key", COMMAND_V[1])
+        self.tap(ALLOW_PASTE)
 
     def clear(self) -> None:
         """Empties the field that has focus."""
@@ -592,13 +619,47 @@ class Tester:
             self.backend = None
 
 
+def english_texts(root: str = hands.IOS) -> list[re.Pattern[str]]:
+    """Every English text of the app's catalogs whose Dutch is different, as a pattern; a value inside is any text."""
+    patterns = []
+    for catalog in glob.glob(os.path.join(root, "**", "Localizable.xcstrings"), recursive=True):
+        if f"{os.sep}.build{os.sep}" in catalog:
+            continue
+        with open(catalog) as file:
+            entries = json.load(file).get("strings", {})
+        for key, entry in entries.items():
+            dutch = entry.get("localizations", {}).get("nl", {}).get("stringUnit", {}).get("value")
+            if entry.get("shouldTranslate") is False or dutch == key or not re.search(r"[A-Za-z]{2}", key):
+                continue
+            parts = re.split(r"%(?:\d+\$)?(?:@|lld|ld|d)", key)
+            patterns.append(re.compile(".+".join(re.escape(part) for part in parts)))
+    return patterns
+
+
+def english_on(elements: list[hands.Element], english: list[re.Pattern[str]]) -> list[str]:
+    """The labels and values on screen that are, or have a part that is, one of these English texts. The keyboard,
+    which follows the simulator's language, and the stand-in model's replies are left out."""
+    found = []
+    for element in elements:
+        if element.kind == "Key":
+            continue
+        for text in (element.label, element.value):
+            if not text or text.startswith(STAND_IN_REPLY):
+                continue
+            parts = [text, *text.split(", ")]
+            if any(pattern.fullmatch(part) for part in parts for pattern in english):
+                found.append(text)
+                break
+    return found
+
+
 TOP = 160
 BOTTOM = 874
 """The height of the simulator's screen (an iPhone 17), in points."""
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The sixteen journeys -------------------------------------------------------------------------------------------
+# --- The seventeen journeys -------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -625,6 +686,53 @@ def first_answer(t: Tester) -> None:
     t.send("Hello from the tester")
     t.see("You said: Hello from the tester")
     t.see("Heard 1. Last: Hello from the tester")
+
+
+def in_dutch(t: Tester) -> None:
+    backend = t.start_backend()
+    t.fresh_install(*DUTCH)
+    t.see("Welkom bij Marcel")
+    t.no_english("the welcome screen")
+    t.tap("Plak de link")
+    t.tap("Link naar de Marcel van je gezin")
+    t.paste(backend.pairing_link)
+    t.no_english("the link")
+    t.tap("Verbinden")
+    t.see("Stap 1 van 3")
+    t.no_english("create your Marcel")
+    t.tap("Dit is mijn Marcel")
+    t.see("Stap 2 van 3")
+    t.no_english("the name")
+    t.tap("Verder")
+    t.see("Stap 3 van 3")
+    t.no_english("the tone")
+    t.tap("Begin te praten")
+    t.tap("Bericht aan Marcel")
+    t.paste("Hallo van de tester")
+    t.tap("Versturen")
+    t.see("Heard 1. Last: Hallo van de tester")
+    t.keyboard_away()
+    t.no_english("the first answer")
+    t.open_sheet(sees="Deze telefoon loskoppelen")
+    t.no_english("the sheet")
+    t.tap_first("Instellingen")
+    t.see("Naam, Marcel")
+    t.no_english("settings")
+    t.tap("Terug")
+    t.open_sheet(sees="Deze telefoon loskoppelen")
+    t.tap_first("Verbindingen")
+    t.see("Nog geen verbindingen. Wie Marcel thuis beheert, voegt ze toe.")
+    t.no_english("connections")
+    t.tap("Terug")
+    t.out_of_reach()
+    t.tap("Bericht aan Marcel")
+    t.paste("Ben je daar")
+    t.tap("Versturen")
+    t.see("Dat lukte niet. Je bericht blijft op deze telefoon bewaard, zodat je het opnieuw kunt proberen.",
+          timeout=OUT_OF_REACH)
+    t.see("Marcel, onbereikbaar")
+    t.keyboard_away()
+    t.no_english("the failed message")
 
 
 def refused_links(t: Tester) -> None:
@@ -1125,6 +1233,13 @@ JOURNEYS = [
         "Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of "
         "the spring back is kept under .build/journeys/bounce, with a sheet of them", bounce_past_the_end,
     ),
+    Journey(
+        "in-dutch", "The whole app in Dutch, on a phone set to Dutch (MAR-250)", "The app never installed, in Dutch",
+        'Paste the link, "Create your Marcel", say "Hallo van de tester", open the sheet, Settings, Connections, then '
+        'say "Ben je daar" while the home server is out of reach',
+        "Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under "
+        ".build/journeys/in-dutch", in_dutch,
+    ),
 ]
 
 
@@ -1215,7 +1330,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all sixteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all seventeen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

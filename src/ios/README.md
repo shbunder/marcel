@@ -21,7 +21,7 @@ Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
 scripts/strings.py    checks that every text the app shows has Dutch ("Languages")
-scripts/journeys.py   the fourteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the seventeen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -41,7 +41,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The fourteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The seventeen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios strings` | Fails for any text the app shows without Dutch (see "Languages") |
 | `make -C src/ios test-dutch` | The tests that read the screens in Dutch, as on a phone set to Dutch |
 | `make -C src/ios check` | `app`, `strings`, `test-scripts`, `test`, then `test-dutch` |
@@ -374,7 +374,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: fourteen fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: seventeen fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

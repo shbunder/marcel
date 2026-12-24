@@ -109,9 +109,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The sixteen fixed journeys
+## The seventeen fixed journeys
 
-Sixteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Seventeen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -153,7 +153,13 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All sixteen take about ten minutes.
+journey failed. All seventeen take about ten minutes.
+
+The last one, `in-dutch`, starts the app as on a phone set to Dutch (`-AppleLanguages (nl)`) and walks from pairing
+to a first answer, the sheet, Settings, Connections and a message that could not be sent. On each screen it fails on
+any English text from the app's catalogs, and keeps a picture of it in `src/ios/.build/journeys/in-dutch/` for whoever
+reads the Dutch. iOS's own questions and the keyboard stay in the simulator's language, and the stand-in model answers
+in English: neither is the app's text.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the

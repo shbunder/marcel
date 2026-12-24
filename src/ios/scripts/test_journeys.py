@@ -5,7 +5,9 @@ and the backend is a stand-in too. The gate is tested with real sockets on this 
 from __future__ import annotations
 
 import io
+import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -221,6 +223,19 @@ class TheApp(Steps):
                 ["xcrun", "simctl", "install", UDID, hands.APP],
                 ["xcrun", "simctl", "launch", UDID, hands.BUNDLE_ID, "-MarcelNoLock", "-MarcelPairingLink",
                  "http://x/pair#c"],
+            ],
+        )
+
+    def test_pasting_puts_the_text_on_the_clipboard_presses_command_v_and_allows_it(self):
+        allow = node("Button", "Allow Paste", frame=(101, 504, 200, 44))
+        phone, tester = self.phone_and_tester(screen(allow))
+        tester.paste("http://x/pair#c")
+        self.assertEqual(
+            phone.actions(),
+            [
+                ["sh", "-c", 'printf %s "$0" | xcrun simctl pbcopy "$1"', "http://x/pair#c", UDID],
+                ["axe", "key-combo", "--modifiers", "227", "--key", "25", "--udid", UDID],
+                ["axe", "tap", "-x", "201", "-y", "526", "--udid", UDID],
             ],
         )
 
@@ -710,10 +725,51 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheSixteen(unittest.TestCase):
-    def test_are_sixteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 16)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 16)
+class EnglishOnScreen(unittest.TestCase):
+    """The Dutch journey's look for English: a text of the app's catalogs, in English, on screen (MAR-250)."""
+
+    def setUp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        os.makedirs(os.path.join(folder, "Kit"))
+        os.makedirs(os.path.join(folder, ".build", "copy"))
+        entries = {
+            "Try again": {"localizations": {"nl": {"stringUnit": {"value": "Opnieuw proberen"}}}},
+            "Message to %@": {"localizations": {"nl": {"stringUnit": {"value": "Bericht aan %@"}}}},
+            "Step %1$lld of %2$lld": {"localizations": {"nl": {"stringUnit": {"value": "Stap %1$lld van %2$lld"}}}},
+            "Marcel": {"localizations": {"nl": {"stringUnit": {"value": "Marcel"}}}},
+            "‹": {"shouldTranslate": False},
+        }
+        for where in ("Kit", os.path.join(".build", "copy")):
+            with open(os.path.join(folder, where, "Localizable.xcstrings"), "w") as file:
+                json.dump({"strings": entries}, file)
+        self.english = journeys.english_texts(folder)
+
+    def element(self, label, kind="Button", value=""):
+        return hands.Element(kind, label, value, 0, 0, 0.0, 0.0)
+
+    def test_only_texts_whose_dutch_differs_and_not_twice_from_a_build_copy(self):
+        self.assertEqual(len(self.english), 3)
+
+    def test_an_english_label_or_a_part_of_one_is_found(self):
+        found = journeys.english_on([
+            self.element("Try again"), self.element("Juno, Message to Juno"), self.element("Step 2 of 3"),
+            self.element("Opnieuw proberen"), self.element("Marcel"),
+        ], self.english)
+        self.assertEqual(found, ["Try again", "Juno, Message to Juno", "Step 2 of 3"])
+
+    def test_values_count_too_but_the_keyboard_and_the_stand_in_reply_do_not(self):
+        found = journeys.english_on([
+            self.element("Field", kind="TextField", value="Try again"), self.element("Try again", kind="Key"),
+            self.element("You said: Try again"), self.element("Heard 1. Last: Try again"),
+        ], self.english)
+        self.assertEqual(found, ["Try again"])
+
+
+class TheSeventeen(unittest.TestCase):
+    def test_are_seventeen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 17)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 17)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 
