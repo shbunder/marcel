@@ -13,7 +13,7 @@ before starting it.
 install -m 600 /dev/null .env.local   # this server's own settings; git keeps the file out
 $EDITOR .env.local                    # ANTHROPIC_API_KEY and MARCEL_PUBLIC_URL; see "Settings" below
 mkdir -p -m 700 ~/.marcel ~/marcel-backups   # Marcel's data and its nightly copies; see "The data folder"
-docker compose build
+docker compose build --build-arg MARCEL_COMMIT=$(git rev-parse --short=8 HEAD) marcel-agent
 docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"
 docker compose up -d
 docker compose ps            # marcel-agent should say "healthy"
@@ -188,7 +188,8 @@ docker run --rm --user 1000:1000 -v marcel-data:/from:ro -v ~/.marcel:/to \
   marcel-marcel-agent cp -a /from/. /to/
 chmod 700 ~/.marcel
 git pull
-docker compose up -d --build marcel-agent
+docker compose build --build-arg MARCEL_COMMIT=$(git rev-parse --short=8 HEAD) marcel-agent
+docker compose up -d marcel-agent
 ```
 
 This does not change the volume. To go back, check out the earlier commit and run
@@ -341,7 +342,7 @@ Marcel reaches every outside service through the family's one connection service
 connection kit (`src/kit`, ADR-016). Nothing of it is kept in `family.json`.
 
 `docker compose up` only starts marcel-agent. You run the connection service separately, and
-marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7430 on the server.
+marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7440 on the server.
 
 Point marcel-agent at it with two settings in `.env.local`:
 
@@ -405,19 +406,69 @@ the owner is told, on their phone, if [notifications](#notifications) are set up
 ## Updating
 
 ```sh
+docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup   # a copy first
+git rev-parse --short=8 HEAD                                    # write this down: the commit to go back to
+docker tag marcel-marcel-agent marcel-marcel-agent:before-update   # keeps the image that runs now
 git pull
-docker compose up -d --build
+docker compose build --build-arg MARCEL_COMMIT=$(git rev-parse --short=8 HEAD) marcel-agent
+docker compose up -d marcel-agent
+docker logs marcel-agent 2>&1 | head -1                         # names the commit you built
 ```
 
-Updating does not change the conversations or memory in the data folder, but run the backup command
-first anyway.
+- Read [Settings that changed](#settings-that-changed) before the last `up`.
+- `docker compose up -d --build` also updates Marcel, but its log then says "commit not known".
+- To install one particular commit instead of the newest, replace `git pull` with
+  `git fetch && git checkout <commit>`. Run `git checkout main` before the next `git pull`.
+- Updating does not change the conversations or memory in the data folder. The backup is for going back:
+  the new version can rewrite `family.json` in a form the old one refuses.
 
 If your install is from before 15 December 2026, its data is still in the Docker volume: follow
-[Moving from the Docker volume](#moving-from-the-docker-volume) instead of the two lines above,
-once.
+[Moving from the Docker volume](#moving-from-the-docker-volume) instead of the steps above, once.
 
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
+
+### Settings that changed
+
+Between commits `e56dffa8` and `7995d054` (December 2026):
+
+| Setting | What changed | What to do |
+|---|---|---|
+| `MARCEL_CONNECTIONS` | Removed. marcel-agent does not start while it has a value | Put a `#` before its line in `.env.local`. Name the one service in the two settings below |
+| `MARCEL_CONNECTIONS_URL` | The default in `.env` went from port 7430 to port 7440 | If your service is on another port, set its address in `.env.local` |
+| `MARCEL_CONNECTIONS_SERVICE` | Now required. The default in `.env` went from empty to `harry` | If your service has another name, set it in `.env.local` |
+| `MARCEL_MAX_TOKENS_PER_TURN` | Removed. It is ignored, and nothing says so | Remove its line, and use the setting below for a limit |
+| `MARCEL_MAX_USD_PER_TURN` | New: the most one message may cost in model calls, in US dollars. The default is 5 | Set it in `.env.local` only if you want another limit |
+
+### Going back to the version before
+
+The new version rewrites `family.json` when a phone pairs, when a member is added, changed, relinked or
+removed, and when a member changes their assistant or avatar. After that, `e56dffa8` and earlier
+versions refuse to start. The log then says `'connections_token' is missing` or
+`an avatar is a code like giraffe-00k8-0jeq`. So put back `family.json` from the backup you made before
+the update, and then start the old image:
+
+```sh
+docker compose stop marcel-agent
+cp -p ~/.marcel/family.json ~/.marcel/family.json.after-update       # what the new version wrote
+cp -p ~/marcel-backups/2026-12-24/family.json ~/.marcel/family.json   # the day of your backup
+git checkout 1a2b3c4d                                                # the commit you wrote down
+docker tag marcel-marcel-agent:before-update marcel-marcel-agent
+docker compose up -d marcel-agent
+```
+
+- Use a backup made before the update. A backup made later on the same day replaces that day's folder,
+  so it can hold the new `family.json`.
+- If you are not user 1000, put `sudo` before the two `cp` commands.
+- Undo your changes to `.env.local` too: remove the `#` before `MARCEL_CONNECTIONS`, for example.
+- Put back only `family.json`. The old version reads the conversations the new version wrote, so they are
+  kept. [Putting a copy back](#putting-a-copy-back) would replace them with those of the backup.
+- Changes to the family since the backup are lost. Add new members again, and `relink` anyone whose phone
+  was paired after it. If you relinked or removed someone because a phone was lost, do that again at once:
+  the backup lets the old phone in.
+- If the image from before the update is gone, build it after `git checkout`, with the `docker compose build`
+  command above.
+- Before you update again, run `git checkout main`.
 
 ## Which commit runs
 
@@ -427,10 +478,12 @@ The first line of marcel-agent's log names the commit it was built from, also wh
 docker logs marcel-agent 2>&1 | head -1     # INFO marcel_agent.main: marcel-agent starts, commit 1a2b3c4d...
 ```
 
-It says "commit not known" for an image built with `docker compose build`, which is what the steps on this
-page use. `/health` does not give the commit, because that address answers anyone on the internet.
+It says "commit not known" for an image built without `MARCEL_COMMIT`, for example by
+`docker compose up -d --build`. The build steps on this page pass it: the commit that is checked out, so
+build without changes of your own in the folder. Versions up to `e56dffa8` do not have this line.
+`/health` does not give the commit, because that address answers anyone on the internet.
 
-An image that names its commit is built from main, in a clean copy, whatever is checked out:
+`make image` builds an image from main, in a clean copy, whatever is checked out:
 
 | Command, from the top of the repository | What it does |
 |---|---|
