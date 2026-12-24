@@ -662,14 +662,22 @@ repository:
 ## What it costs
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
-The command below adds them up per member and day (UTC), with the member's jobs on a line of their own. It prints the number of answers, the tokens by
-how they are billed, how often the prompt cache had expired, the number of pauses longer than five
-minutes, the largest prompt and the cost in dollars:
+The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
+marked `jobs`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
 docker compose logs --timestamps --no-log-prefix marcel-agent \
   | docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.costs
 ```
+
+Below that it counts the gaps between each member's messages over the whole log: up to 5 minutes, 5 to
+60 minutes, and longer than 60 minutes. The prompt cache lives 5 minutes, so after a longer gap the whole
+conversation is read in again at full price. A cache that lives an hour would also cover the middle
+column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
+not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
+approval. Jobs are left out. The log does not tell side chats from the main
+conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command
 before you update if you want to keep the numbers.

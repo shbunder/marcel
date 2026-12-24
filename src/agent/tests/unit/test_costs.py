@@ -6,19 +6,24 @@ import pytest
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.usage import RequestUsage
 
-from marcel_agent.costs import Answer, answers_in, day_reports, main, report
+from marcel_agent.costs import Answer, Gaps, answers_in, day_reports, gaps_of, main, report
 
 
 def _usage(
-    at: str, model: str, member: str, counts: tuple[int, int, int, int], provider: str = '', run: str = ''
+    at: str,
+    model: str,
+    member: str,
+    counts: tuple[int, int, int, int],
+    provider: str = '',
+    finish: str = 'stop',
 ) -> str:
     """One usage line, as `docker compose logs --timestamps --no-log-prefix marcel-agent` prints it.
     Lines logged before MODEL-1 name no provider, and before JOB-4 not whether a message or a job ran."""
     sent, write, read, output = counts
     named = f' provider={provider}' if provider else ''
     return (
-        f'{at} INFO marcel_agent.agent: model answered: model={model}{named} finish=stop member={member} '
-        f'input={sent} cache_write={write} cache_read={read} output={output}' + (f' run={run}' if run else '')
+        f'{at} INFO marcel_agent.agent: model answered: model={model}{named} finish={finish} member={member} '
+        f'input={sent} cache_write={write} cache_read={read} output={output}'
     )
 
 
@@ -149,25 +154,33 @@ def test_the_report_is_one_line_per_member_and_day_and_a_total() -> None:
         '2026-12-14  ben     messages  1        1000 0            0           1000    1     0          1000     0.03',
         '2026-12-15  ann     messages  1        10   0            0           10      0     0          10       0.00',
         'total: 5 answers, $0.27',
+        '',
+        'gaps between messages, whole log',
+        'member  <=5m  5-60m  >60m',
+        'ann     1     1      1',
+        'ben     0     0      0',
+        'all     1     1      1',
     ]
 
 
 def test_a_members_jobs_have_a_line_of_their_own_marked_as_jobs() -> None:
     lines = [
-        _usage('2026-12-14T08:00:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic', 'message'),
-        _usage('2026-12-14T08:01:00Z', 'claude-sonnet-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic', 'job'),
-        _usage('2026-12-14T08:10:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic', 'message'),
-        _usage('2026-12-14T08:11:00Z', 'claude-sonnet-5-5', 'ben', (1000, 0, 0, 1000), 'anthropic', 'job'),
+        _usage('2026-12-14T08:00:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic') + ' run=message',
+        _usage('2026-12-14T08:01:00Z', 'claude-sonnet-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic') + ' run=job',
+        _usage('2026-12-14T08:10:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 1000), 'anthropic') + ' run=message',
+        _usage('2026-12-14T08:11:00Z', 'claude-sonnet-5-5', 'ben', (1000, 0, 0, 1000), 'anthropic') + ' run=job',
     ]
 
     printed = report(answers_in(lines)).splitlines()
 
-    assert [line.split()[:4] for line in printed[1:-1]] == [
+    assert [line.split()[:4] for line in printed[1:4]] == [
         ['2026-12-14', 'ann', 'messages', '2'],
         ['2026-12-14', 'ann', 'jobs', '1'],
         ['2026-12-14', 'ben', 'jobs', '1'],
     ]
-    assert printed[-1].startswith('total: 4 answers, ')
+    assert printed[4].startswith('total: 4 answers, ')
+    # The job between Ann's two messages does not split the gap between them, and Ben sent none.
+    assert printed[-3:] == ['member  <=5m  5-60m  >60m', 'ann     0     1      0', 'all     0     1      0']
 
 
 def test_a_pause_of_exactly_five_minutes_is_one_the_cache_lives_through() -> None:
@@ -184,11 +197,59 @@ def test_a_pause_of_exactly_five_minutes_is_one_the_cache_lives_through() -> Non
     assert (after.day, after.answers, after.pauses_over_5_minutes) == ('2026-12-15', 3, 1)
 
 
+def _at(time: str, member: str = 'ann', finish: str = 'stop') -> str:
+    return _usage(f'2026-12-{time}Z', 'claude-opus-5-5', member, (1000, 0, 1000, 10), finish=finish)
+
+
+def test_gaps_are_sorted_by_whether_a_5_minute_or_a_1_hour_cache_lives_through_them() -> None:
+    lines = [
+        _at('14T10:00:00'),
+        _at('14T10:05:00'),  # 5 minutes exactly: the 5-minute cache lives through it
+        _at('14T10:10:01'),  # one second more: only the 1-hour cache does
+        _at('14T11:10:01'),  # 60 minutes exactly: still the 1-hour cache
+        _at('14T12:10:02'),  # one second more: neither
+    ]
+
+    assert gaps_of(answers_in(lines)) == {'ann': Gaps(under_5_minutes=1, from_5_to_60=2, over_60=1)}
+
+
+def test_a_gap_is_between_one_members_own_messages_also_over_midnight() -> None:
+    lines = [
+        _at('14T23:50:00', 'ben'),
+        _at('14T23:55:00', 'ann'),
+        _at('15T00:20:00', 'ben'),
+        _at('15T09:00:00', 'ann'),
+    ]
+
+    gaps = gaps_of(answers_in(lines))
+
+    assert list(gaps) == ['ann', 'ben']
+    assert gaps == {'ann': Gaps(0, 0, 1), 'ben': Gaps(0, 1, 0)}
+
+
+def test_the_steps_of_one_message_are_not_gaps_between_messages() -> None:
+    # The model called a tool and went on with its result: one message, two answers.
+    lines = [_at('14T10:00:00', finish='tool_call'), _at('14T10:05:00'), _at('14T10:06:00')]
+
+    assert gaps_of(answers_in(lines)) == {'ann': Gaps(1, 0, 0)}
+
+
+def test_a_long_wait_after_a_tool_call_is_a_gap_because_the_cache_went_cold_in_it() -> None:
+    # The member said yes to a question twenty minutes later, or the message was cut off and another came.
+    lines = [_at('14T10:00:00', finish='tool_call'), _at('14T10:20:00')]
+
+    assert gaps_of(answers_in(lines)) == {'ann': Gaps(0, 1, 0)}
+
+
+def test_a_log_without_answers_has_no_gaps() -> None:
+    assert report([]).splitlines()[-1] == 'all     0     0      0'
+
+
 def test_the_report_says_which_models_it_could_not_price() -> None:
 
     other = UNPRICED.replace('some-new-model', 'another-model')
 
-    assert report(answers_in([UNPRICED, other])).splitlines()[-3:] == [
+    assert report(answers_in([UNPRICED, other])).splitlines()[1:4] == [
         '2026-12-14  ann     messages  2        200  0            0           20      0     0          100      ?',
         'total: 2 answers, $0.00',
         'not priced: another-model, some-new-model',
@@ -202,4 +263,4 @@ def test_run_from_the_command_line_it_reads_the_log_from_standard_input(
 
     main()
 
-    assert capsys.readouterr().out.splitlines()[-1] == 'total: 5 answers, $0.27'
+    assert capsys.readouterr().out == report(answers_in(LOG.splitlines())) + '\n'
