@@ -64,15 +64,22 @@ def weekday(at: datetime, language: Language) -> str:
     return f'{at:%A}' if language == ENGLISH else _DAYS[at.weekday()]
 
 
+def _english_day_and_month(at: datetime) -> str:
+    return f'{at:%A} {at.day} {at:%B}'
+
+
+def _dutch_day_and_month(at: datetime) -> str:
+    return f'{_DAYS[at.weekday()]} {at.day} {_MONTHS[at.month - 1]}'
+
+
 def day_and_month(at: datetime, language: Language) -> str:
     """A day without its year: "Monday 21 December", or "maandag 21 december"."""
-    month = f'{at:%B}' if language == ENGLISH else _MONTHS[at.month - 1]
-    return f'{weekday(at, language)} {at.day} {month}'
+    return _english_day_and_month(at) if language == ENGLISH else _dutch_day_and_month(at)
 
 
 def day_and_month_in_both(at: datetime) -> Said:
     """A day without its year in both languages, for a sentence written before anyone asks in which."""
-    return Said(day_and_month(at, ENGLISH), day_and_month(at, DUTCH))
+    return Said(_english_day_and_month(at), _dutch_day_and_month(at))
 
 
 def day(at: datetime, language: Language) -> str:
