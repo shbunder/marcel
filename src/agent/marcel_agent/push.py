@@ -20,7 +20,7 @@ import httpx2
 import jwt
 
 from marcel_agent.family import Member
-from marcel_agent.words import ENGLISH, Language, Said, language_of
+from marcel_agent.words import DUTCH, ENGLISH, Language, Said
 
 _log = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ class PushAddresses:
         if record is None or record['token_sha256'] != token_sha256:
             return None
         # An address kept before MAR-250 has no language: English, as everything was then.
-        language = language_of(str(record.get('language', ENGLISH)))
+        language = DUTCH if record.get('language') == DUTCH else ENGLISH
         return PushAddress(str(record['address']), sandbox=bool(record['sandbox']), language=language)
 
     def forget(self, member_id: str, to: PushAddress) -> None:

@@ -9,7 +9,6 @@ from typing import Annotated, Any, NotRequired, TypedDict
 
 from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.exception_handlers import http_exception_handler
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import UsageLimits
@@ -58,11 +57,11 @@ _InTheirLanguage = Annotated[Language, Depends(_language)]
 
 
 async def _in_their_language(request: Request, error: Exception) -> Response:
-    """A refusal whose sentence is given in both languages is sent in the one the request asked for."""
+    """A refusal whose sentence is given in both languages is sent in the one the request asked for. Otherwise as
+    FastAPI's own answer to a refusal: the sentence as `detail`, with the refusal's headers (a 405 says `Allow`)."""
     assert isinstance(error, StarletteHTTPException)
-    if isinstance(error.detail, Said):
-        error = StarletteHTTPException(error.status_code, error.detail.in_(_language(request)), error.headers)
-    return await http_exception_handler(request, error)
+    detail = error.detail.in_(_language(request)) if isinstance(error.detail, Said) else error.detail
+    return JSONResponse({'detail': detail}, status_code=error.status_code, headers=error.headers)
 
 
 class _PairingRequest(BaseModel):

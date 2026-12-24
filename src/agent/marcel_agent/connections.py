@@ -582,7 +582,8 @@ class KitService:
         only a note signed for them. The member's `language` goes along as `Accept-Language`, and
         marcel-agent's own sentences here are in it (MAR-250)."""
         method = 'GET' if body is None else 'POST'
-        headers = {**_JSON, 'Accept-Language': language}
+        # Header names are the same in any case (RFC 9110), so a planted change of case changes nothing.
+        headers = {**_JSON, 'Accept-Language': language}  # pragma: no mutate
         async with httpx2.AsyncClient(
             auth=self._note(member, role), transport=self._transport, timeout=SCREENS_WAIT
         ) as client:

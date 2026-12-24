@@ -205,6 +205,13 @@ def test_a_refusal_with_only_one_sentence_is_sent_as_it_is(marcel: AppDriver) ->
     assert (refused.status_code, refused.json()) == (401, {'detail': 'unknown or missing app token'})
 
 
+def test_a_refusal_keeps_its_headers(marcel: AppDriver) -> None:
+    refused = marcel.client.delete('/conversation', headers=ANN | DUTCH)
+
+    assert (refused.status_code, refused.json()) == (405, {'detail': 'Method Not Allowed'})
+    assert refused.headers['allow'] == 'GET'
+
+
 def test_a_message_sent_twice_is_refused_in_dutch(marcel: AppDriver) -> None:
     hello = turn_body('Hallo')
     assert marcel.client.post('/agent', json=hello, headers=ANN).status_code == 200
