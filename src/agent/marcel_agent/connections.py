@@ -109,7 +109,16 @@ class Declaration:
 def declared(tool: ToolDefinition) -> Declaration:
     """Read one tool's declaration, as the family's connection service describes it."""
     read_only = tool.annotations is not None and tool.annotations.read_only is True
-    meta = (tool.metadata or {}).get('meta') or {}
+    return _declaration(read_only, (tool.metadata or {}).get('meta') or {})
+
+
+def _declared_now(tool: mcp_types.Tool) -> Declaration:
+    """The same, of a tool as the service has just listed it."""
+    read_only = tool.annotations is not None and tool.annotations.read_only_hint is True
+    return _declaration(read_only, tool.meta or {})
+
+
+def _declaration(read_only: bool, meta: dict[str, Any]) -> Declaration:
     return Declaration(
         reads=read_only and _a_whole_reader(meta),
         audience=_audience(meta.get('marcel/for')),
@@ -198,7 +207,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> Any:
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
-        self._ask_first(tool_args, ctx, tool)
+        self._ask_first(tool_args, ctx, declared(tool.tool_def))
         if not self.client.is_connected():
             raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
@@ -222,9 +231,8 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         assert isinstance(auth, _Caller)
         return auth
 
-    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]) -> None:
+    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
-        declaration = declared(tool.tool_def)
         if not declaration.reads and not ctx.tool_call_approved:
             raise ApprovalRequired(metadata=declaration.approval(tool_args))
 
@@ -396,19 +404,33 @@ class _Group(_ConnectionService):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
-        self._ask_first(tool_args, ctx, tool)
+        # Asked from the copy first: a tool the copy has as writing is not sent to the service at all.
+        self._ask_first(tool_args, ctx, declared(tool.tool_def))
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
             # The MCP library needs the list once per session, to check an answer, and would ask for it after
             # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
-            await self.list_tools()
+            listed = await self.list_tools()
         except Exception as error:
             if not _by_the_service(error):
                 raise
             _log.warning('%s could not be reached at %s', name, self._url, exc_info=error)
             raise ToolFailed(not_answering(self._service)) from error
+        # What the service says now decides whether to ask, not the copy: it may have changed since it was read.
+        current = next((found for found in listed if found.name == name), None)
+        if current is None:
+            raise ToolFailed(tool_gone(self._service, name))
+        self._ask_first(tool_args, ctx, _declared_now(current))
         return await super().call_tool(name, tool_args, ctx, tool)
+
+
+def tool_gone(service: str, name: str) -> str:
+    """What the AI is told when the service no longer has the tool it was asked to call."""
+    return (
+        f'The {service} service no longer offers the tool {name}, so it was not called and nothing was done. '
+        'Tell the person.'
+    )
 
 
 def not_answering(service: str) -> str:
