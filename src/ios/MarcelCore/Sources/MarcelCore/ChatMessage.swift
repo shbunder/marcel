@@ -1,8 +1,8 @@
 import Foundation
 
 /// One message in the member's conversation with Marcel.
-public struct ChatMessage: Identifiable, Equatable, Sendable {
-    public enum Author: Equatable, Sendable {
+public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
+    public enum Author: String, Codable, Equatable, Sendable {
         /// The person holding the phone.
         case member
         case marcel
@@ -33,7 +33,7 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
 }
 
 /// What Marcel did for one reply besides writing: the tools it used, and how long the reply took.
-public struct Work: Equatable, Sendable {
+public struct Work: Codable, Equatable, Sendable {
     /// The tools' names, in the order they were used.
     public var steps: [String]
     public var started: Date?

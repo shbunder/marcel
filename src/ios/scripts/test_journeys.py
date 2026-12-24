@@ -97,10 +97,21 @@ class Tapping(Steps):
         self.assertEqual(taps(phone), [["-x", "120", "-y", "522"], ["-x", "201", "-y", "426"]])
 
     def test_the_first_that_starts_with_some_words_and_tells_the_rest(self):
-        others = screen(button("Take the gold duck", x=100), button("Take the green axolotl", x=300))
+        others = screen(button("Take the duck", x=100), button("Take the axolotl", x=300))
         phone, tester = self.phone_and_tester(others)
-        self.assertEqual(tester.tap_first("Take the "), "gold duck")
+        self.assertEqual(tester.tap_first("Take the "), "duck")
         self.assertEqual(taps(phone), [["-x", "100", "-y", "400"]])
+
+    def test_the_animal_shown_is_the_one_in_words_not_the_button_that_takes_it(self):
+        _, tester = self.phone_and_tester(screen(text("A golden lion with a bandana"), button("Take the duck")))
+        tester.see_animal("lion")
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see_animal("duck")
+        self.assertIn("duck", str(failed.exception))
+
+    def test_an_animal_with_an_is_seen_too(self):
+        _, tester = self.phone_and_tester(screen(text("An orange tiger with a bow")))
+        tester.see_animal("tiger")
 
     def test_the_avatar_is_the_button_with_the_name_not_the_app_around_it(self):
         chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Disconnect this phone"))
@@ -710,10 +721,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheFifteen(unittest.TestCase):
-    def test_are_fifteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 15)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 15)
+class TheSeventeen(unittest.TestCase):
+    def test_are_seventeen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 17)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 17)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

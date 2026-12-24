@@ -1,0 +1,142 @@
+# The backend for the app: the addresses marcel-agent answers
+
+For a developer who writes an app (or a script) that talks to marcel-agent. The iPhone app's own
+behaviour is in [`src/ios/README.md`](../src/ios/README.md); the connection kit's answers are in
+[`src/kit/README.md`](../src/kit/README.md). This page says what marcel-agent answers on main today.
+The code is the authority: `src/agent/marcel_agent/api.py` and the tests in `src/agent/tests/`.
+
+## Who is asking
+
+Every address below except the four under "Without a token" needs the member's app token. A missing or
+unknown token gets `401`, before anything of the request's body is read. An app token is
+given once, by pairing, and is kept only as a hash on the server.
+
+marcel-agent answers each member from their own conversation, memory and files. The token decides
+whose data is read: a request cannot name another member. The token is sent as `Authorization: Bearer <token>`.
+
+## Without a token
+
+| Address | What it gives |
+|---|---|
+| `GET /health` | `{"status": "ok"}` |
+| `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed notes with |
+| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app |
+| `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
+
+A pairing code is good for 24 hours and works once. It is made by the owner's command (see
+[running on a home server](running-on-a-home-server.md)).
+
+## The conversation
+
+One continuous conversation per member, kept on the server. The phone is shown a copy of it.
+
+| Request | Answer |
+|---|---|
+| `GET /conversation?limit=50` | The newest part of the conversation (`limit`: 1 to 200 stored messages). Nothing is asked of the model |
+| `GET /conversation?limit=50&before=<older>` | The part just before the one that `older` names. Pass the `older` of an earlier answer to go back to the very first message |
+| `GET /conversation?after=<number>&after_entry=<entry>` | Only the changes after `number` (`after` 0 or more; `after_entry` is the entry that number put in the app's copy). `limit` and `before` are not used. See below |
+| `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
+| `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
+| `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
+
+`GET /conversation` answers with:
+
+- `messages`: AG-UI messages, oldest first;
+- `times`: when each message was said, by message id, with its time zone;
+- `running`: `true` while Marcel is still answering. The app then follows the reply with `GET /agent`;
+- `assistant`: the member's assistant as it is now (`name`, `tone`, `avatar`);
+- `older`: where the next older part begins, or `null` when this is the very first message;
+- `latest`: the number of the newest change to the conversation and the entry it put in (`{"number": 0,
+  "entry": null}` when there has been no change yet).
+
+The changes are numbered in order. An app keeps the number of the last change it has shown, and asks with
+`after` (and `after_entry`, the entry that number put in its copy) for what came after it. That answer is:
+
+- `fits`: `false` when the app's copy is not the server's (for instance after a restore from an older
+  backup). Then `changes` is empty, and the app drops its copy and fills it again from the newest page;
+- `latest`: as above;
+- `changes`: each change in order, with `number`, `op` and `entry`. An `add` carries the entry's `messages`
+  and `times`; a `remove` carries only the ids of the messages it showed.
+
+A message that arrives twice (the same ids) is not answered twice. A second `POST /agent` while the
+previous turn is still running is refused.
+
+A turn that runs past its time limit (15 minutes unless the owner set another) is ended, and the stream
+says so. A member at the daily spending limit is stopped before the model is called. A turn that fails
+is reported in the stream with one plain sentence the member reads. The error codes the app reads are
+listed in [`src/ios/README.md`](../src/ios/README.md).
+
+## The member's assistant
+
+`PATCH /assistant` changes any of `name`, `tone` (`plain`, `warm` or `playful`) and `avatar`. Anything
+left out stays as it was. It answers with the assistant as it is now. A name that is empty, too long,
+or has `<` or `>` in it gets `422`.
+
+## Side chats
+
+A member's side chats (ADR-017). Each is shown as `{"id", "title", "updated"}`; `title` is `null` until
+its first message.
+
+| Request | Answer |
+|---|---|
+| `GET /side-chats` | `{"side_chats": [...]}`, the one changed last first |
+| `POST /side-chats` | `201` with the new side chat. Its model is told where the main conversation stands |
+| `GET /side-chats/<id>?limit=50` | The side chat with `messages`, `times`, `running`, as `GET /conversation` gives them |
+| `DELETE /side-chats/<id>` | `204`. `409` while it is still answering |
+| `POST /side-chats/<id>/agent` | One turn, as `POST /agent`. `409` while its previous turn runs |
+| `GET /side-chats/<id>/agent` | Its latest turn again, as `GET /agent`. `204` when there is none |
+| `POST /side-chats/<id>/to-conversation` | Body `{"text": "..."}`, 1 to 4000 characters. Adds a note to the end of the main conversation. `201`. `409` while the main conversation is answering or waits for an answer |
+
+A side chat that is not the member's own, another member's included, gets `404` with
+`{"detail": "There is no side chat with that id."}`.
+
+## Connections
+
+The member's sign-ins to outside services. marcel-agent passes these requests on to the family's
+connection service, as plain web requests (nothing of them reaches the AI). The member's app token is
+checked first; the service gets a new signed note for that member, never the app token.
+
+| Request | Passed on to the service as |
+|---|---|
+| `GET /connections` | `GET <origin>/connections` |
+| `POST /connections/<id>/sign-in`, body `{"values": {...}}` | the same path, same body |
+| `POST /connections/<id>/switch-off`, body `{}` or `{"forget": true}` | the same path, same body |
+| `POST /connections/<id>/lists/<list>/entries`, body `{"name", "value"}` | the same path, same body |
+| `POST /connections/<id>/lists/<list>/entries/<entry>/rename` or `.../remove` | the same path, same body |
+
+`<origin>` is the scheme, host and port of the service's MCP address (`MARCEL_CONNECTIONS_URL`).
+
+- The service's answer is passed on unchanged, with its status, when the status is 200, 400, 403,
+  404 or 422.
+- An `<id>` the kit could never give a connection, or a `<list>` or `<entry>` name that could never
+  exist, gets `404` before anything is sent.
+- The service does not answer within 20 seconds, or cannot be reached: `503` with
+  `{"error": "The connection service is not answering right now. ..."}`.
+- Any other status from the service, its own `401` included: `503` with a sentence saying the answer
+  could not be used. Both are logged, without the body.
+
+## Push
+
+`PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives the member's phone address for
+Apple's push service. `204`. The address is kept with the phone it came from.
+
+## Errors
+
+- `401`: no token, or an unknown one. The app returns to pairing.
+- `413`: the request's body is over 4 MiB (4,194,304 bytes), on any address. It is refused without being read
+  whole. That is about what the largest model window holds, so a longer message could not be answered.
+- `404`, `409`, `422`: a missing thing, a request in the wrong state, or a body that does not fit. The
+  `detail` (or `error`) is one sentence.
+- `503`: the connection service is out of reach or gave an answer that could not be used.
+
+A failed turn is reported in the stream, not as a status code: the member gets one plain sentence and
+a code.
+
+## What is not on main yet
+
+These are decided and planned, not built, so do not write an app against them yet:
+
+- a stream of changes per member, so a phone sees a new message at once (ADR-026, MAR-164);
+- side chats in the app.
+
+The design of each is in Kairos (`design/data`, `decisions/ADR-026`).

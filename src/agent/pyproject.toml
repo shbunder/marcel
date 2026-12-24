@@ -120,13 +120,13 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "The agent knows nothing about the gateway or the web endpoint"
+name = "The agent knows nothing about the connection service or the web endpoint"
 type = "forbidden"
 source_modules = ["marcel_agent.agent"]
 forbidden_modules = ["marcel_agent.connections", "marcel_agent.api", "fastapi", "starlette"]
 
 [[tool.importlinter.contracts]]
-name = "No connection is built into Marcel: mail, calendar and the like live behind the gateway"
+name = "No connection is built into Marcel: mail, calendar and the like live in the family's connection service"
 type = "forbidden"
 source_modules = ["marcel_agent"]
 forbidden_modules = [

@@ -3,14 +3,6 @@
 name: check
 
 on:
-  push:
-    branches: [main]
-    # Only when something the jobs below test has changed. A change to the board or the docs starts nothing;
-    # the nightly run covers everything.
-    paths:
-      - "src/agent/**"
-      - "src/kit/**"
-      - ".github/workflows/**"
   pull_request:
   schedule:
     # Every night at 03:00 UTC: the full run, so a slow drift is caught within a day.
@@ -62,6 +54,16 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: make -C src/kit install
       - run: make -C src/kit mutation
+
+  audit:
+    name: known security holes in the pinned libraries
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: make -C src/agent install
+      - run: make audit
 
   protected-files:
     name: Protected files changed?

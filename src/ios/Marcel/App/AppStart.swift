@@ -30,7 +30,9 @@ struct AppStart {
         let pairing = Pairing(service: BackendPairingService())
         return AppStart(
             pairing: pairing,
-            transport: { pairing.transport(for: $0, phone: ThePhone()) },
+            transport: {
+                KeepingTransport(pairing.transport(for: $0, phone: ThePhone()), copy: ConversationCopyFile(paired: $0))
+            },
             connections: { pairing.connections(for: $0) },
             assistant: { pairing.assistant(for: $0) },
             unsent: UserDefaultsUnsentStore(),

@@ -159,9 +159,6 @@ enum AvatarMouth: Sendable {
             return row[..<middle] + (0..<times).flatMap { _ in row[(middle - 1)...middle] } + row[middle...]
         }
     }
-
-    /// For a bill: whether its lower half drops.
-    var isOpen: Bool { [.open, .round, .laugh, .laughLess, .grin].contains(self) }
 }
 
 /// A mark that floats beside the head, and moves with the beat.

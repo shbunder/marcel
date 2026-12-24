@@ -1,10 +1,11 @@
 """What the app talks to."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
@@ -15,6 +16,7 @@ from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marcel_agent import history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
@@ -22,7 +24,6 @@ from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
     NO_SUCH_ENTRY,
-    ConnectionScreens,
     KitService,
     Relayed,
     a_connection_id,
@@ -40,6 +41,11 @@ from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
+from marcel_agent.view_changes import Change
+
+LARGEST_BODY = 4 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
+model window holds: a million tokens, about four million letters. A longer message could not be answered."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -65,11 +71,20 @@ class _AssistantChange(BaseModel):
     avatar: str | None = None
 
 
+class _Latest(TypedDict):
+    # The number of the newest change to the conversation the app is shown, and the entry it put in (MAR-161).
+    # Number 0 and no entry when there has been no change yet.
+    number: int
+    entry: str | None
+
+
 class _ConversationSoFar(history.SoFar):
     # The member's own assistant as it is now, which the app shows wherever it speaks of it.
     assistant: _AssistantShown
     # Where the next older part begins (its `before`), or None when this is the very first message (MAR-107).
     older: str | None
+    # The newest page says it (MAR-161); the older pages leave it out.
+    latest: NotRequired[_Latest]
 
 
 def _assistant(member: Member) -> _AssistantShown:
@@ -111,9 +126,8 @@ def create_app(
     push: Push,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
-    """`services`: the family's connection services built with the kit, in the order they are listed.
-    Each one's tools are read once when the server starts, before the first request is answered. The
-    app's connection screens are relayed to them all.
+    """`services`: the family's connection service built with the kit, if it has one. Its tools are read once
+    when the server starts, before the first request is answered. The app's connection screens are relayed to it.
 
     `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
     key it keeps the phones' addresses and sends nothing."""
@@ -148,7 +162,8 @@ def create_app(
             yield
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
-    app = FastAPI(openapi_url=None, lifespan=lifespan)
+    app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
+    app.add_middleware(_SignInBeforeBody, family=family)
     app.include_router(_without_a_token(family, notes))
     app.include_router(_own_assistant(family))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -160,7 +175,7 @@ def create_app(
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
-    app.include_router(_connection_screens(family, ConnectionScreens(services) if services else None))
+    app.include_router(_connection_screens(family, services[0] if services else None))
     return app
 
 
@@ -174,45 +189,77 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     return member
 
 
+_NO_TOKEN_NEEDED = frozenset({'/pair', '/health', '/.well-known/jwks.json'})
+"""The addresses of `_without_a_token`."""
+
+
+class _SignInBeforeBody:
+    """Refuses a request that brings a body and no known app token before any of the body is read (MAR-203).
+
+    FastAPI reads a body before it calls the endpoint, which is where the token is otherwise checked.
+    """
+
+    def __init__(self, app: ASGIApp, family: FamilyFile) -> None:
+        self._app = app
+        self._family = family
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'http' and scope['path'] not in _NO_TOKEN_NEEDED:
+            request = Request(scope)
+            if _brings_a_body(request):
+                try:
+                    _member_for(self._family, await _bearer(request))
+                except HTTPException as refused:
+                    answer = JSONResponse({'detail': refused.detail}, status_code=refused.status_code)
+                    await answer(scope, receive, send)
+                    return
+        await self._app(scope, receive, send)
+
+
+def _brings_a_body(request: Request) -> bool:
+    return 'transfer-encoding' in request.headers or request.headers.get('content-length', '0') != '0'
+
+
 @dataclass(frozen=True)
 class _Relay:
-    """Sends the app's connection screens on to the family's connection services, for the member asking."""
+    """Sends the app's connection screens on to the family's connection service, for the member asking."""
 
     family: FamilyFile
-    screens: ConnectionScreens | None
+    service: KitService | None
 
     async def listed(self, credentials: _Credentials) -> Response:
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'connections': []})
-        return _sent(await self.screens.listed(member=member.id, role=member.role))
+        return _sent(await self.service.screens('/connections', member=member.id, role=member.role))
 
     async def change(
         self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
     ) -> Response:
         """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'error': _NO_SERVICE}, status_code=404)
         if not a_connection_id(connection):
             return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
         if not names_fit:
             return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
         body = await request.body()
-        return _sent(await self.screens.changed(connection, action, member=member.id, role=member.role, body=body))
+        path = f'/connections/{connection}/{action}'
+        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body))
 
 
 def _sent(relayed: Relayed) -> Response:
     return Response(relayed.content, status_code=relayed.status, media_type='application/json')
 
 
-def _connection_screens(family: FamilyFile, screens: ConnectionScreens | None) -> APIRouter:
+def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRouter:
     """The app's connection screens, relayed to the family's connection services for the member.
 
     Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
     """
     door = APIRouter()
-    relay = _Relay(family, screens)
+    relay = _Relay(family, service)
 
     @door.get('/connections')
     async def connections(credentials: _Credentials) -> Response:
@@ -414,12 +461,20 @@ async def _so_far(
 
 
 async def _newest_so_far(
-    answering: Answering, conversations: MemberConversations, turns: Turns, member: Member, *, limit: int
+    answering: Answering,
+    conversations: MemberConversations,
+    turns: Turns,
+    member: Member,
+    *,
+    limit: int,
 ) -> _ConversationSoFar:
     """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
     # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
     # both, never in neither (JOB-2b).
     waiting = _waiting(answering.jobs, member)
+    # The newest change is read before the page: what is saved meanwhile is then on the page or after the number,
+    # never in neither (MAR-161).
+    latest = await asyncio.to_thread(conversations.changes.latest, member.id)
     # Also before it: of a turn that ends meanwhile the app then hears "still answering", never "not there, and not
     # answering", after which it would send the message again (MAR-98).
     running = turns.running(member.id)
@@ -429,7 +484,7 @@ async def _newest_so_far(
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
-    return {**so_far, 'older': older, 'assistant': _assistant(member)}
+    return {**so_far, 'older': older, 'assistant': _assistant(member), 'latest': _latest_shown(latest)}
 
 
 async def _earlier_so_far(
@@ -440,6 +495,50 @@ async def _earlier_so_far(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
     return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member)}
+
+
+def _latest_shown(change: Change | None) -> _Latest:
+    return {'number': 0, 'entry': None} if change is None else {'number': change.number, 'entry': change.entry}
+
+
+class _ChangesSince(TypedDict):
+    # Whether the app's copy is the server's (MAR-161). When not, `changes` is empty and the app fills its copy again.
+    fits: bool
+    latest: _Latest
+    changes: list[dict[str, object]]
+
+
+async def _changes_since(
+    conversations: MemberConversations, member: Member, *, after: int, after_entry: str | None
+) -> _ChangesSince:
+    """What came after the number `after` (MAR-161). `fits` is false when the phone's copy is not the server's: it
+    then drops the copy and fills it again from the newest page."""
+    since = await asyncio.to_thread(conversations.changes.since, member.id, after, after_entry)
+    latest = _latest_shown(since.latest)
+    if since.changes is None:
+        return {'fits': False, 'latest': latest, 'changes': []}
+    store = conversations.of(member.id)
+    # The conversation is read once, not an entry at a time: a store call per change is slow for a long one. No scope
+    # is needed here: a change whose entry is not in this read is read on its own, by id.
+    current = {entry.id: entry for entry in await store.load_entries(member.id) or []}
+    shown = [await _change_shown(store, change, current) for change in since.changes]
+    return {'fits': True, 'latest': latest, 'changes': shown}
+
+
+async def _change_shown(store: Any, change: Change, current: dict[str, Any]) -> dict[str, object]:
+    """One change as the app is given it: an entry that came in with its messages, one that left with the ids of
+    the messages it showed. An entry the store no longer holds has no messages to name."""
+    entry = current.get(change.entry)
+    if entry is None:
+        try:
+            entry = await store.read_entry(change.entry)
+        except KeyError:
+            entry = None
+    shown = history.for_the_app([] if entry is None else [entry])
+    base: dict[str, object] = {'number': change.number, 'op': change.op, 'entry': change.entry}
+    if change.op == 'add':
+        return {**base, 'messages': shown['messages'], 'times': shown['times']}
+    return {**base, 'messages': [message['id'] for message in shown['messages']]}
 
 
 def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
@@ -526,14 +625,25 @@ def _conversation(
         credentials: _Credentials,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         before: Annotated[str | None, Query(max_length=64)] = None,
-    ) -> _ConversationSoFar:
+        after: Annotated[int | None, Query(ge=0)] = None,
+        after_entry: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> _ConversationSoFar | _ChangesSince:
         """The newest part of the member's conversation, for an app that is starting or has been away.
 
         Nothing is asked of the model. `limit` counts stored messages, newest last. With `before` (an `older` of an
         earlier answer), the part just before it, so the app can scroll back to the very first message (MAR-107).
-        `older` is where the next older part begins, or null when there is nothing older.
+        `older` is where the next older part begins, or null when there is nothing older. `latest` is the number of
+        the newest change and its entry (MAR-161).
+
+        With `after` (a number, and `after_entry`, the entry that number put in the app's copy), only what came
+        after it: each change, added (`add`, with its messages) or left (`remove`, with the ids of its messages).
+        `fits` is false when the app's copy is not the server's (a restore from an older backup); then the app
+        drops its copy and fills it again. `limit` and `before` are not used then.
         """
-        return await _so_far(answering, conversations, turns, member_for(credentials), limit=limit, before=before)
+        member = member_for(credentials)
+        if after is not None:
+            return await _changes_since(conversations, member, after=after, after_entry=after_entry)
+        return await _so_far(answering, conversations, turns, member, limit=limit, before=before)
 
     return door
 
