@@ -161,6 +161,17 @@ class TheCheck(unittest.TestCase):
         os.utime(package.swift, (later, later))
         self.assertEqual(package.problems(), ["changed since it was built: build again"])
 
+    def test_a_file_compiled_again_without_new_texts_passes(self) -> None:
+        # The compiler leaves the .stringsdata as it was when the texts did not change; the .d beside it is new.
+        package = self.package('Text("Close", bundle: .module)\n', [("Close", 1, 6)], {"Close": entry("Sluiten")})
+        data = package.build / "View.stringsdata"
+        later = time.time() + 60
+        os.utime(package.swift, (later, later))
+        (package.build / "View.d").write_bytes(b"")
+        os.utime(package.build / "View.d", (later + 1, later + 1))
+        self.assertTrue(data.exists())
+        self.assertEqual(package.problems(), [])
+
     def test_a_file_never_built_fails(self) -> None:
         package = self.package("let x = 1\n", [], {})
         (package.sources / "Other.swift").write_text("let x = 1\n")

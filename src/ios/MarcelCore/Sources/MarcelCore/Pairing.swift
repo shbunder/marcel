@@ -27,6 +27,7 @@ public struct BackendPairingService: PairingService {
 
     public func answer(for link: PairingLink) async throws -> PairingAnswer {
         var request = URLRequest(url: link.backend.appending(path: "pair"))
+        request.sayLanguage()
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(["code": link.code])
@@ -59,9 +60,14 @@ public enum PairingError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .linkNoLongerWorks: "This link no longer works. Ask for a new one."
-        case .unreachable: "Marcel could not be reached. Check that this phone is online, then try again."
-        case .refused(let status): "Marcel's server could not pair this phone (error \(status)). Try again later."
+        case .linkNoLongerWorks: String(localized: "This link no longer works. Ask for a new one.", bundle: .module)
+        case .unreachable:
+            String(localized: "Marcel could not be reached. Check that this phone is online, then try again.",
+                   bundle: .module)
+        // The status as plain digits: a number would be written "1.234" in Dutch.
+        case .refused(let status):
+            String(localized: "Marcel's server could not pair this phone (error \(String(status))). Try again later.",
+                   bundle: .module)
         }
     }
 }

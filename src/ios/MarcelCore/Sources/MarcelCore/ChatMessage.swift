@@ -50,21 +50,23 @@ public struct Work: Equatable, Sendable {
     /// lasts. Nil when no tool was used: the line shows only then.
     public func line(now: Date) -> String? {
         guard !steps.isEmpty else { return nil }
-        let count = steps.count == 1 ? "1 step" : "\(steps.count) steps"
+        let count = String(localized: "\(steps.count) steps", bundle: .module)
         let took = started.map { Self.duration(from: $0, to: finished ?? now) }
         switch (finished, took) {
-        case (nil, let took?): return "Working · \(took) · \(count)"
-        case (nil, nil): return "Working · \(count)"
-        case (_, let took?): return "Worked \(took) · \(count)"
-        case (_, nil): return "Worked · \(count)"
+        case (nil, let took?): return String(localized: "Working · \(took) · \(count)", bundle: .module)
+        case (nil, nil): return String(localized: "Working · \(count)", bundle: .module)
+        case (_, let took?): return String(localized: "Worked \(took) · \(count)", bundle: .module)
+        case (_, nil): return String(localized: "Worked · \(count)", bundle: .module)
         }
     }
 
     /// "6 s", "1 min 20 s", "2 min". Never negative, whatever the clocks say.
     static func duration(from start: Date, to end: Date) -> String {
         let seconds = max(0, Int(end.timeIntervalSince(start).rounded(.down)))
-        guard seconds >= 60 else { return "\(seconds) s" }
+        guard seconds >= 60 else { return String(localized: "\(seconds) s", bundle: .module) }
         let rest = seconds % 60
-        return rest == 0 ? "\(seconds / 60) min" : "\(seconds / 60) min \(rest) s"
+        return rest == 0
+            ? String(localized: "\(seconds / 60) min", bundle: .module)
+            : String(localized: "\(seconds / 60) min \(rest) s", bundle: .module)
     }
 }

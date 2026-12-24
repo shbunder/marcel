@@ -39,11 +39,13 @@ public struct AvatarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    // not shown: a name, never translated
     public init(state: AvatarState, size: AvatarSize, sheet: SpriteSheet = .giraffe, name: String = "Marcel") {
         self.init(state: state, box: size.points, sheet: sheet, name: name)
     }
 
     /// A box of any size (the chat header's is 96 pt); the sprite still zooms in whole numbers.
+    // not shown: a name, never translated
     public init(state: AvatarState, box: CGFloat, sheet: SpriteSheet = .giraffe, name: String = "Marcel") {
         self.state = state
         self.box = box

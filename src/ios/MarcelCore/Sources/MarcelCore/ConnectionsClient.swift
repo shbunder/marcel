@@ -28,7 +28,8 @@ public enum ConnectionsError: Error, Equatable, Sendable {
     public var sentence: String {
         switch self {
         case .signedOut: TransportError.signedOut.sentence(assistant: Assistant.marcel.name)
-        case .outOfReach: "Your family's Marcel at home is out of reach. Try again in a moment."
+        case .outOfReach:
+            String(localized: "Your family's Marcel at home is out of reach. Try again in a moment.", bundle: .module)
         case .refused(let sentence), .error(let sentence): sentence
         case .unexpected(let status): TransportError.refused(status).sentence(assistant: Assistant.marcel.name)
         }
@@ -77,6 +78,7 @@ public struct BackendConnections: ConnectionsClient {
             url = url.appending(component: id).appending(path: action)
         }
         var request = URLRequest(url: url, timeoutInterval: Self.wait)
+        request.sayLanguage()
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             request.httpMethod = "POST"

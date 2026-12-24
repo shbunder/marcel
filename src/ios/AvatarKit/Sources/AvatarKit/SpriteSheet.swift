@@ -64,6 +64,7 @@ public final class SpriteSheet: Sendable {
     /// Reads `<name>.json` and the PNG it names from `bundle`.
     public convenience init(named name: String, in bundle: Bundle) throws {
         guard let jsonURL = bundle.url(forResource: name, withExtension: "json") else {
+            // not shown: a broken build
             throw LoadError(description: "The avatar sheet \(name).json is missing from the app.")
         }
         let json = try Data(contentsOf: jsonURL)
@@ -71,6 +72,7 @@ public final class SpriteSheet: Sendable {
         let pngURL = jsonURL.deletingLastPathComponent().appendingPathComponent(info.image)
         guard let source = CGImageSourceCreateWithURL(pngURL as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        // not shown: a broken build
         else { throw LoadError(description: "The avatar image \(info.image) is missing or unreadable.") }
         try self.init(info: info, image: image)
     }
@@ -79,11 +81,12 @@ public final class SpriteSheet: Sendable {
     public convenience init(json: Data, png: Data) throws {
         let info: SheetJSON
         do { info = try JSONDecoder().decode(SheetJSON.self, from: json) } catch {
+            // not shown: a broken build
             throw LoadError(description: "The avatar sheet's JSON could not be read: \(error)")
         }
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        else { throw LoadError(description: "The avatar image could not be read.") }
+        else { throw LoadError(description: "The avatar image could not be read.") } // not shown: a broken build
         try self.init(info: info, image: image)
     }
 
@@ -93,6 +96,7 @@ public final class SpriteSheet: Sendable {
         for i in 0..<info.frame_count {
             let rect = CGRect(x: (i % info.columns) * w, y: (i / info.columns) * h, width: w, height: h)
             guard let frame = image.cropping(to: rect) else {
+                // not shown: a broken build
                 throw LoadError(description: "The avatar image is too small for frame \(i).")
             }
             frames.append(frame)
@@ -100,10 +104,12 @@ public final class SpriteSheet: Sendable {
         var loops: [String: SpriteLoop] = [:]
         for (loopName, steps) in info.loops {
             guard !steps.isEmpty, steps.allSatisfy({ $0.count == 2 && (0..<frames.count).contains($0[0]) }) else {
+                // not shown: a broken build
                 throw LoadError(description: "The avatar loop \(loopName) points at a frame the image does not have.")
             }
             loops[loopName] = SpriteLoop(steps: steps.map { .init(frame: $0[0], milliseconds: $0[1]) })
         }
+        // not shown: a broken build
         guard loops["idle"] != nil else { throw LoadError(description: "The avatar sheet has no idle loop.") }
         self.name = info.name
         self.frameWidth = w

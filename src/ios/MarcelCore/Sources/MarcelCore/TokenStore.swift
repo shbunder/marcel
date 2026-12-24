@@ -15,7 +15,10 @@ public protocol TokenStore: TokenSource {
 public struct KeychainError: Error, LocalizedError, Equatable {
     public let status: OSStatus
     public var errorDescription: String? {
-        "The phone's Keychain refused to keep the sign-in (error \(status)). Restart the app and pair again."
+        // The status as plain digits: a number would be written "-34.018" in Dutch.
+        String(localized: """
+            The phone's Keychain refused to keep the sign-in (error \(String(status))). Restart the app and pair again.
+            """, bundle: .module)
     }
 }
 

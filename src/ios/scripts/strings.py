@@ -153,6 +153,12 @@ def newest_data(build: Path, sources: Path) -> dict[Path, Path]:
     return newest
 
 
+def built_at(data: Path) -> float:
+    """When the file was last compiled. The compiler rewrites a `.stringsdata`, and even the object file, only when they
+    change; the other files it writes beside them for the same Swift file (`.d`, `.dia`) are new each time."""
+    return max(beside.stat().st_mtime for beside in data.parent.glob(f"{data.stem}.*"))
+
+
 def marked(build: Path, sources: Path) -> tuple[dict[Path, list[tuple[str, int, int]]], list[Problem]]:
     """For each Swift file under `sources`, the texts the compiler marked for translation: (key, line, column).
 
@@ -167,7 +173,7 @@ def marked(build: Path, sources: Path) -> tuple[dict[Path, list[tuple[str, int, 
         if data is None:
             problems.append(Problem(str(swift), "not built, so its texts cannot be checked: build first"))
             continue
-        if data.stat().st_mtime < swift.stat().st_mtime:
+        if built_at(data) < swift.stat().st_mtime:
             problems.append(Problem(str(swift), "changed since it was built: build again"))
         entries = json.loads(data.read_text()).get("tables", {})
         found[swift.resolve()] = [

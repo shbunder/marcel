@@ -55,6 +55,7 @@ final class AssistantChangeTests: XCTestCase {
         XCTAssertEqual(request.json as? [String: String], ["avatar": "frog-00k8-0jeq"])
         XCTAssertEqual(request.headers["Authorization"], "Bearer app-token")
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
+        XCTAssertEqual(request.headers["Accept-Language"], "en")
     }
 
     func testAllThreeCanChangeAtOnce() async throws {

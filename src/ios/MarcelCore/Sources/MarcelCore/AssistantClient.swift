@@ -58,6 +58,7 @@ public struct BackendAssistant: AssistantClient {
     public func change(_ change: AssistantChange) async throws -> Assistant {
         guard let token = try? tokens.token() else { throw AssistantError.signedOut }
         var request = URLRequest(url: address.appending(path: "assistant"), timeoutInterval: Self.wait)
+        request.sayLanguage()
         request.httpMethod = "PATCH"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

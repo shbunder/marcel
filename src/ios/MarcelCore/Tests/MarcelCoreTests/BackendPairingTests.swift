@@ -29,6 +29,15 @@ final class BackendPairingTests: XCTestCase {
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
         XCTAssertEqual(request.json as? [String: String], ["code": "the-one-time-code"])
         XCTAssertNil(request.headers["Authorization"])
+        XCTAssertEqual(request.headers["Accept-Language"], "en", "so the server's sentences come in the app's language")
+    }
+
+    func testTheLanguageSaidIsDutchOnlyWhenTheAppShowsDutch() {
+        XCTAssertEqual(AppLanguage.code(for: ["nl"]), "nl")
+        XCTAssertEqual(AppLanguage.code(for: ["nl-BE", "en"]), "nl")
+        XCTAssertEqual(AppLanguage.code(for: ["en", "nl"]), "en")
+        XCTAssertEqual(AppLanguage.code(for: []), "en")
+        XCTAssertEqual(AppLanguage.current, "en", "the tests run in English")
     }
 
     func testALocalBackendIsAskedOnItsOwnPort() async throws {
