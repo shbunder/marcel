@@ -1044,8 +1044,8 @@ def where_you_are(t: Tester) -> None:
 
 PEOPLE = """BEGIN:VCARD
 VERSION:3.0
-N:Peeters;Anna;;;
-FN:Anna Peeters
+N:Aerts;Anna;;;
+FN:Anna Aerts
 TEL;type=CELL:+32 470 12 34 56
 EMAIL;type=HOME:anna@example.com
 END:VCARD
@@ -1062,7 +1062,9 @@ FN:Bob Janssens
 TEL;type=HOME:09 123 45 67
 END:VCARD
 """
-"""The simulator's contacts for find-then-hand-off: Anna, and two people a question for Anna must not give."""
+"""The simulator's contacts for find-then-hand-off: Anna, and two people a question for Anna must not give. Every
+simulator also has iOS's own sample contacts, among them Anna Haro: Anna Aerts comes before her, so the message goes to
+Anna Aerts's number."""
 CONTACTS_REFUSED = "The member has not allowed Marcel to see their contacts."
 HANDED_OFF = "I am late"
 """What Marcel fills in for the member to send to Anna."""
@@ -1079,7 +1081,7 @@ def find_then_hand_off(t: Tester) -> None:
     t.see("Heard 1. Last: Find Anna")
     t.contacts_are(allowed=True)
     t.restart("-MarcelSay", f"Text Anna {HANDED_OFF}")
-    t.phone_answers('"name":"Anna Peeters"', '"number":"+32 470 12 34 56"', without=("Hanna", "Bob"))
+    t.phone_answers('"name":"Anna Aerts"', '"number":"+32 470 12 34 56"', without=("Hanna", "Bob", "Kate Bell"))
     t.phone_answers('"opened":"message"', '"to":"+32470123456"', '"sent":false')
     t.see_in("Messages", HANDED_OFF)  # filled in, not sent: the member sends it
     t.come_back()
@@ -1253,7 +1255,8 @@ JOURNEYS = [
         "Paired, in the conversation",
         'Anna, Hanna and Bob in the contacts. Say "Find Anna" with the contacts refused; then, allowed, "Text Anna I am '
         'late"; come back to the app from Messages',
-        f'The phone tells Marcel "{CONTACTS_REFUSED}", then Anna Peeters and her number only, then that it opened a '
+        f'The phone tells Marcel "{CONTACTS_REFUSED}", then Anna Aerts and her number, and nobody whose name is not '
+        'Anna, then that it opened a '
         'message to her, not sent; Messages shows "I am late"; after each, Marcel\'s answer', find_then_hand_off,
     ),
     Journey(
