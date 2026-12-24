@@ -73,6 +73,11 @@ public struct BackendTransport: ConversationServer {
     private func load(_ query: [URLQueryItem]) async throws -> Data {
         var request = try request("conversation")
         request.url = request.url?.appending(queryItems: query)
+        return try await fetch(request)
+    }
+
+    /// The body of a `GET` that must answer 200.
+    private func fetch(_ request: URLRequest) async throws -> Data {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -84,6 +89,19 @@ public struct BackendTransport: ConversationServer {
         case 401: throw TransportError.signedOut
         case let status: throw TransportError.refused(status)
         }
+    }
+
+    // MARK: Pictures
+
+    /// `GET` a picture's address (MAR-229), only one of the member's own pictures. The address carries its own query
+    /// and percent-encoded name, so it is put after the backend's address as it is.
+    public func picture(at address: String) async throws -> Data {
+        guard Picture(name: "", address: address) != nil,
+              let url = URL(string: self.address.absoluteString.trimmingSuffix("/") + address)
+        else { throw TransportError.refused(404) }
+        var request = try request("")
+        request.url = url
+        return try await fetch(request)
     }
 
     // MARK: A turn
@@ -283,5 +301,11 @@ public struct BackendTransport: ConversationServer {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+}
+
+extension String {
+    fileprivate func trimmingSuffix(_ suffix: String) -> String {
+        hasSuffix(suffix) ? String(dropLast(suffix.count)) : self
     }
 }

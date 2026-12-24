@@ -37,6 +37,8 @@ from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.live import Live
 from marcel_agent.notes import Notes
+from marcel_agent.pictures import MEDIA_TYPES, PictureRefusedError, picture_at, read_picture
+from marcel_agent.pictures import as_png as drawn
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
@@ -179,6 +181,7 @@ def create_app(
     app.state.live = live
     app.include_router(_conversation(answering, family, conversations, main_turns, push))
     app.include_router(_changes_stream(family, live))
+    app.include_router(_own_pictures(family, conversations.members_dir))
     side = _SideChatDoor(family, conversations)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
@@ -674,6 +677,46 @@ def _changes_stream(family: FamilyFile, live: Live) -> APIRouter:
         )
 
     return door
+
+
+_NO_PICTURE = 'There is no such picture.'
+
+# What a browser may do with a picture it is sent: show it, nothing else. An SVG can hold a script.
+_PICTURE_HEADERS = {
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    'X-Content-Type-Options': 'nosniff',
+    # Marcel may write the same file again: the app asks each time whether it changed.
+    'Cache-Control': 'private, no-cache',
+}
+
+
+def _own_pictures(family: FamilyFile, members_dir: Path) -> APIRouter:
+    door = APIRouter()
+
+    @door.get('/files/outputs/{name:path}')
+    async def own_picture(
+        name: str, credentials: _Credentials, as_: Annotated[str | None, Query(alias='as', max_length=8)] = None
+    ) -> Response:
+        """A picture in the asking member's own outputs/ (MAR-229), an SVG or a PNG. With `as=png`, an SVG drawn
+        as a PNG, as the app shows it. Another member's picture, anything outside outputs/ and any other kind of
+        file is not found: the folder is picked by the app token, never by the address."""
+        member = _member_for(family, credentials)
+        try:
+            # Drawing an SVG takes a moment: other members' requests go on meanwhile.
+            data, media_type = await asyncio.to_thread(_picture, members_dir, member.id, name, as_png=as_ == 'png')
+        except PictureRefusedError as refused:
+            raise HTTPException(status_code=404, detail=_NO_PICTURE) from refused
+        return Response(data, media_type=media_type, headers=_PICTURE_HEADERS)
+
+    return door
+
+
+def _picture(members_dir: Path, member_id: str, name: str, *, as_png: bool) -> tuple[bytes, str]:
+    path, kind = picture_at(members_dir, member_id, name)
+    data = read_picture(path, kind)
+    if as_png:
+        return drawn(data, kind), MEDIA_TYPES['png']
+    return data, MEDIA_TYPES[kind]
 
 
 _NO_SIDE_CHAT = 'There is no side chat with that id.'

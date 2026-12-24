@@ -19,9 +19,11 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var work: Work?
     /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
     public var jobLines: [String]
+    /// The pictures Marcel showed in this reply, in order (MAR-229).
+    public var pictures: [Picture]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = []) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], pictures: [Picture] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -29,6 +31,20 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.time = time
         self.work = work
         self.jobLines = jobLines
+        self.pictures = pictures
+    }
+
+    /// A row the phone kept before pictures came has none: its copy is read as it is, not thrown away.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try values.decode(String.self, forKey: .id),
+                  author: try values.decode(Author.self, forKey: .author),
+                  text: try values.decode(String.self, forKey: .text),
+                  isArriving: try values.decode(Bool.self, forKey: .isArriving),
+                  time: try values.decodeIfPresent(Date.self, forKey: .time),
+                  work: try values.decodeIfPresent(Work.self, forKey: .work),
+                  jobLines: try values.decode([String].self, forKey: .jobLines),
+                  pictures: try values.decodeIfPresent([Picture].self, forKey: .pictures) ?? [])
     }
 }
 

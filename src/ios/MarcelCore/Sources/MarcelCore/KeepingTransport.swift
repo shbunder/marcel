@@ -38,6 +38,11 @@ public actor KeepingTransport: ChatTransport {
 
     public nonisolated func held() -> Conversation? { opened }
 
+    /// Pictures are not kept on the phone: each is fetched from the backend when shown (MAR-229).
+    public nonisolated func picture(at address: String) async throws -> Data {
+        try await server.picture(at: address)
+    }
+
     public nonisolated func forget() {
         file.forget()
         Task { await stop() }

@@ -72,6 +72,25 @@ says so. A member at the daily spending limit is stopped before the model is cal
 is reported in the stream with one plain sentence the member reads. The error codes the app reads are
 listed in [`src/ios/README.md`](../src/ios/README.md).
 
+## Pictures Marcel made
+
+Marcel writes a picture, an SVG or a PNG, in the member's own `outputs/` folder and shows it with its tool
+`show_picture`. The turn's stream then carries an AG-UI `ACTIVITY_SNAPSHOT` of `activityType` `picture`, right
+after the tool's result, with `content` `{"name": "chart.svg", "kind": "svg", "address":
+"/files/outputs/chart.svg?as=png"}`. It is kept in the conversation: `GET /conversation` gives it as an
+`activity` message after the tool's result.
+
+| Request | Answer |
+|---|---|
+| `GET /files/outputs/<name>` | The picture as it is, an SVG or a PNG, from the outputs of the member whose app token asks |
+| `GET /files/outputs/<name>?as=png` | The same as a PNG: an SVG is drawn 1200 pixels wide. This is the `address` the app is given |
+
+Only the asking member's own `outputs/` is read: another member's picture, anything outside `outputs/` (also
+through a link), any other kind of file and a PNG that is not one all get `404`. An SVG is drawn without
+anything it links to, so no file elsewhere on the server ends up in the picture; pictures written into the SVG
+(`data:image/png` and the like) are drawn. Nothing larger than 10 MB, and no SVG more than four times taller than
+wide, is shown. The answer forbids a browser to run anything in it (`Content-Security-Policy: sandbox`).
+
 ## The member's assistant
 
 `PATCH /assistant` changes any of `name`, `tone` (`plain`, `warm` or `playful`) and `avatar`. Anything

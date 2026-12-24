@@ -186,6 +186,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func toolDone(_ name: String) { apply(.toolResult(id: name)) }
     /// The backend's own line for a job added or cancelled (JOB-3).
     func jobLine(_ text: String) { apply(.jobLine(text: text)) }
+    /// Marcel showed a picture it made (MAR-229).
+    func showPicture(_ picture: Picture) { apply(.picture(picture)) }
     /// Marcel asked the phone; the transport answers it and posts the answer.
     func askThePhone() { lock.withLock { turn }?.yield(.askingThePhone) }
     /// The connection broke; the transport tries to get the turn back.

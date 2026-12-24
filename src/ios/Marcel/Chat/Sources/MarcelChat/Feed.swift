@@ -31,6 +31,7 @@ enum Feed {
             let isArriving: Bool
             let steps: [String]
             let jobLines: [String]
+            let pictures: [Picture]
         }
 
         private let said: [Said]
@@ -39,7 +40,7 @@ enum Feed {
         init(_ messages: [ChatMessage]) {
             said = messages.suffix(20).map {
                 Said(author: $0.author, text: $0.text, isArriving: $0.isArriving, steps: $0.work?.steps ?? [],
-                     jobLines: $0.jobLines)
+                     jobLines: $0.jobLines, pictures: $0.pictures)
             }
         }
     }

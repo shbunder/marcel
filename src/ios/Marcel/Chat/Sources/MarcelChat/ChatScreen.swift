@@ -57,6 +57,7 @@ public struct ChatScreen: View {
 
     public var body: some View {
         feed
+            .environment(\.pictures, model.pictures)
             .safeAreaInset(edge: .top, spacing: 0) {
                 ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
                     // Under the avatar, over the messages: they blur as they scroll up behind it.

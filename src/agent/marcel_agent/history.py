@@ -10,6 +10,7 @@ from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.jobs import JOB_LINE, Outcome
+from marcel_agent.pictures import PICTURE
 from marcel_agent.side_chats import SideChatNotePart, note_in
 from marcel_agent.task_watch import TaskNotePart, task_note_in
 
@@ -41,7 +42,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
         elif (task := task_note_in(entry.message)) is not None:
             shown = [_the_task(f'{entry.id}.0', task)]
         else:
-            shown = [*_without_summaries(AGUIAdapter.dump_messages([entry.message])), *_job_lines(entry.message)]
+            shown = [*_without_summaries(AGUIAdapter.dump_messages([entry.message])), *_tool_lines(entry.message)]
         for position, message in enumerate(shown):
             # What the member typed keeps the id their app gave it. For everything else the
             # library makes up a new id on every load, so it gets one from where it is stored.
@@ -84,15 +85,24 @@ def _without_summaries(messages: Sequence[Message]) -> list[Message]:
 _SUMMARY_ACTIVITY = 'pydantic_ai_compaction'
 
 
-def _job_lines(message: ModelMessage) -> list[ActivityMessage]:
-    """The lines a job tool kept with its result, for the app (JOB-3)."""
+# The lines Marcel's own tools keep with their results for the app: a job added or cancelled (JOB-3), a
+# picture shown (MAR-229). Another tool's line is not shown: what a connection says goes through its result.
+_TOOL_LINES = frozenset({JOB_LINE, PICTURE})
+
+
+def _tool_lines(message: ModelMessage) -> list[ActivityMessage]:
+    """The lines a tool of Marcel's own kept with its result, for the app."""
     return [
         # The id is a stand-in: for_the_app gives every message its id from where it is stored (JOB-3).
-        ActivityMessage(id='', activity_type=JOB_LINE, content=part.metadata['content'])  # pragma: no mutate
+        ActivityMessage(
+            id='',  # pragma: no mutate
+            activity_type=part.metadata['activityType'],
+            content=part.metadata['content'],
+        )
         for part in message.parts
         if isinstance(part, ToolReturnPart)
         and isinstance(part.metadata, dict)
-        and part.metadata.get('activityType') == JOB_LINE
+        and part.metadata.get('activityType') in _TOOL_LINES
     ]
 
 

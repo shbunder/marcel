@@ -13,6 +13,9 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 
+# A font for the text in an SVG Marcel draws for the app (MAR-229): the slim image has none, so text would be left out.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+
 # Libraries first, so a code change does not reinstall them.
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev

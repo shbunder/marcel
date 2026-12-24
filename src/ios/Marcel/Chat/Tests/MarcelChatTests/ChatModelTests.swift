@@ -147,6 +147,32 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.messages[1].jobLines, ["Job added: every Monday at 08:00. Put the bins out."])
     }
 
+    func testAPictureMarcelShowsIsPartOfItsReplyAsSoonAsItArrives() async throws {
+        let chart = try XCTUnwrap(Picture(name: "chart.svg", address: "/files/outputs/chart.svg?as=png"))
+        let turn = await send("Draw my week")
+
+        transport.useTool("show_picture")
+        transport.toolDone("show_picture")
+        transport.showPicture(chart)
+        await until("the picture shows") { model.messages.count == 2 && !model.messages[1].pictures.isEmpty }
+        transport.say("Here is your week.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.messages[1].text, "Here is your week.")
+        XCTAssertEqual(model.messages[1].pictures, [chart])
+    }
+
+    func testThePicturesComeFromTheTransport() async throws {
+        // The hand transport is no backend: it has no pictures.
+        do {
+            _ = try await model.pictures.png(at: "/files/outputs/a.png")
+            XCTFail("a picture came from a transport that has none")
+        } catch {
+            XCTAssertEqual(error as? TransportError, .refused(404))
+        }
+    }
+
     func testAnApprovalIsShownAsTheSentenceThatStandsInForIt() async {
         let turn = await send("Mail the plumber")
         transport.useTool("send_mail")

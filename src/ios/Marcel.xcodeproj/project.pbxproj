@@ -331,6 +331,7 @@
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Marcel uses the camera once, to read the pairing code.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Marcel asks for Face ID before it opens, so only you can read your chat.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Marcel saves a picture it made to your photos when you tap Save. It only adds, never looks at your photos.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -366,6 +367,7 @@
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Marcel uses the camera once, to read the pairing code.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Marcel asks for Face ID before it opens, so only you can read your chat.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Marcel saves a picture it made to your photos when you tap Save. It only adds, never looks at your photos.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

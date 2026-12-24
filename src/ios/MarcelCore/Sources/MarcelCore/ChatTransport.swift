@@ -38,6 +38,9 @@ public protocol ChatTransport: Sendable {
     func held() -> Conversation?
     /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
     func forget()
+    /// The PNG of a picture Marcel showed, from its `Picture.address` (MAR-229). Throws `refused(404)` when the backend
+    /// has no such picture for this member.
+    func picture(at address: String) async throws -> Data
 }
 
 extension ChatTransport {

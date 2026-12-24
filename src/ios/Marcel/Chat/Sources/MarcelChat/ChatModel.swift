@@ -78,6 +78,11 @@ public final class ChatModel {
     public var assistantName: String { assistant.name }
 
     @ObservationIgnored private let transport: any ChatTransport
+    /// The pictures Marcel showed, fetched from the backend (MAR-229).
+    @ObservationIgnored public private(set) lazy var pictures: PictureLoader = {
+        let transport = transport
+        return PictureLoader { try await transport.picture(at: $0) }
+    }()
     @ObservationIgnored private let store: any UnsentStore
     @ObservationIgnored private let remember: (Assistant) -> Void
     /// Told each time the assistant is heard of, so the app's other screens follow.
@@ -333,7 +338,8 @@ public final class ChatModel {
         let work = reply.steps.isEmpty
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
         let row = ChatMessage(id: id, author: .marcel, text: reply.shownText(assistant: assistantName),
-                              isArriving: !over, time: started, work: work, jobLines: reply.jobLines)
+                              isArriving: !over, time: started, work: work, jobLines: reply.jobLines,
+                              pictures: reply.pictures)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 

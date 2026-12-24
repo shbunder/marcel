@@ -16,6 +16,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case toolResult(id: String)
     /// A job was added or cancelled: the line the backend wrote for it, never Marcel's words (JOB-3).
     case jobLine(text: String)
+    /// Marcel showed a picture it made (MAR-229).
+    case picture(Picture)
     /// The turn is over. `interrupts` holds what Marcel asks the member's say-so for; empty when it simply finished.
     case runFinished(interrupts: [String])
     /// The turn failed or ran over its time. `message` is the backend's plain sentence for the member; `code` says
@@ -54,6 +56,9 @@ public enum AGUIEvent: Equatable, Sendable {
         case "ACTIVITY_SNAPSHOT" where text("activityType") == "job_change":
             guard let line = (object["content"] as? [String: Any])?["text"] as? String else { return .other(type: type) }
             return .jobLine(text: line)
+        case "ACTIVITY_SNAPSHOT" where text("activityType") == "picture":
+            guard let picture = Picture(content: object["content"] as? [String: Any]) else { return .other(type: type) }
+            return .picture(picture)
         default: return .other(type: type)
         }
     }
@@ -104,6 +109,8 @@ public struct Reply: Equatable, Sendable {
     public private(set) var steps: [Step] = []
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     public private(set) var jobLines: [String] = []
+    /// The pictures Marcel showed in this reply (MAR-229).
+    public private(set) var pictures: [Picture] = []
     /// Nil until the turn is over.
     public private(set) var outcome: Outcome?
     /// The text message the last words belong to: a reply can be several, around its tool steps.
@@ -126,6 +133,7 @@ public struct Reply: Equatable, Sendable {
             if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].arguments += delta }
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
         case .jobLine(let line): jobLines.append(line)
+        case .picture(let picture): pictures.append(picture)
         case .runFinished(let interrupts): outcome = interrupts.isEmpty ? .finished : .needsApproval
         case .runError(let message, let code): outcome = .failed(message: message, code: code)
         default: break

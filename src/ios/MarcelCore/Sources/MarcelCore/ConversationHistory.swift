@@ -98,6 +98,8 @@ public struct WaitingForThePhone: Equatable, Sendable {
                 reply.apply(.toolResult(id: call))
             } else if message.activityType == "job_change", let line = message.note?.text {
                 reply.apply(.jobLine(text: line))
+            } else if message.activityType == "picture", let picture = message.picture {
+                reply.apply(.picture(picture))
             }
         }
         reply.apply(.runFinished(interrupts: []))
@@ -184,6 +186,9 @@ public enum ConversationHistory {
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
+            case "activity" where message.activityType == "picture":
+                // A picture Marcel showed in this reply (MAR-229).
+                if let picture = message.picture { reply?.pictures.append(picture) }
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -213,6 +218,7 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
+    var pictures: [Picture] = []
     /// The tool calls nobody answered yet, by call id, with the tool's name.
     var waiting: [String: String] = [:]
     var last: Date?
@@ -248,7 +254,7 @@ private struct ReplySoFar {
         }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines)
+                           jobLines: jobLines, pictures: pictures)
     }
 }
 
@@ -275,7 +281,17 @@ private struct SoFar: Decodable {
         /// An activity's content, such as what a job did.
         var note: Note?
 
-        struct Note: Decodable { var text: String? }
+        struct Note: Decodable {
+            var text: String?
+            var name: String?
+            var address: String?
+        }
+
+        /// The picture a `picture` activity shows; nil when its address is not one of the member's own pictures.
+        var picture: Picture? {
+            guard let name = note?.name, let address = note?.address else { return nil }
+            return Picture(name: name, address: address)
+        }
 
         enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType }
 

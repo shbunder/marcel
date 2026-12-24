@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import JobRefusedError, Jobs, job_line
+from marcel_agent.pictures import PictureRefusedError, show
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -326,6 +328,33 @@ class KeepJobs(AbstractCapability[MemberDeps]):
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 
 
+@dataclass(kw_only=True)
+class ShowPictures(AbstractCapability[MemberDeps]):
+    """Shows the member a picture Marcel wrote in their own outputs/ (MAR-229)."""
+
+    members_dir: Path
+    # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
+    id: str | None = 'pictures'
+
+    def get_toolset(self) -> FunctionToolset[MemberDeps]:
+        members_dir = self.members_dir
+
+        def show_picture(ctx: RunContext[MemberDeps], path: str) -> str | ToolReturn:
+            """Show the person a picture you made: it appears in the conversation, where they can open it,
+            save it to their photos or share it. Write it first with write_file, as an SVG or a PNG in outputs/.
+
+            Args:
+                path: The picture in the person's folder, as outputs/chart.svg.
+            """
+            try:
+                said, line = show(members_dir, ctx.deps.member_id, path)
+            except PictureRefusedError as refused:
+                return str(refused)
+            return ToolReturn(said, metadata=line)
+
+        return FunctionToolset([show_picture])
+
+
 HIDDEN_WHEN_UNATTENDED = frozenset(
     {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', PHONE_LOCATION.name, PHONE_CALENDAR.name}
 )
@@ -393,6 +422,8 @@ MARCELS_OWN_TOOLS = frozenset(
         'schedule_job',
         'list_jobs',
         'cancel_job',
+        # A picture Marcel made, shown in the conversation (MAR-229).
+        'show_picture',
         # The time, and where the phone is.
         'current_time',
         PHONE_LOCATION.name,
@@ -540,6 +571,8 @@ def build_agent(
         AskThePhone(),
         # File tools on the member's own folder, which is picked by who the turn runs for.
         MemberFiles[MemberDeps](members_dir=settings.data_dir / MEMBERS, member=member_id),
+        # The pictures Marcel writes there, shown to the member.
+        ShowPictures(members_dir=settings.data_dir / MEMBERS),
         # A tool result of 10,000 characters or more is kept as a file in that folder, and the model
         # gets a short note with its path instead, so it is not re-sent whole with every message (WS-1c).
         ToolOutputLimits(store=MemberLongResults()),
