@@ -113,7 +113,8 @@ class ScriptedModel:
 
 MAIN_MODEL = 'scripted-main'
 SIDE_CHAT_MODEL = 'scripted-side-chat'
-"""The names the stand-in model answers under, in the main conversation and in side chats."""
+JOB_MODEL = 'scripted-job'
+"""The names the stand-in model answers under, in the main conversation, in side chats and in jobs."""
 
 ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
@@ -391,8 +392,10 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 def members_folder() -> Path:
     """Where a Marcel keeps its members' folders: a new place each. A test of a restart replaces this, so the
-    second Marcel finds what the first one left."""
-    return Path(tempfile.mkdtemp())
+    second Marcel finds what the first one left. In a data folder of its own, where the family's jobs go (JOB-6)."""
+    folder = Path(tempfile.mkdtemp()) / 'members'
+    folder.mkdir()
+    return folder
 
 
 @contextmanager
@@ -447,12 +450,14 @@ def start_marcel(
     family = FamilyFile(family_file(FAMILY), clock=clock)
     notes = Notes.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    job_model = FunctionModel(model.answer, stream_function=model.reply, model_name=JOB_MODEL)
     apple = StandInApple()
     app = create_app(
         answering=Answering(
             agent,
             settings.max_seconds_per_turn,
             side_chat_model=side_chat_model,
+            job_model=job_model,
             jobs=jobs,
             run_jobs_every=run_jobs_every,
             seen_within=SEEN_WITHIN,

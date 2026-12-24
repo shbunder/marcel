@@ -99,6 +99,22 @@ MARCEL_SIDE_CHAT_MODEL=anthropic:claude-sonnet-5-5
 
 Leave it out, or empty, and side chats use the same model as the conversation (`MARCEL_MODEL`).
 
+## Jobs, their model and their limit
+
+A job is something a member asked Marcel to do later or on a schedule. Jobs run on a cheaper model than
+the conversation, Claude Sonnet, and one run may cost at most $0.50 in model calls. A job that reaches
+that limit stops, and its message in the conversation says so. What a job spends also counts in the
+daily limit of the member who asked for it.
+
+To change either, set it in `.env.local` and run `docker compose up -d`:
+
+```sh
+MARCEL_JOB_MODEL=anthropic:claude-opus-5-5
+MARCEL_MAX_USD_PER_JOB=1
+```
+
+If `MARCEL_MODEL` is not a Claude model and `MARCEL_JOB_MODEL` is empty, jobs use `MARCEL_MODEL`.
+
 ## Changing or removing a member
 
 ```sh
@@ -181,6 +197,7 @@ Contents:
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
 | `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, which services have stopped answering and since when, and what still waits to be told, so a restart neither repeats nor loses it |
+| `family-jobs.json` | The jobs of the whole family, in the same form as a member's `jobs.json`, each with the owner who added it. Only an owner can have Marcel add, list or cancel one ("make this a job for the family"). It runs as the owner who added it, or as the family's first owner when that member no longer is one: it uses that owner's connections and daily limit, and what it did goes to their conversation and phone only. Made with the first such job, and in the nightly backup |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
@@ -647,9 +664,9 @@ repository:
 ## What it costs
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
-The command below adds them up per member and day (UTC). It prints the number of answers, the tokens by
-how they are billed, how often the prompt cache had expired, the number of pauses longer than five
-minutes, the largest prompt and the cost in dollars:
+The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
+marked `jobs`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
 docker compose logs --timestamps --no-log-prefix marcel-agent \
@@ -661,7 +678,8 @@ Below that it counts the gaps between each member's messages over the whole log:
 conversation is read in again at full price. A cache that lives an hour would also cover the middle
 column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
 not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
-approval. The log does not tell jobs and side chats from the main conversation, so their answers count too.
+approval. Jobs are left out. The log does not tell side chats from the main
+conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command
 before you update if you want to keep the numbers.
@@ -678,7 +696,7 @@ assistant's name and one of these texts:
 | "Did something you asked for." | A job ran |
 | "Something you asked for needs you." | A job left out a step that needs the member's yes. Its message in the conversation tells what it found and what it did not do |
 | "Something you asked for could not be done." | A job failed |
-| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered, or the job reached the most one job may cost |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.
