@@ -237,6 +237,8 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 - **Stopped working.** A tool raises `SignInRefused('the password was refused')` when the outside
   refuses the values. The kit marks the member's sign-in as stopped, with the time and that
   reason, and answers as above. Until the member signs in again, the connector's tools do not run.
+  The mark is set only while the sign-in is still the one the call was given: a member who signed in
+  again while the call was going keeps the new sign-in on, and the call's answer says so.
 
 ### The client
 
@@ -370,6 +372,9 @@ changed. The owner needs to set it back, or everyone signs in again. Nothing was
 connection screens answer 500 `{"error": "The service cannot read its kept sign-ins: the
 service's key changed. The owner needs to set it back, or everyone signs in again."}`. The
 server's log (logger `marcel_kit`, level error) holds the file's full path.
+
+**One unreadable file** (an empty one, after a power cut, say) leaves out only its member: the other
+members' tasks still run, and the server's log names the file's full path, never its content.
 
 ### Backing them up
 
