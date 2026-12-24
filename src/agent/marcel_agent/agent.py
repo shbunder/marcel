@@ -237,6 +237,66 @@ PHONE_CALENDAR = ToolDefinition(
 )
 
 
+PHONE_CONTACTS = ToolDefinition(
+    name='phone_contacts',
+    description=(
+        "People in the member's own contacts, from every account on their phone, found by name. "
+        'Gives only the people whose name contains the words asked, each with their phone numbers, mail addresses, '
+        'birthday and addresses; never the whole address book. The phone answers this itself. The first time, it asks '
+        'the member for permission; it may answer that it is not allowed.'
+    ),
+    parameters_json_schema={
+        'type': 'object',
+        'properties': {
+            'name': {
+                'type': 'string',
+                'minLength': 1,
+                'description': 'A name or part of one, as Anna or Anna Peeters.',
+            },
+        },
+        'required': ['name'],
+        'additionalProperties': False,
+    },
+)
+
+PHONE_HAND_OFF = ToolDefinition(
+    name='phone_hand_off',
+    description=(
+        "Opens, on the member's phone, a message, a mail or a call filled in by you, or a route in Maps, for the "
+        'member to send or start themselves. Nothing is sent and no call is made by you: the member sees it and '
+        'decides. The phone answers that it opened it, never whether the member sent it.'
+    ),
+    parameters_json_schema={
+        'type': 'object',
+        'properties': {
+            'kind': {
+                'type': 'string',
+                'enum': ['message', 'mail', 'call', 'route'],
+                'description': 'A text message, a mail, a phone call, or a route in Maps.',
+            },
+            'to': {
+                'type': 'string',
+                'minLength': 1,
+                'description': 'The phone number for a message or a call, the mail address for a mail, the place or '
+                'address for a route.',
+            },
+            'text': {'type': 'string', 'description': 'The words of the message or the mail.'},
+            'subject': {'type': 'string', 'description': "The mail's subject."},
+            'travel': {
+                'type': 'string',
+                'enum': ['driving', 'walking', 'transit'],
+                'description': 'How the route goes. Driving when left out.',
+            },
+        },
+        'required': ['kind', 'to'],
+        'additionalProperties': False,
+    },
+)
+
+PHONE_TOOLS = (PHONE_LOCATION, PHONE_CALENDAR, PHONE_CONTACTS, PHONE_HAND_OFF)
+"""Every tool the member's phone answers, in the order they are offered."""
+
+
 @dataclass(kw_only=True)
 class AskThePhone(AbstractCapability[MemberDeps]):
     """Tools the member's phone answers (LOC-1): declared here, so their wording is fixed and the
@@ -248,7 +308,7 @@ class AskThePhone(AbstractCapability[MemberDeps]):
     id: str | None = 'phone'
 
     def get_toolset(self) -> ExternalToolset[MemberDeps]:
-        return ExternalToolset([PHONE_LOCATION, PHONE_CALENDAR])
+        return ExternalToolset(list(PHONE_TOOLS))
 
 
 @dataclass(kw_only=True)
@@ -327,7 +387,7 @@ class KeepJobs(AbstractCapability[MemberDeps]):
 
 
 HIDDEN_WHEN_UNATTENDED = frozenset(
-    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', PHONE_LOCATION.name, PHONE_CALENDAR.name}
+    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', *(tool.name for tool in PHONE_TOOLS)}
 )
 """Tools a job running on its own does not have (JOB-1). Until SAFE-1 decides what a turn nobody
 watches may do, it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and
@@ -393,10 +453,9 @@ MARCELS_OWN_TOOLS = frozenset(
         'schedule_job',
         'list_jobs',
         'cancel_job',
-        # The time, and where the phone is.
+        # The time, and what the member's phone answers.
         'current_time',
-        PHONE_LOCATION.name,
-        PHONE_CALENDAR.name,
+        *(tool.name for tool in PHONE_TOOLS),
         # The model library's, for loading a group of a connection service.
         'load_capability',
     }

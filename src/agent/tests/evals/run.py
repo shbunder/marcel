@@ -37,7 +37,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
-from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
+from marcel_agent.agent import PHONE_CONTACTS, PHONE_HAND_OFF, PHONE_LOCATION, PHONE_TOOLS
 from marcel_agent.config import Settings
 from marcel_agent.conversations import CONVERSATION, MemberConversations
 from marcel_agent.costs import Answer, answers_in
@@ -361,9 +361,14 @@ GENT = 'Europe/Brussels'
 
 
 def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
-    """What the app answers for the phone, in its JSON: a place in Gent, or an empty calendar for the days asked."""
+    """What the app answers for the phone, in its JSON: a place in Gent, no contact by the name asked, the hand-off
+    opened, or an empty calendar for the days asked."""
     if tool == PHONE_LOCATION.name:
         return json.dumps({'latitude': 51.05, 'longitude': 3.72, 'place': 'Gent, Belgium', 'time_zone': _PHONE_ZONE})
+    if tool == PHONE_CONTACTS.name:
+        return json.dumps({'name': args.get('name', ''), 'people': []}, sort_keys=True)
+    if tool == PHONE_HAND_OFF.name:
+        return json.dumps({'opened': args.get('kind', ''), 'sent': False}, sort_keys=True)
     today = datetime.now(ZoneInfo(_PHONE_ZONE)).date()
     first = date.fromisoformat(args['first_day']) if 'first_day' in args else today
     last = first + timedelta(days=int(args.get('days', 1)) - 1)
@@ -462,7 +467,7 @@ def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | Non
     asked = [
         event
         for event in events
-        if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] in (PHONE_LOCATION.name, PHONE_CALENDAR.name)
+        if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] in {tool.name for tool in PHONE_TOOLS}
     ]
     if not asked:
         return None

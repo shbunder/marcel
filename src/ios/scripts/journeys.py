@@ -1,10 +1,10 @@
-"""The sixteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The eighteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all sixteen
+    python3 src/ios/scripts/journeys.py                  all eighteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -261,6 +261,8 @@ class Tester:
         self._new_backend = backend
         self.backend: Optional[Backend] = None
         self.pictures = pictures
+        # The phone's answers read from the backend and not yet checked, oldest first.
+        self._unread: list[str] = []
 
     # The app
 
@@ -286,6 +288,25 @@ class Tester:
         """The member told iOS before whether the app may know where the phone is, so it does not ask. iOS closes the
         app."""
         self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "location", hands.BUNDLE_ID)
+
+    def contacts_are(self, allowed: bool) -> None:
+        """The member told iOS before whether the app may see their contacts, so it does not ask. iOS closes the
+        app."""
+        self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "contacts", hands.BUNDLE_ID)
+
+    def add_contacts(self, vcard: str) -> None:
+        """These people are added to the simulator's contacts. They stay there: a second run adds them again, which
+        changes nothing a journey checks."""
+        with tempfile.NamedTemporaryFile("w", suffix=".vcf", delete=False) as file:
+            file.write(vcard)
+        try:
+            self.phone.simctl("addmedia", self.phone.udid, file.name)
+        finally:
+            os.remove(file.name)
+
+    def come_back(self) -> None:
+        """Back to the app from another one, as it was: as the member does after sending a message in Messages."""
+        self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID)
 
     def position(self, *place: str) -> None:
         """Where the simulator says it is, as "51.05,3.72"; without one it has no position."""
@@ -328,6 +349,7 @@ class Tester:
 
     def start_backend(self) -> Backend:
         self.backend = self._new_backend()
+        self._unread = []
         return self.backend
 
     def paired(self) -> None:
@@ -439,6 +461,22 @@ class Tester:
             raise Failed(f'"{words}" is not on screen after {timeout:g} s.\n{self.on_screen()}')
         return found
 
+    def see_in(self, app: str, words: str, timeout: float = 20.0) -> None:
+        """Waits until the app in front is `app`, not Marcel, and shows the words: what Marcel handed off, in Messages."""
+        waited = 0.0
+        while True:
+            try:
+                tree = self.phone.tree()
+            except (Failed, ValueError):
+                tree = []  # AXe cannot read the screen while an app is opening; look again
+            front = [root for root in tree if root.get("type") == "Application" and root.get("AXLabel") == app]
+            if front and hands.says(hands.flatten(front), words) is not None:
+                return
+            if waited >= timeout:
+                raise Failed(f'"{words}" is not in {app} after {timeout:g} s.\n{self.on_screen()}')
+            self.phone.sleep(hands.LOOK_EVERY)
+            waited += hands.LOOK_EVERY
+
     def see_animal(self, animal: str) -> None:
         """Waits until this animal is the one shown, in words: "A golden lion with a bandana"."""
 
@@ -448,17 +486,24 @@ class Tester:
         if self.look_for(shown, 10.0) is None:
             raise Failed(f"The animal shown is not the {animal}.\n{self.on_screen()}")
 
-    def phone_answers(self, *parts: str) -> None:
-        """The phone tells the backend all of this, within IN_TIME seconds by the clock. Does not look at the screen:
-        on a busy Mac one look can take longer than that."""
+    def phone_answers(self, *parts: str, without: tuple[str, ...] = ()) -> None:
+        """The phone's next answer to the backend says all of this, and none of `without`, within IN_TIME seconds by
+        the clock. Its answers are taken one at a time, in order: after the contacts', the hand-off's (MAR-231). Does
+        not look at the screen: on a busy Mac one look can take longer than that."""
         assert self.backend is not None
         started = time.monotonic()
-        while (said := self.backend.phone_said()) is None:
+        while not self._unread:
+            if (said := self.backend.phone_said()) is not None:
+                self._unread += said.splitlines() or [said]
+                break
             if time.monotonic() - started > IN_TIME:
                 raise Failed(f"The phone had not answered Marcel after {IN_TIME:g} s.")
             self.phone.sleep(LOOK_AT_THE_FILE)
+        said = self._unread.pop(0)
         if not all(part in said for part in parts):
             raise Failed(f"The phone told Marcel {said}, without {' and '.join(parts)}.")
+        if any(words in said for words in without):
+            raise Failed(f"The phone told Marcel {said}, with {' or '.join(words for words in without if words in said)}.")
 
     def not_see(self, words: str) -> None:
         elements, _ = self.phone.screen()
@@ -607,7 +652,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The sixteen journeys -------------------------------------------------------------------------------------------
+# --- The eighteen journeys ------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -997,6 +1042,50 @@ def where_you_are(t: Tester) -> None:
     t.see("Heard 4. Last: Is it dark where I am")
 
 
+PEOPLE = """BEGIN:VCARD
+VERSION:3.0
+N:Peeters;Anna;;;
+FN:Anna Peeters
+TEL;type=CELL:+32 470 12 34 56
+EMAIL;type=HOME:anna@example.com
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Pauwels;Hanna;;;
+FN:Hanna Pauwels
+TEL;type=CELL:+32 470 99 99 99
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Janssens;Bob;;;
+FN:Bob Janssens
+TEL;type=HOME:09 123 45 67
+END:VCARD
+"""
+"""The simulator's contacts for find-then-hand-off: Anna, and two people a question for Anna must not give."""
+CONTACTS_REFUSED = "The member has not allowed Marcel to see their contacts."
+HANDED_OFF = "I am late"
+"""What Marcel fills in for the member to send to Anna."""
+
+
+def find_then_hand_off(t: Tester) -> None:
+    """MAR-231. As in where-you-are, the app sends each question itself as it opens, and iOS has its answer about the
+    permission beforehand."""
+    t.paired()
+    t.add_contacts(PEOPLE)
+    t.contacts_are(allowed=False)
+    t.restart("-MarcelSay", "Find Anna")
+    t.phone_answers(CONTACTS_REFUSED)
+    t.see("Heard 1. Last: Find Anna")
+    t.contacts_are(allowed=True)
+    t.restart("-MarcelSay", f"Text Anna {HANDED_OFF}")
+    t.phone_answers('"name":"Anna Peeters"', '"number":"+32 470 12 34 56"', without=("Hanna", "Bob"))
+    t.phone_answers('"opened":"message"', '"to":"+32470123456"', '"sent":false')
+    t.see_in("Messages", HANDED_OFF)  # filled in, not sent: the member sends it
+    t.come_back()
+    t.see(f"Heard 2. Last: Text Anna {HANDED_OFF}")
+
+
 BOUNCE_NOTES = 14
 """Messages sent before the drags: the conversation is longer than the screen, so there is a bottom to drag past."""
 DRAG_UP = 300
@@ -1160,6 +1249,14 @@ JOURNEYS = [
         "place. After each, Marcel's answer", where_you_are,
     ),
     Journey(
+        "find-then-hand-off", "Text someone from the phone's contacts: Marcel fills it in, the member sends it",
+        "Paired, in the conversation",
+        'Anna, Hanna and Bob in the contacts. Say "Find Anna" with the contacts refused; then, allowed, "Text Anna I am '
+        'late"; come back to the app from Messages',
+        f'The phone tells Marcel "{CONTACTS_REFUSED}", then Anna Peeters and her number only, then that it opened a '
+        'message to her, not sent; Messages shows "I am late"; after each, Marcel\'s answer', find_then_hand_off,
+    ),
+    Journey(
         "bounce-past-the-end", "Dragging past the end of a long conversation springs back to where it rests",
         "Paired, in the conversation",
         f"Say {BOUNCE_NOTES} notes; then, at slow, medium and fast speeds, drag the list {DRAG_UP} points past its end "
@@ -1265,7 +1362,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all sixteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all eighteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

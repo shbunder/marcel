@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,7 +89,7 @@ def test_it_asks_the_phone_where_it_is_and_takes_the_answer_later(tmp_path: Path
         answered = client.post('/agent', json=answer, headers=headers)
     assert call['function'] == {'name': 'phone_location', 'arguments': '{}'}
     assert reply_text(answered.text) == 'Heard 1. Last: Is it dry where I am'
-    assert (tmp_path / PHONE_SAID).read_text() == '{"place":"Gent"}'
+    assert (tmp_path / PHONE_SAID).read_text() == '{"place":"Gent"}\n'
 
 
 def test_it_asks_the_phone_for_the_calendar_and_takes_the_answer_later(tmp_path: Path) -> None:
@@ -108,6 +109,76 @@ def test_it_asks_the_phone_for_the_calendar_and_takes_the_answer_later(tmp_path:
     assert reply_text(answered.text) == 'Heard 1. Last: What is in my calendar'
     assert [said['role'] for said in after] == ['user', 'assistant', 'tool', 'assistant']
     assert after[0] == message
+
+
+ANNA = {
+    'people': [
+        {'name': 'Anna Peeters', 'phones': [{'label': 'mobile', 'number': '+32 470 12 34 56'}], 'mails': []},
+    ]
+}
+
+
+def _answer(client: TestClient, headers: dict[str, str], content: str) -> tuple[str, dict[str, Any]]:
+    """The phone answers the question the conversation ends with. Gives the answer's stream, and the conversation."""
+    [call] = client.get('/conversation', headers=headers).json()['messages'][-1]['toolCalls']
+    answer = turn_body('')
+    answer['messages'] = [{'id': 'a', 'role': 'tool', 'toolCallId': call['id'], 'content': content}]
+    answered = client.post('/agent', json=answer, headers=headers)
+    return answered.text, call
+
+
+def test_text_someone_finds_them_in_the_contacts_then_hands_off_the_message(tmp_path: Path) -> None:
+    """MAR-231: the find-then-hand-off journey. The phone gets both questions; the member sends, so the answer comes as
+    always once the phone has opened the message."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Text Anna I am late'), headers=headers)
+        found, find = _answer(client, headers, json.dumps(ANNA))
+        answered, hand_off = _answer(client, headers, '{"opened":"message"}')
+    assert find['function'] == {'name': 'phone_contacts', 'arguments': '{"name":"Anna"}'}
+    assert [event['toolCallName'] for event in events_in(found) if event['type'] == 'TOOL_CALL_START'] == [
+        'phone_hand_off'
+    ]
+    assert hand_off['function']['name'] == 'phone_hand_off'
+    assert json.loads(hand_off['function']['arguments']) == {
+        'kind': 'message',
+        'to': '+32 470 12 34 56',
+        'text': 'I am late',
+    }
+    assert reply_text(answered) == 'Heard 1. Last: Text Anna I am late'
+    assert (tmp_path / PHONE_SAID).read_text() == json.dumps(ANNA, separators=(',', ':')) + '\n{"opened":"message"}\n'
+
+
+@pytest.mark.parametrize(
+    'phone_says',
+    [
+        '{"error":"The member has not allowed Marcel to see their contacts."}',
+        '{"people":[]}',
+        '{"people":[{"name":"Anna Peeters","phones":[],"mails":["anna@example.com"]}]}',
+    ],
+)
+def test_without_a_number_to_text_it_answers_at_once(tmp_path: Path, phone_says: str) -> None:
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Text Anna I am late'), headers=headers)
+        answered, _ = _answer(client, headers, phone_says)
+    assert reply_text(answered) == 'Heard 1. Last: Text Anna I am late'
+    assert (tmp_path / PHONE_SAID).read_text() == phone_says + '\n'
+
+
+def test_find_someone_asks_the_contacts_by_the_name_typed(tmp_path: Path) -> None:
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Find Anna'), headers=headers)
+        answered, find = _answer(client, headers, json.dumps(ANNA))
+    assert find['function'] == {'name': 'phone_contacts', 'arguments': '{"name":"Anna"}'}
+    assert reply_text(answered) == 'Heard 1. Last: Find Anna'
 
 
 def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None:

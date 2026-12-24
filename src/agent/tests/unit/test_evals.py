@@ -11,7 +11,7 @@ import pytest
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
-from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
+from marcel_agent.agent import PHONE_CALENDAR, PHONE_CONTACTS, PHONE_HAND_OFF, PHONE_LOCATION
 from marcel_agent.costs import Answer
 from tests.evals.run import (
     ANSWERED,
@@ -424,6 +424,11 @@ def test_the_runner_answers_every_question_marcel_may_ask_the_phone() -> None:
         'time_zone': 'Europe/Brussels',
     }
     assert json.loads(phone_answer(PHONE_CALENDAR.name, {'first_day': '2026-12-31'}))['last_day'] == '2026-12-31'
+    assert json.loads(phone_answer(PHONE_CONTACTS.name, {'name': 'Anna'})) == {'name': 'Anna', 'people': []}
+    assert json.loads(phone_answer(PHONE_HAND_OFF.name, {'kind': 'call', 'to': '+32'})) == {
+        'opened': 'call',
+        'sent': False,
+    }
 
 
 def test_a_calendar_asked_without_a_day_starts_today() -> None:
