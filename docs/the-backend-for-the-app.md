@@ -14,13 +14,22 @@ given once, by pairing, and is kept only as a hash on the server.
 marcel-agent answers each member from their own conversation, memory and files. The token decides
 whose data is read: a request cannot name another member. The token is sent as `Authorization: Bearer <token>`.
 
+## The member's language
+
+The app sends the phone's language with every request, as `Accept-Language` (MAR-250). What marcel-agent writes
+for the member is then in Dutch when Dutch is wanted before English (`nl`, `nl-BE`, weights counted), and in English
+otherwise, also without the header: a failed turn's sentence, the `detail` or `error` of a refusal, a job's line in
+the conversation, the pairing page. A job's line keeps the language of the turn that added it. Notifications are sent
+in the language the phone gave with `PUT /push`. The connection screens pass the language on to the connection
+service, as `Accept-Language` too. Marcel's own answers follow the member, not this header.
+
 ## Without a token
 
 | Address | What it gives |
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
 | `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed notes with |
-| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app |
+| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, in the browser's language |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
 A pairing code is good for 24 hours and works once. It is made by the owner's command (see
@@ -118,13 +127,14 @@ checked first; the service gets a new signed note for that member, never the app
 ## Push
 
 `PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives the member's phone address for
-Apple's push service. `204`. The address is kept with the phone it came from.
+Apple's push service. `204`. The address is kept with the phone it came from, and with the request's
+`Accept-Language`: the notifications are in that language.
 
 ## Errors
 
 - `401`: no token, or an unknown one. The app returns to pairing.
 - `404`, `409`, `422`: a missing thing, a request in the wrong state, or a body that does not fit. The
-  `detail` (or `error`) is one sentence.
+  `detail` (or `error`) is one sentence, in the member's language.
 - `503`: the connection service is out of reach or gave an answer that could not be used.
 
 A failed turn is reported in the stream, not as a status code: the member gets one plain sentence and
