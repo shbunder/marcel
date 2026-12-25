@@ -33,8 +33,6 @@ _AVATAR = re.compile(r'[a-z]{1,20}(-[0-9a-z]{4}-[0-9a-z]{4})?')
 # Control characters, and the two Unicode characters that end a line or a paragraph.
 _NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
 
-_MANAGING_ROLES: frozenset[Role] = frozenset({'owner', 'parent'})
-
 # How long after a member is added their phone can still pair.
 _PAIRING_LASTS = timedelta(hours=24)
 
@@ -115,10 +113,6 @@ class Member:
     pairing: Pairing | None = None
     # What this member calls their own assistant, and how it speaks to them (ADR-018).
     assistant: Assistant = Assistant()
-
-    @property
-    def can_manage_family(self) -> bool:
-        return self.role in _MANAGING_ROLES
 
 
 class Family:
