@@ -686,6 +686,8 @@ before you update if you want to keep the numbers.
 
 ## Notifications
 
+The app asks iOS whether it may show notifications after the first message Marcel answers, not when it opens.
+
 When Marcel finishes a reply that the app did not show, the member gets a notification with the
 assistant's name and one of these texts:
 

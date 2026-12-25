@@ -22,6 +22,11 @@ which takes an hour or more. Planted bugs go only into the product: the landing 
 `src/agent/factory` and the made-up family in `src/kit/made_up_family` are tools, so no bug is planted
 in them. Their tests still run, and they still count in the coverage floor of 95%.
 
+One test file is left out of the planted-bug runs, and only of those: `tests/pair/test_evals_with_the_made_up_family.py`
+(MAR-303). It tests the real-model checks, not the product, but goes through nearly all of marcel-agent, slowly, so
+each planted bug sat through its tests. `make check` still runs it. A bug in the product that only this file would
+notice needs a test of its own. The setting is `pytest_add_cli_args_test_selection` in `src/agent/pyproject.toml`.
+
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
 (`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
 it costs nothing and needs no key, but it goes through the code only those families use: two copies of

@@ -53,6 +53,8 @@ LOOK_AT_THE_FILE = 0.1
 """Seconds between two looks whether the phone has answered."""
 STILL = 0.3
 """Seconds between two looks that must find something to tap in the same place."""
+CANT_REACH = "Can't reach Marcel at home. Your messages are safe. Trying again."
+"""What the app says while the home server is out of reach (MAR-208)."""
 NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -752,9 +754,9 @@ def out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.send("Are you there")
     t.see("That didn't work. Your message is kept on this phone, so you can try again.", timeout=OUT_OF_REACH)
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.see("You said: Are you there")
     t.see("That didn't work.")
     t.tap("Try again")
@@ -852,7 +854,7 @@ def closed_while_sending(t: Tester) -> None:
     t.paired()
     t.out_of_reach()
     t.send("Nora has swimming at five")
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.not_see("That didn't work")
     t.restart()
     t.see("You said: Nora has swimming at five")
@@ -888,16 +890,19 @@ def opened_out_of_reach(t: Tester) -> None:
     t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
+    # What the app looks like opened without the home server (MAR-208), to look at.
+    os.makedirs(t.pictures, exist_ok=True)
+    t.picture(os.path.join(t.pictures, "opened-out-of-reach.png"))
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.send("Are you back")
     t.phone.sleep(RELAY_CLOSED_WAIT)
     t.back_in_reach()
@@ -925,13 +930,13 @@ def read_out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.restart()
     t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.out_of_sight(f"You said: {FIRST_NOTE}")
     t.scroll_up_to(f"You said: {FIRST_NOTE}")
     t.see(f"Heard 1. Last: {FIRST_NOTE}")
     t.backend.add_note(WHILE_AWAY)
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.phone.sleep(LOADED)
     t.in_sight(f"You said: {FIRST_NOTE}")
     t.out_of_reach()
@@ -1000,7 +1005,7 @@ def phone_answer_lost(t: Tester) -> None:
     t.tap("Don't Allow")
     is_offered_once("You said: What is in my calendar")
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     is_offered_once("You said: What is in my calendar")
     t.tap("Try again")
     is_answered_once("You said: What is in my calendar", "Heard 1. Last: What is in my calendar")
@@ -1191,7 +1196,7 @@ JOURNEYS = [
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
         'The home server goes out of reach; say "Are you there"; it comes back; tap "Try again"',
-        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", which goes away by itself while '
+        '"That didn\'t work. Your message is kept on this phone…" and "Can\'t reach Marcel at home…", which goes away by itself while '
         'the message stays, then "Heard 1. Last: Are you there"', out_of_reach,
     ),
     Journey(
@@ -1232,7 +1237,7 @@ JOURNEYS = [
         "opened-out-of-reach", "Opened without the home server, and in reach again by itself", "Paired, in the conversation",
         'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
         'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
-        '"Heard 1. …" with "out of reach", which goes away without touching anything. The second time "Heard 1. …" '
+        '"Heard 1. …" with "Can\'t reach Marcel at home…", which goes away without touching anything. The second time "Heard 1. …" '
         'too, then "Heard 2. Last: Are you back"', opened_out_of_reach,
     ),
     Journey(
@@ -1279,7 +1284,7 @@ JOURNEYS = [
         f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more; the home server goes out of reach; close and open the app, scroll '
         f'up; the note "{WHILE_AWAY}" reaches the conversation; the home server comes back, goes out of reach; close '
         "and open the app",
-        f'The newest messages with "out of reach"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
+        f'The newest messages with "Can\'t reach Marcel at home…"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
         "the home server is back; after opening again the note, once", read_out_of_reach,
     ),
 ]

@@ -36,6 +36,8 @@ final class OpeningOnTheCopyTests: XCTestCase {
 
         XCTAssertEqual(model.messages, [one, two])
         XCTAssertEqual(model.status, .outOfReach)
+        XCTAssertEqual(model.outOfReachLine, "Can't reach Marcel at home. Your messages are safe. Trying again.",
+                       "in plain words, so the copy does not look like all there is (MAR-208)")
     }
 
     func testWhatIsNewIsAddedBelowOnce() async {
