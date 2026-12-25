@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from typing import TypedDict
 
-from ag_ui.core import ActivityMessage, Message
+from ag_ui.core import ActivityMessage, Message, UserMessage
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import ModelMessage, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
@@ -76,12 +76,19 @@ def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome], entries: Sequen
 
 def with_waiting_cut_offs(so_far: SoFar, waiting: Sequence[tuple[Begun, str]]) -> SoFar:
     """The lines about turns that were cut off that cannot be in the conversation yet, because a question is open
-    (BE-7), shown at its end, as `with_waiting_jobs` does. One that was added meanwhile is left out."""
+    (BE-7), shown at its end, as `with_waiting_jobs` does, each after what the member typed when that was kept
+    (MAR-313). One that was added meanwhile is left out."""
     there = [message.get('content') for message in so_far['messages']]
-    shown = [
-        _the_cut_off(turn.run, line).model_dump(by_alias=True) for turn, line in waiting if {'text': line} not in there
-    ]
-    return {**so_far, 'messages': [*so_far['messages'], *shown]}
+    shown: list[Message] = []
+    times = dict(so_far['times'])
+    for turn, line in waiting:
+        if {'text': line} in there:
+            continue
+        shown += [UserMessage(id=said.id, content=said.text) for said in turn.said]
+        times |= {said.id: turn.at.isoformat() for said in turn.said}
+        shown.append(_the_cut_off(turn.run, line))
+    messages = [*so_far['messages'], *(message.model_dump(by_alias=True) for message in shown)]
+    return {**so_far, 'messages': messages, 'times': times}
 
 
 def _without_summaries(messages: Sequence[Message]) -> list[Message]:

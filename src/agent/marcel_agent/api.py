@@ -32,7 +32,7 @@ from marcel_agent.connections import (
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
-from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns
+from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
 from marcel_agent.errors import PlainAdapter, TookTooLongError
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
@@ -163,6 +163,8 @@ def create_app(
         conversations=conversations,
         family=family,
         turns=main_turns,
+        # One turn at a time per side chat, by side chat id.
+        side_turns=Turns(),
         push=push,
         zone=answering.jobs.zone,
         shown_within=answering.cut_off_shown_within,
@@ -199,7 +201,7 @@ def create_app(
     app.state.cut_off = cut_off
     app.include_router(_conversation(answering, family, conversations, main_turns, cut_off))
     app.include_router(_changes_stream(family, live))
-    side = _SideChatDoor(family, conversations)
+    side = _SideChatDoor(family, conversations, cut_off)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
     app.include_router(_connection_screens(family, services[0] if services else None))
@@ -414,8 +416,12 @@ class _Conversation:
     sent_before: SentBefore
     # What a new message is refused with while the one before it is being answered.
     still_answering: str
-    # Keeps that a turn runs, so the member is told if a restart cuts it off (BE-7). None in a side chat.
-    cut_off: CutOffTurns | None = None
+    # Keeps that a turn runs, so the member is told if a restart cuts it off (BE-7).
+    cut_off: CutOffTurns
+
+    @property
+    def side_chat(self) -> str | None:
+        return None if self.id == self.member_id else self.id
 
     async def answer(
         self,
@@ -429,9 +435,10 @@ class _Conversation:
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
-        ids = {run.run_id, *new}
+        new_ids = [message.id for message in new]
+        ids = {run.run_id, *new_ids}
         # What says which turn this is. A client may send along an earlier message whose turn failed.
-        own = {run.run_id, *new[:1]}
+        own = {run.run_id, *new_ids[:1]}
         # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
@@ -443,13 +450,11 @@ class _Conversation:
                 raise HTTPException(status_code=409, detail=_HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
-            self._begin(run.run_id, ids)
+            self._begin(run.run_id, ids, new)
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
             raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
-        reply = response.body_iterator
-        if self.cut_off is not None:
-            reply = self.cut_off.until_ended(self.member_id, run.run_id, reply)
+        reply = self.cut_off.until_ended(self.member_id, run.run_id, response.body_iterator, side_chat=self.side_chat)
         # The turn runs on the server and this connection only listens to it. If the connection
         # drops, the turn still finishes and is saved, and the app can ask for it again.
         turn = self.turns.start(
@@ -457,35 +462,41 @@ class _Conversation:
             reply,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=frozenset(new),
+            message_ids=frozenset(new_ids),
             when_unheard=when_unheard,
         )
         response.body_iterator = turn.follow()
         return response
 
-    def _begin(self, run_id: str, ids: set[str]) -> None:
+    def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage]) -> None:
         """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept."""
         # The fingerprints last: once they are kept, the same message is refused.
-        if self.cut_off is not None:
-            self.cut_off.begin(self.member_id, run_id)
+        # What was typed is kept only for a side chat: the conversation's line stands alone.
+        said = [] if self.side_chat is None else _typed(new)
+        self.cut_off.begin(self.member_id, run_id, side_chat=self.side_chat, said=said)
         try:
             self.sent_before.begin(self.member_id, self.id, ids)
         except CannotKeepError:
-            if self.cut_off is not None:
-                self.cut_off.ended(self.member_id, run_id)
+            self.cut_off.ended(self.member_id, run_id, side_chat=self.side_chat)
             raise
 
 
-def _new_messages(run: RunAgentInput) -> list[str]:
-    """The ids of the member's messages a turn answers, the newest first: those after Marcel's last words. An
-    answer without words does not count: the model library passes over it too."""
-    ids: list[str] = []
+def _new_messages(run: RunAgentInput) -> list[UserMessage]:
+    """The member's messages a turn answers, the newest first: those after Marcel's last words. An answer without
+    words does not count: the model library passes over it too."""
+    new: list[UserMessage] = []
     for message in reversed(run.messages):
         if isinstance(message, AssistantMessage) and (message.content or message.tool_calls):
             break
         if isinstance(message, UserMessage):
-            ids.append(message.id)
-    return ids
+            new.append(message)
+    return new
+
+
+def _typed(newest_first: Sequence[UserMessage]) -> list[Said]:
+    """The words of these messages, oldest first. One without words is left out."""
+    said = [Said(id=message.id, text=_words_of(message)) for message in reversed(newest_first)]
+    return [one for one in said if one.text.strip()]
 
 
 class _Seen(BaseModel):
@@ -768,7 +779,11 @@ def _first_words_typed(body: bytes) -> str | None:
     ]
     if not typed:
         return None
-    content = typed[-1].content
+    return _words_of(typed[-1])
+
+
+def _words_of(message: UserMessage) -> str:
+    content = message.content
     return content if isinstance(content, str) else ' '.join(_texts_in(content))
 
 
@@ -779,11 +794,11 @@ def _texts_in(content: Sequence[object]) -> list[str]:
 class _SideChatDoor:
     """What the side chat endpoints share: who may see which side chat, and the side chats' turns."""
 
-    def __init__(self, family: FamilyFile, conversations: MemberConversations) -> None:
+    def __init__(self, family: FamilyFile, conversations: MemberConversations, cut_off: CutOffTurns) -> None:
         self.family = family
         self.side_chats = SideChats(conversations)
-        # One turn at a time per side chat, by side chat id.
-        self.turns = Turns()
+        self.turns = cut_off.side_turns
+        self.cut_off = cut_off
 
     async def found(
         self, credentials: HTTPAuthorizationCredentials | None, side_chat_id: str
@@ -820,9 +835,11 @@ def _side_chats(conversations: MemberConversations, side: _SideChatDoor) -> APIR
     ) -> _SideChatSoFar:
         """The newest part of a side chat, shaped like `/conversation`."""
         member, record = await found(credentials, side_chat_id)
+        # Before the side chat, as for the conversation: a line that moves into it meanwhile is never in neither.
+        waiting = side.cut_off.waiting(member.id, side_chat=side_chat_id)
         entries = await conversations.of(member.id).load_entries(side_chat_id, scope=member.id, limit=limit)
         so_far = history.for_the_app(entries or [], running=turns.running(side_chat_id))
-        return {**so_far, **_shown(record)}
+        return {**history.with_waiting_cut_offs(so_far, waiting), **_shown(record)}
 
     @door.delete('/side-chats/{side_chat_id}', status_code=204)
     async def delete_side_chat(side_chat_id: str, credentials: _Credentials) -> Response:
@@ -861,7 +878,7 @@ def _side_chat_turns(
         )
         if not isinstance(response, StreamingResponse):
             return response
-        here = _Conversation(side_chat_id, member.id, turns, sent_before, _STILL_ANSWERING_ON_THE_SIDE)
+        here = _Conversation(side_chat_id, member.id, turns, sent_before, _STILL_ANSWERING_ON_THE_SIDE, side.cut_off)
         answer = await here.answer(request, response)
         if record.title is None and (typed := _first_words_typed(await request.body())):
             await side_chats.name_after(member.id, record, typed)
