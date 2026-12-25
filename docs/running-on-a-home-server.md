@@ -13,7 +13,7 @@ before starting it.
 install -m 600 /dev/null .env.local   # this server's own settings; git keeps the file out
 $EDITOR .env.local                    # ANTHROPIC_API_KEY and MARCEL_PUBLIC_URL; see "Settings" below
 mkdir -p -m 700 ~/.marcel ~/marcel-backups   # Marcel's data and its nightly copies; see "The data folder"
-docker compose build
+docker compose build --build-arg MARCEL_COMMIT=$(git rev-parse --short=8 HEAD) marcel-agent
 docker compose run --rm marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ann"
 docker compose up -d
 docker compose ps            # marcel-agent should say "healthy"
@@ -99,6 +99,22 @@ MARCEL_SIDE_CHAT_MODEL=anthropic:claude-sonnet-5-5
 
 Leave it out, or empty, and side chats use the same model as the conversation (`MARCEL_MODEL`).
 
+## Jobs, their model and their limit
+
+A job is something a member asked Marcel to do later or on a schedule. Jobs run on a cheaper model than
+the conversation, Claude Sonnet, and one run may cost at most $0.50 in model calls. A job that reaches
+that limit stops, and its message in the conversation says so. What a job spends also counts in the
+daily limit of the member who asked for it.
+
+To change either, set it in `.env.local` and run `docker compose up -d`:
+
+```sh
+MARCEL_JOB_MODEL=anthropic:claude-opus-5-5
+MARCEL_MAX_USD_PER_JOB=1
+```
+
+If `MARCEL_MODEL` is not a Claude model and `MARCEL_JOB_MODEL` is empty, jobs use `MARCEL_MODEL`.
+
 ## Changing or removing a member
 
 ```sh
@@ -119,7 +135,25 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members r
   A new name reaches the assistant with the member's next message, and the app shows it the
   next time it loads the conversation.
 - `remove` takes the member out of the family and blocks their phone. Their conversation and Marcel's
-  notes about them stay on the server. The only owner cannot be removed.
+  notes about them stay on the server, in `members/<member id>/`. The only owner cannot be removed.
+
+### Adding someone with the name of a removed member
+
+A member's id is made from their name, and what a removed member left is kept under their id. So
+`add "Ben"` is refused while the folder of an earlier Ben is still there. Say which of the two it is:
+
+```sh
+# The same Ben comes back, and gets their own conversation, notes, files and jobs again.
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ben" --same-person
+# Another Ben, who starts empty, under an id of their own.
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members add "Ben" --id ben-2
+```
+
+- Use `--same-person` only for the person themselves: whoever pairs with that link can read
+  everything the earlier member said to Marcel.
+- If they had an id other than their name, give it too: `add "Dee" --id dee-2 --same-person`.
+- Role, daily limit, and the assistant's name, tone and avatar are not kept after a removal. Give the
+  first four again with `add`; the member picks the avatar in the app.
 
 ## Network access
 
@@ -164,11 +198,13 @@ Contents:
 | `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
 | `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, which services have stopped answering and since when, and what still waits to be told, so a restart neither repeats nor loses it |
 | `connections-kept.json` | The groups and tools the connection service offered when marcel-agent last read them. Used only when marcel-agent starts while the service is out of reach, so that Marcel can still say in words that a tool is not answering. Holds no sign-in and nothing a member said. Written again each time the service is read; may be removed |
+| `family-jobs.json` | The jobs of the whole family, in the same form as a member's `jobs.json`, each with the owner who added it. Only an owner can have Marcel add, list or cancel one ("make this a job for the family"). It runs as the owner who added it, or as the family's first owner when that member no longer is one: it uses that owner's connections and daily limit, and what it did goes to their conversation and phone only. Made with the first such job, and in the nightly backup |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
 | `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation and their phone is told. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
 | `members/<member id>/.turns-begun` | Fingerprints (checksums) of the ids of the member's last 1000 or so messages and turns, about 65 kB at most. With it a request that arrives twice is not carried out twice, not even after a restart. It holds nothing anyone said. Do not remove it: a message that was answered is still known by the conversation, but one whose turn failed or was cut off only by this file. When it cannot be read or written (a full disk, no rights), the member's messages are refused until it can, and the log names the file. Damaged lines in it are passed over |
+| `members/<member id>/.turns-running` | The id and start time of each reply Marcel is working on for the member, so that one a restart cuts off is told: a line in the conversation, and a notification if the app is not opened within half a minute of the start. For a side chat: the line in that side chat, and no notification. An entry goes when the reply ends, or when the member was told. For a side chat it also holds the words of the message being answered, which are put back in the side chat if the reply is cut off; of the conversation it holds nothing anyone said. When it cannot be written, the member's messages are refused until it can, and the log names the file |
 
 Adding the first member creates `family.json`, and marcel-agent does not start without it. If the file
 can't be read, marcel-agent does not start either, and the log says what is wrong and where, for
@@ -189,7 +225,8 @@ docker run --rm --user 1000:1000 -v marcel-data:/from:ro -v ~/.marcel:/to \
   marcel-marcel-agent cp -a /from/. /to/
 chmod 700 ~/.marcel
 git pull
-docker compose up -d --build marcel-agent
+docker compose build --build-arg MARCEL_COMMIT=$(git rev-parse --short=8 HEAD) marcel-agent
+docker compose up -d marcel-agent
 ```
 
 This does not change the volume. To go back, check out the earlier commit and run
@@ -288,6 +325,10 @@ its copies has worked, the backup touches an empty file there, named after it:
 touch ~/marcel-backups/harry.last-backup     # the last line of harry's backup, run only when the copy worked
 ```
 
+A service made with Marcel's connection kit has a backup command that does both: it copies the
+service's data folder and key into a dated copy, and touches the stamp only when that worked (see
+[A nightly backup](make-your-family-service.md#a-nightly-backup)).
+
 The file's time is when the last copy was made. The notification names the backup after the file:
 "The nightly backup of harry has not worked since …". Use letters, digits, `-` and `_` in the
 name, and not `marcel`. To stop watching a backup, delete its file. marcel-agent never changes these
@@ -342,7 +383,7 @@ Marcel reaches every outside service through the family's one connection service
 connection kit (`src/kit`, ADR-016). Nothing of it is kept in `family.json`.
 
 `docker compose up` only starts marcel-agent. You run the connection service separately, and
-marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7430 on the server.
+marcel-agent connects to it at `MARCEL_CONNECTIONS_URL`. The default is port 7440 on the server.
 
 Point marcel-agent at it with two settings in `.env.local`:
 
@@ -404,22 +445,143 @@ the owner is told, on their phone, if [notifications](#notifications) are set up
   `docker compose ps` and `docker compose logs`, in that service's own folder.
 - An older service without a name (one that uses each member's own token) is not watched.
 
-## Updating
+## Putting a version live
+
+Three commands put versions of marcel-agent on this server. They use the images that `make promote` builds from
+main (see [Which commit runs](#which-commit-runs)), so nothing is built from the folder you are in.
+
+| Command, from the top of the repository | What it does | Who starts it |
+|---|---|---|
+| `make deploy-dev` | Puts the newest `next` on the [test Marcel](#a-test-marcel-beside-the-live-one) | A step of the flow in Kairos, or anyone |
+| `make deploy-prod` | Puts the newest commit on main on the family's Marcel. `COMMIT=1a2b3c4d` takes that commit | You, by hand |
+| `make rollback` | Puts the version that was live before back | You, by hand |
+
+Run the last two in the folder the live Marcel is started from; anywhere else they refuse. They also refuse
+inside a Claude Code or Kairos session.
+
+**`make deploy-prod`** takes only a commit that is on main and passed `make prove` in this repository. Then it:
+
+1. checks that the new version accepts your settings;
+2. copies the family's data to `~/marcel-backups/before-deploy/<time>-<commit>/` and checks the copy;
+3. replaces the live Marcel, which is away for up to a minute;
+4. checks that it answers at `/health`, that its log names the commit, and that it reads every member in
+   `family.json`.
+
+If step 1 or 2 fails, nothing has changed. If step 3 or 4 fails, it puts the version before back by itself and
+says why. Run again for the version that is live, it changes nothing. The copies are never removed: delete old
+ones yourself.
+
+**`make rollback`** goes back one version, and only one. For any other, use `make deploy-prod COMMIT=...`.
+
+**Going back does not change the data back.** Some versions store data in a way an older one cannot read. Each
+such change has a line in `src/agent/data-changes.md`. `make deploy-prod` shows those lines before it replaces
+anything. If such a version fails its check, it stays in place, because going back is then your decision. The
+message names the copy of the data and the command: `make rollback DESPITE_DATA_CHANGE=yes`. First do what the
+line says, such as putting `family.json` back from that copy:
 
 ```sh
-git pull
-docker compose up -d --build
+docker compose stop marcel-agent
+cp -p ~/marcel-backups/before-deploy/<time>-<commit>/<day>/family.json ~/.marcel/family.json
+make rollback DESPITE_DATA_CHANGE=yes
 ```
 
-Updating does not change the conversations or memory in the data folder, but run the backup command
-first anyway.
+Changes to the family since that copy are then lost. If a phone was cut off or a member removed since, do that
+again at once, because the copy lets the old phone in.
+
+What is live is written in `docker-compose.override.yml` and `.marcel-live/`, in the same folder. Git ignores
+both. Because of the first, every `docker compose` command on this page keeps to the version that is live. After
+a change to `.env.local`, `docker compose up -d marcel-agent` still works, and `--build` builds nothing.
+
+### The first time
+
+The first `make deploy-prod` moves the family from the image you built with `docker compose build` to these
+images. That one gets a name of its own, so `make rollback` can go back to it. In the folder the live Marcel is
+started from:
+
+1. If `docker volume ls` shows `marcel-data`, do [Moving from the Docker volume](#moving-from-the-docker-volume)
+   first.
+2. Run `git pull`. The version before keeps the settings it runs with, also if `.env` changes now.
+3. Look in `.env.local` for `MARCEL_CONNECTIONS`. A version after 20 December 2026 does not start while it has a
+   value: put a `#` before it, and name the one service in `MARCEL_CONNECTIONS_URL` and
+   `MARCEL_CONNECTIONS_SERVICE`. If you forget, step 1 above stops the deploy and nothing changes.
+4. If you set `MARCEL_DATA_FOLDER` or `MARCEL_BACKUP_FOLDER` when you started Marcel, set them in this shell too.
+   Without them the command refuses.
+5. Run `make deploy-prod`. If it says the commit is not proven or has no image, run `make prove` and
+   `make promote`, or `make image`, in this same folder.
+
+From an image of before 24 December 2026 it shows two changes to the data, both in `family.json`. So if this
+first move fails, it does not go back by itself: follow the message.
+
+After the first time, use `make deploy-prod` instead of the steps under Updating.
+
+## Updating
+
+After your first `make deploy-prod`, use that command instead of these steps.
+
+```sh
+docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.backup   # a copy first
+git rev-parse --short=8 HEAD                                    # write this down: the commit to go back to
+docker tag marcel-marcel-agent marcel-marcel-agent:before-update   # keeps the image that runs now
+git pull
+docker compose build --build-arg MARCEL_COMMIT=$(git rev-parse --short=8 HEAD) marcel-agent
+docker compose up -d marcel-agent
+docker logs marcel-agent 2>&1 | head -1                         # names the commit you built
+```
+
+- Read [Settings that changed](#settings-that-changed) before the last `up`.
+- `docker compose up -d --build` also updates Marcel, but its log then says "commit not known".
+- To install one particular commit instead of the newest, replace `git pull` with
+  `git fetch && git checkout <commit>`. Run `git checkout main` before the next `git pull`.
+- Updating does not change the conversations or memory in the data folder. The backup is for going back:
+  the new version can rewrite `family.json` in a form the old one refuses.
 
 If your install is from before 15 December 2026, its data is still in the Docker volume: follow
-[Moving from the Docker volume](#moving-from-the-docker-volume) instead of the two lines above,
-once.
+[Moving from the Docker volume](#moving-from-the-docker-volume) instead of the steps above, once.
 
 If your install is from before backups existed (12 December 2026), run
 `mkdir -p -m 700 ~/marcel-backups` before this update, then set up the nightly timer above.
+
+### Settings that changed
+
+Between commits `e56dffa8` and `7995d054` (December 2026):
+
+| Setting | What changed | What to do |
+|---|---|---|
+| `MARCEL_CONNECTIONS` | Removed. marcel-agent does not start while it has a value | Put a `#` before its line in `.env.local`. Name the one service in the two settings below |
+| `MARCEL_CONNECTIONS_URL` | The default in `.env` went from port 7430 to port 7440 | If your service is on another port, set its address in `.env.local` |
+| `MARCEL_CONNECTIONS_SERVICE` | Now required. The default in `.env` went from empty to `harry` | If your service has another name, set it in `.env.local` |
+| `MARCEL_MAX_TOKENS_PER_TURN` | Removed. It is ignored, and nothing says so | Remove its line, and use the setting below for a limit |
+| `MARCEL_MAX_USD_PER_TURN` | New: the most one message may cost in model calls, in US dollars. The default is 5 | Set it in `.env.local` only if you want another limit |
+
+### Going back to the version before
+
+The new version rewrites `family.json` when a phone pairs, when a member is added, changed, relinked or
+removed, and when a member changes their assistant or avatar. After that, `e56dffa8` and earlier
+versions refuse to start. The log then says `'connections_token' is missing` or
+`an avatar is a code like giraffe-00k8-0jeq`. So put back `family.json` from the backup you made before
+the update, and then start the old image:
+
+```sh
+docker compose stop marcel-agent
+cp -p ~/.marcel/family.json ~/.marcel/family.json.after-update       # what the new version wrote
+cp -p ~/marcel-backups/2026-12-24/family.json ~/.marcel/family.json   # the day of your backup
+git checkout 1a2b3c4d                                                # the commit you wrote down
+docker tag marcel-marcel-agent:before-update marcel-marcel-agent
+docker compose up -d marcel-agent
+```
+
+- Use a backup made before the update. A backup made later on the same day replaces that day's folder,
+  so it can hold the new `family.json`.
+- If you are not user 1000, put `sudo` before the two `cp` commands.
+- Undo your changes to `.env.local` too: remove the `#` before `MARCEL_CONNECTIONS`, for example.
+- Put back only `family.json`. The old version reads the conversations the new version wrote, so they are
+  kept. [Putting a copy back](#putting-a-copy-back) would replace them with those of the backup.
+- Changes to the family since the backup are lost. Add new members again, and `relink` anyone whose phone
+  was paired after it. If you relinked or removed someone because a phone was lost, do that again at once:
+  the backup lets the old phone in.
+- If the image from before the update is gone, build it after `git checkout`, with the `docker compose build`
+  command above.
+- Before you update again, run `git checkout main`.
 
 ## Which commit runs
 
@@ -429,10 +591,12 @@ The first line of marcel-agent's log names the commit it was built from, also wh
 docker logs marcel-agent 2>&1 | head -1     # INFO marcel_agent.main: marcel-agent starts, commit 1a2b3c4d...
 ```
 
-It says "commit not known" for an image built with `docker compose build`, which is what the steps on this
-page use. `/health` does not give the commit, because that address answers anyone on the internet.
+It says "commit not known" for an image built without `MARCEL_COMMIT`, for example by
+`docker compose up -d --build`. The build steps on this page pass it: the commit that is checked out, so
+build without changes of your own in the folder. Versions up to `e56dffa8` do not have this line.
+`/health` does not give the commit, because that address answers anyone on the internet.
 
-An image that names its commit is built from main, in a clean copy, whatever is checked out:
+`make image` builds an image from main, in a clean copy, whatever is checked out:
 
 | Command, from the top of the repository | What it does |
 |---|---|
@@ -450,8 +614,10 @@ docker image inspect marcel-agent:main --format '{{index .Config.Labels "org.ope
 
 - The last ten stay on the server. After that each new one removes the oldest, but never one that a container
   uses, running or stopped, and never an image with another name.
-- Nothing here starts, stops or updates a Marcel. The live one still runs the image Docker Compose builds,
-  `marcel-marcel-agent`.
+- Neither command starts, stops or updates a Marcel. [`make deploy-prod`](#putting-a-version-live) puts an image
+  on the live one. It names it `marcel-agent-live:<short commit>` too, so the version before is always kept.
+- `make deploy-dev` builds from `next`. Its images are called `marcel-agent-next` and `marcel-family-next`, and
+  never go live.
 
 ## A test Marcel beside the live one
 
@@ -467,26 +633,29 @@ It shares nothing with the live Marcel:
 | Port on the server | 7420 | 7421 |
 | Data folder | `~/.marcel` | `~/.marcel-test` |
 | Backup folder | `~/marcel-backups` | `~/marcel-test-backups` |
-| Settings | `.env`, `.env.local` | `settings.env`, `.env.local`, both in `src/agent/factory/marcel-test/` |
+| Settings | `.env`, `.env.local` | `src/agent/factory/marcel-test/settings.env`, `~/.config/marcel-test/env.local` |
 
-Make its private settings once. Give it a model key of its own:
+Make its private settings once, for every copy of the code. Give it a model key of its own:
 
 ```sh
-install -m 600 /dev/null src/agent/factory/marcel-test/.env.local
-$EDITOR src/agent/factory/marcel-test/.env.local      # ANTHROPIC_API_KEY=..., MARCEL_PUBLIC_URL=https://...
+mkdir -p -m 700 ~/.config/marcel-test
+install -m 600 /dev/null ~/.config/marcel-test/env.local
+$EDITOR ~/.config/marcel-test/env.local      # ANTHROPIC_API_KEY=..., MARCEL_PUBLIC_URL=https://...
 ```
 
-Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. Then, from the top of the
+If the file is missing, `make deploy-dev` makes it with a made-up key. The test Marcel then starts, but every
+message ends in an error. Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. Then, from the top of the
 repository:
 
 | Command | What it does |
 |---|---|
+| `make deploy-dev` | Builds the newest `next` in a clean copy and replaces both containers with it. If the new one does not start, answer and name its commit in its log, it puts the version before back and fails. If `next` is there already, or changed nothing in `src/agent` and `src/kit`, it changes nothing |
 | `make test-marcel-start` | Starts it and waits until both containers are healthy. The first time it also builds them, makes the two folders, adds the three members and prints their pairing links |
 | `make test-marcel-update` | Builds the code of this folder, whatever branch it is on, and replaces both containers with it. Run `git pull` first for the newest main |
 | `make test-marcel-stop` | Stops it and removes its containers. The folders stay, so the next start goes on where it was |
 
 - Use these commands, not `docker compose` in the top folder: that one is the live Marcel.
-- Its connection is fixed in `compose.yml`: a connection setting in its `.env.local` has no effect.
+- Its connection is fixed in `compose.yml`: a connection setting in its `env.local` has no effect.
 - For a new pairing link: `docker exec marcel-test /app/.venv/bin/python -m marcel_agent.members relink ann`.
 - The made-up family's mail, calendar and the rest are kept in memory and built around the day the
   service starts. `docker restart marcel-test-family` gives a fresh world around today.
@@ -497,14 +666,22 @@ repository:
 ## What it costs
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
-The command below adds them up per member and day (UTC). It prints the number of answers, the tokens by
-how they are billed, how often the prompt cache had expired, the number of pauses longer than five
-minutes, the largest prompt and the cost in dollars:
+The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
+marked `jobs`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
 docker compose logs --timestamps --no-log-prefix marcel-agent \
   | docker compose exec -T marcel-agent /app/.venv/bin/python -m marcel_agent.costs
 ```
+
+Below that it counts the gaps between each member's messages over the whole log: up to 5 minutes, 5 to
+60 minutes, and longer than 60 minutes. The prompt cache lives 5 minutes, so after a longer gap the whole
+conversation is read in again at full price. A cache that lives an hour would also cover the middle
+column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
+not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
+approval. Jobs are left out. The log does not tell side chats from the main
+conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command
 before you update if you want to keep the numbers.
@@ -519,9 +696,9 @@ assistant's name and one of these texts:
 | "Answered your message." | The reply is ready |
 | "Open Marcel to go on." | Marcel is waiting for the phone (location or calendar) or for the member's approval |
 | "Did something you asked for." | A job ran |
-| "Something you asked for needs you." | A job is waiting for the member |
+| "Something you asked for needs you." | A job left out a step that needs the member's yes. Its message in the conversation tells what it found and what it did not do |
 | "Something you asked for could not be done." | A job failed |
-| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered, or the job reached the most one job may cost |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.

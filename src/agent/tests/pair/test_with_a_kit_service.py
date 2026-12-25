@@ -49,7 +49,7 @@ from pydantic_ai.tools import ToolDefinition
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.connections import KitService, SignedProof
 from marcel_agent.family import Assistant, hash_token
-from marcel_agent.main import build_backend
+from marcel_agent.main import CONNECTIONS_KEPT, build_backend
 from marcel_agent.proofs import KEY_FILE, Proofs
 from tests.support.app_driver import events_in, reply_text, turn_body
 from tests.support.held_port import address_of, hold_a_port, refusing
@@ -349,6 +349,15 @@ def _ask(marcel: Marcel, member: str, text: str) -> str:
     return reply.text
 
 
+def _says_yes(marcel: Marcel, member: str, question: str) -> str:
+    body = turn_body('')
+    body['messages'] = []
+    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': True}}]
+    reply = marcel.client.post('/agent', json=body, headers={'Authorization': f'Bearer {member}-app'})
+    assert reply.status_code == 200, reply.text
+    return reply.text
+
+
 MEDIA = f'- {SERVICE}/media: Films and series: look one up, ask for one'
 NOTES = f'- {SERVICE}/notes: The family notes: read them, add a line'
 ADMIN = f'- {SERVICE}/admin: Looking after this service: what it holds'
@@ -526,13 +535,10 @@ def test_a_writing_tool_of_a_loaded_group_runs_at_its_groups_address_once_the_me
     for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
         [question] = events_in(_ask(marcel, 'ann', 'Add milk to the notes'))[-1]['outcome']['interrupts']
         ADDRESSES.clear()
-        body = turn_body('')
-        body['messages'] = []
-        body['resume'] = [{'interruptId': question['id'], 'status': 'resolved', 'payload': {'approved': True}}]
 
-        reply = marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ann-app'})
+        reply = _says_yes(marcel, 'ann', question['id'])
 
-        assert reply_text(reply.text) == 'The service says: {"line": "milk", "count": 1}'
+        assert reply_text(reply) == 'The service says: {"line": "milk", "count": 1}'
         assert set(ADDRESSES) == {'/mcp/notes'}
 
 
@@ -653,6 +659,41 @@ def test_after_a_restart_with_the_service_down_a_tool_called_before_is_answered_
         assert NOT_ANSWERING in reply_text(other)
         # What the AI is shown is what it was shown before the restart, so the prompt cache holds.
         assert SHOWN[-1].instructions == before
+
+
+def test_after_a_restart_with_the_service_down_and_no_kept_tools_a_tool_called_before_is_answered_in_words(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start of a version that keeps the tools, or one after the file was removed (MAR-171)."""
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        assert reply_text(_ask(marcel, 'ben', 'What do the notes say?')).startswith('The service says: ')
+    own_service.stop()
+    (tmp_path / CONNECTIONS_KEPT).unlink()
+
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        with marcel.agent.override(model=FunctionModel(stream_function=_calls_what_it_called_before)):
+            insists = _ask(marcel, 'ben', 'What do the notes say?')
+        other = _ask(marcel, 'ben', 'Is Up here?')
+
+        assert reply_text(insists) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(insists)[-1]['outcome'] == {'type': 'success'}
+        assert NOT_ANSWERING in reply_text(other)
+
+
+def test_a_yes_after_such_a_restart_is_told_that_nothing_was_done(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question: dict[str, Any] = {}
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        [question] = events_in(_ask(marcel, 'ann', 'Add milk to the notes'))[-1]['outcome']['interrupts']
+    own_service.stop()
+    (tmp_path / CONNECTIONS_KEPT).unlink()
+
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        reply = _says_yes(marcel, 'ann', question['id'])
+
+        assert reply_text(reply) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
 
 
 def test_a_service_that_comes_up_after_marcel_is_offered_from_the_next_message(

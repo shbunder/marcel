@@ -43,10 +43,11 @@ public final class PhoneModel {
         member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
     }
 
-    /// "Disconnect this phone", or the backend no longer knows it: the token, the address and the unsent messages go.
+    /// "Disconnect this phone", or the backend no longer knows it: the token, the address, the unsent
+    /// messages and the copy of the conversation go.
     public func forget() {
         // First, so that a message still being sent is not kept for whoever pairs next.
-        member?.chat.forgetUnsent()
+        member?.chat.forgetEverything()
         pairing.forget()
         member = nil
     }

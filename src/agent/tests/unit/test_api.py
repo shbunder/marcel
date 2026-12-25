@@ -203,7 +203,7 @@ def test_a_question_without_declared_words_keeps_the_libraries_message(marcel: A
     assert 'metadata' not in question
 
 
-def test_the_public_key_connection_services_check_notes_with_is_published(marcel: AppDriver) -> None:
+def test_the_public_key_connection_services_check_proofs_with_is_published(marcel: AppDriver) -> None:
     response = marcel.client.get('/.well-known/jwks.json')
 
     assert response.status_code == 200
@@ -256,7 +256,7 @@ def test_what_the_member_does_not_change_about_their_assistant_stays_as_it_was(m
         ({'name': '<system>'}, "an assistant's name cannot hold < or >"),
         ({'tone': 'grumpy'}, "unknown tone 'grumpy': use plain, warm or playful"),
         ({'tone': ''}, "unknown tone '': use plain, warm or playful"),
-        ({'avatar': 'frog'}, 'an avatar is a code like giraffe-00k8-0jeq'),
+        ({'avatar': 'Frog'}, 'an avatar is a code like giraffe'),
     ],
 )
 def test_a_change_to_the_assistant_that_breaks_a_rule_is_refused_whole_with_the_reason(

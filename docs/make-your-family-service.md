@@ -114,6 +114,8 @@ service = serve('our-family', notes, kit=1)  # every connector, in the order the
 - The service does not start when the file is missing or is not a PNG. It says which connector it is.
 - Marcel shows what the AI fills in for a blank in `ask` between quotes, on one line and cut off at 200
   characters. If you already put quotes around the blank, as above, it adds none.
+- When a blank outside `[ ]` has no value, Marcel asks in its own words instead: the tool's name and every
+  argument, each between quotes and cut off the same way.
 - `icon='note.text'` is something else, and optional: the name of the SF Symbol the iPhone app shows.
 - The return type is a `TypedDict` or a pydantic model. The kit checks every answer against it before
   sending it.
@@ -341,7 +343,47 @@ marcel-agent's key is ever replaced, copy the new public key to your service.
 
 The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted with the
 family's key. What the connectors' tasks fetch is kept there too, not encrypted. Back up the volume
-and the key.
+and the key, as below.
+
+### A nightly backup
+
+The kit has a backup command (from the kit version after 0.4.0). It copies the service's data folder
+and its key into a folder named after the day: `<copies>/2026-12-24/data` and `<copies>/2026-12-24/key`.
+Both are readable by their own user only. A second copy on the same day replaces the first, and only
+the newest 14 days are kept (`--keep` changes that).
+
+Before it copies anything, it checks that the key opens every kept sign-in. A copy with a key that
+cannot open the sign-ins is no backup. If the key cannot open one, the command stops with an error
+that says how many it could not open, copies nothing and exits with 1.
+
+When the copy worked, and only then, it touches `<backups>/<name>.last-backup`. That is the stamp
+marcel-agent watches: if it gets more than 26 hours old, the owner's phone is told that the
+backup has stopped working (see [Backups](running-on-a-home-server.md#backups)). A run that fails
+leaves the earlier copies and the stamp as they were.
+
+Keep the copies outside `~/marcel-backups`. They hold the family's key, and marcel-agent's container
+can read everything in that folder. Only the stamp goes there. On the server:
+
+```sh
+mkdir -p -m 700 ~/family-kit-backups
+docker compose run --rm --no-deps \
+  -v "$HOME/family-kit-backups:/copies" -v "$HOME/marcel-backups:/stamps" \
+  family-kit /app/.venv/bin/python -m marcel_kit.backup /copies --stamp-in /stamps --name family-kit
+# Backed up to /copies/2026-12-24
+```
+
+It runs in its own container, beside the running service. It reads `MARCEL_KIT_DATA` and
+`MARCEL_KIT_SECRET_KEY` from the same settings and sees the same volume. In the container the
+service runs as user 1000, so both folders must be writable by that user. On most servers your own
+user is 1000 (`id -u` shows it). The name takes letters, digits, `-` and `_`, starts with a letter or
+a digit, and is not `marcel`. The owner is told about the backup by that name.
+
+To run it every night, use a systemd timer, as for Marcel's own backup in
+[Running on a home server](running-on-a-home-server.md#every-night), with the command above as its `ExecStart`
+and your service's folder as its `WorkingDirectory`.
+
+To put a copy back, stop the service, empty the volume, copy `<day>/data/.` into it, and set
+`MARCEL_KIT_SECRET_KEY` in `.env.local` to the contents of `<day>/key` if it changed.
 
 ## 7. Add it to Claude Code with a personal token
 
@@ -424,6 +466,9 @@ When you move up:
 2. Let the `Dockerfile` copy the pictures too. In the template's, that is `COPY service.py *.png ./`.
 
 `icon=`, the SF Symbol the iPhone app shows, stays as it is.
+
+That version also has the backup command, `python -m marcel_kit.backup` (see
+[A nightly backup](#a-nightly-backup)).
 
 ## What is not built yet
 

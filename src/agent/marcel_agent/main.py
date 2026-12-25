@@ -20,7 +20,7 @@ from pydantic_ai.toolsets import AbstractToolset
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.backup_watch import BackupWatch
-from marcel_agent.config import OneServiceOnlyError, Settings
+from marcel_agent.config import NoSpendingAllowedError, OneServiceOnlyError, Settings
 from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
@@ -45,12 +45,12 @@ class Backend:
 def build() -> FastAPI:
     show_marcels_log()
     say_the_commit()
-    settings = Settings()
-    refuse_to_start_without_a_key(settings)
-    refuse_to_start_with_an_unpriced_model(settings)
     try:
+        settings = Settings()
+        refuse_to_start_without_a_key(settings)
+        refuse_to_start_with_an_unpriced_model(settings)
         return build_backend(settings).app
-    except OneServiceOnlyError as refused:
+    except (NoSpendingAllowedError, OneServiceOnlyError) as refused:
         # The sentence alone, and the start stops with an error code: no traceback.
         raise SystemExit(str(refused)) from None
 
@@ -95,6 +95,7 @@ def _models(settings: Settings) -> list[tuple[str, str]]:
             ('MARCEL_MODEL', settings.model),
             ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
             ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
+            ('MARCEL_JOB_MODEL', settings.job_model),
         )
         if model not in ('', 'test')
     ]
@@ -221,6 +222,7 @@ def assemble(
             agent,
             settings.max_seconds_per_turn,
             side_chat_model=settings.side_chat_model,
+            job_model=settings.job_model,
             jobs=jobs,
             backups=backups,
             tasks_told=data / TASKS_TOLD,

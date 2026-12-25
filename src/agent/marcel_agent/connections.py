@@ -39,9 +39,11 @@ from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCap
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
+from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool, WrapperToolset
+from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
 from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
 from marcel_agent.files import write_whole
 from marcel_agent.proofs import ISSUER, Proofs
@@ -191,6 +193,13 @@ def _written(value: Any) -> str:
     return line if len(line) <= LONGEST_VALUE else f'{line[: LONGEST_VALUE - 1].rstrip()}…'
 
 
+def _every_argument(tool: str, arguments: dict[str, Any]) -> str:
+    """The question for a call that has none in the connection's own words: the tool's name and everything the AI
+    chose, the names of the arguments too, as the AI may add one the tool does not have."""
+    chosen = ', '.join(f'“{_written(name)}”: “{_written(value)}”' for name, value in arguments.items())
+    return f'Approve {tool}({chosen})?'
+
+
 class _ConnectionService(MCPToolset[MemberDeps]):
     """The connection service, as the member of this turn may use it, or one of its groups."""
 
@@ -232,15 +241,15 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> Any:
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
-        self._ask_first(tool_args, ctx, declared(tool.tool_def))
+        self._ask_first(name, tool_args, ctx, declared(tool.tool_def))
         if not self.client.is_connected():
             raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
         refusals = caller.refusals
         try:
-            # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
-            # connection service offers yet, so no test can tell it from None. KIT-1b.
             async with asyncio.timeout(CALL_ANSWERS_WITHIN):
+                # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
+                # connection service offers yet, so no test can tell it from None. KIT-1b.
                 return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
         except Exception as error:
             if not _by_the_service(error):
@@ -256,10 +265,13 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         assert isinstance(auth, _Caller)
         return auth
 
-    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration) -> None:
+    def _ask_first(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration
+    ) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
         if not declaration.reads and not ctx.tool_call_approved:
-            raise ApprovalRequired(metadata=declaration.approval(tool_args))
+            asked = declaration.approval(tool_args) or {UNDECLARED: _every_argument(name, tool_args)}
+            raise ApprovalRequired(metadata=asked)
 
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
@@ -440,7 +452,7 @@ class _Group(_ConnectionService):
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
         # Asked from the copy first: a tool the copy has as writing is not sent to the service at all.
-        self._ask_first(tool_args, ctx, declared(tool.tool_def))
+        self._ask_first(name, tool_args, ctx, declared(tool.tool_def))
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
@@ -456,7 +468,7 @@ class _Group(_ConnectionService):
         current = next((found for found in listed if found.name == name), None)
         if current is None:
             raise ToolFailed(tool_gone(self._service, name))
-        self._ask_first(tool_args, ctx, _declared_now(current))
+        self._ask_first(name, tool_args, ctx, _declared_now(current))
         return await super().call_tool(name, tool_args, ctx, tool)
 
 
@@ -499,7 +511,8 @@ class KitService:
 
     The copy is also kept on disk. When the service is out of reach from the start, its groups are offered
     from there: a tool the conversation called before is then still known, and a call to it is answered in
-    words. An unknown tool would end the turn without an answer (MAR-171).
+    words. An unknown tool would end the turn without an answer (MAR-171). With nothing kept either, whatever the
+    AI calls that nobody has is taken for a tool of the service, and answered the same (`_NothingKept`).
     """
 
     def __init__(
@@ -591,7 +604,7 @@ class KitService:
         if copy is None:
             # One line for the whole service, so the AI can say it is unavailable when asked for it.
             line = Capability[MemberDeps](id=self.service, description=NOT_ANSWERING_LINE, defer_loading=True)
-            return CombinedCapability([_Loads(self), line])
+            return CombinedCapability([_NothingKept(self), line])
         return self._offered(copy, ctx.deps)
 
     def _offered(self, copy: Copy, member: MemberDeps) -> AbstractCapability[MemberDeps]:
@@ -782,6 +795,58 @@ class _Loads(AbstractCapability[MemberDeps]):
             return result
         # The library's answer also says which tools the load revealed; that part is kept.
         return dataclasses.replace(result, return_value={'message': said})
+
+
+class _NothingKept(_Loads):
+    """The same while nothing is known of the service's tools: not read since the start, and none kept. The
+    conversation may still hold calls to them, and the AI may make one again."""
+
+    def get_wrapper_toolset(self, toolset: AbstractToolset[MemberDeps]) -> AbstractToolset[MemberDeps]:
+        return _WithToolsCalledBefore(toolset, self._kit.service)
+
+    async def before_tool_execute(
+        self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: dict[str, Any]
+    ) -> dict[str, Any]:
+        # A group the conversation knows. The library would not know it, and end the turn if the AI insists.
+        if tool_def.name == 'load_capability' and args['id'].startswith(f'{self._kit.service}/'):
+            raise ToolFailed(not_answering(self._kit.service))
+        return args
+
+
+@dataclass
+class _WithToolsCalledBefore(WrapperToolset[MemberDeps]):
+    """Marcel's tools, and every tool called in the conversation that is not among them, which answers that the
+    service is not answering. The first call of a name the conversation does not hold is refused by the library;
+    it is in the conversation from then on."""
+
+    service: str
+
+    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
+        tools = await super().get_tools(ctx)
+        called = [
+            part.tool_name for message in ctx.messages for part in message.parts if isinstance(part, ToolCallPart)
+        ]
+        # In the order they were first called, so what the AI is shown stays the same from turn to turn.
+        for name in called:
+            if name not in tools and name not in TAKEN_TOOL_NAMES:
+                tools[name] = _CalledBefore(
+                    toolset=self,
+                    tool_def=ToolDefinition(name=name, description=not_answering(self.service)),
+                    max_retries=ctx.max_retries,
+                    args_validator=TOOL_SCHEMA_VALIDATOR,
+                )
+        return tools
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
+    ) -> Any:
+        if isinstance(tool, _CalledBefore):
+            raise ToolFailed(not_answering(self.service))
+        return await super().call_tool(name, tool_args, ctx, tool)
+
+
+class _CalledBefore(ToolsetTool[MemberDeps]):
+    """A tool known only from a call in the conversation."""
 
 
 def _finder(service: str, groups: Sequence[Group]) -> Callable[[str], list[dict[str, str | None]]]:

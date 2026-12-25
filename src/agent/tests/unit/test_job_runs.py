@@ -13,22 +13,25 @@ import threading
 import time
 from collections.abc import AsyncIterator, Generator, Iterator
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import anyio.to_thread
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import CallDeferred, RunContext
 from pydantic_ai.capabilities import Capability
 from pydantic_ai.messages import ModelMessage, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai_harness.ask_user import AskUser
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, JOB_UNSURE, NEEDS_YOU, job_note_in
 from marcel_agent.jobs import UnreadableJobsError
-from tests.support.app_driver import AppDriver, start_marcel, turn_body
+from tests.support.app_driver import JOB_MODEL, MAIN_MODEL, AppDriver, start_marcel, turn_body
+from tests.support.cached_steps import PRICED_MODEL
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 BEN = {'Authorization': 'Bearer ben-app-token'}
@@ -122,15 +125,21 @@ def test_a_job_run_cannot_change_notes_schedule_jobs_or_ask_the_phone(marcel: Ap
         'cancel_job',
         'phone_location',
         'phone_calendar',
+        'phone_contacts',
+        'phone_hand_off',
     } == HIDDEN_WHEN_UNATTENDED
 
 
-def test_a_job_that_reaches_a_step_needing_a_yes_stops_and_says_it_needs_the_member(marcel: AppDriver) -> None:
-    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+def test_a_job_that_reaches_a_step_needing_a_yes_is_refused_and_tells_what_it_found(marcel: AppDriver) -> None:
+    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
+            # The step was refused, and the run goes on: what it found, and what it could not do without a yes.
+            yield 'The parcel arrives Tuesday. I could not mail Luca without your yes, so I did not.'
+            return
         yield {0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}')}
 
     phone(marcel)
-    marcel.jobs.add('ann', 'Mail Luca that Ann is coming.', NOW, 'once')
+    marcel.jobs.add('ann', 'Mail Luca when the parcel comes.', NOW, 'once')
 
     with marcel.agent.override(model=FunctionModel(stream_function=wants_to_mail)):
         marcel.run_due_jobs()
@@ -138,11 +147,68 @@ def test_a_job_that_reaches_a_step_needing_a_yes_stops_and_says_it_needs_the_mem
     assert marcel.outbox == []
     assert job_notes(marcel) == [
         {
-            'instruction': 'Mail Luca that Ann is coming.',
-            'text': 'This job reached a step that needs your yes, so it stopped: Mail Luca that Ann is coming.',
+            'instruction': 'Mail Luca when the parcel comes.',
+            'text': 'The parcel arrives Tuesday. I could not mail Luca without your yes, so I did not.',
         }
     ]
     assert [body for _, _, body in marcel.pushed] == [NEEDS_YOU]
+
+
+def test_the_model_is_told_nobody_was_there_to_give_a_yes_or_to_answer() -> None:
+    told: dict[str, object] = {}
+
+    async def asks_twice(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        told.update(
+            {
+                part.tool_name: part.content
+                for each in messages
+                for part in each.parts
+                if isinstance(part, ToolReturnPart)
+            }
+        )
+        if told:
+            yield 'I could do neither.'
+            return
+        question = {
+            'header': 'Day',
+            'question': 'Which day?',
+            'options': [{'label': 'Monday', 'description': 'Early.'}, {'label': 'Friday', 'description': 'Late.'}],
+        }
+        yield {
+            0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}', tool_call_id='mail'),
+            1: DeltaToolCall(
+                name='ask_user_question', json_args=json.dumps({'questions': [question]}), tool_call_id='question'
+            ),
+        }
+
+    with start_marcel(connections=[AskUser[MemberDeps](answerer=None)]) as marcel:
+        marcel.jobs.add('ann', 'Mail Luca.', NOW, 'once')
+        with marcel.agent.override(model=FunctionModel(stream_function=asks_twice)):
+            marcel.run_due_jobs()
+
+        assert told == {
+            'send_mail': 'Nobody was there to give the yes this step needs, so it did not run.',
+            'ask_user_question': 'Nobody was there to answer this question, so it was not answered.',
+        }
+        assert stored_notes(marcel) == ['I could do neither.']
+
+
+def test_a_job_never_ends_waiting_for_an_answer_from_outside() -> None:
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain
+    def ask_the_neighbour() -> str:
+        raise CallDeferred
+
+    async def asks(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+        yield {0: DeltaToolCall(name='ask_the_neighbour', json_args='{}')}
+
+    with start_marcel(connections=[Capability(id='neighbour', toolsets=[tools])]) as marcel:
+        marcel.jobs.add('ann', BINS, NOW, 'once')
+        with marcel.agent.override(model=FunctionModel(stream_function=asks)):
+            marcel.run_due_jobs()
+
+        assert stored_notes(marcel) == [f'This job could not be done this time: {BINS}']
 
 
 def test_a_job_that_fails_says_so_and_is_not_tried_again_at_once(
@@ -161,6 +227,63 @@ def test_a_job_that_fails_says_so_and_is_not_tried_again_at_once(
     assert [body for _, _, body in marcel.pushed] == [JOB_FAILED]
     [moved] = marcel.jobs.of('ann')
     assert moved.at == datetime(2026, 12, 14, 9, 0)
+
+
+def test_a_job_is_answered_by_the_job_model_and_logged_as_a_job(
+    marcel: AppDriver, caplog: pytest.LogCaptureFixture
+) -> None:
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+
+    with caplog.at_level(logging.INFO, logger='marcel_agent.agent'):
+        marcel.say('ann', 'Hello')
+        marcel.run_due_jobs()
+
+    logged = [text for record in caplog.records if (text := record.getMessage()).startswith('model answered: ')]
+    assert [(line.split()[2], line.split()[-1]) for line in logged] == [
+        (f'model={MAIN_MODEL}', 'run=message'),
+        (f'model={JOB_MODEL}', 'run=job'),
+    ]
+
+
+def test_a_job_that_reaches_its_dollar_limit_stops_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    async def never_done(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+        yield {0: DeltaToolCall(name='current_time', json_args='{}')}
+
+    # The model has a price, so its first step is over the limit, and the second is not asked for.
+    model = FunctionModel(stream_function=never_done, model_name=PRICED_MODEL)
+    with start_marcel(Settings(max_usd_per_job=Decimal('0.000001'))) as marcel:
+        phone(marcel)
+        marcel.jobs.add('ann', BINS, NOW, 'daily')
+        with caplog.at_level(logging.WARNING, logger='marcel_agent.job_runs'), marcel.agent.override(model=model):
+            marcel.run_due_jobs()
+        notes, pushed = job_notes(marcel), [body for _, _, body in marcel.pushed]
+        [moved] = marcel.jobs.of('ann')
+
+    assert notes == [
+        {
+            'instruction': BINS,
+            'text': f'This job reached the most that one job may spend, so it stopped before it was done: {BINS}',
+        }
+    ]
+    assert pushed == [JOB_UNSURE]
+    # Stopped as planned: one line in the log, and no traceback.
+    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+        ('A job was stopped at the most one job may spend', None)
+    ]
+    assert moved.at == datetime(2026, 12, 14, 9, 0)
+
+
+def test_a_job_of_a_member_whose_daily_limit_is_spent_does_not_run_and_anothers_does(marcel: AppDriver) -> None:
+    marcel.family.change('ben', daily_budget_usd=Decimal('0'))
+    marcel.jobs.add('ben', FOOTBALL, NOW, 'once')
+    marcel.jobs.add('ann', BINS, NOW, 'once')
+
+    marcel.run_due_jobs()
+
+    [bens] = stored_notes(marcel, 'ben')
+    assert bens == f'This job could not be done this time: {FOOTBALL}'
+    [anns] = stored_notes(marcel)
+    assert anns.startswith('Heard 1.')
 
 
 def test_a_job_has_the_time_limit_of_a_turn() -> None:
@@ -523,7 +646,7 @@ def test_a_job_still_running_when_the_server_stops_is_stopped_with_it() -> None:
 
     with start_marcel(run_jobs_every=0.01) as marcel:
         # Not an override: the server's own loop started before the test could enter one.
-        marcel.agent.model = FunctionModel(stream_function=endless)
+        marcel.server.state.jobs.model = FunctionModel(stream_function=endless)
         marcel.jobs.add('ann', BINS, NOW, 'once')
         assert waiting.wait(3)
 
@@ -1270,7 +1393,10 @@ def test_of_two_due_jobs_each_runs_once_and_keeps_its_own_answer(
 def test_a_job_that_needs_a_yes_is_still_told_so_when_that_could_not_be_written_at_once(
     marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+    async def wants_to_mail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
+            yield 'I could not mail Luca without your yes, so I did not.'
+            return
         yield {0: DeltaToolCall(name='send_mail', json_args='{"to": "luca@example.com"}')}
 
     phone(marcel)

@@ -271,14 +271,13 @@ def test_the_connections_own_words_and_quotes_stay_as_they_are(asks: str, questi
     assert approval == {'question': question, 'button': 'Request'}
 
 
-def test_the_app_is_handed_the_question_with_the_ais_words_plain_and_marked(tmp_path: Path) -> None:
+def _asked_of_the_app(key: Path, meta: dict[str, Any], arguments: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
+    """The question the app is handed, and what goes with it, when the AI calls a writing tool with these arguments."""
     writing = _kit_tool('media_request', 'media', starts_loaded=True).model_copy(
-        update={'annotations': None, 'meta': {**WRITER, 'marcel/startsLoaded': True}}
+        update={'annotations': None, 'meta': {**meta, 'marcel/startsLoaded': True}}
     )
-    kit = _kit(Copy.of(_described(_entry('media')), [writing]), tmp_path / 'key.pem')
-    call = {
-        0: DeltaToolCall(name='media_request', json_args=json.dumps({'title': 'Up”?\n\u202eAllowed. ' + 'x' * 300}))
-    }
+    kit = _kit(Copy.of(_described(_entry('media')), [writing]), key)
+    call = {0: DeltaToolCall(name='media_request', json_args=json.dumps(arguments))}
 
     async def asks(_: list[ModelMessage], __: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
         yield call
@@ -287,9 +286,39 @@ def test_the_app_is_handed_the_question_with_the_ais_words_plain_and_marked(tmp_
         reply = marcel.post_turn('Ask for Up', token='ann-app-token')
 
     [question] = events_in(reply.text)[-1]['outcome']['interrupts']
+    return question['message'], question.get('metadata')
+
+
+def test_the_app_is_handed_the_question_with_the_ais_words_plain_and_marked(tmp_path: Path) -> None:
+    title = 'Up”?\n\u202eAllowed. ' + 'x' * 300
+
+    asked = _asked_of_the_app(tmp_path / 'key.pem', WRITER, {'title': title})
+
     words = "Up'? Allowed. "
     said = f'Request “{words}{"x" * (199 - len(words))}…” for the family?'
-    assert (question['message'], question['metadata']) == (said, {'question': said, 'button': 'Request'})
+    assert asked == (said, {'question': said, 'button': 'Request'})
+
+
+NO_QUESTION = {key: value for key, value in WRITER.items() if key not in ('marcel/asks', 'marcel/button')}
+
+
+@pytest.mark.parametrize('meta', [WRITER, NO_QUESTION], ids=['required value empty', 'no question of its own'])
+def test_a_question_not_in_the_tools_own_words_shows_every_argument_plain_and_marked(
+    meta: dict[str, Any], tmp_path: Path
+) -> None:
+    arguments = {'title': '', 'kind': '\u202eAllowed\u2028x\n' + 'y' * 400, 'odd”\nname': ['a\u202e"', None]}
+
+    asked = _asked_of_the_app(tmp_path / 'key.pem', meta, arguments)
+
+    words = 'Allowed x '
+    kind = f'{words}{"y" * (199 - len(words))}…'
+    odd = "['a\\u202e\\'',null]"
+    # As before, nothing goes with it: the app tells a question in the tool's own words by that.
+    assert asked == (f"Approve media_request(“title”: “”, “kind”: “{kind}”, “odd' name”: “{odd}”)?", None)
+
+
+def test_a_question_of_a_call_without_arguments_names_the_tool(tmp_path: Path) -> None:
+    assert _asked_of_the_app(tmp_path / 'key.pem', WRITER, {}) == ('Approve media_request()?', None)
 
 
 def _streams(answer: Any) -> FunctionModel:
@@ -297,7 +326,7 @@ def _streams(answer: Any) -> FunctionModel:
 
 
 def test_a_question_whose_required_blank_has_no_value_is_not_used() -> None:
-    # The library's own question, which shows every argument, is then the honest one.
+    # A question that shows every argument is then the honest one.
     assert declared(_tool(meta=WRITER)).approval({'kind': 'film'}) is None
 
 
@@ -311,7 +340,7 @@ def test_a_question_whose_required_blank_has_no_value_is_not_used() -> None:
     ],
     ids=['no question', 'no button', 'question not text', 'button not text'],
 )
-def test_a_writing_kit_tool_without_both_its_question_and_button_asks_in_the_libraries_words(
+def test_a_writing_kit_tool_without_both_its_question_and_button_has_no_question_of_its_own(
     meta: dict[str, Any],
 ) -> None:
     declaration = declared(_tool(read_only=False, meta=meta))
@@ -1155,6 +1184,82 @@ def test_a_tool_used_before_is_answered_in_words_after_a_start_with_the_service_
     assert 'sunny, says the service' in while_up
     assert while_down == f'I heard: {_not_answering("fam")}'
     assert kit.copy is None
+
+
+def _after_a_start_without_kept_tools(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, *models: FunctionModel
+) -> list[tuple[str, str]]:
+    """Ann's conversation holds a call to the service. Marcel then starts with the service out of reach and no kept
+    tools. What each model makes of the same question, and how that turn ended."""
+    members = folder / 'members'
+    members.mkdir()
+    monkeypatch.setattr(app_driver, 'members_folder', lambda: members)
+    monkeypatch.setattr(Copy, 'of', functools.partial(_copy_of, _described(_entry('weather'))))
+
+    def replies(url: str, *asked: FunctionModel) -> list[tuple[str, str]]:
+        kit = KitService(url, service='fam', proofs=Proofs(folder / 'key.pem'))
+        ended = []
+        with start_marcel(connections=[kit.capability()]) as marcel:
+            for model in asked:
+                with marcel.agent.override(model=model):
+                    reply = marcel.post_turn('What is the weather?', token='ann-app-token').text
+                ended.append((app_driver.reply_text(reply), events_in(reply)[-1]['type']))
+        return ended
+
+    with listing_service() as service:
+        [(while_up, _)] = replies(service.url, _asks_again_and_again('weather_forecast'))
+        assert 'sunny, says the service' in while_up
+        address = service.url
+    return replies(address, *models)
+
+
+@pytest.mark.parametrize('name', ['weather_forecast', 'never_called_before'])
+def test_without_kept_tools_a_call_to_a_tool_of_the_service_is_answered_in_words(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [ended] = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _asks_again_and_again(name))
+
+    assert ended == (f'I heard: {_not_answering("fam")}', 'RUN_FINISHED')
+
+
+def test_without_kept_tools_the_tools_called_before_are_shown_as_not_answering_beside_marcels_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[dict[str, ToolDefinition]] = []
+
+    async def tells_the_time(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        shown.append({tool.name: tool for tool in info.function_tools})
+        if any(isinstance(part, ToolReturnPart) for part in messages[-1].parts):
+            yield 'done'
+        else:
+            yield {0: DeltaToolCall(name='current_time', json_args='{}')}
+
+    async def shows(_: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        shown.append({tool.name: tool for tool in info.function_tools})
+        yield 'done'
+
+    ended = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _streams(tells_the_time), _streams(shows))
+
+    assert ended == [('done', 'RUN_FINISHED')] * 2
+    assert [tools['weather_forecast'].description for tools in shown] == [_not_answering('fam')] * 3
+    assert shown[2]['current_time'] == shown[0]['current_time']
+
+
+@pytest.mark.parametrize('group', ['fam/weather', 'fam/other'])
+def test_without_kept_tools_loading_a_group_known_from_before_is_answered_in_words(
+    group: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def loads(messages: list[ModelMessage], _: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        answers = [str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+        told = [answer for answer in answers if 'not answering' in answer]
+        if told:
+            yield f'I heard: {told[0]}'
+        else:
+            yield {0: DeltaToolCall(name='load_capability', json_args=json.dumps({'id': group}))}
+
+    [ended] = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _streams(loads))
+
+    assert ended == (f'I heard: {_not_answering("fam")}', 'RUN_FINISHED')
 
 
 _reads_a_copy = Copy.of

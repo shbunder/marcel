@@ -210,7 +210,7 @@ final class LoadingAgainTests: XCTestCase {
 
     func testALoadThatFailsAfterDisconnectingIsNotTriedAgain() async {
         transport.conversationFails(TransportError.unreachable)
-        transport.whileLoading = { [model] in await model!.forgetUnsent() }
+        transport.whileLoading = { [model] in await model!.forgetEverything() }
 
         await model.reload()
         await aMoment()
@@ -231,7 +231,7 @@ final class LoadingAgainTests: XCTestCase {
     func testADisconnectedPhoneStopsTrying() async {
         await openOutOfReach()
 
-        model.forgetUnsent()
+        model.forgetEverything()
         await until("the wait is stopped") { pause.cancelled == 1 }
         await model.reload()
         await aMoment()
