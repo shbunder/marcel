@@ -252,6 +252,7 @@ def _brings_a_body(request: Request) -> bool:
     # Equivalent in capitals: header names are looked up in any letter case. MAR-312.
     chunked = 'transfer-encoding' in request.headers  # pragma: no mutate
     length = request.headers.get(
+        # Equivalent in capitals here too. MAR-312.
         'content-length',  # pragma: no mutate
         '0',
     )

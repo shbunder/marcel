@@ -583,6 +583,21 @@ def test_a_settings_file_with_the_old_setting_stops_build_in_process_with_its_se
     assert stopped.value.code == ONE_SERVICE
 
 
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+def test_a_dollar_cap_of_0_stops_the_start_with_its_sentence_alone(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv(setting, '0')
+
+    with pytest.raises(SystemExit) as stopped:
+        build()
+
+    assert stopped.value.code == (
+        f'{setting} is 0, but it must be more than 0 dollars: change it in .env.local and start Marcel again.'
+    )
+
+
 def test_build_starts_with_the_settings_it_checked(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     checked = Settings(model='test', fallback_model='none', side_chat_model='test', data_dir=data_dir)
     started: list[Settings | None] = []

@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from marcel_agent.config import ConnectionService, Settings
+from marcel_agent.config import ConnectionService, NoSpendingAllowedError, Settings
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +65,21 @@ def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds
 
     with pytest.raises(ValueError, match='max_seconds_per_turn'):
         Settings()
+
+
+@pytest.mark.parametrize('amount', ['0', '-1'])
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+def test_a_message_and_a_job_must_be_allowed_to_cost_something(
+    monkeypatch: pytest.MonkeyPatch, setting: str, amount: str
+) -> None:
+    monkeypatch.setenv(setting, amount)
+
+    with pytest.raises(NoSpendingAllowedError) as refused:
+        Settings()
+
+    assert str(refused.value) == (
+        f'{setting} is {amount}, but it must be more than 0 dollars: change it in .env.local and start Marcel again.'
+    )
 
 
 def test_the_fallback_model_follows_the_main_models_provider_unless_told(monkeypatch: pytest.MonkeyPatch) -> None:

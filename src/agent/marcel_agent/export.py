@@ -132,13 +132,15 @@ async def _write_conversations(member: Member, database: Path, to: Path, timezon
     # what is read. Kept as a second lock, as everywhere the store is read (DATA-2).
     records = await store.list_conversations(scope=member.id)  # pragma: no mutate
     side_chats = sorted(filter(is_side_chat, records), key=lambda record: record.updated_at)
-    # None when the member only ever talked in side chats.
+    # None when the member only ever talked in side chats. The scope is a second lock here too: the
+    # database is the member's own, so no test can tell. DATA-4.
     said = await store.load_entries(member.id, scope=member.id) or []  # pragma: no mutate
     _write(to / 'conversation.md', write(said, title=_title(member)))
     for number, record in enumerate(side_chats, start=1):
         # A side chat is named after its first message; one with nothing said yet has no name.
         title = record.title or 'Side chat'
         (to / SIDE_CHATS).mkdir(mode=0o700, exist_ok=True)
+        # The scope is a second lock here too: the database is the member's own, so no test can tell. DATA-4.
         said = await store.load_entries(record.conversation_id, scope=member.id) or []  # pragma: no mutate
         _write(to / SIDE_CHATS / f'{number:02d} {_file_name(title)}.md', write(said, title=title))
 

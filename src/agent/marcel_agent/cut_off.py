@@ -189,9 +189,9 @@ class CutOffTurns:
 
     async def _add_lines(self, member_id: str, waiting: list[tuple[Begun, str]]) -> bool:
         """Adds the lines the conversation does not hold yet. False: not now, a question is open."""
+        store = self.conversations.for_the_model(member_id)
         # Stored under the member's id and scope only, so the scopes here cannot change what is
         # read. Kept as a second lock. BE-7.
-        store = self.conversations.for_the_model(member_id)
         main = await store.load(member_id, scope=member_id)  # pragma: no mutate
         main = main or Conversation(conversation_id=member_id)
         if main.deferred_tool_requests is not None:

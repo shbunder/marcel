@@ -213,9 +213,9 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         caller = self._caller()
         refusals = caller.refusals
         try:
-            # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
-            # connection service offers yet, so no test can tell it from None. KIT-1b.
             async with asyncio.timeout(CALL_ANSWERS_WITHIN):
+                # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
+                # connection service offers yet, so no test can tell it from None. KIT-1b.
                 return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
         except Exception as error:
             if not _by_the_service(error):

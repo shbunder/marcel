@@ -96,6 +96,19 @@ class Settings(BaseSettings):
             self.job_model = JOB_MODELS.get(self.model.partition(':')[0], self.model)
         return self
 
+    @model_validator(mode='after')
+    def _a_message_and_a_job_may_cost_something(self) -> Self:
+        for setting, dollars in (
+            ('MARCEL_MAX_USD_PER_TURN', self.max_usd_per_turn),
+            ('MARCEL_MAX_USD_PER_JOB', self.max_usd_per_job),
+        ):
+            if dollars <= 0:
+                raise NoSpendingAllowedError(
+                    f'{setting} is {dollars}, but it must be more than 0 dollars: change it in .env.local and '
+                    'start Marcel again.'
+                )
+        return self
+
     def connection_service(self) -> ConnectionService:
         """The family's one connection service. Refused with one sentence when a setting is left over
         from before one service only, or when it has no name."""
@@ -112,6 +125,11 @@ class Settings(BaseSettings):
 
 class OneServiceOnlyError(ValueError):
     """A setting from before one connection service: the start stops with its sentence, no traceback."""
+
+
+class NoSpendingAllowedError(Exception):
+    """A dollar cap of 0 or less: every message or job would fail, so the start stops with its sentence, no
+    traceback. Not a ValueError: pydantic would wrap that in lines of its own."""
 
 
 ONE_SERVICE = (
