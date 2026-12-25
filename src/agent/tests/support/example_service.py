@@ -16,13 +16,13 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from tests.support.held_port import address_of, hold_a_port
 
 # Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
 KIT = next(folder / 'src' / 'kit' for folder in Path(__file__).parents if (folder / 'src' / 'kit').is_dir())
 SERVICE = 'example-family'
-"""The name the service was made with, which marcel-agent's notes name as their audience."""
+"""The name the service was made with, which marcel-agent's proofs name as their audience."""
 PASSWORD = 'open-sesame'
 """The one password the example's pretend vault accepts, for any username."""
 
@@ -46,6 +46,8 @@ class Running:
         self.port: int = self._held.getsockname()[1]
         self._base = address_of(self._held)
         self.address = f'{self._base}/mcp'
+        # A folder of its own: each start has a new family key, which could not read another's files.
+        self.data = Path(tempfile.mkdtemp(prefix='kit-data-', dir=key.parent))
         self._started = subprocess.Popen(
             ['uv', 'run', '--quiet', '--project', str(KIT), *(program or the_example)(self._held.fileno())],
             pass_fds=[self._held.fileno()],
@@ -54,11 +56,10 @@ class Running:
             start_new_session=True,
             env={
                 **os.environ,
-                'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(key).public_keys()),
+                'MARCEL_KIT_AGENT_KEYS': json.dumps(Proofs(key).public_keys()),
                 # The example keeps sign-ins, so it starts only with a family key and a folder.
                 'MARCEL_KIT_SECRET_KEY': base64.urlsafe_b64encode(os.urandom(32)).decode(),
-                # A folder of its own: each start has a new family key, which could not read another's files.
-                'MARCEL_KIT_DATA': tempfile.mkdtemp(prefix='kit-data-', dir=key.parent),
+                'MARCEL_KIT_DATA': str(self.data),
             },
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

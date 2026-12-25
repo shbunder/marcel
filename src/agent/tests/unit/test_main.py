@@ -35,7 +35,7 @@ from marcel_agent.conversations import MODELS_COPY
 from marcel_agent.family import FamilyFile, hash_token
 from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import ApplePush, PushAddress, PushAddresses
 from tests.support.app_driver import events_in, impatient, reply_text, turn_body
 
@@ -208,8 +208,11 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
+MODEL_SETTINGS = ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL', 'MARCEL_JOB_MODEL']
+
+
 @pytest.mark.parametrize('key', [None, ''])
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_without_an_anthropic_key_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, setting: str
 ) -> None:
@@ -307,7 +310,7 @@ def test_a_family_using_no_anthropic_model_needs_no_anthropic_key(
     assert TestClient(build()).get('/health').json() == {'status': 'ok'}
 
 
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_with_a_model_the_price_list_does_not_know_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
@@ -488,6 +491,13 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     assert 'Anthropic provider' in main_error
 
 
+def test_jobs_run_on_the_configured_job_model(data_dir: Path) -> None:
+    # That a run is answered by the model it is given here is tested in test_job_runs.py.
+    backend = assemble(Settings(data_dir=data_dir, job_model='anthropic:claude-haiku-5-5'), toolsets=[])
+
+    assert backend.app.state.jobs.model == 'anthropic:claude-haiku-5-5'
+
+
 # One connection service. Nothing listens at these addresses.
 
 KIT = 'http://127.0.0.1:19/mcp'
@@ -571,6 +581,21 @@ def test_a_settings_file_with_the_old_setting_stops_build_in_process_with_its_se
         build()
 
     assert stopped.value.code == ONE_SERVICE
+
+
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+def test_a_dollar_cap_of_0_stops_the_start_with_its_sentence_alone(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv(setting, '0')
+
+    with pytest.raises(SystemExit) as stopped:
+        build()
+
+    assert stopped.value.code == (
+        f'{setting} is 0, but it must be more than 0 dollars: change it in .env.local and start Marcel again.'
+    )
 
 
 def test_build_starts_with_the_settings_it_checked(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -877,7 +902,7 @@ def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_s
     }
     health = httpx2.MockTransport(lambda _: httpx2.Response(200, json={'status': 'ok', 'tasks': [row]}))
     # Nothing listens at this address, so its tools are left out; its /health is the stand-in's.
-    kit = KitService('http://127.0.0.1:1/mcp', service='harry', notes=Notes.in_folder(data_dir), transport=health)
+    kit = KitService('http://127.0.0.1:1/mcp', service='harry', proofs=Proofs.in_folder(data_dir), transport=health)
     backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[], services=[kit])
 
     with TestClient(backend.app) as client:

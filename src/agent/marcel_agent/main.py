@@ -20,13 +20,13 @@ from pydantic_ai.toolsets import AbstractToolset
 from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.backup_watch import BackupWatch
-from marcel_agent.config import OneServiceOnlyError, Settings
+from marcel_agent.config import NoSpendingAllowedError, OneServiceOnlyError, Settings
 from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
 from marcel_agent.jobs import Jobs
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import ApplePush, Push, PushAddresses
 from marcel_agent.spending import SqliteSpendStore
 from marcel_agent.summaries import writes_its_own
@@ -45,12 +45,12 @@ class Backend:
 def build() -> FastAPI:
     show_marcels_log()
     say_the_commit()
-    settings = Settings()
-    refuse_to_start_without_a_key(settings)
-    refuse_to_start_with_an_unpriced_model(settings)
     try:
+        settings = Settings()
+        refuse_to_start_without_a_key(settings)
+        refuse_to_start_with_an_unpriced_model(settings)
         return build_backend(settings).app
-    except OneServiceOnlyError as refused:
+    except (NoSpendingAllowedError, OneServiceOnlyError) as refused:
         # The sentence alone, and the start stops with an error code: no traceback.
         raise SystemExit(str(refused)) from None
 
@@ -95,6 +95,7 @@ def _models(settings: Settings) -> list[tuple[str, str]]:
             ('MARCEL_MODEL', settings.model),
             ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
             ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
+            ('MARCEL_JOB_MODEL', settings.job_model),
         )
         if model not in ('', 'test')
     ]
@@ -147,8 +148,10 @@ def build_backend(settings: Settings | None = None) -> Backend:
     settings = settings or Settings()
     service = settings.connection_service()
     # Signs with the key assemble() makes at the start, in the same folder.
-    notes = Notes.in_folder(settings.data_dir)
-    return assemble(settings, services=[KitService(service.url, service=service.service, notes=notes)])
+    proofs = Proofs.in_folder(settings.data_dir)
+    kept = settings.data_dir / CONNECTIONS_KEPT
+    kit = KitService(service.url, service=service.service, proofs=proofs, kept=kept)
+    return assemble(settings, services=[kit])
 
 
 APPLE_PUSH_KEY = 'apple-push-key.p8'
@@ -174,7 +177,7 @@ def assemble(
     settings: Settings, *, toolsets: Sequence[AbstractToolset[MemberDeps]] = (), services: Sequence[KitService] = ()
 ) -> Backend:
     """Everything kept on disk lives in the data folder: the family, conversations, memory, and the
-    key marcel-agent signs its notes to connection services with.
+    key marcel-agent signs its proofs to connection services with.
 
     `services`: the family's connection service, built with the kit, or none. Its tools are read at the start."""
     data = settings.data_dir
@@ -189,8 +192,8 @@ def assemble(
     # backend would report itself healthy and then fail every member's request.
     family.members()
     # The key is made now if there is none yet, and a key that cannot be read stops the start.
-    notes = Notes.in_folder(data)
-    notes.public_keys()
+    proofs = Proofs.in_folder(data)
+    proofs.public_keys()
     # Memory's files go here; the library will not make the folder itself.
     (data / MEMBERS).mkdir(mode=0o700, exist_ok=True)
     clear_staged(data / MEMBERS)
@@ -219,17 +222,22 @@ def assemble(
             agent,
             settings.max_seconds_per_turn,
             side_chat_model=settings.side_chat_model,
+            job_model=settings.job_model,
             jobs=jobs,
             backups=backups,
             tasks_told=data / TASKS_TOLD,
         ),
         family=family,
-        notes=notes,
+        proofs=proofs,
         conversations=conversations,
         services=services,
         push=push,
     )
     return Backend(app=app, agent=agent, services=tuple(services), push=push)
+
+
+CONNECTIONS_KEPT = 'connections-kept.json'
+"""The connection service's groups and tools as last read, for a start while it is out of reach (MAR-171)."""
 
 
 BACKUPS_TOLD = 'backups-told.json'

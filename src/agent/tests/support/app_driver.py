@@ -37,7 +37,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, Push, PushAddress, PushAddresses
 from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
@@ -113,7 +113,8 @@ class ScriptedModel:
 
 MAIN_MODEL = 'scripted-main'
 SIDE_CHAT_MODEL = 'scripted-side-chat'
-"""The names the stand-in model answers under, in the main conversation and in side chats."""
+JOB_MODEL = 'scripted-job'
+"""The names the stand-in model answers under, in the main conversation, in side chats and in jobs."""
 
 ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
@@ -165,8 +166,8 @@ class AppDriver:
     clock: Clock
     # What Marcel has really done with its tools that need the member's say-so.
     outbox: list[str]
-    # What marcel-agent signs its notes to connection services with.
-    notes: Notes
+    # What marcel-agent signs its proofs to connection services with.
+    proofs: Proofs
     # Apple's push service, standing in: what it was asked to show on which phone.
     apple: 'StandInApple'
     # The app as create_app made it, before the test's own wrapping.
@@ -190,6 +191,12 @@ class AppDriver:
         portal = self.client.portal
         assert portal is not None
         portal.call(self.server.state.tasks.look)
+
+    def look_at_the_cut_offs(self) -> None:
+        """What the server does every minute: tell what could not be told yet of turns a restart cut off."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(_within_five_seconds, self.server.state.cut_off.look)
 
     def apple_forgets(self, address: str) -> None:
         """Apple no longer knows this phone's address, as when the app was deleted."""
@@ -385,21 +392,23 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 def members_folder() -> Path:
     """Where a Marcel keeps its members' folders: a new place each. A test of a restart replaces this, so the
-    second Marcel finds what the first one left."""
-    return Path(tempfile.mkdtemp())
+    second Marcel finds what the first one left. In a data folder of its own, where the family's jobs go (JOB-6)."""
+    folder = Path(tempfile.mkdtemp()) / 'members'
+    folder.mkdir()
+    return folder
 
 
 @contextmanager
 def start_marcel(
     settings: Settings | None = None,
     *,
-    kit: Callable[[Notes], KitService] | None = None,
+    kit: Callable[[Proofs], KitService] | None = None,
     run_jobs_every: float | None = None,
     window: int | None = None,
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
-    given the notes marcel-agent signs with. Left out, the family has none.
+    given the proofs marcel-agent signs with. Left out, the family has none.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
     known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does."""
@@ -439,26 +448,31 @@ def start_marcel(
     profile: ModelProfile | None = None if window is None else {'context_window': window}
     agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL, profile=profile)
     family = FamilyFile(family_file(FAMILY), clock=clock)
-    notes = Notes.in_folder(Path(tempfile.mkdtemp()))
+    proofs = Proofs.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    job_model = FunctionModel(model.answer, stream_function=model.reply, model_name=JOB_MODEL)
     apple = StandInApple()
     app = create_app(
         answering=Answering(
             agent,
             settings.max_seconds_per_turn,
             side_chat_model=side_chat_model,
+            job_model=job_model,
             jobs=jobs,
             run_jobs_every=run_jobs_every,
             seen_within=SEEN_WITHIN,
             # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
+            cut_off_shown_within=0,
+            # A test looks itself, with `look_at_the_cut_offs`.
+            look_at_cut_offs_every=None,
         ),
         family=family,
-        notes=notes,
+        proofs=proofs,
         conversations=conversations,
         push=Push(PushAddresses(Path(tempfile.mkdtemp()) / 'push.json'), apple),
-        services=[] if kit is None else [kit(notes)],
+        services=[] if kit is None else [kit(proofs)],
     )
     app.state.tasks.clock = clock
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
@@ -474,7 +488,7 @@ def start_marcel(
             family=family,
             clock=clock,
             outbox=outbox,
-            notes=notes,
+            proofs=proofs,
             apple=apple,
             server=app,
             jobs=jobs,

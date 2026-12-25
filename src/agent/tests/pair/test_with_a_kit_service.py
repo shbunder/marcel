@@ -40,11 +40,11 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import ToolDefinition
 
-from marcel_agent.agent import MemberDeps
-from marcel_agent.connections import KitService, SignedNote
+from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.connections import KitService, SignedProof
 from marcel_agent.family import Assistant, hash_token
-from marcel_agent.main import build_backend
-from marcel_agent.notes import KEY_FILE, Notes
+from marcel_agent.main import CONNECTIONS_KEPT, build_backend
+from marcel_agent.proofs import KEY_FILE, Proofs
 from tests.support.app_driver import events_in, reply_text, turn_body
 from tests.support.example_service import PASSWORD, SERVICE, Running, the_example
 from tests.support.held_port import address_of, hold_a_port, refusing
@@ -86,7 +86,7 @@ def nobody() -> Generator[str]:
 def marcels_key(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """marcel-agent's signing key, made the way marcel-agent makes it. Gives the file it is kept in."""
     folder = tmp_path_factory.mktemp('key')
-    Notes.in_folder(folder).public_keys()
+    Proofs.in_folder(folder).public_keys()
     return folder / KEY_FILE
 
 
@@ -138,15 +138,15 @@ SHOWN: list[Shown] = []
 ADDRESSES: list[str] = []
 """The path of every request marcel-agent sent the service, in order."""
 CALLERS: list[tuple[str, str]] = []
-"""Who the note on each of those requests named: the member and their role."""
+"""Who the proof on each of those requests named: the member and their role."""
 
 
 @pytest.fixture(autouse=True)
 def addresses_are_noted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every request to a kit service carries a signed note, so the note's signer sees its address."""
-    signs = SignedNote.auth_flow
+    """Every request to a kit service carries a signed proof, so the proof's signer sees its address."""
+    signs = SignedProof.auth_flow
 
-    def noting(self: SignedNote, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
+    def noting(self: SignedProof, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
         signed = next(signs(self, request))
         claims = jwt.decode(
             signed.headers['Authorization'].removeprefix('Bearer '), options={'verify_signature': False}
@@ -157,13 +157,14 @@ def addresses_are_noted(monkeypatch: pytest.MonkeyPatch) -> None:
 
     ADDRESSES.clear()
     CALLERS.clear()
-    monkeypatch.setattr(SignedNote, 'auth_flow', noting)
+    monkeypatch.setattr(SignedProof, 'auth_flow', noting)
 
 
 @dataclass
 class Marcel:
     client: TestClient
     services: tuple[KitService, ...]
+    agent: MarcelAgent
 
 
 @pytest.fixture
@@ -189,7 +190,7 @@ def _marcel(address: str, service: str, key: Path, data: Path, monkeypatch: pyte
         stream_function=_streams_its_answer, profile=ModelProfile(supported_native_tools=frozenset())
     )
     with backend.agent.override(model=stand_in), TestClient(backend.app) as client:
-        yield Marcel(client, backend.services)
+        yield Marcel(client, backend.services, backend.agent)
 
 
 def _member(member_id: str, role: str) -> dict[str, str]:
@@ -270,6 +271,15 @@ def _from_the_member(part: ModelRequestPart) -> bool:
 
 def _ask(marcel: Marcel, member: str, text: str) -> str:
     reply = marcel.client.post('/agent', json=turn_body(text), headers={'Authorization': f'Bearer {member}-app'})
+    assert reply.status_code == 200, reply.text
+    return reply.text
+
+
+def _says_yes(marcel: Marcel, member: str, question: str) -> str:
+    body = turn_body('')
+    body['messages'] = []
+    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': True}}]
+    reply = marcel.client.post('/agent', json=body, headers={'Authorization': f'Bearer {member}-app'})
     assert reply.status_code == 200, reply.text
     return reply.text
 
@@ -362,7 +372,7 @@ def test_a_tool_is_called_at_its_groups_own_address(marcel: Marcel) -> None:
 
     reply = _ask(marcel, 'ann', 'How much does the service hold?')
 
-    # The service names Ann: marcel-agent's note for her arrived and was accepted.
+    # The service names Ann: marcel-agent's proof for her arrived and was accepted.
     assert reply_text(reply) == 'The service says: {"films": 3, "notes": 0, "asked_by": "ann"}'
     # Loading the group checked its tools there, and the call went there, for Ann.
     assert set(ADDRESSES) == {'/mcp/admin'}
@@ -435,14 +445,14 @@ def test_a_tool_that_writes_asks_in_its_declared_words_with_its_button(marcel: M
     outcome = events_in(reply)[-1]['outcome']
     assert outcome['type'] == 'interrupt', outcome
     [question] = outcome['interrupts']
-    assert question['message'] == 'Request Up as a series for the family?'
-    assert question['metadata'] == {'question': 'Request Up as a series for the family?', 'button': 'Request'}
+    assert question['message'] == 'Request “Up” as a “series” for the family?'
+    assert question['metadata'] == {'question': 'Request “Up” as a “series” for the family?', 'button': 'Request'}
 
 
 def test_an_optional_part_of_the_question_is_left_out_when_the_call_does_not_fill_it(marcel: Marcel) -> None:
     [question] = events_in(_ask(marcel, 'ben', 'Ask for Up'))[-1]['outcome']['interrupts']
 
-    assert question['message'] == 'Request Up for the family?'
+    assert question['message'] == 'Request “Up” for the family?'
 
 
 def test_a_writing_tool_of_a_loaded_group_runs_at_its_groups_address_once_the_member_says_yes(
@@ -451,22 +461,19 @@ def test_a_writing_tool_of_a_loaded_group_runs_at_its_groups_address_once_the_me
     for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
         [question] = events_in(_ask(marcel, 'ann', 'Add milk to the notes'))[-1]['outcome']['interrupts']
         ADDRESSES.clear()
-        body = turn_body('')
-        body['messages'] = []
-        body['resume'] = [{'interruptId': question['id'], 'status': 'resolved', 'payload': {'approved': True}}]
 
-        reply = marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ann-app'})
+        reply = _says_yes(marcel, 'ann', question['id'])
 
-        assert reply_text(reply.text) == 'The service says: {"line": "milk", "count": 1}'
+        assert reply_text(reply) == 'The service says: {"line": "milk", "count": 1}'
         assert set(ADDRESSES) == {'/mcp/notes'}
 
 
-def test_the_note_never_reaches_the_model(marcel: Marcel) -> None:
+def test_the_proof_never_reaches_the_model(marcel: Marcel) -> None:
     _ask(marcel, 'ann', 'How much does the service hold?')
 
     seen = ModelMessagesTypeAdapter.dump_json(SEEN).decode()
     assert '"asked_by":"ann"' in seen.replace(' ', ''), 'the model did not see the tool answer at all'
-    # Every signed note starts with these letters: its header, '{"', written in base64.
+    # Every signed proof starts with these letters: its header, '{"', written in base64.
     assert 'eyJ' not in seen
     assert 'ann-connections' not in seen
 
@@ -544,6 +551,77 @@ def test_a_service_that_is_down_when_marcel_starts_shows_one_line_and_loading_it
         assert all(record.exc_info is not None for record in logged)
 
 
+async def _calls_what_it_called_before(
+    messages: list[ModelMessage], _: AgentInfo
+) -> AsyncIterator[str | DeltaToolCalls]:
+    """A model that calls a tool it knows from the conversation, offered or not, until it is told something of it."""
+    answers = [str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+    told = [answer for answer in answers if not answer.startswith('Unknown tool')]
+    if told:
+        yield f'The service says: {json.dumps(told[0])}'
+    else:
+        yield {0: DeltaToolCall(name='notes_list', json_args='{}')}
+
+
+def test_after_a_restart_with_the_service_down_a_tool_called_before_is_answered_in_words(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The conversation holds a call to a tool of the service, and marcel-agent starts while it is out of reach
+    (MAR-171). Such a call was one to an unknown tool, and the member got no answer."""
+    before = ''
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        assert reply_text(_ask(marcel, 'ben', 'What do the notes say?')).startswith('The service says: ')
+        before = SHOWN[-1].instructions
+    own_service.stop()
+
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        with marcel.agent.override(model=FunctionModel(stream_function=_calls_what_it_called_before)):
+            insists = _ask(marcel, 'ben', 'What do the notes say?')
+        other = _ask(marcel, 'ben', 'Is Up here?')
+
+        assert marcel.services[0].copy is None
+        assert reply_text(insists) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(insists)[-1]['outcome'] == {'type': 'success'}
+        assert NOT_ANSWERING in reply_text(other)
+        # What the AI is shown is what it was shown before the restart, so the prompt cache holds.
+        assert SHOWN[-1].instructions == before
+
+
+def test_after_a_restart_with_the_service_down_and_no_kept_tools_a_tool_called_before_is_answered_in_words(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start of a version that keeps the tools, or one after the file was removed (MAR-171)."""
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        assert reply_text(_ask(marcel, 'ben', 'What do the notes say?')).startswith('The service says: ')
+    own_service.stop()
+    (tmp_path / CONNECTIONS_KEPT).unlink()
+
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        with marcel.agent.override(model=FunctionModel(stream_function=_calls_what_it_called_before)):
+            insists = _ask(marcel, 'ben', 'What do the notes say?')
+        other = _ask(marcel, 'ben', 'Is Up here?')
+
+        assert reply_text(insists) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(insists)[-1]['outcome'] == {'type': 'success'}
+        assert NOT_ANSWERING in reply_text(other)
+
+
+def test_a_yes_after_such_a_restart_is_told_that_nothing_was_done(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    question: dict[str, Any] = {}
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        [question] = events_in(_ask(marcel, 'ann', 'Add milk to the notes'))[-1]['outcome']['interrupts']
+    own_service.stop()
+    (tmp_path / CONNECTIONS_KEPT).unlink()
+
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        reply = _says_yes(marcel, 'ann', question['id'])
+
+        assert reply_text(reply) == f'The service says: {json.dumps(NOT_ANSWERING)}'
+        assert events_in(reply)[-1]['outcome'] == {'type': 'success'}
+
+
 def test_a_service_that_comes_up_after_marcel_is_offered_from_the_next_message(
     marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -565,7 +643,7 @@ def test_a_service_that_comes_up_after_marcel_is_offered_from_the_next_message(
 def test_loading_the_line_of_a_service_that_came_up_meanwhile_says_its_groups_follow(
     own_service: Running, marcels_key: Path
 ) -> None:
-    service = KitService(own_service.address, service=SERVICE, notes=Notes(marcels_key))
+    service = KitService(own_service.address, service=SERVICE, proofs=Proofs(marcels_key))
     ben = MemberDeps(
         member_id='ben',
         role='member',
@@ -659,6 +737,26 @@ def test_the_services_own_refusals_pass_through_unchanged(marcel: Marcel) -> Non
     assert (missing.status_code, missing.json()) == (404, {'error': "there is no connection 'nothing_here'"})
     assert unfit.status_code == 400
     assert list(unfit.json()) == ['error']
+
+
+def test_a_service_whose_key_changed_says_so_to_the_app_in_its_own_words(
+    own_service: Running, marcels_key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for marcel in _marcel(own_service.address, SERVICE, marcels_key, tmp_path, monkeypatch):
+        assert _screen(marcel, 'ben', '/connections/vault/sign-in', {'values': VAULT_LOGIN}).status_code == 200
+        for kept in own_service.data.rglob('*'):
+            if re.fullmatch('[0-9a-f]{64}', kept.name):
+                kept.write_bytes(b'written with another key')
+
+        listed = _screen(marcel, 'ben', '/connections')
+
+        assert (listed.status_code, listed.json()) == (
+            500,
+            {
+                'error': "The service cannot read its kept sign-ins: the service's key changed. "
+                'The owner needs to set it back, or everyone signs in again.'
+            },
+        )
 
 
 def test_a_sign_in_through_the_app_never_reaches_the_model(

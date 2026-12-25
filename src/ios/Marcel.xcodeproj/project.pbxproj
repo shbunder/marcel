@@ -328,6 +328,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Marcel-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Marcel;
+				INFOPLIST_KEY_NSContactsUsageDescription = "Marcel looks in your contacts only when you ask about someone, such as to text Anna. It gets only the people with that name, never your whole address book, and changes nothing.";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Marcel uses the camera once, to read the pairing code.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Marcel asks for Face ID before it opens, so only you can read your chat.";
@@ -363,6 +364,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Marcel-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Marcel;
+				INFOPLIST_KEY_NSContactsUsageDescription = "Marcel looks in your contacts only when you ask about someone, such as to text Anna. It gets only the people with that name, never your whole address book, and changes nothing.";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Marcel uses the camera once, to read the pairing code.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Marcel asks for Face ID before it opens, so only you can read your chat.";

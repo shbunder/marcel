@@ -4,7 +4,7 @@ The app's connection can drop while Marcel is answering. The turn belongs to the
 to its end, and is saved, whoever is still listening, and the app can ask for it again.
 
 Only each member's latest turn is kept, and only in memory: a restart of the server forgets it,
-and ends a turn that is still running.
+and ends a turn that is still running. The member is then told (`cut_off.py`).
 """
 
 import asyncio

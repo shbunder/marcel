@@ -3,7 +3,7 @@
 Its service (`src/kit/made_up_family/`) runs as its own program, built with the connection kit,
 on a free port held for it, knowing marcel-agent's public key. Each task's Marcel is pointed at it
 by its address and name, and reaches it the way it reaches a real family's service: one group at a
-time, with a signed note naming the member on every call. Before a task the runner builds its world
+time, with a signed proof naming the member on every call. Before a task the runner builds its world
 afresh; after it, reads what is true. Both go to `/world`, with a key only this run knows.
 """
 
@@ -20,11 +20,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from marcel_agent.notes import KEY_FILE, Notes
+from marcel_agent.proofs import KEY_FILE, Proofs
 from tests.support.held_port import address_of, hold_a_port
 
 NAME = 'made-up-family'
-"""The name the service was made with, which marcel-agent's notes name as their audience."""
+"""The name the service was made with, which marcel-agent's proofs name as their audience."""
 # Looked for upwards, because mutation testing runs these tests from a copy one folder deeper.
 KIT = next(folder / 'src' / 'kit' for folder in Path(__file__).parents if (folder / 'src' / 'kit').is_dir())
 _UV = ('uv', 'run', '--quiet', '--project', str(KIT))
@@ -37,7 +37,7 @@ class MadeUpFamily:
     service knows; each task's Marcel signs with a copy of it."""
 
     def __init__(self, folder: Path, day: date | None = None) -> None:
-        Notes.in_folder(folder).public_keys()
+        Proofs.in_folder(folder).public_keys()
         self.key_file = folder / KEY_FILE
         self.day = day  # the day the world is built around on each reset; left out, today in Gent
         self._held = hold_a_port()
@@ -61,7 +61,7 @@ class MadeUpFamily:
             cwd=KIT,
             env={
                 **os.environ,
-                'MARCEL_KIT_AGENT_KEYS': json.dumps(Notes(self.key_file).public_keys()),
+                'MARCEL_KIT_AGENT_KEYS': json.dumps(Proofs(self.key_file).public_keys()),
                 'MADE_UP_FAMILY_KEY': self._key,
             },
             stdout=subprocess.DEVNULL,

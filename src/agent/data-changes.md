@@ -10,3 +10,4 @@ before this file names the commit it came with, as `(commit 1a2b3c4d)`.
 
 - GATEWAY-END (commit c2b060fe): `family.json` is rewritten without `connections_token`, at the first pairing or change of a member. An older version then refuses to start. To go back, first put `family.json` from the copy back.
 - MAR-295 (commit 6085206b): an avatar can be only an animal's name in `family.json`. An older version then refuses to start. To go back, first put `family.json` from the copy back.
+- MAR-213: a job in `jobs.json` or `family-jobs.json` can have the repeat `weekdays`. An older version then cannot read that member's jobs, or the family's, and runs none of them. To go back, first cancel the jobs that run every weekday.

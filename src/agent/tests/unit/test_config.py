@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from marcel_agent.config import ConnectionService, Settings
+from marcel_agent.config import ConnectionService, NoSpendingAllowedError, Settings
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +26,8 @@ def test_defaults_point_at_claude_and_the_local_service() -> None:
     assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
     assert settings.max_usd_per_turn == Decimal('5')
+    assert settings.job_model == 'anthropic:claude-sonnet-5-5'
+    assert settings.max_usd_per_job == Decimal('0.50')
     assert settings.backup_dir == Path('backups')
     assert settings.backups_to_keep == 14
     assert settings.public_url == ''
@@ -65,6 +67,21 @@ def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds
         Settings()
 
 
+@pytest.mark.parametrize('amount', ['0', '-1'])
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+def test_a_message_and_a_job_must_be_allowed_to_cost_something(
+    monkeypatch: pytest.MonkeyPatch, setting: str, amount: str
+) -> None:
+    monkeypatch.setenv(setting, amount)
+
+    with pytest.raises(NoSpendingAllowedError) as refused:
+        Settings()
+
+    assert str(refused.value) == (
+        f'{setting} is {amount}, but it must be more than 0 dollars: change it in .env.local and start Marcel again.'
+    )
+
+
 def test_the_fallback_model_follows_the_main_models_provider_unless_told(monkeypatch: pytest.MonkeyPatch) -> None:
     # MODEL-1: a family on another provider needs no Anthropic key for the fallback either.
     assert Settings().fallback_model == 'anthropic:claude-opus-4-8'
@@ -96,6 +113,23 @@ def test_side_chats_use_the_main_model_unless_told_otherwise(monkeypatch: pytest
 
     monkeypatch.setenv('MARCEL_SIDE_CHAT_MODEL', 'anthropic:claude-haiku-5')
     assert Settings().side_chat_model == 'anthropic:claude-haiku-5'
+    assert Settings().model == 'anthropic:claude-opus-5-5'
+
+
+def test_jobs_use_claude_sonnet_for_a_family_on_claude_and_else_the_main_model_unless_told(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings(model='anthropic:claude-opus-4-8').job_model == 'anthropic:claude-sonnet-5-5'
+    # A family on another provider needs no Anthropic key for its jobs either (MODEL-1).
+    assert Settings(model='openai:gpt-5').job_model == 'openai:gpt-5'
+    # Docker passes a setting that was left out as an empty value.
+    monkeypatch.setenv('MARCEL_JOB_MODEL', '')
+    assert Settings().job_model == 'anthropic:claude-sonnet-5-5'
+
+    monkeypatch.setenv('MARCEL_JOB_MODEL', 'anthropic:claude-haiku-5-5')
+    monkeypatch.setenv('MARCEL_MAX_USD_PER_JOB', '0.25')
+    assert Settings().job_model == 'anthropic:claude-haiku-5-5'
+    assert Settings().max_usd_per_job == Decimal('0.25')
     assert Settings().model == 'anthropic:claude-opus-5-5'
 
 
@@ -205,6 +239,8 @@ def test_marcel_agent_starts_from_the_committed_values_alone(monkeypatch: pytest
     assert settings.timezone == 'Europe/Brussels'
     assert settings.side_chat_model == settings.model == 'anthropic:claude-opus-5-5'
     assert settings.fallback_model == 'anthropic:claude-opus-4-8'
+    assert settings.job_model == 'anthropic:claude-sonnet-5-5'
+    assert settings.max_usd_per_job == Decimal('0.50')
     assert settings.max_seconds_per_turn == 900
     assert settings.connection_service() == ConnectionService('http://host.docker.internal:7440/mcp', 'harry')
     # The image puts the data and the backups in its own folders; the committed file leaves them there.

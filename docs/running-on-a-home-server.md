@@ -99,6 +99,22 @@ MARCEL_SIDE_CHAT_MODEL=anthropic:claude-sonnet-5-5
 
 Leave it out, or empty, and side chats use the same model as the conversation (`MARCEL_MODEL`).
 
+## Jobs, their model and their limit
+
+A job is something a member asked Marcel to do later or on a schedule. Jobs run on a cheaper model than
+the conversation, Claude Sonnet, and one run may cost at most $0.50 in model calls. A job that reaches
+that limit stops, and its message in the conversation says so. What a job spends also counts in the
+daily limit of the member who asked for it.
+
+To change either, set it in `.env.local` and run `docker compose up -d`:
+
+```sh
+MARCEL_JOB_MODEL=anthropic:claude-opus-5-5
+MARCEL_MAX_USD_PER_JOB=1
+```
+
+If `MARCEL_MODEL` is not a Claude model and `MARCEL_JOB_MODEL` is empty, jobs use `MARCEL_MODEL`.
+
 ## Changing or removing a member
 
 ```sh
@@ -149,7 +165,7 @@ Four addresses answer without an app token. `GET /health` needs nothing and retu
 `{"status":"ok"}`. `GET /pair` needs nothing and shows anyone the same plain page, which says to paste
 the pairing link in the app. `POST /pair` needs an unused pairing code that has not expired, and
 returns an app token. `GET /.well-known/jwks.json` needs nothing and returns the public key that
-connection services check Marcel's notes with. Every other address needs an app token.
+connection services check Marcel's proofs with. Every other address needs an app token.
 
 ## The data folder
 
@@ -181,11 +197,14 @@ Contents:
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
 | `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, which services have stopped answering and since when, and what still waits to be told, so a restart neither repeats nor loses it |
+| `connections-kept.json` | The groups and tools the connection service offered when marcel-agent last read them. Used only when marcel-agent starts while the service is out of reach, so that Marcel can still say in words that a tool is not answering. Holds no sign-in and nothing a member said. Written again each time the service is read; may be removed |
+| `family-jobs.json` | The jobs of the whole family, in the same form as a member's `jobs.json`, each with the owner who added it. Only an owner can have Marcel add, list or cancel one ("make this a job for the family"). It runs as the owner who added it, or as the family's first owner when that member no longer is one: it uses that owner's connections and daily limit, and what it did goes to their conversation and phone only. Made with the first such job, and in the nightly backup |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
 | `members/<member id>/conversation.sqlite` | The member's conversation and side chats, in full, in a database of their own. Only marcel-agent reads and writes it; Marcel's file tools cannot reach it. A copy for the member to read is planned (DATA-4) |
 | `members/<member id>/jobs.json` | The jobs a member asked Marcel for ("remind me every Monday at 8"): what to do, when, and whether it repeats, and what a job did until it is in the member's conversation and their phone is told. Changed only by Marcel's job tools and the job runs. marcel-agent looks every minute for a job whose time has come. After a backup is put back, a job more than 3 hours late is noted as missed rather than run |
 | `members/<member id>/.turns-begun` | Fingerprints (checksums) of the ids of the member's last 1000 or so messages and turns, about 65 kB at most. With it a request that arrives twice is not carried out twice, not even after a restart. It holds nothing anyone said. Do not remove it: a message that was answered is still known by the conversation, but one whose turn failed or was cut off only by this file. When it cannot be read or written (a full disk, no rights), the member's messages are refused until it can, and the log names the file. Damaged lines in it are passed over |
+| `members/<member id>/.turns-running` | The id and start time of each reply Marcel is working on for the member, so that one a restart cuts off is told: a line in the conversation, and a notification if the app is not opened within half a minute of the start. For a side chat: the line in that side chat, and no notification. An entry goes when the reply ends, or when the member was told. For a side chat it also holds the words of the message being answered, which are put back in the side chat if the reply is cut off; of the conversation it holds nothing anyone said. When it cannot be written, the member's messages are refused until it can, and the log names the file |
 
 Adding the first member creates `family.json`, and marcel-agent does not start without it. If the file
 can't be read, marcel-agent does not start either, and the log says what is wrong and where, for
@@ -374,13 +393,13 @@ Point marcel-agent at it with two settings in `.env.local`:
 | `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Required: marcel-agent does not start without it |
 
 How to make the service and run it here: [Make your family's connection service](make-your-family-service.md).
-Every call to it carries a note signed by marcel-agent that names the member and the service's name.
+Every call to it carries a proof signed by marcel-agent that names the member and the service's name.
 
 `MARCEL_CONNECTIONS` is no longer read. A settings file that still has it stops marcel-agent from
 starting, with one sentence saying what to change. Remove that line from `.env.local` and start again.
 
 The app's connection screens go through marcel-agent, which forwards these requests to the service
-with a signed note that names the member:
+with a signed proof that names the member:
 
 | The app asks | What it does |
 |---|---|
@@ -393,8 +412,9 @@ with a signed note that names the member:
 
 - marcel-agent sends them to the same host and port as the service's MCP address, at
   `/connections`. The service must serve both from there; the kit does.
-- The app gets the service's responses unchanged. If the service does not respond within 20 seconds,
-  the app gets status 503 with a one-sentence explanation.
+- The app gets the service's responses unchanged, also its sentence that its key changed (status 500).
+  If the service does not respond within 20 seconds, the app gets status 503 with a one-sentence
+  explanation.
 - These requests do not go through the AI.
 
 The family's service stores the sign-ins, and marcel-agent has no copy of them. Set
@@ -646,9 +666,9 @@ repository:
 ## What it costs
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
-The command below adds them up per member and day (UTC). It prints the number of answers, the tokens by
-how they are billed, how often the prompt cache had expired, the number of pauses longer than five
-minutes, the largest prompt and the cost in dollars:
+The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
+marked `jobs`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
 docker compose logs --timestamps --no-log-prefix marcel-agent \
@@ -660,12 +680,15 @@ Below that it counts the gaps between each member's messages over the whole log:
 conversation is read in again at full price. A cache that lives an hour would also cover the middle
 column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
 not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
-approval. The log does not tell jobs and side chats from the main conversation, so their answers count too.
+approval. Jobs are left out. The log does not tell side chats from the main
+conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command
 before you update if you want to keep the numbers.
 
 ## Notifications
+
+The app asks iOS whether it may show notifications after the first message Marcel answers, not when it opens.
 
 When Marcel finishes a reply that the app did not show, the member gets a notification with the
 assistant's name and one of these texts:
@@ -677,7 +700,7 @@ assistant's name and one of these texts:
 | "Did something you asked for." | A job ran |
 | "Something you asked for needs you." | A job left out a step that needs the member's yes. Its message in the conversation tells what it found and what it did not do |
 | "Something you asked for could not be done." | A job failed |
-| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered |
+| "Something you asked for may not have been done." | marcel-agent stopped before it could keep what a job answered, or the job reached the most one job may cost |
 
 Notifications pass through Apple, so they do not include the reply itself. They are not shown while the
 app is open.
