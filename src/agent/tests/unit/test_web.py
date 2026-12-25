@@ -261,6 +261,62 @@ async def test_a_page_is_read_at_its_address_as_typed_capitals_and_all() -> None
     assert (await _read_after('Read https://a.example/Map/X', 'https://a.example/map/X')).web == []
 
 
+MERCURY = 'https://en.wikipedia.org/wiki/Mercury_(planet)'
+
+
+@pytest.mark.parametrize(
+    ('typed', 'read'),
+    [
+        (f'Read {MERCURY}', MERCURY),
+        (f'Read {MERCURY}.', MERCURY),
+        (f'Read ({MERCURY}), please', MERCURY),
+        (f'What is Mercury (see {MERCURY})?', MERCURY),
+        ('Read (https://a.example/x)', 'https://a.example/x'),
+        ('Read [https://a.example/x[1]]', 'https://a.example/x[1]'),
+        ('Read <https://a.example/x>', 'https://a.example/x'),
+        ('Read "https://a.example/x"!', 'https://a.example/x'),
+    ],
+)
+async def test_a_typed_link_loses_only_the_brackets_that_are_not_its_own(typed: str, read: str) -> None:
+    api = await _read_after(typed, read)
+
+    assert f'Read {read} and answer from it' in api.web[0]['messages'][0]['content'][0]['text']
+    assert f'Page read: {read}"' in api.told()
+
+
+async def test_a_link_copied_with_the_full_stop_after_it_is_read_without_it() -> None:
+    api = await _read_after('Read https://a.example/x.', 'https://a.example/x.')
+
+    assert 'Read https://a.example/x and' in json.dumps(api.web)
+
+
+@pytest.mark.parametrize('link', [MERCURY, 'https://a.example/Acme_Inc.', 'https://a.example/x)'])
+async def test_a_link_a_search_found_is_read_exactly_as_it_was_found(link: str) -> None:
+    api = Anthropic([SEARCH], 'Found.', [_read(link)])
+    api.result = [{**api.result[0], 'url': link}]
+    marcel = Marcel(api)
+    first = await marcel.hears('Where is it?')
+
+    await marcel.hears('Read that page', message_history=first.all_messages())
+
+    assert f'Read {link} and answer from it' in json.dumps(api.web[1]['messages'])
+
+
+@pytest.mark.parametrize(
+    'link', ['https://A.example?q=Ab', 'https://a.example:8080/x', 'https://a.example#Top', 'https://www.a.example/x']
+)
+async def test_a_page_is_held_to_its_site_alone_without_port_or_question(link: str) -> None:
+    api = await _read_after(f'Read {link}', link)
+
+    assert api.web[0]['tools'][0]['allowed_domains'] == ['a.example']
+    assert f'Read {link} and' in json.dumps(api.web)
+
+
+@pytest.mark.parametrize('link', ['https://a.example?q=AB', 'https://a.example#AB'])
+async def test_capitals_after_the_site_count_also_without_a_slash(link: str) -> None:
+    assert (await _read_after(f'Read {link}', link.replace('AB', 'ab'))).web == []
+
+
 @pytest.mark.parametrize(
     'link', ['https://a.example/X', 'https://b.example/x?d=42', 'https://a.example/x?u=https://a.example/x']
 )

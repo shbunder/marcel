@@ -52,6 +52,11 @@ _NOT_THIS_LINK = (
 )
 _NOT_ANSWERED = 'The web could not be reached just now.'
 
+_AROUND = '.,;:!?()[]<>"\''
+"""What can stand around a link in a sentence."""
+
+_OPENING = {')': '(', ']': '[', '>': '<'}
+
 _log = logging.getLogger(__name__)
 
 
@@ -111,12 +116,14 @@ class UseTheWeb(AbstractCapability[Any]):
                 question: What you want from the page, in full: whoever reads it knows nothing of this conversation.
             """
             _within_the_limit(ctx)
-            known = _links_known(ctx.messages, typed=not ctx.deps.unattended).get(_bare(link))
+            may_be_read = _links_known(ctx.messages, typed=not ctx.deps.unattended)
+            # As it is first; else as it stands in a sentence, for a link copied with the full stop after it.
+            known = may_be_read.get(_bare(link)) or may_be_read.get(_bare(_alone(link)))
             if known is None:
                 raise ToolFailed(_NOT_THIS_LINK)
             page = known if known.lower().startswith(('https://', 'http://')) else f'https://{known}'
             # Held to the page's own site: a link inside the question cannot be opened instead.
-            site = _bare(page).partition('/')[0].removeprefix('www.')
+            site = re.split('[/?#:]', _bare(page))[0].removeprefix('www.')
             answer, _ = await ask(
                 ctx,
                 f'Read {page} and answer from it: {question}',
@@ -160,14 +167,21 @@ def _found(messages: Iterable[ModelMessage]) -> dict[str, str]:
 
 
 def _bare(link: str) -> str:
-    """The link as it is compared: without what stands around it in a sentence, its https:// and a last slash, and
-    with its site in lower case."""
-    site, slash, rest = re.sub('(?i)^https?://', '', _alone(link)).partition('/')
-    return f'{site.lower()}{slash}{rest}'.removesuffix('/')
+    """The link as it is compared: without its https:// and a last slash, and with its site in lower case."""
+    plain = re.sub('(?i)^https?://', '', link)
+    return re.sub('^[^/?#]+', lambda site: site[0].lower(), plain).removesuffix('/')
 
 
-def _alone(link: str) -> str:
-    return link.strip('.,;:!?()[]<>"\'')
+def _alone(word: str) -> str:
+    """A typed link without what stands around it in a sentence. A closing bracket stays when the link has the opening
+    one too, as in https://en.wikipedia.org/wiki/Mercury_(planet)."""
+    link = word.lstrip(_AROUND)
+    while link and link[-1] in _AROUND:
+        opening = _OPENING.get(link[-1])
+        if opening and link.count(opening) >= link.count(link[-1]):
+            break
+        link = link[:-1]
+    return link
 
 
 def _links_known(messages: Sequence[ModelMessage], *, typed: bool) -> dict[str, str]:
@@ -182,8 +196,8 @@ def _links_known(messages: Sequence[ModelMessage], *, typed: bool) -> dict[str, 
             if isinstance(part, ToolReturnPart):
                 given.extend((part.metadata or {}).get(LINKS, []))
             elif by_the_member and type(part) is UserPromptPart:
-                given.extend(_words(part))
-    return {_bare(link): _alone(link) for link in given}
+                given.extend(_alone(word) for word in _words(part))
+    return {_bare(link): link for link in given}
 
 
 def _words(said: UserPromptPart) -> list[str]:
