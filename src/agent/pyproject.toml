@@ -116,7 +116,7 @@ layers = [
     "marcel_agent.api",
     "marcel_agent.connections",
     "marcel_agent.agent",
-    "marcel_agent.family | marcel_agent.config | marcel_agent.files | marcel_agent.notes",
+    "marcel_agent.family | marcel_agent.config | marcel_agent.files | marcel_agent.proofs",
 ]
 
 [[tool.importlinter.contracts]]

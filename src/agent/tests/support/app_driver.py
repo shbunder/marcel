@@ -37,7 +37,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, Push, PushAddress, PushAddresses
 from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
@@ -166,8 +166,8 @@ class AppDriver:
     clock: Clock
     # What Marcel has really done with its tools that need the member's say-so.
     outbox: list[str]
-    # What marcel-agent signs its notes to connection services with.
-    notes: Notes
+    # What marcel-agent signs its proofs to connection services with.
+    proofs: Proofs
     # Apple's push service, standing in: what it was asked to show on which phone.
     apple: 'StandInApple'
     # The app as create_app made it, before the test's own wrapping.
@@ -402,13 +402,13 @@ def members_folder() -> Path:
 def start_marcel(
     settings: Settings | None = None,
     *,
-    kit: Callable[[Notes], KitService] | None = None,
+    kit: Callable[[Proofs], KitService] | None = None,
     run_jobs_every: float | None = None,
     window: int | None = None,
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
-    given the notes marcel-agent signs with. Left out, the family has none.
+    given the proofs marcel-agent signs with. Left out, the family has none.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
     known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does."""
@@ -448,7 +448,7 @@ def start_marcel(
     profile: ModelProfile | None = None if window is None else {'context_window': window}
     agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL, profile=profile)
     family = FamilyFile(family_file(FAMILY), clock=clock)
-    notes = Notes.in_folder(Path(tempfile.mkdtemp()))
+    proofs = Proofs.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
     job_model = FunctionModel(model.answer, stream_function=model.reply, model_name=JOB_MODEL)
     apple = StandInApple()
@@ -469,10 +469,10 @@ def start_marcel(
             look_at_cut_offs_every=None,
         ),
         family=family,
-        notes=notes,
+        proofs=proofs,
         conversations=conversations,
         push=Push(PushAddresses(Path(tempfile.mkdtemp()) / 'push.json'), apple),
-        services=[] if kit is None else [kit(notes)],
+        services=[] if kit is None else [kit(proofs)],
     )
     app.state.tasks.clock = clock
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
@@ -488,7 +488,7 @@ def start_marcel(
             family=family,
             clock=clock,
             outbox=outbox,
-            notes=notes,
+            proofs=proofs,
             apple=apple,
             server=app,
             jobs=jobs,

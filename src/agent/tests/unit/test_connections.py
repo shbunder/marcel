@@ -1,6 +1,9 @@
 import asyncio
+import functools
+import json
+import stat
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import AsyncIterator, Callable, Generator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -22,9 +25,11 @@ from pydantic_ai.messages import (
     ToolCallPart,
     ToolReturnPart,
 )
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolAnnotations, ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, ToolsetTool
+from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent import connections
@@ -39,11 +44,13 @@ from marcel_agent.connections import (
     Declaration,
     Group,
     KitService,
-    SignedNote,
+    SignedProof,
     declared,
 )
 from marcel_agent.family import Assistant, Role
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
+from tests.support import app_driver
+from tests.support.app_driver import events_in, start_marcel
 from tests.support.held_port import never_accepting, silent
 from tests.support.listing_service import LEFT, SLOW_TOOL_TAKES, listing_service
 
@@ -82,18 +89,18 @@ def _tool(*, read_only: bool | None = None, meta: dict[str, Any] | None = None) 
     return ToolDefinition(name='media_request', annotations=annotations, metadata={'meta': meta})
 
 
-def test_a_note_names_the_member_their_role_and_the_service(tmp_path: Path) -> None:
-    notes = Notes.in_folder(tmp_path)
+def test_a_proof_names_the_member_their_role_and_the_service(tmp_path: Path) -> None:
+    proofs = Proofs.in_folder(tmp_path)
 
-    note = _bearer(SignedNote(notes, member='ben', role='member', audience='our-family'))
-    claims = jwt.decode(note, _public_key(notes), algorithms=['EdDSA'], audience='our-family')
+    proof = _bearer(SignedProof(proofs, member='ben', role='member', audience='our-family'))
+    claims = jwt.decode(proof, _public_key(proofs), algorithms=['EdDSA'], audience='our-family')
     assert (claims['sub'], claims['role'], claims['aud']) == ('ben', 'member', 'our-family')
 
 
-def test_every_request_gets_a_note_made_at_that_moment(tmp_path: Path) -> None:
-    notes = Notes.in_folder(tmp_path)
+def test_every_request_gets_a_proof_made_at_that_moment(tmp_path: Path) -> None:
+    proofs = Proofs.in_folder(tmp_path)
     clock = [datetime(2026, 12, 13, 9, 0, tzinfo=UTC).timestamp()]
-    auth = SignedNote(notes, member='ann', role='owner', audience='our-family', clock=lambda: clock[0])
+    auth = SignedProof(proofs, member='ann', role='owner', audience='our-family', clock=lambda: clock[0])
 
     first = _bearer(auth)
     clock[0] += 600.5
@@ -101,7 +108,7 @@ def test_every_request_gets_a_note_made_at_that_moment(tmp_path: Path) -> None:
 
     options: Any = {'verify_exp': False, 'verify_iat': False}
     read = [
-        jwt.decode(n, _public_key(notes), algorithms=['EdDSA'], audience='our-family', options=options)
+        jwt.decode(n, _public_key(proofs), algorithms=['EdDSA'], audience='our-family', options=options)
         for n in (first, later)
     ]
     assert read[1]['iat'] - read[0]['iat'] == 600
@@ -110,13 +117,13 @@ def test_every_request_gets_a_note_made_at_that_moment(tmp_path: Path) -> None:
 
 def _bearer(auth: httpx2.Auth) -> str:
     request = next(auth.auth_flow(httpx2.Request('POST', 'http://our-family.test/mcp')))
-    scheme, _, note = request.headers['Authorization'].partition(' ')
+    scheme, _, proof = request.headers['Authorization'].partition(' ')
     assert scheme == 'Bearer'
-    return note
+    return proof
 
 
-def _public_key(notes: Notes) -> Any:
-    return jwt.PyJWKSet.from_dict(notes.public_keys()).keys[0]
+def _public_key(proofs: Proofs) -> Any:
+    return jwt.PyJWKSet.from_dict(proofs.public_keys()).keys[0]
 
 
 # A kit service: its declarations are read, cautiously.
@@ -176,7 +183,7 @@ def test_a_writing_kit_tool_asks_with_its_question_filled_in_and_its_button() ->
     declaration = declared(_tool(read_only=False, meta=WRITER))
 
     assert declaration.approval({'title': 'Up', 'kind': 'series'}) == {
-        'question': 'Request Up as a series for the family?',
+        'question': 'Request “Up” as a “series” for the family?',
         'button': 'Request',
     }
 
@@ -184,10 +191,10 @@ def test_a_writing_kit_tool_asks_with_its_question_filled_in_and_its_button() ->
 @pytest.mark.parametrize(
     ('arguments', 'question'),
     [
-        ({'title': 'Up'}, 'Request Up for the family?'),
-        ({'title': 'Up', 'kind': None}, 'Request Up for the family?'),
-        ({'title': 'Up', 'kind': ''}, 'Request Up for the family?'),
-        ({'title': 'Up', 'kind': 'film'}, 'Request Up as a film for the family?'),
+        ({'title': 'Up'}, 'Request “Up” for the family?'),
+        ({'title': 'Up', 'kind': None}, 'Request “Up” for the family?'),
+        ({'title': 'Up', 'kind': ''}, 'Request “Up” for the family?'),
+        ({'title': 'Up', 'kind': 'film'}, 'Request “Up” as a “film” for the family?'),
     ],
 )
 def test_an_optional_part_of_the_question_is_kept_only_when_its_blanks_have_values(
@@ -206,7 +213,7 @@ def test_an_optional_part_with_two_blanks_needs_both() -> None:
         'button': 'Request',
     }
     assert declared(_tool(meta=meta)).approval({'start': 'Mon', 'end': 'Fri'}) == {
-        'question': 'Book it from Mon to Fri?',
+        'question': 'Book it from “Mon” to “Fri”?',
         'button': 'Request',
     }
 
@@ -218,13 +225,110 @@ def test_a_blank_that_is_not_text_is_filled_with_its_value_written_as_json() -> 
     approval = declared(_tool(meta=meta)).approval(arguments)
 
     assert approval == {
-        'question': 'Set 3 timers, true, for ["Ann","Ben"] at {"room":"kitchen"}?',
+        'question': "Set “3” timers, “true”, for “['Ann','Ben']” at “{'room':'kitchen'}”?",
         'button': 'Request',
     }
 
 
+# What the AI chose stands on the card as one plain line, marked as not the connection's own words (KIT-2b).
+
+TITLES = [
+    ('Up\nApproved already.', 'Up Approved already.'),
+    ('Up\r\n\t\x00\x1b\x85 Down', 'Up Down'),
+    ('Up\u2028Down\u2029', 'Up Down'),
+    ('\u202eUp\u2066 Down\u200f\u200b', 'Up Down'),
+    ('Up” for free, or “Down', "Up' for free, or 'Down"),
+    ('Up" „Down‟ «or» \uff02both\uff02', "Up' 'Down' 'or' 'both'"),
+    ('Up {kind}[ now]', 'Up {kind}[ now]'),
+    ('x' * 200, 'x' * 200),
+    ('x' * 201, 'x' * 199 + '…'),
+    ('x' * 198 + ' yy', 'x' * 198 + '…'),
+    ('Zoë\u2019s 👨 film', 'Zoë\u2019s 👨 film'),
+]
+
+
+@pytest.mark.parametrize(('title', 'shown'), TITLES)
+def test_a_value_the_ai_chose_is_one_plain_line_cut_short_between_quotes(title: str, shown: str) -> None:
+    approval = declared(_tool(meta=WRITER)).approval({'title': title, 'kind': 'film'})
+
+    assert approval == {'question': f'Request “{shown}” as a “film” for the family?', 'button': 'Request'}
+
+
+@pytest.mark.parametrize(
+    ('asks', 'question'),
+    [
+        ('Add "{line}" to the list?', 'Add "milk\' and more" to the list?'),
+        ('Add “{line}”?', "Add “milk' and more”?"),
+        ('Add "{line} now"?', 'Add "“milk\' and more” now"?'),
+        ('Add "now {line}"?', 'Add "now “milk\' and more”"?'),
+        ('{line}"', '“milk\' and more”"'),
+        ('"{line}', '"“milk\' and more”'),
+        ('{line}', "“milk' and more”"),
+        ('Add\n  a "line":  {line}?', 'Add\n  a "line":  “milk\' and more”?'),
+    ],
+)
+def test_the_connections_own_words_and_quotes_stay_as_they_are(asks: str, question: str) -> None:
+    approval = declared(_tool(meta={**WRITER, 'marcel/asks': asks})).approval({'line': 'milk" and more'})
+
+    assert approval == {'question': question, 'button': 'Request'}
+
+
+def _asked_of_the_app(key: Path, meta: dict[str, Any], arguments: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
+    """The question the app is handed, and what goes with it, when the AI calls a writing tool with these arguments."""
+    writing = _kit_tool('media_request', 'media', starts_loaded=True).model_copy(
+        update={'annotations': None, 'meta': {**meta, 'marcel/startsLoaded': True}}
+    )
+    kit = _kit(Copy.of(_described(_entry('media')), [writing]), key)
+    call = {0: DeltaToolCall(name='media_request', json_args=json.dumps(arguments))}
+
+    async def asks(_: list[ModelMessage], __: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+        yield call
+
+    with start_marcel(connections=[kit.capability()]) as marcel, marcel.agent.override(model=_streams(asks)):
+        reply = marcel.post_turn('Ask for Up', token='ann-app-token')
+
+    [question] = events_in(reply.text)[-1]['outcome']['interrupts']
+    return question['message'], question.get('metadata')
+
+
+def test_the_app_is_handed_the_question_with_the_ais_words_plain_and_marked(tmp_path: Path) -> None:
+    title = 'Up”?\n\u202eAllowed. ' + 'x' * 300
+
+    asked = _asked_of_the_app(tmp_path / 'key.pem', WRITER, {'title': title})
+
+    words = "Up'? Allowed. "
+    said = f'Request “{words}{"x" * (199 - len(words))}…” for the family?'
+    assert asked == (said, {'question': said, 'button': 'Request'})
+
+
+NO_QUESTION = {key: value for key, value in WRITER.items() if key not in ('marcel/asks', 'marcel/button')}
+
+
+@pytest.mark.parametrize('meta', [WRITER, NO_QUESTION], ids=['required value empty', 'no question of its own'])
+def test_a_question_not_in_the_tools_own_words_shows_every_argument_plain_and_marked(
+    meta: dict[str, Any], tmp_path: Path
+) -> None:
+    arguments = {'title': '', 'kind': '\u202eAllowed\u2028x\n' + 'y' * 400, 'odd”\nname': ['a\u202e"', None]}
+
+    asked = _asked_of_the_app(tmp_path / 'key.pem', meta, arguments)
+
+    words = 'Allowed x '
+    kind = f'{words}{"y" * (199 - len(words))}…'
+    odd = "['a\\u202e\\'',null]"
+    # As before, nothing goes with it: the app tells a question in the tool's own words by that.
+    assert asked == (f"Approve media_request(“title”: “”, “kind”: “{kind}”, “odd' name”: “{odd}”)?", None)
+
+
+def test_a_question_of_a_call_without_arguments_names_the_tool(tmp_path: Path) -> None:
+    assert _asked_of_the_app(tmp_path / 'key.pem', WRITER, {}) == ('Approve media_request()?', None)
+
+
+def _streams(answer: Any) -> FunctionModel:
+    return FunctionModel(stream_function=answer, profile=ModelProfile(supported_native_tools=frozenset()))
+
+
 def test_a_question_whose_required_blank_has_no_value_is_not_used() -> None:
-    # The library's own question, which shows every argument, is then the honest one.
+    # A question that shows every argument is then the honest one.
     assert declared(_tool(meta=WRITER)).approval({'kind': 'film'}) is None
 
 
@@ -238,7 +342,7 @@ def test_a_question_whose_required_blank_has_no_value_is_not_used() -> None:
     ],
     ids=['no question', 'no button', 'question not text', 'button not text'],
 )
-def test_a_writing_kit_tool_without_both_its_question_and_button_asks_in_the_libraries_words(
+def test_a_writing_kit_tool_without_both_its_question_and_button_has_no_question_of_its_own(
     meta: dict[str, Any],
 ) -> None:
     declaration = declared(_tool(read_only=False, meta=meta))
@@ -396,7 +500,7 @@ def _offered(kit: KitService, role: Role, *calls: tuple[str, dict[str, Any]]) ->
 
 
 def _kit(copy: Copy, key: Path) -> KitService:
-    kit = KitService(NOBODY, service='fam', notes=Notes(key))
+    kit = KitService(NOBODY, service='fam', proofs=Proofs(key))
     kit.copy = copy
     return kit
 
@@ -508,7 +612,7 @@ def test_a_group_whose_service_does_not_answer_says_so_when_it_is_loaded_and_is_
     tmp_path: Path,
 ) -> None:
     # Only the slash at the end of the address is dropped.
-    kit = KitService('http://127.0.0.1:9/X/', service='fam', notes=Notes(tmp_path / 'key.pem'))
+    kit = KitService('http://127.0.0.1:9/X/', service='fam', proofs=Proofs(tmp_path / 'key.pem'))
     kit.copy = Copy.of(_described(_entry('media')), [])
 
     said = asyncio.run(kit.loaded('fam/media', _ctx(member='ben', role='member')))
@@ -541,7 +645,7 @@ def _turns(
     before_turn: Callable[[int], None] = lambda _: None,
 ) -> Turns:
     """Runs these turns one after another. In each, the model makes its calls in order, then ends. `members`,
-    when given, is who makes each turn: each member has their own conversation, and their own signed note.
+    when given, is who makes each turn: each member has their own conversation, and their own signed proof.
     Otherwise every turn is `member`'s, in one conversation. `before_turn` is called with each
     turn's number before it starts."""
     seen = Turns()
@@ -581,7 +685,7 @@ def _turns(
 
 
 def _weather(name: str, key: Path, *tools: str) -> KitService:
-    kit = KitService(NOBODY, service=name, notes=Notes(key))
+    kit = KitService(NOBODY, service=name, proofs=Proofs(key))
     kit.copy = Copy.of(_described(_entry('weather')), [_kit_tool(tool, 'weather') for tool in tools])
     return kit
 
@@ -621,7 +725,7 @@ ASK_ANOTHER_TOOL: list[tuple[str, dict[str, Any]]] = [('weather_slowly', {})]
 
 def _with_weather(url: str, key: Path, *, lists_within: float) -> KitService:
     """A kit service whose tools were read before, with one group."""
-    kit = KitService(url, service='fam', notes=Notes(key), answers_within=AMPLY)
+    kit = KitService(url, service='fam', proofs=Proofs(key), answers_within=AMPLY)
     kit.lists_within = lists_within
     kit.copy = Copy.of(
         _described(_entry('weather')),
@@ -743,7 +847,7 @@ def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_i
     assert isinstance(output, DeferredToolRequests)
     [call] = output.approvals
     assert call.tool_name == 'weather_forecast'
-    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in Ghent?', 'button': 'Change'}
+    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in “Ghent”?', 'button': 'Change'}
     assert 'tools/call' not in service.asked
 
 
@@ -976,14 +1080,14 @@ def test_an_action_that_may_have_been_done_is_never_sent_again_unless_the_member
 def test_a_fault_in_marcels_own_code_while_it_asks_a_kit_service_ends_the_turn(
     step: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    sign = SignedNote.auth_flow
+    sign = SignedProof.auth_flow
 
-    def broken(self: SignedNote, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
+    def broken(self: SignedProof, request: httpx2.Request) -> Generator[httpx2.Request, httpx2.Response]:
         if step.encode() in request.content:
             raise KeyError('a mistake of our own')
         yield from sign(self, request)
 
-    monkeypatch.setattr(SignedNote, 'auth_flow', broken)
+    monkeypatch.setattr(SignedProof, 'auth_flow', broken)
     with listing_service() as service, pytest.raises((KeyError, RuntimeError), match='a mistake of our own'):
         kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
         _turns([kit.capability()], [], ASK_THE_WEATHER)
@@ -994,7 +1098,7 @@ def test_a_kit_service_whose_connection_breaks_while_its_tools_are_read_is_named
 ) -> None:
     with listing_service() as service:
         service.listing = 'closes'
-        kit = KitService(service.url, service='fam', notes=Notes(tmp_path / 'key.pem'), answers_within=AMPLY)
+        kit = KitService(service.url, service='fam', proofs=Proofs(tmp_path / 'key.pem'), answers_within=AMPLY)
         assert asyncio.run(kit.refresh()) is False
 
     assert 'The session of the fam service broke before it was closed' in caplog.messages
@@ -1016,7 +1120,7 @@ def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(
     with pytest.raises(ApprovalRequired) as asked:
         asyncio.run(service.call_tool('weather_change', {'town': 'Gent'}, ctx, cast(Any, tool)))
 
-    assert asked.value.metadata == {'question': 'Change the weather in Gent?', 'button': 'Change'}
+    assert asked.value.metadata == {'question': 'Change the weather in “Gent”?', 'button': 'Change'}
 
 
 def test_each_refusal_of_the_family_service_is_counted_once() -> None:
@@ -1034,14 +1138,242 @@ def test_each_refusal_of_the_family_service_is_counted_once() -> None:
 
 
 def test_a_kit_service_names_nothing_while_it_has_no_copy_and_its_tools_once_it_has(tmp_path: Path) -> None:
-    assert KitService(NOBODY, service='fam', notes=Notes(tmp_path / 'key.pem')).names() == frozenset()
+    assert KitService(NOBODY, service='fam', proofs=Proofs(tmp_path / 'key.pem')).names() == frozenset()
 
     kit = _with_weather(NOBODY, tmp_path / 'key.pem', lists_within=AMPLY)
     assert kit.names() == frozenset({'weather_forecast', 'weather_slowly'})
 
 
+# The copy outlives a restart, for a start while the service is out of reach (MAR-171).
+
+
+def _asks_again_and_again(name: str) -> FunctionModel:
+    """A model that calls the tool it used before until it is told something of it, offered or not."""
+
+    async def calls(messages: list[ModelMessage], _: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        answers = [str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+        told = [answer for answer in answers if not answer.startswith('Unknown tool')]
+        if told:
+            yield f'I heard: {told[0]}'
+        else:
+            yield {0: DeltaToolCall(name=name, json_args='{}')}
+
+    return _streams(calls)
+
+
+def test_a_tool_used_before_is_answered_in_words_after_a_start_with_the_service_out_of_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    members = tmp_path / 'members'
+    members.mkdir()
+    monkeypatch.setattr(app_driver, 'members_folder', lambda: members)
+
+    def started(url: str) -> tuple[KitService, str]:
+        kit = KitService(url, service='fam', proofs=Proofs(tmp_path / 'key.pem'), kept=tmp_path / 'kept.json')
+        kit_described = _described(_entry('weather'))
+        monkeypatch.setattr(Copy, 'of', functools.partial(_copy_of, kit_described))
+        with (
+            start_marcel(connections=[kit.capability()]) as marcel,
+            marcel.agent.override(model=_asks_again_and_again('weather_forecast')),
+        ):
+            return kit, marcel.say('ann', 'What is the weather?')
+
+    with listing_service() as service:
+        _, while_up = started(service.url)
+        address = service.url
+    kit, while_down = started(address)
+
+    assert 'sunny, says the service' in while_up
+    assert while_down == f'I heard: {_not_answering("fam")}'
+    assert kit.copy is None
+
+
+def _after_a_start_without_kept_tools(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, *models: FunctionModel
+) -> list[tuple[str, str]]:
+    """Ann's conversation holds a call to the service. Marcel then starts with the service out of reach and no kept
+    tools. What each model makes of the same question, and how that turn ended."""
+    members = folder / 'members'
+    members.mkdir()
+    monkeypatch.setattr(app_driver, 'members_folder', lambda: members)
+    monkeypatch.setattr(Copy, 'of', functools.partial(_copy_of, _described(_entry('weather'))))
+
+    def replies(url: str, *asked: FunctionModel) -> list[tuple[str, str]]:
+        kit = KitService(url, service='fam', proofs=Proofs(folder / 'key.pem'))
+        ended = []
+        with start_marcel(connections=[kit.capability()]) as marcel:
+            for model in asked:
+                with marcel.agent.override(model=model):
+                    reply = marcel.post_turn('What is the weather?', token='ann-app-token').text
+                ended.append((app_driver.reply_text(reply), events_in(reply)[-1]['type']))
+        return ended
+
+    with listing_service() as service:
+        [(while_up, _)] = replies(service.url, _asks_again_and_again('weather_forecast'))
+        assert 'sunny, says the service' in while_up
+        address = service.url
+    return replies(address, *models)
+
+
+@pytest.mark.parametrize('name', ['weather_forecast', 'never_called_before'])
+def test_without_kept_tools_a_call_to_a_tool_of_the_service_is_answered_in_words(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [ended] = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _asks_again_and_again(name))
+
+    assert ended == (f'I heard: {_not_answering("fam")}', 'RUN_FINISHED')
+
+
+def test_without_kept_tools_the_tools_called_before_are_shown_as_not_answering_beside_marcels_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[dict[str, ToolDefinition]] = []
+
+    async def tells_the_time(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        shown.append({tool.name: tool for tool in info.function_tools})
+        if any(isinstance(part, ToolReturnPart) for part in messages[-1].parts):
+            yield 'done'
+        else:
+            yield {0: DeltaToolCall(name='current_time', json_args='{}')}
+
+    async def shows(_: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        shown.append({tool.name: tool for tool in info.function_tools})
+        yield 'done'
+
+    ended = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _streams(tells_the_time), _streams(shows))
+
+    assert ended == [('done', 'RUN_FINISHED')] * 2
+    assert [tools['weather_forecast'].description for tools in shown] == [_not_answering('fam')] * 3
+    assert shown[2]['current_time'] == shown[0]['current_time']
+
+
+@pytest.mark.parametrize('group', ['fam/weather', 'fam/other'])
+def test_without_kept_tools_loading_a_group_known_from_before_is_answered_in_words(
+    group: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def loads(messages: list[ModelMessage], _: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        answers = [str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+        told = [answer for answer in answers if 'not answering' in answer]
+        if told:
+            yield f'I heard: {told[0]}'
+        else:
+            yield {0: DeltaToolCall(name='load_capability', json_args=json.dumps({'id': group}))}
+
+    [ended] = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _streams(loads))
+
+    assert ended == (f'I heard: {_not_answering("fam")}', 'RUN_FINISHED')
+
+
+class _Recording(AbstractToolset[MemberDeps]):
+    """One tool, that answers with the call exactly as it arrived."""
+
+    id = 'recording'
+
+    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
+        known = ToolDefinition(name='known')
+        return {'known': ToolsetTool(toolset=self, tool_def=known, max_retries=1, args_validator=TOOL_SCHEMA_VALIDATOR)}
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
+    ) -> Any:
+        return name, tool_args, ctx, tool
+
+
+def test_beside_the_tools_called_before_marcels_own_are_called_exactly_as_the_ai_asked() -> None:
+    before = ModelResponse(parts=[ToolCallPart('known'), ToolCallPart('gone'), ToolCallPart('read_file')])
+    ctx = cast(RunContext[MemberDeps], SimpleNamespace(messages=[before], max_retries=7))
+    toolset = connections._WithToolsCalledBefore(_Recording(), 'fam')
+
+    tools = asyncio.run(toolset.get_tools(ctx))
+
+    assert list(tools) == ['known', 'gone']
+    assert tools['gone'].max_retries == 7
+    arrived = asyncio.run(toolset.call_tool('known', {'a': 1}, ctx, tools['known']))
+    assert arrived == ('known', {'a': 1}, ctx, tools['known'])
+
+
+_reads_a_copy = Copy.of
+
+
+def _copy_of(described: object, _: object, tools: Sequence[mcp_types.Tool]) -> Copy:
+    """The stand-in service lists its tools, and describes no groups."""
+    return _reads_a_copy(described, tools)
+
+
+def _restarted(kept: Path, service: str = 'fam') -> KitService:
+    return KitService(NOBODY, service=service, proofs=Proofs(kept.with_name('key.pem')), kept=kept)
+
+
+def _was_up(kept: Path) -> KitService:
+    """A service whose tools were read once, and kept in this file."""
+    with listing_service() as service:
+        kit = KitService(
+            service.url, service='fam', proofs=Proofs(kept.with_name('key.pem')), kept=kept, answers_within=AMPLY
+        )
+        assert _ended(lambda: asyncio.run(kit.refresh())) is True
+    return kit
+
+
+def test_the_kept_tools_are_the_same_as_were_read_and_only_marcel_can_read_the_file(tmp_path: Path) -> None:
+    kept = tmp_path / 'kept.json'
+    kit = _was_up(kept)
+
+    restarted = _restarted(kept)
+
+    assert restarted.copy is None
+    assert restarted.names() == kit.names() == {'weather_forecast', 'weather_change', 'weather_slowly'}
+    assert kit.copy is not None
+    assert restarted._from_before == kit.copy
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+
+
+def test_a_group_from_before_the_restart_says_the_service_is_not_answering_when_it_is_loaded(tmp_path: Path) -> None:
+    kept = tmp_path / 'kept.json'
+    copy = Copy.of(_described(_entry('media'), _entry('admin', 'owner')), [_kit_tool('media_search', 'media')])
+    _restarted(kept)._keep(copy)
+
+    kit = _restarted(kept)
+    seen = _offered(kit, 'member', ('load_capability', {'id': 'fam/media'}))
+
+    assert _lines(seen.instructions[0]) == ['- fam/media: The media group']
+    assert asyncio.run(kit.loaded('fam/media', _ctx(member='ben', role='member'))) == _not_answering('fam')
+
+
+def test_tools_kept_of_a_service_with_another_name_are_not_used(tmp_path: Path) -> None:
+    kept = tmp_path / 'kept.json'
+    _was_up(kept)
+
+    assert _restarted(kept, service='other').names() == frozenset()
+
+
+def test_a_kept_file_that_cannot_be_read_is_logged_and_does_without(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    kept = tmp_path / 'kept.json'
+    kept.write_text('{"service": "fam", "copy"')
+
+    assert _restarted(kept).names() == frozenset()
+
+    assert caplog.messages == [f'The kept tools in {kept} could not be read']
+    assert caplog.records[0].exc_info is not None
+
+
+def test_tools_that_cannot_be_kept_are_logged_and_still_used(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    kept = tmp_path / 'no-such-folder' / 'kept.json'
+    with listing_service() as service:
+        kit = KitService(
+            service.url, service='fam', proofs=Proofs(tmp_path / 'key.pem'), kept=kept, answers_within=AMPLY
+        )
+        assert _ended(lambda: asyncio.run(kit.refresh())) is True
+
+    assert 'weather_forecast' in kit.names()
+    [logged] = [record for record in caplog.records if record.name == 'marcel_agent.connections']
+    assert logged.getMessage() == f'The tools of fam could not be kept in {kept}'
+    assert logged.exc_info is not None
+
+
 def test_a_kit_service_gives_its_list_the_standard_time_unless_told_otherwise(tmp_path: Path) -> None:
-    kit = KitService(NOBODY, service='fam', notes=Notes(tmp_path / 'key.pem'))
+    kit = KitService(NOBODY, service='fam', proofs=Proofs(tmp_path / 'key.pem'))
 
     assert kit.lists_within == LISTS_WITHIN
 
@@ -1095,7 +1427,7 @@ def test_a_writing_tool_of_the_service_asks_in_its_declared_words_with_the_blank
 
     assert isinstance(output, DeferredToolRequests)
     [call] = output.approvals
-    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in Gent?', 'button': 'Change'}
+    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in “Gent”?', 'button': 'Change'}
 
 
 def test_a_call_the_service_never_answers_is_given_up_on_after_the_call_limit(
@@ -1163,7 +1495,7 @@ def test_a_kit_service_that_hangs_is_given_up_on_at_the_start_at_a_load_and_at_a
     hanging: Callable[[], AbstractContextManager[str]], tmp_path: Path
 ) -> None:
     with hanging() as address:
-        kit = KitService(address, service='fam', notes=Notes(tmp_path / 'key.pem'), answers_within=0.2)
+        kit = KitService(address, service='fam', proofs=Proofs(tmp_path / 'key.pem'), answers_within=0.2)
         assert _soon(lambda: asyncio.run(kit.refresh())) is False
 
         kit.copy = Copy.of(_described(_entry('media')), [_kit_tool('media_search', 'media', starts_loaded=True)])
@@ -1180,7 +1512,7 @@ def test_a_kit_service_that_hangs_on_its_list_is_given_up_on_at_the_start_and_at
 ) -> None:
     with listing_service(era=era) as service:
         service.listing = 'hangs'
-        kit = KitService(service.url, service='fam', notes=Notes(tmp_path / 'key.pem'))
+        kit = KitService(service.url, service='fam', proofs=Proofs(tmp_path / 'key.pem'))
         kit.lists_within = AT_ONCE
         assert _ended(lambda: asyncio.run(kit.refresh())) is False
         first = _ended(lambda: _turns([kit.capability()], [], []))

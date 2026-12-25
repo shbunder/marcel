@@ -41,8 +41,8 @@ from marcel_agent.config import Settings
 from marcel_agent.connections import KIT, Copy, KitService
 from marcel_agent.family import Assistant
 from marcel_agent.job_runs import NEEDS_YOU
-from marcel_agent.notes import Notes
 from marcel_agent.outside import OUTSIDE_CONTENT
+from marcel_agent.proofs import Proofs
 from marcel_agent.summaries import SUMMARY_INSTRUCTIONS
 from tests.support.app_driver import start_marcel
 from tests.support.listing_service import Way, listing_service
@@ -559,7 +559,7 @@ def _connection(url: str, key: Path) -> KitService:
             | {f'marcel/{word}': said for word, said in more.items()},
         )
 
-    kit = KitService(url, service='fam', notes=Notes(key))
+    kit = KitService(url, service='fam', proofs=Proofs(key))
     group = {'id': 'weather', 'description': 'The weather', 'for': 'everyone'}
     kit.copy = Copy.of(
         {KIT: {'kit': 1, 'groups': [group]}},
@@ -590,7 +590,7 @@ async def test_a_tool_that_asks_by_itself_keeps_its_own_question_and_button_afte
             assert _asked(asked.output) == ['weather_change']
             [call] = asked.output.approvals
             assert asked.output.metadata[call.tool_call_id] == {
-                'question': 'Change the weather in Ghent?',
+                'question': 'Change the weather in “Ghent”?',
                 'button': 'Change',
             }
             assert 'tools/call' not in service.asked

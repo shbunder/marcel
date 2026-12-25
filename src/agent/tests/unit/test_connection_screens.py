@@ -17,7 +17,7 @@ import pytest
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
 from marcel_agent.connections import KitService, Relayed
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from tests.support.app_driver import AppDriver, start_marcel
 
 # Nobody listens here: marcel-agent's reading of the service's tools at the start finds it closed.
@@ -57,10 +57,10 @@ class StandIn:
             raise self.fails
         return httpx2.Response(self.status, content=self.content, headers={'Content-Type': 'application/json'})
 
-    def note(self, notes: Notes) -> dict[str, Any]:
-        """The claims of the one note sent, checked with marcel-agent's public key as the service checks them."""
+    def proof(self, proofs: Proofs) -> dict[str, Any]:
+        """The claims of the one proof sent, checked with marcel-agent's public key as the service checks them."""
         [request] = self.requests
-        [key] = notes.public_keys()['keys']
+        [key] = proofs.public_keys()['keys']
         scheme, _, token = request.headers['Authorization'].partition(' ')
         assert scheme == 'Bearer'
         return jwt.decode(token, jwt.PyJWK(key).key, algorithms=['EdDSA'], audience=SERVICE, issuer='marcel-agent')
@@ -73,8 +73,8 @@ def kit() -> StandIn:
 
 @pytest.fixture
 def marcel_with_a_kit(kit: StandIn) -> Generator[AppDriver]:
-    def service(notes: Notes) -> KitService:
-        return KitService(ADDRESS, service=SERVICE, notes=notes, transport=httpx2.MockTransport(kit))
+    def service(proofs: Proofs) -> KitService:
+        return KitService(ADDRESS, service=SERVICE, proofs=proofs, transport=httpx2.MockTransport(kit))
 
     with start_marcel(kit=service) as driver:
         yield driver
@@ -130,12 +130,12 @@ def test_the_services_answers_to_a_change_pass_through_with_their_status(
     ('method', 'path'), [('GET', '/connections'), *(('POST', f'/connections/vault/{action}') for action in CHANGES)]
 )
 @pytest.mark.parametrize(('member', 'headers', 'role'), [('ann', ANN, 'owner'), ('ben', BEN, 'member')])
-def test_each_request_carries_a_fresh_note_for_the_member_and_never_their_app_token(  # noqa: PLR0913 -- fixtures and parameters
+def test_each_request_carries_a_fresh_proof_for_the_member_and_never_their_app_token(  # noqa: PLR0913 -- fixtures and parameters
     marcel_with_a_kit: AppDriver, kit: StandIn, member: str, headers: dict[str, str], role: str, method: str, path: str
 ) -> None:
     marcel_with_a_kit.client.request(method, path, json={}, headers=headers)
 
-    claims = kit.note(marcel_with_a_kit.notes)
+    claims = kit.proof(marcel_with_a_kit.proofs)
     assert {key: claims[key] for key in ('sub', 'role', 'aud', 'iss')} == {
         'sub': member,
         'role': role,
@@ -167,7 +167,7 @@ def test_the_services_origin_is_the_scheme_host_and_port_of_its_mcp_address(
     kit: StandIn, tmp_path: Path, address: str, asked: str
 ) -> None:
     service = KitService(
-        address, service=SERVICE, notes=Notes(tmp_path / 'key.pem'), transport=httpx2.MockTransport(kit)
+        address, service=SERVICE, proofs=Proofs(tmp_path / 'key.pem'), transport=httpx2.MockTransport(kit)
     )
 
     relayed = asyncio.run(service.screens('/connections', member='ann', role='owner'))
@@ -320,7 +320,7 @@ def test_a_service_that_does_not_answer_in_time_is_said_plainly_and_logged(
     assert 'p4ss' not in caplog.text
 
 
-@pytest.mark.parametrize('status', [401, 302, 405, 409, 500, 502, 503])
+@pytest.mark.parametrize('status', [401, 302, 405, 409, 501, 502, 503])
 def test_an_answer_the_app_was_not_promised_becomes_a_plain_sentence_and_is_logged(
     marcel_with_a_kit: AppDriver, kit: StandIn, caplog: pytest.LogCaptureFixture, status: int
 ) -> None:
@@ -333,6 +333,40 @@ def test_an_answer_the_app_was_not_promised_becomes_a_plain_sentence_and_is_logg
     assert (response.status_code, response.json()) == (503, {'error': CANNOT_USE})
     [logged] = [record for record in caplog.records if record.name == 'marcel_agent.connections']
     assert logged.getMessage() == f'{SERVICE} answered GET /connections with {status}'
+
+
+KEY_CHANGED = (
+    "The service cannot read its kept sign-ins: the service's key changed. "
+    'The owner needs to set it back, or everyone signs in again.'
+)
+
+
+@pytest.mark.parametrize(
+    ('method', 'path'), [('GET', '/connections'), *(('POST', f'/connections/vault/{action}') for action in CHANGES)]
+)
+def test_the_services_word_that_its_key_changed_reaches_the_app_as_it_is(
+    marcel_with_a_kit: AppDriver, kit: StandIn, method: str, path: str
+) -> None:
+    kit.status = 500
+    kit.content = json.dumps({'error': KEY_CHANGED}).encode()
+
+    response = marcel_with_a_kit.client.request(method, path, json={'values': {}}, headers=BEN)
+
+    assert (response.status_code, response.json()) == (500, {'error': KEY_CHANGED})
+
+
+@pytest.mark.parametrize(
+    'content', [b'Internal Server Error', b'', b'\xff', b'["error"]', b'{"detail": "x"}', b'{"error": 7}']
+)
+def test_a_service_that_crashes_without_a_sentence_for_the_app_gave_an_answer_marcel_cannot_use(
+    marcel_with_a_kit: AppDriver, kit: StandIn, content: bytes
+) -> None:
+    kit.status = 500
+    kit.content = content
+
+    response = marcel_with_a_kit.client.get('/connections', headers=ANN)
+
+    assert (response.status_code, response.json()) == (503, {'error': CANNOT_USE})
 
 
 # Out of the model's sight.

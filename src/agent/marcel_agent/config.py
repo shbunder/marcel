@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     # The family's connection service, built with the connection kit (ADR-016). Marcel knows this
     # address and nothing else about connections.
     connections_url: str = 'http://localhost:7430/mcp'
-    # The name it was built with (serve('<name>', ...)). Marcel sends it a signed note naming the
+    # The name it was built with (serve('<name>', ...)). Marcel sends it a signed proof naming the
     # member on every call, for that name.
     connections_service: str = ''
     # Apple's push service (PUSH-1): the key's id and the developer team's id, from the Apple developer
