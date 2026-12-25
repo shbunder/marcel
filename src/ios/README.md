@@ -134,6 +134,14 @@ tells WidgetKit to draw again. A phone that is not paired shows the stand-in and
 Screen widget", under "On this phone", that opens a short screen with the widget and the three steps to add it. Adding
 it is up to the person: iOS lets no app do that.
 
+**"Ask Marcel" for Siri, Shortcuts and the Action button (MAR-235).** An App Intent, `AskMarcelIntent` in
+`Marcel/App`, with one text, the question. Siri offers it without any set-up ("Ask Marcel", "Message Marcel", "Tell
+Marcel", through `MarcelShortcuts`) and asks "What do you want to ask?"; the Action button runs it once the person picks
+it under Shortcut. It opens the app and leaves the words in `AskInbox` (MarcelChat). The conversation takes them as
+soon as it shows, after pairing and Face ID too: it closes whatever sheet or screen was open and puts them in the
+message box, keyboard up, after anything already typed there. Nothing is sent by itself: the member sees what Siri heard
+and taps send.
+
 **The member's avatar is everywhere:** the conversation, the sheet, the lock, and the cover in the app switcher. Its two
 colours are the app's colours. `.memberAvatar(_:)` in `RootView` sets both, once. Until one is picked, and for an avatar this
 version cannot read, it is the stand-in: two square eyes on gold.

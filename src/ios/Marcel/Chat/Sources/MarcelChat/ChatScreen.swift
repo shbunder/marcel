@@ -14,6 +14,8 @@ public struct ChatScreen: View {
     var connections: ConnectionsModel?
     /// The member's own assistant, for Settings behind the avatar.
     var yours: YourMarcelModel
+    /// Where "Ask Marcel" (Siri, Shortcuts, the Action button) leaves what was said, for the message box (MAR-235).
+    var inbox: AskInbox
     var disconnect: () -> Void
 
     /// The full screens behind the sheet.
@@ -46,11 +48,13 @@ public struct ChatScreen: View {
     private static let end = "chat.end"
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, inbox: AskInbox = .shared, showsSheet: Bool = false,
+                disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.inbox = inbox
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
@@ -102,6 +106,15 @@ public struct ChatScreen: View {
                 .onOpenURL(perform: openedFromWidget)
             }
             .onOpenURL(perform: openedFromWidget)
+            .onChange(of: inbox.asked, initial: true) { askedMarcel() }
+    }
+
+    /// "Ask Marcel" opened the app: the conversation comes to the front with what was said in the message box, the
+    /// keyboard up so it can be changed before it is sent.
+    private func askedMarcel() {
+        guard inbox.deliver(to: model) else { return }
+        (showsSheet, place, opens) = (false, nil, nil)
+        typing = true
     }
 
     /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
