@@ -10,13 +10,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.models.test import TestModel
 
 from marcel_agent import cut_off
 from marcel_agent.config import Settings
 from marcel_agent.cut_off import CUT_OFF, RUNNING, cut_off_in
 from marcel_agent.history import for_the_app, with_waiting_cut_offs
 from tests.support import app_driver
-from tests.support.app_driver import AppDriver, start_marcel, turn_body
+from tests.support.app_driver import AppDriver, events_in, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 PHONE = 'a1' * 32
@@ -143,7 +144,7 @@ def test_a_turn_saved_just_before_the_stop_gets_no_line(
     marcel: AppDriver, settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Killed between the save and the turn's end."""
-    monkeypatch.setattr(cut_off.CutOffTurns, 'ended', lambda *_: None)
+    monkeypatch.setattr(cut_off.CutOffTurns, 'ended', lambda *_, **__: None)
     marcel.say('ann', 'Hello')
     assert len(kept(tmp_path)) == 1
 
@@ -450,9 +451,242 @@ def test_a_reply_that_breaks_off_with_an_error_has_ended(marcel: AppDriver, tmp_
     assert kept(tmp_path) == []
 
 
-def test_a_side_chat_leaves_no_trace_of_its_turns(marcel: AppDriver, tmp_path: Path) -> None:
-    marcel.say_on_the_side('ann', marcel.start_side_chat('ann'), 'Hello')
-    assert not (tmp_path / 'ann' / RUNNING).exists()
+def side_chat(marcel: AppDriver, side: str) -> list[tuple[str, str]]:
+    """Who said what in a side chat, as the app is given it."""
+    given = marcel.client.get(f'/side-chats/{side}', headers=ANN)
+    assert given.status_code == 200, given.text
+    return [
+        (message['role'], message['content']['text'] if message['role'] == 'activity' else message.get('content', ''))
+        for message in given.json()['messages']
+    ]
+
+
+def cut_off_on_the_side(marcel: AppDriver, side: str, body: dict[str, Any]) -> None:
+    """Send a turn in a side chat that is still being answered when the test goes on."""
+    marcel.model.hold()
+    with marcel.client.stream('POST', f'/side-chats/{side}/agent', json=body, headers=ANN) as reply:
+        assert reply.status_code == 200, reply.read()
+        for piece in reply.iter_text():
+            if 'TEXT_MESSAGE_CONTENT' in piece:
+                break
+
+
+@pytest.mark.parametrize('stopped', ['killed', 'stopped'])
+def test_a_side_chats_reply_cut_off_by_a_restart_is_told_once_there_and_nowhere_else(
+    settings: Settings, stopped: str, tmp_path: Path
+) -> None:
+    with ExitStack() as before:
+        marcel = before.enter_context(start_marcel(settings))
+        side = marcel.start_side_chat('ann')
+        marcel.say_on_the_side('ann', side, 'Hello')
+        body = turn_body('Book the plumber')
+        cut_off_on_the_side(marcel, side, body)
+        if stopped == 'stopped':
+            before.close()
+
+        with start_marcel(settings) as restarted:
+            phone(restarted)
+            restarted.look_at_the_cut_offs()
+            *earlier, asked, (role, line) = side_chat(restarted, side)
+            assert [who for who, _ in earlier] == ['user', 'assistant']
+            assert asked == ('user', 'Book the plumber')
+            assert role == 'activity'
+            assert LINE.fullmatch(line)
+            assert loaded(restarted)['messages'] == []
+            assert restarted.pushed == []
+            assert kept(tmp_path) == []
+
+            # The app finds the message under the id it gave it, and it is not carried out a second time.
+            given = restarted.client.get(f'/side-chats/{side}', headers=ANN).json()
+            [sent] = body['messages']  # type: ignore[misc]
+            assert given['messages'][2]['id'] == sent['id']
+            again = restarted.client.post(f'/side-chats/{side}/agent', json=body, headers=ANN)
+            assert again.status_code == 409
+
+            assert restarted.say_on_the_side('ann', side, 'Was it done?') == 'Heard 3. Last: Was it done?'
+            assert line in str(restarted.model.sent[-1][1])
+
+        before.close()
+        with start_marcel(settings) as once_more:
+            once_more.look_at_the_cut_offs()
+            said = side_chat(once_more, side)
+            assert [text for _, text in said].count(line) == 1
+            assert [text for _, text in said].count('Book the plumber') == 1
+            assert loaded(once_more)['messages'] == []
+
+
+def test_the_message_kept_in_a_side_chat_has_the_time_it_was_sent(marcel: AppDriver, settings: Settings) -> None:
+    side = marcel.start_side_chat('ann')
+    before = datetime.now(UTC)
+    cut_off_on_the_side(marcel, side, turn_body('Hello'))
+    after = datetime.now(UTC)
+
+    with start_marcel(settings) as restarted:
+        given = restarted.client.get(f'/side-chats/{side}', headers=ANN).json()
+        asked = given['messages'][0]
+        assert before <= datetime.fromisoformat(given['times'][asked['id']]) <= after
+
+
+def test_every_message_a_cut_off_side_turn_answered_is_kept_by_its_words(marcel: AppDriver, settings: Settings) -> None:
+    """One sent along from a turn that failed, one in pieces, one without words."""
+    side = marcel.start_side_chat('ann')
+    body = turn_body('First')
+    body['messages'] = [
+        {'id': 'a', 'role': 'user', 'content': 'First'},
+        {'id': 'b', 'role': 'user', 'content': '  '},
+        {'id': 'c', 'role': 'user', 'content': [{'type': 'text', 'text': 'Then'}, {'type': 'text', 'text': 'this'}]},
+    ]
+    cut_off_on_the_side(marcel, side, body)
+
+    with start_marcel(settings) as restarted:
+        assert side_chat(restarted, side)[:-1] == [('user', 'First'), ('user', 'Then this')]
+
+
+def test_the_conversation_and_a_side_chat_cut_off_together_each_get_their_own_line(
+    marcel: AppDriver, settings: Settings, tmp_path: Path
+) -> None:
+    side = marcel.start_side_chat('ann')
+    marcel.say_and_lose_the_connection('ann', 'Book the plumber', marcel_finishes=False)
+    cut_off_on_the_side(marcel, side, turn_body('Quick question'))
+    assert [turn['side_chat'] for turn in kept(tmp_path)] == [None, side]
+
+    with start_marcel(settings) as restarted:
+        phone(restarted)
+        # A message in the side chat does not show the line in the conversation: the phone is still told.
+        restarted.say_on_the_side('ann', side, 'Hello?')
+        restarted.look_at_the_cut_offs()
+        assert told(restarted) == [CUT_OFF]
+        assert [who for who, _ in side_chat(restarted, side)] == ['user', 'activity', 'user', 'assistant']
+        assert len(lines(restarted)) == 1
+        assert kept(tmp_path) == []
+
+
+def test_a_side_turn_with_the_same_id_as_one_of_the_conversation_ends_on_its_own(
+    marcel: AppDriver, tmp_path: Path
+) -> None:
+    turns = marcel.server.state.cut_off
+    marcel.say('ann', 'Hello')
+    turns.begin('ann', 'r')
+    turns.begin('ann', 'r', side_chat='s')
+    turns.ended('ann', 'r', side_chat='s')
+    assert [(turn['run'], turn['side_chat']) for turn in kept(tmp_path)] == [('r', None)]
+
+
+@pytest.mark.parametrize('breaks', [False, True], ids=['answered', 'failed'])
+def test_a_side_turn_that_ended_leaves_nothing_behind(
+    marcel: AppDriver, settings: Settings, tmp_path: Path, breaks: bool
+) -> None:
+    side = marcel.start_side_chat('ann')
+    if breaks:
+        marcel.model.break_next_reply()
+    marcel.post_side_turn(side, 'Hello', token='ann-app-token')
+    assert kept(tmp_path) == []
+
+    with start_marcel(settings) as restarted:
+        assert 'activity' not in [who for who, _ in side_chat(restarted, side)]
+
+
+def test_a_side_turn_saved_just_before_the_stop_gets_no_line(
+    marcel: AppDriver, settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cut_off.CutOffTurns, 'ended', lambda *_, **__: None)
+    side = marcel.start_side_chat('ann')
+    marcel.say_on_the_side('ann', side, 'Hello')
+    assert len(kept(tmp_path)) == 1
+
+    with start_marcel(settings) as restarted:
+        assert [who for who, _ in side_chat(restarted, side)] == ['user', 'assistant']
+        assert kept(tmp_path) == []
+
+
+def ask_on_the_side(marcel: AppDriver, side: str) -> str:
+    """Have Marcel ask in a side chat whether it may send a mail. Returns the question's id."""
+    side_model = TestModel(call_tools=['send_mail'])
+    with marcel.agent.override(model=side_model):
+        response = marcel.post_side_turn(side, 'Mail the plumber', token='ann-app-token')
+    [question] = events_in(response.text)[-1]['outcome']['interrupts']
+    return question['id']
+
+
+def test_while_a_question_is_open_in_a_side_chat_the_message_and_line_are_shown_and_stored_later(
+    marcel: AppDriver, settings: Settings, tmp_path: Path
+) -> None:
+    side = marcel.start_side_chat('ann')
+    ask_on_the_side(marcel, side)
+    before = side_chat(marcel, side)
+    turn = {'run': 'r', 'at': '2026-12-13T09:00:00Z', 'cut_off': True, 'told': True, 'side_chat': side}
+    said = [{'id': 'm', 'text': 'Any news?'}]
+    (tmp_path / 'ann' / RUNNING).write_text(json.dumps([{**turn, 'said': said}]))
+
+    with start_marcel(settings) as restarted:
+        restarted.look_at_the_cut_offs()
+        shown = side_chat(restarted, side)
+        assert shown[: len(before)] == before
+        assert shown[len(before)] == ('user', 'Any news?')
+        assert LINE.fullmatch(shown[-1][1])
+        assert len(shown) == len(before) + 2
+        given = restarted.client.get(f'/side-chats/{side}', headers=ANN).json()
+        assert datetime.fromisoformat(given['times']['m']) == datetime(2026, 12, 13, 9, tzinfo=UTC)
+        assert loaded(restarted)['messages'] == []
+        assert len(kept(tmp_path)) == 1
+
+        restarted.say_on_the_side('ann', side, 'Never mind')
+        restarted.look_at_the_cut_offs()
+        assert kept(tmp_path) == []
+        assert side_chat(restarted, side)[-2:] == shown[-2:]
+
+
+def test_a_line_waits_while_its_side_chat_is_answering_and_holds_up_no_other(marcel: AppDriver, tmp_path: Path) -> None:
+    marcel.say('ann', 'Hello')
+    side = marcel.start_side_chat('ann')
+    cut_off_on_the_side(marcel, side, turn_body('Swimming'))
+    turn = {'run': 'r', 'at': '2026-12-13T09:00:00Z', 'cut_off': True, 'told': True}
+    (tmp_path / 'ann' / RUNNING).write_text(json.dumps([{**turn, 'side_chat': side}, {**turn, 'run': 'q'}]))
+
+    marcel.look_at_the_cut_offs()
+    assert [waits['side_chat'] for waits in kept(tmp_path)] == [side]
+    assert len(stored(marcel)) == 1
+
+
+def test_no_side_turn_starts_while_its_line_is_added(
+    marcel: AppDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    side = marcel.start_side_chat('ann')
+    turn = {'run': 'r', 'at': '2026-12-13T09:00:00Z', 'cut_off': True, 'told': True, 'side_chat': side}
+    (tmp_path / 'ann' / RUNNING).write_text(json.dumps([turn]))
+    turns, real, busy = marcel.server.state.cut_off.side_turns, cut_off.CutOffTurns._add_lines, []
+
+    async def watched(*args: Any) -> bool:
+        busy.append(turns.running(side))
+        return await real(*args)
+
+    monkeypatch.setattr(cut_off.CutOffTurns, '_add_lines', watched)
+    marcel.look_at_the_cut_offs()
+    assert (busy, turns.running(side)) == ([True], False)
+
+
+def test_a_deleted_side_chat_does_not_come_back_for_its_line(marcel: AppDriver, tmp_path: Path) -> None:
+    side = marcel.start_side_chat('ann')
+    turn = {'run': 'r', 'at': '2026-12-13T09:00:00Z', 'cut_off': True, 'told': True, 'side_chat': side}
+    (tmp_path / 'ann' / RUNNING).write_text(json.dumps([turn]))
+    assert marcel.client.delete(f'/side-chats/{side}', headers=ANN).status_code == 204
+
+    marcel.look_at_the_cut_offs()
+    portal = marcel.client.portal
+    assert portal is not None
+    assert portal.call(marcel.conversations.of('ann').load, side) is None
+    assert kept(tmp_path) == []
+
+
+@pytest.mark.parametrize('damage', ['{"text": "my secret"', '[{"run": 1, "said": [{"text": "my secret"}]}]'])
+def test_a_damaged_file_puts_no_words_of_the_member_in_the_log(
+    marcel: AppDriver, tmp_path: Path, caplog: pytest.LogCaptureFixture, damage: str
+) -> None:
+    marcel.say('ann', 'Hello')
+    (tmp_path / 'ann' / RUNNING).write_text(damage)
+    assert marcel.server.state.cut_off.waiting('ann') == []
+    logged(caplog, tmp_path, 'cannot be read, so no turn in it is told as cut off')
+    assert 'my secret' not in caplog.text
 
 
 def test_a_line_added_while_the_conversation_was_read_is_shown_once() -> None:

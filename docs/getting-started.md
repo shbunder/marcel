@@ -101,6 +101,7 @@ If `make check` passes, your setup works. The checks never call a real model, so
    - A restart ends a turn that is still running, and nothing of it is kept. At the next start the
      member's conversation gets one line saying the reply was cut off and that what was asked may or may
      not have been done. The phone is told if the app does not load the conversation within half a minute.
+     A side chat gets the same line, after the member's message, and the phone is not told.
 
 6. Load the conversation so far, as the app does when it starts.
 
