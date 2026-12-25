@@ -165,16 +165,18 @@ def test_a_change_with_no_ticket_in_its_commits_says_so(repo: Repo, capsys: pyte
 def test_a_planted_bug_in_a_file_that_was_not_reached_is_named_as_that_file(
     repo: Repo, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """MAR-327: plant.py names the file from the package's folder, and git knows it from the top of the repository."""
     landed_on_next(repo)
 
-    run_prove(
+    code = run_prove(
         repo.folder,
-        Planter(passed=False, printed='  src/agent/marcel_agent/one.py: the planting did not get to this file\n'),
+        Planter(passed=False, printed='  marcel_agent/one.py: the planting did not get to this file\n'),
     )
 
+    assert code == 1
     assert (
-        'Not caught: src/agent/marcel_agent/one.py (the planting did not get to this file) '
-        'in src/agent/marcel_agent/one.py' in capsys.readouterr().out
+        'Not caught: marcel_agent/one.py (the planting did not get to this file) '
+        'in src/agent/marcel_agent/one.py. Changed by: MAR-7\n' in capsys.readouterr().out
     )
 
 
@@ -208,14 +210,11 @@ def test_main_runs_the_proof_from_the_folder_it_is_started_in(
     assert 'Nothing new on next' in capsys.readouterr().out
 
 
-def test_file_of_reads_a_bugs_module_name_and_leaves_a_path_alone() -> None:
+def test_file_of_reads_a_bugs_module_name_and_puts_the_package_before_a_file() -> None:
     assert file_of('src/agent', 'marcel_agent.api.x_ask__mutmut_1') == 'src/agent/marcel_agent/api.py'
     assert file_of('src/agent', 'marcel_agent.api.xǁFooǁbar__mutmut_1') == 'src/agent/marcel_agent/api.py'
     assert file_of('src/kit', 'marcel_kit.serve.xǁServeǁrun__mutmut_12') == 'src/kit/marcel_kit/serve.py'
-    assert (
-        file_of('src/kit', 'src/kit/marcel_kit/serve.py: did not get there')
-        == 'src/kit/marcel_kit/serve.py: did not get there'
-    )
+    assert file_of('src/kit', 'marcel_kit/serve.py') == 'src/kit/marcel_kit/serve.py'
 
 
 def test_tickets_are_read_from_commit_messages_not_from_merges(repo: Repo) -> None:
