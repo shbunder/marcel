@@ -1,4 +1,4 @@
-"""MAR-192: the numbers of the comparison, from `.quality/feelings/runs.jsonl`.
+"""MAR-192: the numbers of the comparison, from the runs kept beside it.
 
 cd src/agent && uv run python -m tests.evals.feelings.sums
 """
@@ -107,7 +107,7 @@ def the_way(rows: Iterable[Row], way: str) -> str:
 
 
 def main() -> None:
-    rows = [json.loads(line) for line in Path('.quality/feelings/runs.jsonl').read_text().splitlines()]
+    rows = [json.loads(line) for line in (Path(__file__).parent / 'kept' / 'runs.jsonl').read_text().splitlines()]
     sys.stdout.write('\n\n'.join(the_way(rows, way) for way in WAYS) + '\n\n')
     for row in rows:
         if row['task'] == 'stored':
