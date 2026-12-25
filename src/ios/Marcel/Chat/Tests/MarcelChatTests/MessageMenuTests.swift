@@ -62,7 +62,7 @@ final class MessageMenuTests: XCTestCase {
 
     /// The member's own message offers the same two, on its one element.
     func testAMembersMessageOffersCopyAndShare() {
-        let found = VoiceOverTree.elements(of: UserBubble(text: "Can you check the bins?", look: .pinkGiraffe))
+        let found = VoiceOverTree.elements(of: UserBubble(text: "Can you check the bins?", look: .standIn))
         XCTAssertEqual(found.map(\.label), ["You said: Can you check the bins?"], "\(found)")
         XCTAssertEqual(Set(found.first?.actions ?? []), ["Copy", "Share"], "\(found)")
     }

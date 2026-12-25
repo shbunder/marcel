@@ -28,13 +28,15 @@ struct UserBubble: View {
     var body: some View {
         HStack {
             Spacer(minLength: 64)
+            // The menu sits on the bubble, not the whole row, so its preview is the bubble in its own shape.
             ChatBubble(text, look: look)
+                .contentShape(.contextMenuPreview, ChatBubbleShape())
+                .modifier(MessageMenu(text: text, sharing: $sharing))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("You said: \(text)")
         .modifier(MessageActions(text: text, share: { sharing = true }))
-        .modifier(MessageMenu(text: text, sharing: $sharing))
     }
 }
 
