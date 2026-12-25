@@ -37,7 +37,6 @@ from pydantic_ai.messages import (
     ModelResponse,
     ToolCallPart,
     ToolReturnPart,
-    UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestContext, parse_model_id
 from pydantic_ai.models.anthropic import AnthropicCompaction
