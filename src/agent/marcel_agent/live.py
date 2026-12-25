@@ -57,8 +57,10 @@ class Live:
         self._open += 1
         try:
             loop = asyncio.get_running_loop()
-            sent: int | None = None
-            quiet_since = loop.time()
+            # Not mutated: whatever is no number is unlike the first one read. MAR-303.
+            sent: int | None = None  # pragma: no mutate
+            # Not mutated: the first number read is always told, and that sets this before it is looked at. MAR-303.
+            quiet_since = loop.time()  # pragma: no mutate
             while not self._closing.is_set() and self._still_theirs(member.id, app_token):
                 number = await asyncio.to_thread(self._latest_number, member.id)
                 if number != sent:

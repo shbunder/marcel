@@ -141,6 +141,9 @@ source_paths = ["marcel_agent"]
 # The tests import `factory` (the landing and planting scripts), so it is copied beside the planted bugs, as
 # the kit copies its example service. Not planted in: nothing in it is mutated.
 also_copy = ["factory"]
+# This one file tests the real-model checks, not the product, but it goes through nearly all of marcel-agent,
+# slowly, so every planted bug sat through its tests (MAR-303). `make check` still runs it.
+pytest_add_cli_args_test_selection = ["--ignore=tests/pair/test_evals_with_the_made_up_family.py"]
 # The tests start threads (web test client, SQLite). Forking a process that has threads is
 # unreliable on a Mac, so each planted bug runs in a worker forked from a clean helper process.
 process_isolation = "forkserver"
