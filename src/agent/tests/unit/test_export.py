@@ -26,6 +26,7 @@ from pydantic_ai.messages import (
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent import export as export_module
+from marcel_agent.cut_off import CutOffPart
 from marcel_agent.export import ExportError, as_markdown, export, main
 from marcel_agent.job_runs import JobNotePart
 from marcel_agent.pictures import picture_line
@@ -211,6 +212,12 @@ def test_a_note_from_a_side_chat_and_what_a_job_answered_are_quoted() -> None:
         '>\n'
         '> The bins go out tonight.\n'
     )
+
+
+def test_the_line_about_a_reply_that_was_cut_off_is_quoted() -> None:
+    line = CutOffPart(content='It was cut off.', source=ModelSource('any'), run='r')
+
+    assert written(ModelRequest(parts=[line], timestamp=SIX_PM)).endswith('2026\n\n> It was cut off.\n')
 
 
 def test_a_note_from_a_side_chat_that_had_no_name_yet_says_so() -> None:

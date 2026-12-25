@@ -67,6 +67,12 @@ phones; the image ends their connections after five seconds (`--timeout-graceful
 A message that arrives twice (the same ids) is not answered twice. A second `POST /agent` while the
 previous turn is still running is refused.
 
+A turn that a restart of marcel-agent cuts off is gone, with the member's message. From the next start the
+conversation ends with one line that says so: an `activity` message of type `job_note` whose `content` has only
+`text` (a job's own note also has `instruction`). While the conversation waits for the member's answer to a
+question, the line is only in the newest page (`GET /conversation` without `after`), and gets its place in the
+conversation later, under another id. The phone is told when the app loads neither within half a minute.
+
 A turn that runs past its time limit (15 minutes unless the owner set another) is ended, and the stream
 says so. A member at the daily spending limit is stopped before the model is called. A turn that fails
 is reported in the stream with one plain sentence the member reads. The error codes the app reads are
@@ -97,6 +103,13 @@ wide, is shown. The answer forbids a browser to run anything in it (`Content-Sec
 left out stays as it was. It answers with the assistant as it is now. A name that is empty, too long,
 or has `<` or `>` in it gets `422`.
 
+`POST /assistant/introduction`, with no body, starts the member's conversation with their assistant's introduction
+(MAR-6): two lines in fixed words, in the assistant's name, written by the server with no model call. The second line
+offers one thing: the first of the member's connections that is on, or, with none (or no connection service), a
+pointer to Connections. It answers `201` with the message as `GET /conversation` shows it from then on (an
+`assistant` message). A conversation that holds anything already, or is being answered, gets nothing: `204`. So it
+is written once. The app asks for it when "Create your Marcel" is done. The model reads it as its own introduction.
+
 ## Side chats
 
 A member's side chats (ADR-017). Each is shown as `{"id", "title", "updated"}`; `title` is `null` until
@@ -114,6 +127,12 @@ its first message.
 
 A side chat that is not the member's own, another member's included, gets `404` with
 `{"detail": "There is no side chat with that id."}`.
+
+A turn in a side chat that a restart of marcel-agent cuts off is told in that side chat only, never in the
+conversation or on the phone. The member's message is kept there, under the id the app gave it and without any
+pictures or files, and after it comes the same line as in [the conversation](#the-conversation). While the side
+chat waits for the member's answer to a question, both are at the end of `GET /side-chats/<id>`, and get their
+place later.
 
 ## Connections
 

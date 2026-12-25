@@ -15,7 +15,8 @@ The decision record ADR-008 (quality gates, in Kairos) explains how the set was 
 | **Layering rules** (import-linter) | Modules import only what they are allowed to | No rule broken | `make check` |
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all`; in changed files only, `make land` |
 
-This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute.
+This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute,
+plus the wait for its turn (below).
 `make check-all` adds mutation testing on every file of the product (`marcel_agent`, and the kit below),
 which takes an hour or more. Planted bugs go only into the product: the landing scripts in
 `src/agent/factory` and the made-up family in `src/kit/made_up_family` are tools, so no bug is planted
@@ -26,6 +27,20 @@ in them. Their tests still run, and they still count in the coverage floor of 95
 it costs nothing and needs no key, but it goes through the code only those families use: two copies of
 the conversation, and Marcel's own summaries. Tests about Marcel's default settings ignore the model
 named in the shell, so they pass both ways.
+
+### One test run at a time
+
+Sessions that share a computer slow each other's tests down until they run out of time. So
+`make -C src/agent test`, and all that calls it, waits while another copy of the code runs these tests, and
+says in one line which one and since when (MAR-319). The turn is a lock on
+`~/.local/state/marcel/agent-tests.turn`. The system frees it when a run ends, also when it was killed; there is
+nothing to clean up. If a run hangs, stop the process that the line names.
+
+- A landing takes a turn for each of its two test runs (`test` and `other-provider`), like anybody else, and
+  holds none in between. No test run waits for a landing's own lock, so the two cannot block each other.
+- A planted-bug run (`make mutation`, `make prove`) takes no turn. It can take hours, so it neither waits nor
+  makes others wait.
+- A run started inside a run has its turn already. `uv run pytest <one file>` and the kit's tests take none.
 
 ### The connection kit
 
@@ -163,6 +178,9 @@ Sometimes the mutation tool marks a planted bug as "suspicious", which means tha
 failed. `make mutation` runs those again separately and reports that it did. If a bug is suspicious
 twice, the gate fails.
 
+A run that ended early, or was repeated for some files only, leaves planted bugs that were never tried.
+The gate fails then too and says how many. Run `make mutation` again to try them all.
+
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
 above and a ticket key from Kairos.
 
@@ -172,7 +190,7 @@ above and a ticket key from Kairos.
   plain sentences. They go through the same endpoint the app uses. They belong to the owner:
   a coding agent changes them only when the owner asks, and never loosens one.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
-- **Real-model checks** (`tests/evals/`): forty-five tasks a member would expect of Marcel, run
+- **Real-model checks** (`tests/evals/`): fifty-nine tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
   the app's endpoint. Nine of them start in three weeks of a member's conversation
@@ -206,7 +224,17 @@ above and a ticket key from Kairos.
   The report gives one line per run: passed, failed (and which check), or stopped by the cap;
   its cost; and the tokens sent and read from the cache. It ends with how many tasks passed every
   one of their runs, which is what counts, and how many of those kept apart did. What Marcel said and did in each run
-  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. Answers vary, so `--times`
+  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. To see what got worse since the
+  last full run (every task, none stopped by the cap), which costs nothing:
+
+  ```sh
+  cd src/agent && uv run python -m tests.evals.compare
+  ```
+
+  It lists the tasks that passed every run last time and fail now, writes the whole comparison to
+  `summary.md` in the newest run's folder, and ends with 1 when a task got worse. `--last <folder>`
+  compares with a run kept elsewhere, such as in another copy of the code. Only runs made since this
+  command exists can be compared: the runner now ends each with a `run.json`. Answers vary, so `--times`
   runs each task more than once. It uses the models and the key marcel-agent itself would use
   (`ANTHROPIC_API_KEY`). The runner itself is tested with the scripted model
   (`tests/unit/test_evals.py`). Every other test uses a scripted stand-in model, so they are
