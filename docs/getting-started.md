@@ -98,6 +98,9 @@ If `make check` passes, your setup works. The checks never call a real model, so
      the member (`message`) and a code the app can act on (`code`): `took_too_long`,
      `daily_limit` or `failed`. The technical cause is only in the server's log.
    - Only the latest turn can be replayed. It is kept in memory, so restarting marcel-agent clears it.
+   - A restart ends a turn that is still running, and nothing of it is kept. At the next start the
+     member's conversation gets one line saying the reply was cut off and that what was asked may or may
+     not have been done. The phone is told if the app does not load the conversation within half a minute.
 
 6. Load the conversation so far, as the app does when it starts.
 
@@ -232,6 +235,7 @@ src/agent/
   marcel_agent/    the product
     api.py           the endpoints the app uses
     turns.py         keeps a turn going when the app's connection drops, and keeps the latest one
+    cut_off.py       tells the member of a reply that a restart cut off
     history.py       the conversation so far, in the form the app is handed it
     family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
     members.py       the owner's command for adding a member

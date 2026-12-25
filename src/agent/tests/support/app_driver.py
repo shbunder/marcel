@@ -192,6 +192,12 @@ class AppDriver:
         assert portal is not None
         portal.call(self.server.state.tasks.look)
 
+    def look_at_the_cut_offs(self) -> None:
+        """What the server does every minute: tell what could not be told yet of turns a restart cut off."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(_within_five_seconds, self.server.state.cut_off.look)
+
     def apple_forgets(self, address: str) -> None:
         """Apple no longer knows this phone's address, as when the app was deleted."""
         self.apple.gone.add(address)
@@ -458,6 +464,9 @@ def start_marcel(
             # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
+            cut_off_shown_within=0,
+            # A test looks itself, with `look_at_the_cut_offs`.
+            look_at_cut_offs_every=None,
         ),
         family=family,
         notes=notes,

@@ -109,9 +109,10 @@ def _activity(kind: str, content: dict[str, Any], *, at: str) -> str:
         # A side chat is named after its first typed words; one sent from before it had any has no name.
         named = 'a side chat' if content['title'] is None else f'the side chat "{content["title"]}"'
         return _quoted(f'Sent from {named}{at}\n\n{content["text"]}')
-    if kind == 'job_note':
+    # Without an instruction it is the line about a turn that was cut off (BE-7).
+    if kind == 'job_note' and 'instruction' in content:
         return _quoted(f'Done for the job "{content["instruction"]}"{at}\n\n{content["text"]}')
-    # The last kind the app is handed in a conversation: a job added or cancelled (JOB_LINE).
+    # What is left is a line of its own: also a job added or cancelled (JOB_LINE).
     return _quoted(content['text'])
 
 
