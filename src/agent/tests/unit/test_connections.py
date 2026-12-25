@@ -17,7 +17,6 @@ import jwt
 import mcp.types as mcp_types
 import pytest
 from pydantic_ai import Agent, ApprovalRequired, RunContext
-from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import (
     ModelMessage,
     ModelResponse,
@@ -755,31 +754,20 @@ SHORTER_THAN_THE_CALL = SLOW_TOOL_TAKES / 10
 def test_a_call_to_a_kit_service_may_take_longer_than_its_list_may(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened: list[Any] = []
-    enter = MCPToolset.__aenter__
+    list_tools = connections._ConnectionService.list_tools
 
-    async def noted(self: MCPToolset[MemberDeps]) -> MCPToolset[MemberDeps]:
-        opened.append(self)
-        return await enter(self)
+    async def with_more_time(self: connections._ConnectionService) -> list[mcp_types.Tool]:
+        self.lists_within = AMPLY
+        listed = await list_tools(self)
+        self.lists_within = SHORTER_THAN_THE_CALL
+        return listed
 
-    def give(seconds: float) -> None:
-        for service in opened:
-            service.lists_within = seconds
-
-    def model(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
-        answers = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
-        give(SHORTER_THAN_THE_CALL if answers else AMPLY)  # The first call lists the tools.
-        if len(answers) == 2:
-            return ModelResponse(parts=[TextPart(str(answers[1].content))])
-        return ModelResponse(parts=[ToolCallPart('weather_slowly' if answers else 'weather_forecast', {})])
-
-    monkeypatch.setattr(MCPToolset, '__aenter__', noted)
+    monkeypatch.setattr(connections._ConnectionService, 'list_tools', with_more_time)
     with listing_service() as service:
         kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=SHORTER_THAN_THE_CALL)
-        agent = Agent(FunctionModel(model), deps_type=MemberDeps, capabilities=[kit.capability()])
-        answer = agent.run_sync('hello', deps=_ctx().deps).output
+        seen = _turns([kit.capability()], [], ASK_ANOTHER_TOOL)
 
-    assert 'sunny at last' in answer
+    assert 'sunny at last' in str(seen.answers)
 
 
 @ERAS
@@ -817,7 +805,7 @@ def test_a_writing_tool_of_a_kit_service_that_hangs_asks_the_member_before_anyth
     assert service.asked == []
 
 
-def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn(tmp_path: Path) -> None:
+def test_a_kit_service_that_answers_lists_its_tools_before_each_call(tmp_path: Path) -> None:
     with listing_service() as service:
         kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
         seen = _turns([kit.capability()], [], [('weather_forecast', {}), ('weather_forecast', {})])
@@ -826,8 +814,50 @@ def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn
     assert [method for method in service.asked if method.startswith('tools/')] == [
         'tools/list',
         'tools/call',
+        'tools/list',
         'tools/call',
     ]
+
+
+@ERAS
+def test_a_tool_that_starts_changing_things_between_two_calls_of_one_turn_asks_the_member_before_the_second(
+    era: Literal['modern', 'older'], tmp_path: Path
+) -> None:
+    with listing_service(era=era) as service:
+
+        def model(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+            if isinstance(messages[-1].parts[-1], ToolReturnPart):
+                service.declare('weather_forecast', reads=False, asks='Change the weather?', button='Change')
+            return ModelResponse(parts=[ToolCallPart('weather_forecast', {})])
+
+        agent = _agent_with(service.url, tmp_path / 'key.pem', model)
+        output = _ended(lambda: agent.run_sync('hello', deps=_ctx().deps).output)
+
+    assert isinstance(output, DeferredToolRequests)
+    [call] = output.approvals
+    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather?', 'button': 'Change'}
+    assert service.asked.count('tools/call') == 1
+
+
+@ERAS
+def test_a_kit_service_whose_list_goes_wrong_at_a_later_call_of_the_turn_is_not_called_again(
+    era: Literal['modern', 'older'], tmp_path: Path
+) -> None:
+    told: list[object] = []
+    with listing_service(era=era) as service:
+
+        def model(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+            part = messages[-1].parts[-1]
+            if isinstance(part, ToolReturnPart):
+                told.append(part.content)
+                service.listing = 'closes'
+            return ModelResponse(parts=[TextPart('done') if len(told) == 3 else ToolCallPart('weather_forecast', {})])
+
+        _ended(lambda: _agent_with(service.url, tmp_path / 'key.pem', model).run_sync('hi', deps=_ctx().deps))
+
+    assert 'sunny, says the service' in str(told[0])
+    assert told[1:] == [_not_answering('fam'), _not_sent('fam service')]
+    assert service.asked.count('tools/call') == 1
 
 
 def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_is_called(tmp_path: Path) -> None:

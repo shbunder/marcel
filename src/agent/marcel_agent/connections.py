@@ -243,8 +243,6 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
         self._ask_first(name, tool_args, ctx, declared(tool.tool_def))
-        if not self.client.is_connected():
-            raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
         refusals = caller.refusals
         try:
@@ -450,9 +448,13 @@ class _Group(_ConnectionService):
     The service is opened at the first call."""
 
     def __init__(self, url: str, *, service: str, **settings: Any) -> None:
-        super().__init__(url, who=f'{service} service', **settings)
+        # Not kept by the library, so each call is judged by what the service says at that moment (MAR-296).
+        super().__init__(url, who=f'{service} service', cache_tools=False, **settings)
         self._url = url
         self._service = service
+        self._listed = False
+        """Whether it has given its list in this turn. A connection that is gone after that broke later, at a call
+        or at a next list; one that never gave a list is a service that does not answer."""
 
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
@@ -462,9 +464,13 @@ class _Group(_ConnectionService):
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
-            # The MCP library needs the list once per session, to check an answer, and would ask for it after
-            # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
+            if self._listed and not self.client.is_connected():
+                raise ToolFailed(call_not_sent(self._who))
+            # Asked for before every call. The MCP library needs the list too, to check an answer, and would
+            # ask for it after the call, without our limit. Asked for here, a service that hangs on it has not
+            # done anything yet.
             listed = await self.list_tools()
+            self._listed = True
         except Exception as error:
             if not _by_the_service(error):
                 raise
