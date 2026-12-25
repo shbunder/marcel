@@ -1,12 +1,12 @@
 """JOB-1: jobs on a schedule.
 
 A member asks ("remind me every Monday at 8 to put the bins out"), and Marcel keeps the job in the
-member's own folder, members/<id>/jobs.json, so it survives a restart. A job runs once, every day
-or every week, at a time on the clock where the family lives, so it keeps its hour when summer time
-starts or ends. A job missed while the server was down is due once when it is back, then keeps its
-time. The same file keeps what each started job did until it is in the member's conversation
-(JOB-2), and what the member's phone is still to be told of it (MAR-73). Running a job, and deciding
-when it is too late to run, is `job_runs.py`'s work; this module keeps the list.
+member's own folder, members/<id>/jobs.json, so it survives a restart. A job runs once, every day, every
+week or every weekday (Monday to Friday, MAR-213), at a time on the clock where the family lives, so it
+keeps its hour when summer time starts or ends. A job missed while the server was down is due once when
+it is back, then keeps its time. The same file keeps what each started job did until it is in the
+member's conversation (JOB-2), and what the member's phone is still to be told of it (MAR-73). Running a
+job, and deciding when it is too late to run, is `job_runs.py`'s work; this module keeps the list.
 
 A job can also be the whole family's (JOB-6). Those are in one file at the top of the data folder,
 family-jobs.json, in the same form. Only an owner adds or cancels one, which the job tools check, and it
@@ -32,10 +32,11 @@ MOST_JOBS = 20
 LONGEST_INSTRUCTION = 1000
 """Characters a job's instruction may have."""
 
-type Repeat = Literal['once', 'daily', 'weekly']
+type Repeat = Literal['once', 'daily', 'weekly', 'weekdays']
 
-_REPEATS: dict[str, Repeat] = {'once': 'once', 'daily': 'daily', 'weekly': 'weekly'}
-_STEP: dict[Repeat, timedelta] = {'daily': timedelta(days=1), 'weekly': timedelta(days=7)}
+_REPEATS: dict[str, Repeat] = {'once': 'once', 'daily': 'daily', 'weekly': 'weekly', 'weekdays': 'weekdays'}
+_DAY = timedelta(days=1)
+_STEP: dict[Repeat, timedelta] = {'daily': _DAY, 'weekly': 7 * _DAY, 'weekdays': _DAY}
 _FILE = 'jobs.json'
 
 FAMILY = '/family'
@@ -73,7 +74,7 @@ class Job:
         day = f'{self.at:%A} {self.at.day} {self.at:%B %Y}'
         if self.repeat == 'once':
             return f'once, on {day} at {self.at:%H:%M}'
-        every = 'day' if self.repeat == 'daily' else f'{self.at:%A}'
+        every = {'daily': 'day', 'weekdays': 'weekday'}.get(self.repeat, f'{self.at:%A}')
         return f'every {every} at {self.at:%H:%M}'
 
     def listed(self) -> str:
@@ -206,7 +207,9 @@ class Jobs:
         at = at.replace(tzinfo=None, second=0, microsecond=0)
         kind = _REPEATS.get(repeat)
         if kind is None:
-            raise JobRefusedError('A job runs once, daily or weekly.')
+            raise JobRefusedError('A job runs once, daily, weekly or on weekdays.')
+        if kind == 'weekdays':
+            at = _on_a_weekday(at)
         if len(instruction) > LONGEST_INSTRUCTION:
             raise JobRefusedError(f'Keep the instruction under {LONGEST_INSTRUCTION} characters.')
         now = self.now()
@@ -272,9 +275,7 @@ class Jobs:
             if kept.id != job.id:
                 moved.append(kept)
             elif kept.repeat != 'once':
-                # Its first time after now, in one step: however long the server was down.
-                step = _STEP[kept.repeat]
-                moved.append(replace(kept, at=kept.at + ((now - kept.at) // step + 1) * step))
+                moved.append(replace(kept, at=_next_time(kept, now)))
         # Whole, not cut short like a job's id: a note is known by it for as long as the conversation is kept,
         # and one taken for an earlier run's would be lost (MAR-39).
         run = f'run-{uuid.uuid4().hex}'
@@ -323,6 +324,20 @@ def _record(job: Job) -> dict[str, str]:
         # Only a job of the family says who added it.
         del record['by']
     return record
+
+
+def _next_time(job: Job, now: datetime) -> datetime:
+    """A repeating job's first time after `now`, in one step: however long the server was down."""
+    step = _STEP[job.repeat]
+    at = job.at + ((now - job.at) // step + 1) * step
+    return _on_a_weekday(at) if job.repeat == 'weekdays' else at
+
+
+def _on_a_weekday(at: datetime) -> datetime:
+    """`at` itself, or the Monday after it at the same hour when it is on a weekend."""
+    while at.isoweekday() > 5:
+        at += _DAY
+    return at
 
 
 def _utc_now() -> datetime:

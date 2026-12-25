@@ -74,6 +74,16 @@ def test_the_line_stays_in_the_conversation_the_app_loads(marcel: AppDriver) -> 
     assert lines_kept(marcel) == [('tool', ADDED)]
 
 
+def test_a_job_every_weekday_is_shown_as_every_weekday_in_the_conversation(marcel: AppDriver) -> None:
+    weekdays: Call = ('schedule_job', {'instruction': BINS, 'first_time': '2026-12-21 07:00', 'repeat': 'weekdays'})
+
+    events = asked(marcel, weekdays)
+
+    added = f'Job added: every weekday at 07:00, first on Monday 21 December 2026. {BINS}'
+    assert lines_in(events) == [added]
+    assert lines_kept(marcel) == [('tool', added)]
+
+
 def test_a_cancelled_job_is_shown_with_what_it_did(marcel: AppDriver) -> None:
     job = marcel.jobs.add('ann', BINS, datetime(2026, 12, 21, 8, 0), 'weekly')
 

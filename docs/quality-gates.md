@@ -175,7 +175,7 @@ above and a ticket key from Kairos.
   plain sentences. They go through the same endpoint the app uses. They belong to the owner:
   a coding agent changes them only when the owner asks, and never loosens one.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
-- **Real-model checks** (`tests/evals/`): fifty-eight tasks a member would expect of Marcel, run
+- **Real-model checks** (`tests/evals/`): fifty-nine tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
   the app's endpoint. Nine of them start in three weeks of a member's conversation

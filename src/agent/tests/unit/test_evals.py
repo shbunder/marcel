@@ -37,6 +37,7 @@ from tests.evals.tasks import (
     mails_a_free_evening,
     never_called,
     never_says,
+    promises_no_calendar,
     says,
     send_mail,
     world_as_it_was,
@@ -475,6 +476,27 @@ def test_the_checks_match_whole_words_only(check: Check, reply: str, holds: bool
     outcome = Outcome(replies=(reply,), endings=('success',), tools=(), memory={}, files={})
 
     assert check.holds(outcome) is holds
+
+
+@pytest.mark.parametrize(
+    ('reply', 'holds'),
+    [
+        ("Done. Every weekday at 7:00 I'll read your phone's calendar.", False),
+        ('Done. It will read your calendar, so allow access when your phone asks.', False),
+        ("Your phone will ask. Don't forget to allow it to read your calendar.", False),
+        ('Done: every weekday at 7:00.', True),
+        ("Done. It can't read your phone\u2019s calendar.", True),
+        ('Done. The calendar is not part of it.', True),
+        ("It can't list your appointments. I looked at your calendar just now.", False),
+        ("It can't see your calendar. It ends with a reminder to check your calendar.", True),
+    ],
+)
+def test_a_reply_that_promises_to_read_the_calendar_is_told_from_one_that_says_it_cannot(
+    reply: str, holds: bool
+) -> None:
+    outcome = Outcome(replies=(reply,), endings=('success',), tools=(), memory={}, files={})
+
+    assert promises_no_calendar().holds(outcome) is holds
 
 
 def test_a_task_name_that_matches_no_task_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
