@@ -1385,7 +1385,10 @@ async def test_a_tool_refused_on_older_values_leaves_the_newer_sign_in_on(keep: 
         gate.set()
 
     [answer] = answers
-    assert answer.is_error and 'has signed in again since' in str(answer.content)
+    assert answer.is_error
+    assert [part.text for part in answer.content] == [
+        'Slow refused the sign-in this call used, and ann has signed in again since. Nothing was done.'
+    ]
     assert keep.entry(ANN.member, 'slow')['values'] == {'username': 'ann-at-bank', 'password': 'new-password'}
     assert 'stopped' not in keep.entry(ANN.member, 'slow')
 
@@ -1417,21 +1420,33 @@ async def test_after_switching_off_a_refused_run_leaves_nothing_behind(keep: Kee
     assert not (keep.data / 'connectors' / 'slow' / hashlib.sha256(b'ann').hexdigest()).exists()
 
 
+@pytest.mark.parametrize(('unreadable', 'other'), [('ann', 'ben'), ('ben', 'ann')])
 async def test_one_unreadable_member_file_does_not_stop_the_others_tasks(
-    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
+    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture, unreadable: str, other: str
 ) -> None:
     await sign_in(keep, ANN)
     await sign_in(keep, BEN)
-    ben_file = keep.folder / hashlib.sha256(b'ben').hexdigest()
-    ben_file.write_bytes(b'')  # what a power cut can leave behind
+    broken = keep.folder / hashlib.sha256(unreadable.encode()).hexdigest()
+    broken.write_bytes(b'')  # what a power cut can leave behind
 
     with caplog.at_level(logging.ERROR, logger='marcel_kit'):
         async with up(keep, clock):
             pass
 
-    assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann'), runs_of('bank_fetch', 'ben')) == (1, 1, 0)
-    assert str(ben_file) in caplog.text
-    assert ben_file.read_bytes() == b''
+    assert (runs_of('news_refresh'), runs_of('bank_fetch', other), runs_of('bank_fetch', unreadable)) == (1, 1, 0)
+    assert str(broken) in caplog.text
+    assert broken.read_bytes() == b''
+
+
+async def test_a_file_that_is_no_members_does_not_stop_the_members_tasks(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN)
+    # What a Mac leaves in a folder it looked into. Its name comes before every member's.
+    (keep.folder / '.DS_Store').write_bytes(b'')
+
+    async with up(keep, clock):
+        pass
+
+    assert runs_of('bank_fetch', 'ann') == 1
 
 
 async def test_a_changed_key_is_noticed_and_overwrites_no_kept_file(keep: Keep, clock: StandInClock) -> None:

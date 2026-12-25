@@ -447,14 +447,17 @@ class _Group(_ConnectionService):
     """One group of the service, at the group's own address, built from the copy without connecting.
     The service is opened at the first call."""
 
+    _listed = False
+    """Whether it has given its list in this turn. A connection that is gone after that broke later, at a call
+    or at a next list; one that never gave a list is a service that does not answer."""
+
     def __init__(self, url: str, *, service: str, **settings: Any) -> None:
-        # Not kept by the library, so each call is judged by what the service says at that moment (MAR-296).
-        super().__init__(url, who=f'{service} service', cache_tools=False, **settings)
+        super().__init__(url, who=f'{service} service', **settings)
+        # The list is not kept by the library, so each call is judged by what the service says at that moment
+        # (MAR-296). The library only looks whether this is true, so no test can tell False from None. MAR-325.
+        self.cache_tools = False  # pragma: no mutate
         self._url = url
         self._service = service
-        self._listed = False
-        """Whether it has given its list in this turn. A connection that is gone after that broke later, at a call
-        or at a next list; one that never gave a list is a service that does not answer."""
 
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]

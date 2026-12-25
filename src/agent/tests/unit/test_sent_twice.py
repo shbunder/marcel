@@ -230,6 +230,18 @@ def test_the_same_yes_twice_sends_one_mail(marcel: AppDriver) -> None:
     assert again.text == first.text
 
 
+def test_the_same_no_twice_gets_the_reply_there_already_is(marcel: AppDriver) -> None:
+    """A no carries no message and is not kept as a yes is: only its run id tells that it was had before."""
+    no = _answer_body(marcel.ask_marcel_to_send_a_mail('ann'), {'approved': False})
+
+    first = _post(marcel, MAIN, no)
+    again = _post(marcel, MAIN, no)
+
+    assert events_in(first.text)[-1]['type'] == 'RUN_FINISHED'
+    assert (again.status_code, again.text) == (200, first.text)
+    assert marcel.outbox == []
+
+
 async def _breaks(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     """The model's service goes down after the mail went out."""
     raise RuntimeError('the model went away')
@@ -290,7 +302,11 @@ def test_a_yes_whose_turn_failed_after_the_mail_went_out_is_not_carried_out_agai
 
     assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
     assert len(marcel.outbox) == 1
-    assert MAY_HAVE_BEEN_DONE in failed.text
+    # Not "try again": the mail did go out.
+    assert events_in(failed.text)[-1]['message'] == (
+        "Something went wrong on Marcel's side, so this was not finished. "
+        'What you said yes to may have been done, and it will not be done again.'
+    )
     assert MAY_HAVE_BEEN_DONE in again.text
 
 
@@ -318,7 +334,10 @@ def test_a_yes_whose_turn_took_too_long_after_the_mail_went_out_is_not_carried_o
 
     assert events_in(stuck.text)[-1]['type'] == 'RUN_ERROR'
     assert len(marcel.outbox) == 1
-    assert MAY_HAVE_BEEN_DONE in stuck.text
+    # Said once: the sentence about the time says it already.
+    assert events_in(stuck.text)[-1]['message'] == (
+        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
+    )
     assert MAY_HAVE_BEEN_DONE in again.text
 
 
@@ -525,6 +544,26 @@ def test_a_malformed_answer_is_not_kept_as_a_yes_and_a_yes_after_it_is_carried_o
     assert events_in(malformed.text)[-1]['type'] == 'RUN_ERROR'
     assert MAY_HAVE_BEEN_DONE not in malformed.text
     assert (yes.status_code, len(marcel.outbox)) == (200, 1)
+
+
+@pytest.mark.parametrize('malformed_first', [True, False])
+def test_a_yes_beside_a_malformed_answer_is_not_carried_out_and_can_be_said_again(
+    marcel: AppDriver, malformed_first: bool
+) -> None:
+    """The model library ends such a run before it does anything, so nothing may have been done."""
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    both = _yes_body(question)
+    other = {'interruptId': 'int-another-question', 'status': 'resolved', 'payload': {'approved': 'perhaps'}}
+    both['resume'].insert(0 if malformed_first else 1, other)
+
+    with marcel.agent.override(model=TestModel(call_tools=['send_mail'])):
+        refused = _post(marcel, MAIN, both)
+        assert marcel.outbox == []
+        again = _yes(marcel, question)
+
+    told = events_in(refused.text)[-1]
+    assert (told['type'], MAY_HAVE_BEEN_DONE in told['message']) == ('RUN_ERROR', False)
+    assert (again.status_code, len(marcel.outbox)) == (200, 1)
 
 
 def test_a_message_from_before_the_fingerprints_is_known_too(marcel: AppDriver, tmp_path: Path) -> None:

@@ -421,6 +421,22 @@ async def test_one_message_uses_the_web_at_most_five_times() -> None:
     assert len(api.web) == 6
 
 
+async def test_five_uses_one_after_the_other_are_all_a_message_gets_also_when_the_member_says_yes() -> None:
+    api = Anthropic()
+    marcel = Marcel(api)
+    api.steps = [[SEARCH]] * (USES_PER_MESSAGE + 1)
+
+    result = await marcel.hears('Rain?')
+    while _asked(result.output):
+        assert 'One message may use the web' not in api.told()
+        result = await marcel.hears(
+            None, message_history=result.all_messages(), deferred_tool_results=_yes(result.output)
+        )
+
+    assert len(api.web) == USES_PER_MESSAGE
+    assert 'One message may use the web 5 times' in api.told()
+
+
 async def test_what_searches_cost_counts_in_the_members_day_and_stops_the_next_message(tmp_path: Path) -> None:
     api = Anthropic([SEARCH])
     marcel = Marcel(api, kept=Kept(spending=SqliteSpendStore(tmp_path / 'spending.sqlite')))
@@ -454,6 +470,17 @@ async def test_a_look_on_the_web_is_logged_apart_with_its_searches(caplog: pytes
 
     logged = [r.getMessage().partition(' run=')[2] for r in caplog.records if r.name == 'marcel_agent.agent']
     assert logged == ['message', 'web searches=2', 'message']
+
+
+async def test_a_page_read_without_a_search_is_logged_as_no_searches(caplog: pytest.LogCaptureFixture) -> None:
+    api = Anthropic([_read('https://a.example/x')])
+    api.searches = 0
+
+    with caplog.at_level('INFO', logger='marcel_agent.agent'):
+        await Marcel(api).hears('Read https://a.example/x')
+
+    logged = [r.getMessage().partition(' run=')[2] for r in caplog.records if r.name == 'marcel_agent.agent']
+    assert logged == ['message', 'web searches=0', 'message']
 
 
 # Who may.
