@@ -42,7 +42,7 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool, WrapperToolset
 from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
-from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.agent import ASKS_BY_ITSELF, TAKEN_TOOL_NAMES, MemberDeps
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
 from marcel_agent.files import write_whole
@@ -229,9 +229,10 @@ class _ConnectionService(MCPToolset[MemberDeps]):
             return await super().list_tools()
 
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
-        """Only the tools this member may have. The others are not offered, so not even found."""
+        """Only the tools this member may have. The others are not offered, so not even found. Those that call_tool
+        asks about are marked so, for the rule on outside content to leave the asking to them (SAFE-1)."""
         return {
-            name: tool
+            name: tool if declared(tool.tool_def).reads else _asks_by_itself(tool)
             for name, tool in (await super().get_tools(ctx)).items()
             if declared(tool.tool_def).offered_to(ctx.deps.role)
         }
@@ -272,6 +273,11 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         if not declaration.reads and not ctx.tool_call_approved:
             asked = declaration.approval(tool_args) or {UNDECLARED: _every_argument(name, tool_args)}
             raise ApprovalRequired(metadata=asked)
+
+
+def _asks_by_itself(tool: ToolsetTool[MemberDeps]) -> ToolsetTool[MemberDeps]:
+    marked = {**(tool.tool_def.metadata or {}), ASKS_BY_ITSELF: True}
+    return dataclasses.replace(tool, tool_def=dataclasses.replace(tool.tool_def, metadata=marked))
 
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)

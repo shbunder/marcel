@@ -72,7 +72,10 @@ call the client a "connector". In the kit, a connector is what the member connec
 ## 3. Declare a connector and its tools
 
 A read-only tool runs immediately. When a tool changes something, Marcel first asks the member, using the
-question and button text that you provide.
+question and button text that you provide. A tool marked `open_world` reaches outside the family (a website,
+or mail from outside it). Once a turn has had a result or an error from such a tool, Marcel asks the member first
+for the rest of that turn before it writes memory, looks at the phone's location or calendar, or uses another
+`open_world` tool. A tool that changes something still asks with its own question and button.
 
 ```python
 from pathlib import Path
