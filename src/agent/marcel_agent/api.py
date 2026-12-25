@@ -1,10 +1,12 @@
 """What the app talks to."""
 
+import asyncio
+import json
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
@@ -15,6 +17,7 @@ from pydantic_ai.conversation_store import ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marcel_agent import history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
@@ -22,7 +25,6 @@ from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
     NO_SUCH_ENTRY,
-    ConnectionScreens,
     KitService,
     Relayed,
     a_connection_id,
@@ -30,16 +32,25 @@ from marcel_agent.connections import (
 )
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
-from marcel_agent.errors import PlainAdapter, TookTooLongError
+from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
+from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
+from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
 from marcel_agent.family import FamilyFile, Member
+from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
-from marcel_agent.notes import Notes
+from marcel_agent.live import Live
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns
+from marcel_agent.view_changes import Change
+
+LARGEST_BODY = 4 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
+model window holds: a million tokens, about four million letters. A longer message could not be answered."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -65,11 +76,20 @@ class _AssistantChange(BaseModel):
     avatar: str | None = None
 
 
+class _Latest(TypedDict):
+    # The number of the newest change to the conversation the app is shown, and the entry it put in (MAR-161).
+    # Number 0 and no entry when there has been no change yet.
+    number: int
+    entry: str | None
+
+
 class _ConversationSoFar(history.SoFar):
     # The member's own assistant as it is now, which the app shows wherever it speaks of it.
     assistant: _AssistantShown
     # Where the next older part begins (its `before`), or None when this is the very first message (MAR-107).
     older: str | None
+    # The newest page says it (MAR-161); the older pages leave it out.
+    latest: NotRequired[_Latest]
 
 
 def _assistant(member: Member) -> _AssistantShown:
@@ -79,10 +99,10 @@ def _assistant(member: Member) -> _AssistantShown:
 
 @dataclass(frozen=True)
 class Answering:
-    """What answers the member: the one agent, how long a turn may take, the model side chats use, and
-    what the server does on its own while it runs.
+    """What answers the member: the one agent, how long a turn may take, the models side chats and jobs use,
+    and what the server does on its own while it runs.
 
-    `side_chat_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
+    `side_chat_model` and `job_model`: None is the agent's own model. `jobs`: the members' jobs (JOB-1), run every
     `run_jobs_every` seconds while the server runs; None: not on their own. `backups`: looks at the
     nightly backups from the start and every hour after, and tells the owner of one that stopped
     (OPS-8); None: nobody looks. `tasks_told`: the file that keeps what the owner was told of the connection
@@ -93,6 +113,7 @@ class Answering:
     agent: MarcelAgent
     max_seconds_per_turn: float
     side_chat_model: Model | str | None = None
+    job_model: Model | str | None = field(default=None, kw_only=True)
     jobs: Jobs = field(kw_only=True)
     run_jobs_every: float | None = 60.0
     backups: BackupWatch | None = field(default=None, kw_only=True)
@@ -100,20 +121,23 @@ class Answering:
     look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
+    # How long after a restart the app has to load the line about a turn that was cut off, before the phone is
+    # told, and how often what could not be told is tried again; None: not on its own (BE-7).
+    cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
+    look_at_cut_offs_every: float | None = field(default=CUT_OFFS_EVERY, kw_only=True)
 
 
 def create_app(
     *,
     answering: Answering,
     family: FamilyFile,
-    notes: Notes,
+    proofs: Proofs,
     conversations: MemberConversations,
     push: Push,
     services: Sequence[KitService] = (),
 ) -> FastAPI:
-    """`services`: the family's connection services built with the kit, in the order they are listed.
-    Each one's tools are read once when the server starts, before the first request is answered. The
-    app's connection screens are relayed to them all.
+    """`services`: the family's connection service built with the kit, if it has one. Its tools are read once
+    when the server starts, before the first request is answered. The app's connection screens are relayed to it.
 
     `push`: tells a member's phone when a reply ends with no app following it (PUSH-1). Without Apple's
     key it keeps the phones' addresses and sends nothing."""
@@ -126,6 +150,7 @@ def create_app(
         turns=main_turns,
         push=push,
         max_seconds=answering.max_seconds_per_turn,
+        model=answering.job_model,
     )
     tasks = TaskWatch(
         services=services,
@@ -136,31 +161,53 @@ def create_app(
         push=push,
     )
 
+    cut_off = CutOffTurns(
+        conversations=conversations,
+        family=family,
+        turns=main_turns,
+        # One turn at a time per side chat, by side chat id.
+        side_turns=Turns(),
+        push=push,
+        zone=answering.jobs.zone,
+        shown_within=answering.cut_off_shown_within,
+    )
+
+    # The phones' open connections (MAR-164). Ended when the server stops, so the stop does not wait for them.
+    live = Live(conversations, family)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         for service in services:
             await service.refresh()
+        await cut_off.start()
         async with (
             running_every(runs, answering.run_jobs_every),
             watching(answering.backups),
             watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
+            watching(cut_off, answering.look_at_cut_offs_every, at='the turns that were cut off'),
         ):
             yield
+        live.close()
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
-    app = FastAPI(openapi_url=None, lifespan=lifespan)
-    app.include_router(_without_a_token(family, notes))
+    app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
+    app.add_middleware(_SignInBeforeBody, family=family)
+    app.include_router(_without_a_token(family, proofs))
     app.include_router(_own_assistant(family))
+    app.include_router(_introduction(family, conversations, main_turns, services[0] if services else None))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
     # look at the connection services' tasks.
     app.state.turns = main_turns
     app.state.jobs = runs
     app.state.tasks = tasks
-    app.include_router(_conversation(answering, family, conversations, main_turns, push))
-    side = _SideChatDoor(family, conversations)
+    app.state.live = live
+    app.state.cut_off = cut_off
+    app.include_router(_conversation(answering, family, conversations, main_turns, cut_off))
+    app.include_router(_changes_stream(family, live))
+    side = _SideChatDoor(family, conversations, cut_off)
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
-    app.include_router(_connection_screens(family, ConnectionScreens(services) if services else None))
+    app.include_router(_connection_screens(family, services[0] if services else None))
     return app
 
 
@@ -174,45 +221,89 @@ def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | 
     return member
 
 
+_NO_TOKEN_NEEDED = frozenset({'/pair', '/health', '/.well-known/jwks.json'})
+"""The addresses of `_without_a_token`."""
+
+
+class _SignInBeforeBody:
+    """Refuses a request that brings a body and no known app token before any of the body is read (MAR-203).
+
+    FastAPI reads a body before it calls the endpoint, which is where the token is otherwise checked.
+    """
+
+    def __init__(self, app: ASGIApp, family: FamilyFile) -> None:
+        self._app = app
+        self._family = family
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope['type'] == 'http' and scope['path'] not in _NO_TOKEN_NEEDED:
+            request = Request(scope)
+            if _brings_a_body(request):
+                try:
+                    _member_for(self._family, await _bearer(request))
+                except HTTPException as refused:
+                    answer = JSONResponse({'detail': refused.detail}, status_code=refused.status_code)
+                    await answer(
+                        scope,
+                        # Equivalent without it: the refusal is sent without reading the body. MAR-312.
+                        receive,  # pragma: no mutate
+                        send,
+                    )
+                    return
+        await self._app(scope, receive, send)
+
+
+def _brings_a_body(request: Request) -> bool:
+    # Equivalent in capitals: header names are looked up in any letter case. MAR-312.
+    chunked = 'transfer-encoding' in request.headers  # pragma: no mutate
+    length = request.headers.get(
+        # Equivalent in capitals here too. MAR-312.
+        'content-length',  # pragma: no mutate
+        '0',
+    )
+    return chunked or length != '0'
+
+
 @dataclass(frozen=True)
 class _Relay:
-    """Sends the app's connection screens on to the family's connection services, for the member asking."""
+    """Sends the app's connection screens on to the family's connection service, for the member asking."""
 
     family: FamilyFile
-    screens: ConnectionScreens | None
+    service: KitService | None
 
     async def listed(self, credentials: _Credentials) -> Response:
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'connections': []})
-        return _sent(await self.screens.listed(member=member.id, role=member.role))
+        return _sent(await self.service.screens('/connections', member=member.id, role=member.role))
 
     async def change(
         self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
     ) -> Response:
         """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
         member = _member_for(self.family, credentials)
-        if self.screens is None:
+        if self.service is None:
             return JSONResponse({'error': _NO_SERVICE}, status_code=404)
         if not a_connection_id(connection):
             return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
         if not names_fit:
             return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
         body = await request.body()
-        return _sent(await self.screens.changed(connection, action, member=member.id, role=member.role, body=body))
+        path = f'/connections/{connection}/{action}'
+        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body))
 
 
 def _sent(relayed: Relayed) -> Response:
     return Response(relayed.content, status_code=relayed.status, media_type='application/json')
 
 
-def _connection_screens(family: FamilyFile, screens: ConnectionScreens | None) -> APIRouter:
+def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRouter:
     """The app's connection screens, relayed to the family's connection services for the member.
 
     Plain web requests, not tools: nothing of them reaches the model, the conversation or memory.
     """
     door = APIRouter()
-    relay = _Relay(family, screens)
+    relay = _Relay(family, service)
 
     @door.get('/connections')
     async def connections(credentials: _Credentials) -> Response:
@@ -257,17 +348,19 @@ def _took_too_long(_: RunCancelled) -> None:
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
+    raise TookTooLongError(
+        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
+    )
 
 
-def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
+def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
     """What answers a caller with no app token: the health check, pairing, and the public key."""
     door = APIRouter()
 
     @door.get('/.well-known/jwks.json')
     async def public_keys() -> dict[str, object]:
-        """The key connection services check marcel-agent's notes with. Public by design."""
-        return notes.public_keys()
+        """The key connection services check marcel-agent's proofs with. Public by design."""
+        return proofs.public_keys()
 
     @door.get('/health')
     async def health() -> dict[str, str]:
@@ -311,11 +404,65 @@ def _own_assistant(family: FamilyFile) -> APIRouter:
     return door
 
 
-def _deps(member: Member) -> MemberDeps:
-    return MemberDeps.of(member)
+def _introduction(
+    family: FamilyFile, conversations: MemberConversations, turns: Turns, service: KitService | None
+) -> APIRouter:
+    """The first win (MAR-6): the member's assistant introduces itself when they finish "Create your Marcel"."""
+    door = APIRouter()
+
+    @door.post('/assistant/introduction', status_code=201)
+    async def introduce_yourself(credentials: _Credentials) -> Response:
+        """Start the member's conversation with their assistant's introduction, in fixed words, with no model call.
+        Answers 201 with the message as `/conversation` shows it from now on, or 204 when the conversation has begun
+        already: then nothing is written, so it is written only once."""
+        member = _member_for(family, credentials)
+        connected = await _connected(service, member)
+        if turns.running(member.id):
+            return Response(status_code=204)
+        # No wait between the check above and being kept busy, so no turn starts in between.
+        with turns.kept_busy(member.id):
+            entry = await introduce(conversations, member.id, words(member.assistant.name, connected))
+        if entry is None:
+            return Response(status_code=204)
+        [shown] = history.for_the_app([entry])['messages']
+        return JSONResponse(shown, status_code=201)
+
+    return door
+
+
+async def _connected(service: KitService | None, member: Member) -> str | None:
+    """The name of the first of the member's connections that is on, as the connection service lists it. None when
+    there is none, no service, or an answer that cannot be read: the introduction then points to Connections."""
+    if service is None:
+        return None
+    relayed = await service.screens('/connections', member=member.id, role=member.role)
+    try:
+        listed = json.loads(relayed.content)['connections'] if relayed.status == 200 else []
+    except (ValueError, TypeError, KeyError):
+        return None
+    on = (
+        name
+        for connection in (listed if isinstance(listed, list) else [])
+        if isinstance(connection, dict)
+        and connection.get('state') == 'on'
+        and isinstance(name := connection.get('name'), str)
+        and name
+    )
+    return next(on, None)
+
+
+def _deps(member: Member, sent_before: SentBefore, conversation_id: str) -> MemberDeps:
+    """What a turn of this conversation knows of the member, and where it looks whether a yes to a question began."""
+    return replace(
+        MemberDeps.of(member),
+        yes_began=lambda question: sent_before.begun(member.id, conversation_id, {question}),
+    )
 
 
 _HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
+_ANSWER_HAD_BEFORE = (
+    'Marcel already acted on a yes to this, and what it was for may have been done. This answer was not carried out.'
+)
 _CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
 
 
@@ -329,6 +476,12 @@ class _Conversation:
     sent_before: SentBefore
     # What a new message is refused with while the one before it is being answered.
     still_answering: str
+    # Keeps that a turn runs, so the member is told if a restart cuts it off (BE-7).
+    cut_off: CutOffTurns
+
+    @property
+    def side_chat(self) -> str | None:
+        return None if self.id == self.member_id else self.id
 
     async def answer(
         self,
@@ -342,9 +495,15 @@ class _Conversation:
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
-        ids = {run.run_id, *new}
+        new_ids = [message.id for message in new]
+        # A yes to a question carries no message: the question's own id stands for it (MAR-200). A yes that was had
+        # before is not carried out again, whatever run id the app sends it with. A no carries out nothing, so it is
+        # not kept; but a no to a question whose yes already began comes too late, and is refused as a second yes is.
+        asked = questions_said_yes(run)
+        answers = questions_answered(run)
+        ids = {run.run_id, *new_ids, *asked}
         # What says which turn this is. A client may send along an earlier message whose turn failed.
-        own = {run.run_id, *new[:1]}
+        own = {run.run_id, *new_ids[:1], *asked}
         # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
@@ -352,38 +511,58 @@ class _Conversation:
         if latest is not None and not latest.ids.isdisjoint(own):
             return StreamingResponse(latest.follow(), media_type=latest.media_type)
         try:
-            if answered or self.sent_before.begun(self.member_id, self.id, own):
-                raise HTTPException(status_code=409, detail=_HAD_BEFORE)
+            if answered or self.sent_before.begun(self.member_id, self.id, {*own, *answers}):
+                raise HTTPException(status_code=409, detail=_ANSWER_HAD_BEFORE if answers else _HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
-            self.sent_before.begin(self.member_id, self.id, ids)
+            self._begin(run.run_id, ids, new, yes=bool(asked))
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
             raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
+        reply = self.cut_off.until_ended(self.member_id, run.run_id, response.body_iterator, side_chat=self.side_chat)
         # The turn runs on the server and this connection only listens to it. If the connection
         # drops, the turn still finishes and is saved, and the app can ask for it again.
         turn = self.turns.start(
             self.id,
-            response.body_iterator,
+            reply,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=frozenset(new),
+            message_ids=frozenset({*new_ids, *asked}),
             when_unheard=when_unheard,
         )
         response.body_iterator = turn.follow()
         return response
 
+    def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage], *, yes: bool) -> None:
+        """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept. `yes`: it carries out
+        a yes to a question."""
+        # The fingerprints last: once they are kept, the same message is refused.
+        # What was typed is kept only for a side chat: the conversation's line stands alone.
+        said = [] if self.side_chat is None else _typed(new)
+        self.cut_off.begin(self.member_id, run_id, side_chat=self.side_chat, said=said, yes=yes)
+        try:
+            self.sent_before.begin(self.member_id, self.id, ids)
+        except CannotKeepError:
+            self.cut_off.ended(self.member_id, run_id, side_chat=self.side_chat)
+            raise
 
-def _new_messages(run: RunAgentInput) -> list[str]:
-    """The ids of the member's messages a turn answers, the newest first: those after Marcel's last words. An
-    answer without words does not count: the model library passes over it too."""
-    ids: list[str] = []
+
+def _new_messages(run: RunAgentInput) -> list[UserMessage]:
+    """The member's messages a turn answers, the newest first: those after Marcel's last words. An answer without
+    words does not count: the model library passes over it too."""
+    new: list[UserMessage] = []
     for message in reversed(run.messages):
         if isinstance(message, AssistantMessage) and (message.content or message.tool_calls):
             break
         if isinstance(message, UserMessage):
-            ids.append(message.id)
-    return ids
+            new.append(message)
+    return new
+
+
+def _typed(newest_first: Sequence[UserMessage]) -> list[Said]:
+    """The words of these messages, oldest first. One without words is left out."""
+    said = [Said(id=message.id, text=_words_of(message)) for message in reversed(newest_first)]
+    return [one for one in said if one.text.strip()]
 
 
 class _Seen(BaseModel):
@@ -401,25 +580,38 @@ class _PushAddressGiven(BaseModel):
 async def _so_far(
     answering: Answering,
     conversations: MemberConversations,
-    turns: Turns,
+    cut_off: CutOffTurns,
     member: Member,
     *,
     limit: int,
     before: str | None,
 ) -> _ConversationSoFar:
-    """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107)."""
+    """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107).
+    The newest ends with the lines about turns that were cut off, and counts as shown to the member (BE-7)."""
     if before is not None:
         return await _earlier_so_far(conversations, member, limit=limit, before=before)
-    return await _newest_so_far(answering, conversations, turns, member, limit=limit)
+    # Before the conversation, as with a job's note: a line that moves into it meanwhile is then never in neither.
+    waiting = cut_off.waiting(member.id)
+    so_far = await _newest_so_far(answering, conversations, cut_off.turns, member, limit=limit)
+    cut_off.shown(member.id, waiting_too=True)
+    return {**so_far, **history.with_waiting_cut_offs(so_far, waiting)}
 
 
 async def _newest_so_far(
-    answering: Answering, conversations: MemberConversations, turns: Turns, member: Member, *, limit: int
+    answering: Answering,
+    conversations: MemberConversations,
+    turns: Turns,
+    member: Member,
+    *,
+    limit: int,
 ) -> _ConversationSoFar:
     """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
     # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
     # both, never in neither (JOB-2b).
     waiting = _waiting(answering.jobs, member)
+    # The newest change is read before the page: what is saved meanwhile is then on the page or after the number,
+    # never in neither (MAR-161).
+    latest = await asyncio.to_thread(conversations.changes.latest, member.id)
     # Also before it: of a turn that ends meanwhile the app then hears "still answering", never "not there, and not
     # answering", after which it would send the message again (MAR-98).
     running = turns.running(member.id)
@@ -429,7 +621,7 @@ async def _newest_so_far(
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
-    return {**so_far, 'older': older, 'assistant': _assistant(member)}
+    return {**so_far, 'older': older, 'assistant': _assistant(member), 'latest': _latest_shown(latest)}
 
 
 async def _earlier_so_far(
@@ -440,6 +632,50 @@ async def _earlier_so_far(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
     return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member)}
+
+
+def _latest_shown(change: Change | None) -> _Latest:
+    return {'number': 0, 'entry': None} if change is None else {'number': change.number, 'entry': change.entry}
+
+
+class _ChangesSince(TypedDict):
+    # Whether the app's copy is the server's (MAR-161). When not, `changes` is empty and the app fills its copy again.
+    fits: bool
+    latest: _Latest
+    changes: list[dict[str, object]]
+
+
+async def _changes_since(
+    conversations: MemberConversations, member: Member, *, after: int, after_entry: str | None
+) -> _ChangesSince:
+    """What came after the number `after` (MAR-161). `fits` is false when the phone's copy is not the server's: it
+    then drops the copy and fills it again from the newest page."""
+    since = await asyncio.to_thread(conversations.changes.since, member.id, after, after_entry)
+    latest = _latest_shown(since.latest)
+    if since.changes is None:
+        return {'fits': False, 'latest': latest, 'changes': []}
+    store = conversations.of(member.id)
+    # The conversation is read once, not an entry at a time: a store call per change is slow for a long one. No scope
+    # is needed here: a change whose entry is not in this read is read on its own, by id.
+    current = {entry.id: entry for entry in await store.load_entries(member.id) or []}
+    shown = [await _change_shown(store, change, current) for change in since.changes]
+    return {'fits': True, 'latest': latest, 'changes': shown}
+
+
+async def _change_shown(store: Any, change: Change, current: dict[str, Any]) -> dict[str, object]:
+    """One change as the app is given it: an entry that came in with its messages, one that left with the ids of
+    the messages it showed. An entry the store no longer holds has no messages to name."""
+    entry = current.get(change.entry)
+    if entry is None:
+        try:
+            entry = await store.read_entry(change.entry)
+        except KeyError:
+            entry = None
+    shown = history.for_the_app([] if entry is None else [entry])
+    base: dict[str, object] = {'number': change.number, 'op': change.op, 'entry': change.entry}
+    if change.op == 'add':
+        return {**base, 'messages': shown['messages'], 'times': shown['times']}
+    return {**base, 'messages': [message['id'] for message in shown['messages']]}
 
 
 def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
@@ -459,7 +695,11 @@ async def _announce(push: Push, conversations: MemberConversations, member: Memb
 
 
 def _conversation(
-    answering: Answering, family: FamilyFile, conversations: MemberConversations, turns: Turns, push: Push
+    answering: Answering,
+    family: FamilyFile,
+    conversations: MemberConversations,
+    turns: Turns,
+    cut_off: CutOffTurns,
 ) -> APIRouter:
     door = APIRouter()
     sent_before = SentBefore(conversations)
@@ -474,7 +714,7 @@ def _conversation(
         response = await PlainAdapter.dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member),
+            deps=_deps(member, sent_before, member.id),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
             conversation_store=conversations.for_the_model(member.id),
@@ -491,9 +731,9 @@ def _conversation(
         if not isinstance(response, StreamingResponse):
             # The request was refused before a turn began; the answer says why.
             return response
-        here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING)
+        here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING, cut_off)
         # A reply that ends after the app hung up is announced on the phone (PUSH-1).
-        return await here.answer(request, response, when_unheard=lambda: _announce(push, conversations, member))
+        return await here.answer(request, response, when_unheard=lambda: _announce(cut_off.push, conversations, member))
 
     @door.post('/agent/seen', status_code=204)
     async def saw(seen: _Seen, credentials: _Credentials) -> Response:
@@ -505,7 +745,7 @@ def _conversation(
     async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
         """Where Apple reaches this member's phone, kept with the phone it came from."""
         member = member_for(credentials)
-        push.addresses.keep(
+        cut_off.push.addresses.keep(
             member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
         )
         return Response(status_code=204)
@@ -526,14 +766,48 @@ def _conversation(
         credentials: _Credentials,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         before: Annotated[str | None, Query(max_length=64)] = None,
-    ) -> _ConversationSoFar:
+        after: Annotated[int | None, Query(ge=0)] = None,
+        after_entry: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> _ConversationSoFar | _ChangesSince:
         """The newest part of the member's conversation, for an app that is starting or has been away.
 
         Nothing is asked of the model. `limit` counts stored messages, newest last. With `before` (an `older` of an
         earlier answer), the part just before it, so the app can scroll back to the very first message (MAR-107).
-        `older` is where the next older part begins, or null when there is nothing older.
+        `older` is where the next older part begins, or null when there is nothing older. `latest` is the number of
+        the newest change and its entry (MAR-161).
+
+        With `after` (a number, and `after_entry`, the entry that number put in the app's copy), only what came
+        after it: each change, added (`add`, with its messages) or left (`remove`, with the ids of its messages).
+        `fits` is false when the app's copy is not the server's (a restore from an older backup); then the app
+        drops its copy and fills it again. `limit` and `before` are not used then.
         """
-        return await _so_far(answering, conversations, turns, member_for(credentials), limit=limit, before=before)
+        member = member_for(credentials)
+        if after is not None:
+            since = await _changes_since(conversations, member, after=after, after_entry=after_entry)
+            cut_off.shown(member.id, waiting_too=False)
+            return since
+        return await _so_far(answering, conversations, cut_off, member, limit=limit, before=before)
+
+    return door
+
+
+def _changes_stream(family: FamilyFile, live: Live) -> APIRouter:
+    door = APIRouter()
+
+    @door.get('/conversation/changes')
+    async def changes_stream(credentials: _Credentials) -> Response:
+        """A stream of `changed` events, one whenever the member's conversation has a newer change: the number of
+        the newest one. The app then asks `GET /conversation` after its own number (MAR-164, ADR-026 point 8).
+
+        Sent once at the start too. The stream ends when the token is taken back or the server stops.
+        """
+        member = _member_for(family, credentials)
+        assert credentials is not None
+        return StreamingResponse(
+            live.stream(member, credentials.credentials),
+            media_type='text/event-stream',
+            headers={'Cache-Control': 'no-cache'},
+        )
 
     return door
 
@@ -571,7 +845,11 @@ def _first_words_typed(body: bytes) -> str | None:
     ]
     if not typed:
         return None
-    content = typed[-1].content
+    return _words_of(typed[-1])
+
+
+def _words_of(message: UserMessage) -> str:
+    content = message.content
     return content if isinstance(content, str) else ' '.join(_texts_in(content))
 
 
@@ -582,11 +860,11 @@ def _texts_in(content: Sequence[object]) -> list[str]:
 class _SideChatDoor:
     """What the side chat endpoints share: who may see which side chat, and the side chats' turns."""
 
-    def __init__(self, family: FamilyFile, conversations: MemberConversations) -> None:
+    def __init__(self, family: FamilyFile, conversations: MemberConversations, cut_off: CutOffTurns) -> None:
         self.family = family
         self.side_chats = SideChats(conversations)
-        # One turn at a time per side chat, by side chat id.
-        self.turns = Turns()
+        self.turns = cut_off.side_turns
+        self.cut_off = cut_off
 
     async def found(
         self, credentials: HTTPAuthorizationCredentials | None, side_chat_id: str
@@ -623,9 +901,11 @@ def _side_chats(conversations: MemberConversations, side: _SideChatDoor) -> APIR
     ) -> _SideChatSoFar:
         """The newest part of a side chat, shaped like `/conversation`."""
         member, record = await found(credentials, side_chat_id)
+        # Before the side chat, as for the conversation: a line that moves into it meanwhile is never in neither.
+        waiting = side.cut_off.waiting(member.id, side_chat=side_chat_id)
         entries = await conversations.of(member.id).load_entries(side_chat_id, scope=member.id, limit=limit)
         so_far = history.for_the_app(entries or [], running=turns.running(side_chat_id))
-        return {**so_far, **_shown(record)}
+        return {**history.with_waiting_cut_offs(so_far, waiting), **_shown(record)}
 
     @door.delete('/side-chats/{side_chat_id}', status_code=204)
     async def delete_side_chat(side_chat_id: str, credentials: _Credentials) -> Response:
@@ -653,7 +933,7 @@ def _side_chat_turns(
         response = await PlainAdapter.dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member),
+            deps=_deps(member, sent_before, side_chat_id),
             model=answering.side_chat_model,
             conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
@@ -664,7 +944,7 @@ def _side_chat_turns(
         )
         if not isinstance(response, StreamingResponse):
             return response
-        here = _Conversation(side_chat_id, member.id, turns, sent_before, _STILL_ANSWERING_ON_THE_SIDE)
+        here = _Conversation(side_chat_id, member.id, turns, sent_before, _STILL_ANSWERING_ON_THE_SIDE, side.cut_off)
         answer = await here.answer(request, response)
         if record.title is None and (typed := _first_words_typed(await request.body())):
             await side_chats.name_after(member.id, record, typed)

@@ -1,5 +1,6 @@
 import AvatarKit
 import MarcelCore
+import MarcelWidget
 import PixelKit
 import SwiftUI
 
@@ -13,6 +14,8 @@ public struct ChatScreen: View {
     var connections: ConnectionsModel?
     /// The member's own assistant, for Settings behind the avatar.
     var yours: YourMarcelModel
+    /// Where "Ask Marcel" (Siri, Shortcuts, the Action button) leaves what was said, for the message box (MAR-235).
+    var inbox: AskInbox
     var disconnect: () -> Void
 
     /// The full screens behind the sheet.
@@ -39,16 +42,19 @@ public struct ChatScreen: View {
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, inbox: AskInbox = .shared, showsSheet: Bool = false,
+                disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.inbox = inbox
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
@@ -61,10 +67,10 @@ public struct ChatScreen: View {
                     .background(alignment: .top) { BlurBand(statusBar: statusBar) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Never disabled for typing; only the send button waits for the reply to finish.
-                ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                  focused: $typing, sendEnabled: model.canSend, look: look) {
-                    if model.send() != nil { following.sent() }
+                VStack(spacing: 0) {
+                    // Above the composer, not in the list: a row that comes and goes is not asked of the list (MAR-115).
+                    if let line = model.outOfReachLine { OutOfReachLine(text: line) }
+                    composer
                 }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
@@ -84,17 +90,46 @@ public struct ChatScreen: View {
                     disconnect()
                 }
                 .memberAvatar(avatar)
+                .onOpenURL(perform: openedFromWidget)
             }
             .fullScreenCover(item: $place) { open in
-                switch open {
-                case .connections:
-                    if let connections {
-                        ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
+                Group {
+                    switch open {
+                    case .connections:
+                        if let connections {
+                            ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
+                        }
+                    case .settings:
+                        SettingsScreen(model: yours) { place = nil }
                     }
-                case .settings:
-                    SettingsScreen(model: yours) { place = nil }
                 }
+                .onOpenURL(perform: openedFromWidget)
             }
+            .onOpenURL(perform: openedFromWidget)
+            .onChange(of: inbox.asked, initial: true) { askedMarcel() }
+    }
+
+    /// "Ask Marcel" opened the app: the conversation comes to the front with what was said in the message box, the
+    /// keyboard up so it can be changed before it is sent.
+    private func askedMarcel() {
+        guard inbox.deliver(to: model) else { return }
+        (showsSheet, place, opens) = (false, nil, nil)
+        typing = true
+    }
+
+    /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
+    /// the link to the screen in front, so the sheet and the full screens listen too.
+    private func openedFromWidget(_ url: URL) {
+        guard url == AskWidget.url else { return }
+        (showsSheet, place, opens) = (false, nil, nil)
+    }
+
+    /// Never disabled for typing; only the send button waits for the reply to finish.
+    private var composer: some View {
+        ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
+                          focused: $typing, sendEnabled: model.canSend, look: look) {
+            if model.send() != nil { following.sent() }
+        }
     }
 
     /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
@@ -150,8 +185,9 @@ public struct ChatScreen: View {
                 } else {
                     following.moved(from: old, to: new)
                 }
-                // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
+                // A row turned out taller or shorter than the list thought, or the word came: still at the end. Shorter
+                // leaves iOS 27 past the end, with nothing to bring it back (MAR-211).
+                if !new.isTheEnd || new.isPastTheEnd, emptySpace == 0, following.isFollowingNow {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }
@@ -181,6 +217,11 @@ public struct ChatScreen: View {
             .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
             .onChange(of: model.unsent.count) { showNews(proxy) }
             .onChange(of: emptySpace > 0) { showNews(proxy) }
+            // A member at the end stays there as every row takes its new height (MAR-180).
+            .onChange(of: textSize) {
+                following.textSizeChanged()
+                showNews(proxy)
+            }
         }
     }
 
@@ -274,7 +315,24 @@ struct ChatAvatarButton: View {
     }
 }
 
-/// "answering", "out of reach", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
+/// Out of reach, in plain words above the composer (MAR-208): readable text, not a small grey word, so a conversation
+/// shown from the phone's copy does not look like lost history.
+struct OutOfReachLine: View {
+    var text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Neutral.text(scheme).color)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FeedMetrics.inset)
+            .padding(.vertical, PixelMetrics.steps(2))
+    }
+}
+
+/// "answering", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
 struct StatusWord: View {
     var text: String
     @Environment(\.colorScheme) private var scheme

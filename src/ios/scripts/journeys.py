@@ -1,10 +1,10 @@
-"""The fifteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The eighteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all fifteen
+    python3 src/ios/scripts/journeys.py                  all eighteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -16,7 +16,9 @@ the app says, and the app does not know.
 from __future__ import annotations
 
 import argparse
+import glob
 import os
+import re
 import shutil
 import signal
 import socket
@@ -51,6 +53,8 @@ LOOK_AT_THE_FILE = 0.1
 """Seconds between two looks whether the phone has answered."""
 STILL = 0.3
 """Seconds between two looks that must find something to tap in the same place."""
+CANT_REACH = "Can't reach Marcel at home. Your messages are safe. Trying again."
+"""What the app says while the home server is out of reach (MAR-208)."""
 NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -254,10 +258,13 @@ def run_or_fail(command: List[str]) -> str:
 class Tester:
     """The steps a journey is made of. Each one fails with what was on screen when it does not work."""
 
-    def __init__(self, phone: hands.Phone, backend: Callable[[], Backend]) -> None:
+    def __init__(self, phone: hands.Phone, backend: Callable[[], Backend], pictures: str = PICTURES) -> None:
         self.phone = phone
         self._new_backend = backend
         self.backend: Optional[Backend] = None
+        self.pictures = pictures
+        # The phone's answers read from the backend and not yet checked, oldest first.
+        self._unread: list[str] = []
 
     # The app
 
@@ -283,6 +290,25 @@ class Tester:
         """The member told iOS before whether the app may know where the phone is, so it does not ask. iOS closes the
         app."""
         self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "location", hands.BUNDLE_ID)
+
+    def contacts_are(self, allowed: bool) -> None:
+        """The member told iOS before whether the app may see their contacts, so it does not ask. iOS closes the
+        app."""
+        self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "contacts", hands.BUNDLE_ID)
+
+    def add_contacts(self, vcard: str) -> None:
+        """These people are added to the simulator's contacts. They stay there: a second run adds them again, which
+        changes nothing a journey checks."""
+        with tempfile.NamedTemporaryFile("w", suffix=".vcf", delete=False) as file:
+            file.write(vcard)
+        try:
+            self.phone.simctl("addmedia", self.phone.udid, file.name)
+        finally:
+            os.remove(file.name)
+
+    def come_back(self) -> None:
+        """Back to the app from another one, as it was: as the member does after sending a message in Messages."""
+        self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID)
 
     def position(self, *place: str) -> None:
         """Where the simulator says it is, as "51.05,3.72"; without one it has no position."""
@@ -325,6 +351,7 @@ class Tester:
 
     def start_backend(self) -> Backend:
         self.backend = self._new_backend()
+        self._unread = []
         return self.backend
 
     def paired(self) -> None:
@@ -436,17 +463,49 @@ class Tester:
             raise Failed(f'"{words}" is not on screen after {timeout:g} s.\n{self.on_screen()}')
         return found
 
-    def phone_answers(self, *parts: str) -> None:
-        """The phone tells the backend all of this, within IN_TIME seconds by the clock. Does not look at the screen:
-        on a busy Mac one look can take longer than that."""
+    def see_in(self, app: str, words: str, timeout: float = 20.0) -> None:
+        """Waits until the app in front is `app`, not Marcel, and shows the words: what Marcel handed off, in Messages."""
+        waited = 0.0
+        while True:
+            try:
+                tree = self.phone.tree()
+            except (Failed, ValueError):
+                tree = []  # AXe cannot read the screen while an app is opening; look again
+            front = [root for root in tree if root.get("type") == "Application" and root.get("AXLabel") == app]
+            if front and hands.says(hands.flatten(front), words) is not None:
+                return
+            if waited >= timeout:
+                raise Failed(f'"{words}" is not in {app} after {timeout:g} s.\n{self.on_screen()}')
+            self.phone.sleep(hands.LOOK_EVERY)
+            waited += hands.LOOK_EVERY
+
+    def see_animal(self, animal: str) -> None:
+        """Waits until this animal is the one shown, in words: "A golden lion with a bandana"."""
+
+        def shown(elements: list[hands.Element]) -> Optional[hands.Element]:
+            return next((e for e in elements if e.label.startswith(("A ", "An ")) and animal in e.label), None)
+
+        if self.look_for(shown, 10.0) is None:
+            raise Failed(f"The animal shown is not the {animal}.\n{self.on_screen()}")
+
+    def phone_answers(self, *parts: str, without: tuple[str, ...] = ()) -> None:
+        """The phone's next answer to the backend says all of this, and none of `without`, within IN_TIME seconds by
+        the clock. Its answers are taken one at a time, in order: after the contacts', the hand-off's (MAR-231). Does
+        not look at the screen: on a busy Mac one look can take longer than that."""
         assert self.backend is not None
         started = time.monotonic()
-        while (said := self.backend.phone_said()) is None:
+        while not self._unread:
+            if (said := self.backend.phone_said()) is not None:
+                self._unread += said.splitlines() or [said]
+                break
             if time.monotonic() - started > IN_TIME:
                 raise Failed(f"The phone had not answered Marcel after {IN_TIME:g} s.")
             self.phone.sleep(LOOK_AT_THE_FILE)
+        said = self._unread.pop(0)
         if not all(part in said for part in parts):
             raise Failed(f"The phone told Marcel {said}, without {' and '.join(parts)}.")
+        if any(words in said for words in without):
+            raise Failed(f"The phone told Marcel {said}, with {' or '.join(words for words in without if words in said)}.")
 
     def not_see(self, words: str) -> None:
         elements, _ = self.phone.screen()
@@ -502,6 +561,87 @@ class Tester:
     def picture(self, path: str) -> None:
         self.phone.simctl("io", self.phone.udid, "screenshot", path)
 
+    def rest_y(self, words: str) -> float:
+        """Where the words are on screen, in points from the top: the place the list rests at."""
+        elements, _ = self.phone.screen()
+        found = hands.says(elements, words)
+        if found is None:
+            raise Failed(f'"{words}" is not on screen.\n{self.on_screen()}')
+        return float(found.y)
+
+    def flick_to_end(self, words: str, tries: int = 6) -> float:
+        """Flicks up, animated by momentum, until the words rest at the same place twice, half a second apart. Gives
+        that place: the end of the conversation."""
+        for _ in range(tries):
+            self.phone.axe("swipe", "--start-x", "201", "--start-y", "750", "--end-x", "201", "--end-y", "120",
+                           "--duration", "0.12", "--delta", "10")
+            self.phone.sleep(FLICK_SETTLES)
+            first = self.rest_y(words)
+            self.phone.sleep(0.5)
+            if self.rest_y(words) == first:
+                return first
+        raise Failed(f'"{words}" does not come to rest at the end after {tries} flicks.\n{self.on_screen()}')
+
+    def keyboard_away(self) -> None:
+        """Takes the keyboard away with a downward swipe from the conversation onto it, as iOS allows. Left up, it
+        covers the bottom of the list, and the drags would start on the keyboard."""
+        for _ in range(3):
+            _, keyboard = self.phone.screen()
+            if not keyboard:
+                return
+            self.phone.axe("swipe", "--start-x", "201", "--start-y", "300", "--end-x", "201", "--end-y", "800",
+                           "--duration", "0.4", "--delta", "10")
+            self.phone.sleep(1.5)
+        raise Failed(f"The keyboard does not go away.\n{self.on_screen()}")
+
+    @contextmanager
+    def recording(self, movie: str) -> Iterator[None]:
+        """Records the simulator's screen into `movie` while the block runs: the frames of a spring back."""
+        recorder = subprocess.Popen(
+            ["xcrun", "simctl", "io", self.phone.udid, "recordVideo", "--codec=h264", "--force", movie],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            self.phone.sleep(RECORDER_STARTS)
+            yield
+        finally:
+            recorder.send_signal(signal.SIGINT)  # simctl writes the file when it is asked to stop
+            try:
+                _, said = recorder.communicate(timeout=RECORDER_STOPS)
+            except subprocess.TimeoutExpired:
+                recorder.kill()
+                recorder.communicate()
+                raise Failed(f"The screen recording {movie} did not end.")
+            if not os.path.exists(movie) or os.path.getsize(movie) == 0:
+                raise Failed(f"No screen recording was made: {said.strip()}")
+
+    def keep_frames(self, movie: str, folder: str) -> float:
+        """Writes the movie's frames, 30 a second, as PNGs in `folder`, and a sheet of them, ten a second, in one
+        picture to look at. Gives how like the first frame the last one is, in PSNR: the first is the list at rest,
+        before the drag. The first frame is the reference, not the screenshot, because the two are coded alike only
+        in the recording: against the screenshot even the list at rest scores about 23 dB."""
+        frames = os.path.join(folder, "frame-%03d.png")
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-i", movie, "-vf",
+                        f"fps={FRAMES_PER_SECOND},scale={FRAME_WIDTH}:-2", frames])
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-i", movie, "-vf",
+                        "fps=10,scale=201:-2,tile=10x8:padding=4:color=white", "-frames:v", "1",
+                        os.path.join(folder, "sheet.png")])
+        count = len(glob.glob(os.path.join(folder, "frame-*.png")))
+        first = os.path.join(folder, "frame-001.png")
+        still = os.path.join(folder, "rest-still.mp4")
+        # The first frame as a movie of the same length: a looped picture never ends, and psnr waits for both inputs.
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-i", first, "-frames:v", str(count),
+                        "-r", str(FRAMES_PER_SECOND), "-pix_fmt", "yuv420p", still])
+        stats = os.path.join(folder, "psnr.txt")
+        self.phone.run(["ffmpeg", "-loglevel", "error", "-y", "-i", movie, "-i", still, "-filter_complex",
+                        f"[0:v]fps={FRAMES_PER_SECOND},scale={FRAME_WIDTH}:-2[a];"
+                        f"[1:v]fps={FRAMES_PER_SECOND},scale={FRAME_WIDTH}:-2[b];[a][b]psnr=stats_file={stats}",
+                        "-shortest", "-f", "null", "-"])
+        with open(stats) as read:
+            last = re.findall(r"psnr_avg:(\S+)", read.read())[-1]
+        return 100.0 if last == "inf" else float(last)
+
+
     def finish(self) -> None:
         if self.backend is not None:
             self.backend.stop()
@@ -514,7 +654,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The fifteen journeys -------------------------------------------------------------------------------------------
+# --- The eighteen journeys ------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -538,8 +678,12 @@ def first_answer(t: Tester) -> None:
     t.tap("This is my Marcel")
     t.tap("Continue")
     t.tap("Start talking")
+    # The first win (MAR-6): the conversation starts with the assistant's two lines; nothing is connected yet.
+    t.see("Hi, I'm Marcel, your own assistant.")
+    t.see("open Connections")
     t.send("Hello from the tester")
     t.see("You said: Hello from the tester")
+    t.see_once_above("Hi, I'm Marcel, your own assistant.", "Hello from the tester")
     t.see("Heard 1. Last: Hello from the tester")
 
 
@@ -568,7 +712,7 @@ def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
     animal = t.tap_first("Take the ")
-    t.see(f"A {animal}")
+    t.see_animal(animal)
     t.tap("This is my Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -578,6 +722,7 @@ def your_own_marcel(t: Tester) -> None:
     t.tap("Playful.")
     t.tap("Start talking")
     t.see("Message to Juno")
+    t.see("Hi, I'm Juno, your own assistant.")
     t.open_sheet("Juno")
     t.tap("Settings, Avatar, name and tone")
     t.see(f"Avatar, {animal.capitalize()}")
@@ -609,9 +754,9 @@ def out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.send("Are you there")
     t.see("That didn't work. Your message is kept on this phone, so you can try again.", timeout=OUT_OF_REACH)
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.see("You said: Are you there")
     t.see("That didn't work.")
     t.tap("Try again")
@@ -709,7 +854,7 @@ def closed_while_sending(t: Tester) -> None:
     t.paired()
     t.out_of_reach()
     t.send("Nora has swimming at five")
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.not_see("That didn't work")
     t.restart()
     t.see("You said: Nora has swimming at five")
@@ -745,14 +890,19 @@ def opened_out_of_reach(t: Tester) -> None:
     t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
-    t.see("Marcel, out of reach")
-    t.back_in_reach()
-    t.see("You said: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.see(CANT_REACH)
+    t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
-    t.not_see("out of reach")
+    # What the app looks like opened without the home server (MAR-208), to look at.
+    os.makedirs(t.pictures, exist_ok=True)
+    t.picture(os.path.join(t.pictures, "opened-out-of-reach.png"))
+    t.back_in_reach()
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
+    t.see("You said: Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.send("Are you back")
     t.phone.sleep(RELAY_CLOSED_WAIT)
     t.back_in_reach()
@@ -762,6 +912,37 @@ def opened_out_of_reach(t: Tester) -> None:
     t.see("Heard 2. Last: Are you back")
     t.see("You said: Nora has swimming at five")
     t.not_see("That didn't work")
+
+
+WHILE_AWAY = "The bins go out tonight."
+"""What reaches the conversation while the home server is out of the phone's reach."""
+
+
+def read_out_of_reach(t: Tester) -> None:
+    t.paired()
+    assert t.backend is not None
+    t.send(FIRST_NOTE)
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    for number in range(2, FIND_OLD + 1):
+        t.send(f"Note number {number}")
+        t.see(f"Heard {number}. Last: Note number {number}")
+    t.phone.sleep(LOADED)
+    t.out_of_reach()
+    t.restart()
+    t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
+    t.see(CANT_REACH)
+    t.out_of_sight(f"You said: {FIRST_NOTE}")
+    t.scroll_up_to(f"You said: {FIRST_NOTE}")
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    t.backend.add_note(WHILE_AWAY)
+    t.back_in_reach()
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
+    t.phone.sleep(LOADED)
+    t.in_sight(f"You said: {FIRST_NOTE}")
+    t.out_of_reach()
+    t.restart()
+    t.see(WHILE_AWAY)
+    t.see_once_above(WHILE_AWAY, "Message to Marcel")
 
 
 def left_during_an_answer(t: Tester) -> None:
@@ -800,7 +981,7 @@ def left_during_an_answer(t: Tester) -> None:
     t.see_once_above(question, answer)
 
 
-MAY_IT_LOOK = "full access to your Calendar"
+MAY_IT_LOOK = "access your calendar?"
 """What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
 
 
@@ -820,11 +1001,11 @@ def phone_answer_lost(t: Tester) -> None:
     t.see(MAY_IT_LOOK)
     t.out_of_reach()
     t.tap("Don't Allow")
-    t.see("access your Reminders")
+    t.see("access your reminders?")
     t.tap("Don't Allow")
     is_offered_once("You said: What is in my calendar")
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     is_offered_once("You said: What is in my calendar")
     t.tap("Try again")
     is_answered_once("You said: What is in my calendar", "Heard 1. Last: What is in my calendar")
@@ -871,10 +1052,126 @@ def where_you_are(t: Tester) -> None:
     t.see("Heard 4. Last: Is it dark where I am")
 
 
+PEOPLE = """BEGIN:VCARD
+VERSION:3.0
+N:Aerts;Anna;;;
+FN:Anna Aerts
+TEL;type=CELL:+32 470 12 34 56
+EMAIL;type=HOME:anna@example.com
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Pauwels;Hanna;;;
+FN:Hanna Pauwels
+TEL;type=CELL:+32 470 99 99 99
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Janssens;Bob;;;
+FN:Bob Janssens
+TEL;type=HOME:09 123 45 67
+END:VCARD
+"""
+"""The simulator's contacts for find-then-hand-off: Anna, and two people a question for Anna must not give. Every
+simulator also has iOS's own sample contacts, among them Anna Haro: Anna Aerts comes before her, so the message goes to
+Anna Aerts's number."""
+CONTACTS_REFUSED = "The member has not allowed Marcel to see their contacts."
+HANDED_OFF = "I am late"
+"""What Marcel fills in for the member to send to Anna."""
+
+
+def find_then_hand_off(t: Tester) -> None:
+    """MAR-231. As in where-you-are, the app sends each question itself as it opens, and iOS has its answer about the
+    permission beforehand."""
+    t.paired()
+    t.add_contacts(PEOPLE)
+    t.contacts_are(allowed=False)
+    t.restart("-MarcelSay", "Find Anna")
+    t.phone_answers(CONTACTS_REFUSED)
+    t.see("Heard 1. Last: Find Anna")
+    t.contacts_are(allowed=True)
+    t.restart("-MarcelSay", f"Text Anna {HANDED_OFF}")
+    t.phone_answers('"name":"Anna Aerts"', '"number":"+32 470 12 34 56"', without=("Hanna", "Bob", "Kate Bell"))
+    t.phone_answers('"opened":"message"', '"to":"+32470123456"', '"sent":false')
+    t.see_in("Messages", HANDED_OFF)  # filled in, not sent: the member sends it
+    t.come_back()
+    t.see(f"Heard 2. Last: Text Anna {HANDED_OFF}")
+
+
+BOUNCE_NOTES = 14
+"""Messages sent before the drags: the conversation is longer than the screen, so there is a bottom to drag past."""
+DRAG_UP = 300
+"""Points the finger moves up, past the bottom of the list, before it lets go."""
+FLICK_SETTLES = 2.0
+"""Seconds a flick is given to carry the list to its end."""
+RECORDER_STARTS = 1.0
+"""Seconds the screen recording is given to start before the finger moves."""
+SETTLE = 3.0
+"""Seconds recorded after the finger lets go: the spring back has ended by then."""
+RECORDER_STOPS = 30.0
+"""Seconds the screen recording may take to write its file once asked to stop."""
+FRAMES_PER_SECOND = 30
+FRAME_WIDTH = 402
+"""Width in points of the frames kept as pictures and compared."""
+SAME_PICTURE_PSNR = 30.0
+"""How like the first frame the last must be, in dB of PSNR. At rest the list scores 34 to 39 dB against itself
+(a sub-point difference of the recording); moved, it scores under 24 dB in the recordings checked."""
+BOUNCE_RUNS = (
+    ("slow", 1.2, False),
+    ("medium", 0.5, False),
+    ("fast", 0.12, False),
+    ("slow after a scroll up", 1.2, True),
+    ("medium after a scroll up", 0.5, True),
+    ("fast after a scroll up", 0.12, True),
+)
+"""Each run: how long the finger takes to move up, and whether the list is first scrolled up a little, so that the
+end is reached again by an animated scroll."""
+
+
+def bounce_past_the_end(t: Tester) -> None:
+    """A long conversation dragged past its bottom and let go, at three speeds, each also after a scroll up: each run
+    must rest where it rested before, and its frames must spring back without a jump. The frames are kept."""
+    last = f"Heard {BOUNCE_NOTES}."
+    t.paired()
+    for number in range(1, BOUNCE_NOTES + 1):
+        t.send(f"Note number {number}")
+        t.see(f"Heard {number}. Last: Note number {number}")
+    t.keyboard_away()
+    results = []
+    for label, duration, scrolled_up in BOUNCE_RUNS:
+        folder = os.path.join(t.pictures, "bounce", label.replace(" ", "-"))
+        os.makedirs(folder, exist_ok=True)
+        if scrolled_up:
+            t.phone.axe("swipe", "--start-x", "201", "--start-y", "200", "--end-x", "201", "--end-y", "700",
+                        "--duration", "0.15", "--delta", "10")
+            t.phone.sleep(1.0)
+        before = t.flick_to_end(last)
+        rest = os.path.join(folder, "rest.png")
+        t.picture(rest)
+        movie = os.path.join(folder, "spring-back.mp4")
+        with t.recording(movie):
+            t.phone.axe("swipe", "--start-x", "201", "--start-y", "600", "--end-x", "201",
+                        "--end-y", str(600 - DRAG_UP), "--duration", str(duration), "--delta", "10")
+            t.phone.sleep(SETTLE)
+        after = t.rest_y(last)
+        if after != before:
+            raise Failed(f"{label}: the list rests at {after:g} after the drag, not at {before:g} as before it.\n"
+                         f"{t.on_screen()}")
+        like_first = t.keep_frames(movie, folder)
+        if like_first < SAME_PICTURE_PSNR:
+            raise Failed(f"{label}: the last frame is not like the list at rest before the drag ({like_first:.1f} dB). "
+                         f"The frames are in {folder}.")
+        results.append(f"{label}: rests at {after:g}, as before the drag ({before:g}); last frame {like_first:.1f} dB "
+                       f"like the first; frames and sheet in {folder}")
+    with open(os.path.join(t.pictures, "bounce", "results.txt"), "w") as record:
+        record.write("\n".join(results) + "\n")
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
         'Paste the link, "Create your Marcel" as offered, say "Hello from the tester"',
+        'First Marcel\'s two lines, "Hi, I\'m Marcel, your own assistant. …" with a pointer to Connections, then '
         '"Heard 1. Last: Hello from the tester"', first_answer,
     ),
     Journey(
@@ -885,8 +1182,9 @@ JOURNEYS = [
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
-        'Take the gold duck, name it Juno, choose Playful, then open Settings',
-        '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
+        'Take one of the three other animals, name it Juno, choose Playful, then open Settings',
+        '"Message Juno…" in the field and "Hi, I\'m Juno, …" as the first message; Settings shows that animal, Juno and '
+        'Playful', your_own_marcel,
     ),
     Journey(
         "comes-back", "The conversation is there, and up to date, on coming back", "Paired, in the conversation",
@@ -898,7 +1196,7 @@ JOURNEYS = [
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
         'The home server goes out of reach; say "Are you there"; it comes back; tap "Try again"',
-        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", which goes away by itself while '
+        '"That didn\'t work. Your message is kept on this phone…" and "Can\'t reach Marcel at home…", which goes away by itself while '
         'the message stays, then "Heard 1. Last: Are you there"', out_of_reach,
     ),
     Journey(
@@ -936,11 +1234,11 @@ JOURNEYS = [
         '"Heard 2. …" and without "That didn\'t work"', closed_while_sending,
     ),
     Journey(
-        "opened-out-of-reach", "The conversation comes back by itself with the home server", "Paired, in the conversation",
+        "opened-out-of-reach", "Opened without the home server, and in reach again by itself", "Paired, in the conversation",
         'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
         'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
-        '"out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then '
-        '"Heard 2. Last: Are you back"', opened_out_of_reach,
+        '"Heard 1. …" with "Can\'t reach Marcel at home…", which goes away without touching anything. The second time "Heard 1. …" '
+        'too, then "Heard 2. Last: Are you back"', opened_out_of_reach,
     ),
     Journey(
         "left-during-an-answer", "Leaving the app during an answer and coming back", "Paired, in the conversation",
@@ -963,6 +1261,31 @@ JOURNEYS = [
         "respond",
         f"The phone tells Marcel within {IN_TIME:g} seconds: not allowed; no position, twice; the position with an unknown "
         "place. After each, Marcel's answer", where_you_are,
+    ),
+    Journey(
+        "find-then-hand-off", "Text someone from the phone's contacts: Marcel fills it in, the member sends it",
+        "Paired, in the conversation",
+        'Anna, Hanna and Bob in the contacts. Say "Find Anna" with the contacts refused; then, allowed, "Text Anna I am '
+        'late"; come back to the app from Messages',
+        f'The phone tells Marcel "{CONTACTS_REFUSED}", then Anna Aerts and her number, and nobody whose name is not '
+        'Anna, then that it opened a '
+        'message to her, not sent; Messages shows "I am late"; after each, Marcel\'s answer', find_then_hand_off,
+    ),
+    Journey(
+        "bounce-past-the-end", "Dragging past the end of a long conversation springs back to where it rests",
+        "Paired, in the conversation",
+        f"Say {BOUNCE_NOTES} notes; then, at slow, medium and fast speeds, drag the list {DRAG_UP} points past its end "
+        "and let go, the last three after a scroll up first; the spring back is recorded each time",
+        "Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of "
+        "the spring back is kept under .build/journeys/bounce, with a sheet of them", bounce_past_the_end,
+    ),
+    Journey(
+        "read-out-of-reach", "The whole conversation can be read without the home server", "Paired, in the conversation",
+        f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more; the home server goes out of reach; close and open the app, scroll '
+        f'up; the note "{WHILE_AWAY}" reaches the conversation; the home server comes back, goes out of reach; close '
+        "and open the app",
+        f'The newest messages with "Can\'t reach Marcel at home…"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
+        "the home server is back; after opening again the note, once", read_out_of_reach,
     ),
 ]
 
@@ -1054,7 +1377,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all fifteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all eighteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")
@@ -1095,7 +1418,7 @@ def run_all(picked: list[tuple[int, Journey]], phone: hands.Phone, args: argpars
         phone.simctl("bootstatus", udid, "-b")
         for number, journey in picked:
             log = os.path.join(args.pictures, f"{number:02d}-{journey.name}-backend.log")
-            tester = Tester(phone, new_backend or (lambda log=log: Backend(log)))
+            tester = Tester(phone, new_backend or (lambda log=log: Backend(log)), args.pictures)
             outcome = play(number, journey, tester, args.pictures)
             print(line(outcome), flush=True)
             outcomes.append(outcome)

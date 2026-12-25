@@ -9,6 +9,7 @@ import Observation
 ///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in. A load that fails
 ///   is tried again while the app is in front, and after the next reply (MAR-102). So it is after a message that found
 ///   the home server out of reach (MAR-116).
+/// - It opens on the copy this phone keeps (MAR-141), so it can be read before the backend answers or without it.
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
 ///   is arriving you can type the next message, but not send it.
 /// - A message Marcel did not answer leaves the conversation and is kept on the phone (`unsent`), with the reason,
@@ -20,7 +21,7 @@ import Observation
 @MainActor
 @Observable
 public final class ChatModel {
-    /// What the small word under the avatar says. Nothing while Marcel is simply here.
+    /// How Marcel is. The small word under the avatar says it, except out of reach: that is a sentence of its own.
     public enum Status: Equatable, Sendable {
         case here
         case answering
@@ -72,6 +73,11 @@ public final class ChatModel {
     @ObservationIgnored private var loadsStarted = 0
     @ObservationIgnored private var turnsStarted = 0
 
+    /// iOS's question about notifications, waiting for the first message Marcel answers (MAR-208).
+    @ObservationIgnored private var question: (any NotificationQuestion)?
+    /// Whether Marcel answered a message since the app started.
+    @ObservationIgnored private var answeredOne = false
+
     /// The member's assistant (ADR-018), as last heard from the backend; Marcel until it says.
     public private(set) var assistant: Assistant
     public var assistantName: String { assistant.name }
@@ -100,6 +106,19 @@ public final class ChatModel {
         self.pause = pause
         self.messages = messages
         self.unsent = unsent.load()
+        openOnTheCopy()
+    }
+
+    /// Shows what this phone holds of the conversation, before the backend answers and also while it is out of reach
+    /// (MAR-141). A kept message that is in it reached the backend, so it is not shown as unsent as well.
+    private func openOnTheCopy() {
+        guard let held = transport.held() else { return }
+        messages = held.messages
+        olderCursor = held.older
+        let there = Set(held.messages.map(\.id))
+        guard unsent.contains(where: { !there.isDisjoint(with: $0.ids) }) else { return }
+        unsent.removeAll { !there.isDisjoint(with: $0.ids) }
+        save()
     }
 
     /// What the empty message field says: "Message Juno…".
@@ -115,13 +134,20 @@ public final class ChatModel {
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
 
+    /// What the small word under the avatar says. Nothing while Marcel is simply here, and nothing out of reach: the
+    /// sentence says it then (`outOfReachLine`), once (MAR-208).
     public var statusWord: String? {
         switch status {
-        case .here: nil
+        case .here, .outOfReach: nil
         case .answering: "answering"
-        case .outOfReach: "out of reach"
         case .problem: "ran into a problem"
         }
+    }
+
+    /// Out of reach, in plain words, so a conversation opened on the phone's copy does not look like all there is
+    /// (MAR-208). Every way out of reach tries again by itself. The home server, so not the assistant's name.
+    public var outOfReachLine: String? {
+        status == .outOfReach ? "Can't reach Marcel at home. Your messages are safe. Trying again." : nil
     }
 
     /// The avatar's pose: thinking until something of the reply arrives, working on its laptop while a tool runs,
@@ -159,12 +185,14 @@ public final class ChatModel {
         if unsent.isEmpty, status == .problem { status = .here }
     }
 
-    /// The phone is disconnected: the unsent messages go, and a message still being sent is not kept either.
-    func forgetUnsent() {
+    /// The phone is disconnected: the unsent messages and the copy of the conversation go, and a message still being
+    /// sent is not kept either.
+    func forgetEverything() {
         disconnected = true
         listening?.cancel()
         nextTry?.cancel()
         store.save([])
+        transport.forget()
     }
 
     private func save() {
@@ -343,9 +371,34 @@ public final class ChatModel {
     private func ended(_ id: String, reply: String) {
         switch current?.outcome {
         case .failed(let why, let code): keep(id, reply: reply, reason: why, code: code, status: .problem)
-        case .finished, .needsApproval: settled(id)
+        case .finished, .needsApproval:
+            settled(id)
+            answered()
         case nil: break
         }
+    }
+
+    // MARK: Notifications
+
+    /// Has iOS ask whether Marcel may send notifications (PUSH-1) after the first message Marcel answers, not on
+    /// opening: a member who only opened the app has not seen what a notification would be for (MAR-208). When they
+    /// answered it before, it goes on at once: iOS shows nothing then, and the phone's address can have changed.
+    /// Returns at once; nothing of the conversation waits for it.
+    public func ask(_ question: any NotificationQuestion) {
+        Task {
+            if await question.answeredBefore() || answeredOne {
+                await question.ask()
+            } else {
+                self.question = question
+            }
+        }
+    }
+
+    private func answered() {
+        answeredOne = true
+        guard let question else { return }
+        self.question = nil
+        Task { await question.ask() }
     }
 
     /// The backend has the message for good: the phone need not keep it.

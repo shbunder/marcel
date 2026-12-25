@@ -20,6 +20,7 @@ from pydantic_ai_harness.spend_limits import SpendLimitExceeded, SpendLimits
 from marcel_agent.agent import (
     INSTRUCTIONS,
     MARCELS_OWN_TOOLS,
+    NEWER_WORD,
     Kept,
     MarcelAgent,
     MemberDeps,
@@ -27,25 +28,25 @@ from marcel_agent.agent import (
     build_agent,
     daily_budget,
     member_id,
+    spent_its_own_limit,
 )
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member
 from marcel_agent.jobs import Jobs
+from tests.support.cached_steps import cached_steps
 
 pytestmark = pytest.mark.anyio
 
 ANN = MemberDeps(
     member_id='ann',
     role='owner',
-    connections_token='ann-gateway',
     daily_budget_usd=Decimal('5'),
     assistant=Assistant(),
 )
 BEN = MemberDeps(
     member_id='ben',
     role='member',
-    connections_token='ben-gateway',
     daily_budget_usd=None,
     assistant=Assistant('Juno', 'playful'),
 )
@@ -91,12 +92,22 @@ async def test_what_one_member_stores_in_memory_stays_out_of_anothers() -> None:
     assert all(path.startswith('ann/') for path in written)
 
 
-async def test_a_turn_that_uses_too_many_tokens_is_stopped() -> None:
-    settings = Settings(max_tokens_per_turn=1)
+async def test_a_message_of_20_steps_on_a_cached_conversation_ends_normally() -> None:
+    # 20 steps, each reading 140,000 tokens from the cache: about a dollar, which the per-message limit allows.
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    with agent.override(model=cached_steps(20)):
+        result = await agent.run('Hi', deps=ANN)
+
+    assert result.output == 'Done'
+
+
+async def test_a_message_that_runs_away_is_stopped_at_the_per_message_limit() -> None:
+    settings = Settings(max_usd_per_turn=Decimal('0.10'))
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
 
-    # The budget is checked before each model request, so the turn needs a second one: here, after a tool call.
-    with agent.override(model=TestModel(call_tools=['write_memory'])), pytest.raises(SpendLimitExceeded):
+    # The cap is checked before each model request, so the message is stopped partway through its steps.
+    with agent.override(model=cached_steps(20)), pytest.raises(SpendLimitExceeded, match="Budget 'turn' "):
         await agent.run('Hi', deps=ANN)
 
 
@@ -111,14 +122,44 @@ async def test_a_member_with_no_budget_left_is_stopped_before_the_model_is_calle
         assert (await agent.run('Hi', deps=BEN)).output
 
 
+async def test_a_job_is_stopped_at_its_own_smaller_limit_and_a_message_is_not() -> None:
+    settings = Settings(max_usd_per_turn=Decimal('5'), max_usd_per_job=Decimal('0.10'))
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    with agent.override(model=cached_steps(20)):
+        assert (await agent.run('Hi', deps=ANN)).output == 'Done'
+    with (
+        agent.override(model=cached_steps(20, tool='current_time')),
+        pytest.raises(SpendLimitExceeded, match="Budget 'turn' ") as stopped,
+    ):
+        await agent.run('Hi', deps=replace(ANN, unattended=True))
+
+    assert spent_its_own_limit(stopped.value)
+
+
+async def test_a_job_spends_the_daily_limit_of_its_own_member_and_of_nobody_else() -> None:
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    cas, dan = (replace(ANN, member_id=member, daily_budget_usd=Decimal('0.01')) for member in ('cas', 'dan'))
+
+    # One reply reads 140,000 tokens from the cache: more than a cent.
+    with agent.override(model=cached_steps(0)):
+        await agent.run('A job', deps=replace(cas, unattended=True))
+        with pytest.raises(SpendLimitExceeded, match="Budget 'daily' ") as stopped:
+            await agent.run('Hi', deps=cas)
+        assert (await agent.run('Hi', deps=dan)).output == 'Done'
+
+    assert not spent_its_own_limit(stopped.value)
+
+
 def test_the_daily_budget_is_counted_per_member_and_the_turn_budget_per_turn() -> None:
-    settings = Settings(max_tokens_per_turn=1234)
+    settings = Settings(max_usd_per_turn=Decimal('1.25'))
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
 
     daily, turn = _capability(agent, SpendLimits).budgets
 
     assert (daily.name, daily.window, daily.usd, daily.scope) == ('daily', 'day', daily_budget, member_id)
-    assert (turn.name, turn.window, turn.tokens, turn.scope) == ('turn', 'run', 1234, None)
+    # How many dollars, a message's or a job's, is tested above by what stops.
+    assert (turn.name, turn.window, turn.tokens, turn.scope) == ('turn', 'run', None, None)
 
 
 def test_old_history_is_summarised_at_the_configured_size() -> None:
@@ -300,6 +341,26 @@ async def test_the_model_is_told_its_name_and_tone_after_the_fixed_text_and_befo
     assert told.index(INSTRUCTIONS.strip()) < told.index(block) < told.index('Europe/Brussels')
 
 
+async def test_the_model_is_told_to_look_for_newer_word_before_it_acts_after_the_fixed_text() -> None:
+    """INTEL-1: a school site can still show a trip on its old day, when a newer mail gives the new one."""
+    seen: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions or '')
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = build_agent(Settings(), memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=FunctionModel(reply)):
+        first = await agent.run('Hi', deps=ANN)
+        await agent.run('Hi again', deps=ANN, message_history=first.all_messages())
+        await agent.run('Hi', deps=BEN)
+
+    assert all(told.index(INSTRUCTIONS.strip()) < told.index(NEWER_WORD) for told in seen)
+    # The same bytes for everyone, once: otherwise the prompt cache is lost.
+    assert [told.count(NEWER_WORD) for told in seen] == [1, 1, 1]
+    assert NEWER_WORD not in INSTRUCTIONS
+
+
 async def test_each_member_is_told_the_name_of_their_own_assistant() -> None:
     seen: list[str] = []
 
@@ -348,8 +409,15 @@ async def test_each_model_answer_is_logged_with_its_tokens_by_how_they_are_bille
         # The stand-in model names itself after the function it runs.
         # MODEL-1: and the provider that answered, so the cost report prices it from the right list.
         'model answered: model=function:reply: provider=openai finish=stop member=ann '
-        'input=1200 cache_write=200 cache_read=900 output=40'
+        'input=1200 cache_write=200 cache_read=900 output=40 run=message'
     ]
+
+    caplog.clear()
+    with caplog.at_level('INFO', logger='marcel_agent.agent'), agent.override(model=FunctionModel(reply)):
+        await agent.run('A secret job', deps=replace(ANN, unattended=True))
+
+    [logged] = [record.getMessage() for record in caplog.records if record.name == 'marcel_agent.agent']
+    assert logged.endswith(' member=ann input=1200 cache_write=200 cache_read=900 output=40 run=job')
 
 
 async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_given(tmp_path: Path) -> None:
@@ -383,12 +451,11 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
 
 def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
     robin = Assistant(name='Robin', tone='warm')
-    ben = Member('ben', 'Ben', 'member', 'hash', 'ben-gateway', Decimal('2.50'), assistant=robin)
+    ben = Member('ben', 'Ben', 'member', 'hash', Decimal('2.50'), assistant=robin)
 
     assert MemberDeps.of(ben) == MemberDeps(
         member_id='ben',
         role='member',
-        connections_token='ben-gateway',
         daily_budget_usd=Decimal('2.50'),
         assistant=Assistant(name='Robin', tone='warm'),
         name='Ben',

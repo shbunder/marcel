@@ -21,7 +21,8 @@ import pytest
 from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.family import FamilyFile
 from marcel_agent.push import Push, PushAddress, PushAddresses
-from tests.support.app_driver import Clock, StandInApple
+from tests.support.app_driver import Clock
+from tests.support.apple_over_http import AppleOverHttp
 
 pytestmark = pytest.mark.anyio
 
@@ -39,15 +40,16 @@ class Home:
         self.data.mkdir()
         self.clock = Clock()
         family = FamilyFile(self.data / 'family.json')
-        family.add(name='Ann', connections_token='a')
-        family.add(name='Ben', connections_token='b')
+        family.add(name='Ann')
+        family.add(name='Ben')
         self.family = family
         addresses = PushAddresses(self.data / 'push.json')
         for member, phone in (('ann', ANNS_PHONE), ('ben', BENS_PHONE)):
             [found] = [kept for kept in family.members() if kept.id == member]
             addresses.keep(member, phone, token_sha256=found.token_sha256)
-        self.apple = StandInApple()
-        self.push = Push(addresses, self.apple)
+        # The real sender, reaching Apple over HTTP: what Apple refuses or cannot take is what these tests see.
+        self.apple = AppleOverHttp()
+        self.push = Push(addresses, self.apple.sender())
 
     def watch(self, *, push: Push | None = None) -> BackupWatch:
         return BackupWatch(
@@ -76,7 +78,7 @@ class Home:
         return stamp
 
     def told(self) -> list[tuple[str, str, str]]:
-        return [(to.address, title, body) for to, title, body in self.apple.sent]
+        return list(self.apple.sent)
 
 
 @pytest.fixture
@@ -261,43 +263,76 @@ async def test_what_the_owner_is_told_is_written_in_the_servers_log(
         home.stamp('harry', hours_ago=1)
         await watch.look()
 
-    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+    # Only marcel_agent's own lines: the push's are its own.
+    assert [(record.levelname, record.getMessage()) for record in caplog.records if record.name == 'marcel_agent'] == [
         ('WARNING', 'The nightly backup of harry has not worked since Saturday 12 December.'),
         ('INFO', 'The nightly backup of harry works again.'),
     ]
 
 
-class AppleDownOnce(StandInApple):
-    """Apple's push service, failing the first time it is asked."""
-
-    async def send(self, to: PushAddress, *, title: str, body: str) -> bool:
-        if not self.gone:
-            self.gone.add('down once')
-            raise RuntimeError('Apple is down')
-        return await super().send(to, title=title, body=body)
-
-
-async def test_a_push_that_fails_is_tried_again_at_the_next_look(home: Home) -> None:
+async def test_a_push_apple_cannot_be_reached_for_is_told_once_at_a_later_look(home: Home) -> None:
     home.copy(hours_ago=30)
-    apple = AppleDownOnce()
-    watch = home.watch(push=Push(home.push.addresses, apple))
+    home.apple.down = True
+    watch = home.watch()
 
-    with pytest.raises(RuntimeError):
-        await watch.look()
+    await watch.look()
+    assert home.told() == []
+
+    home.apple.down = False
     await watch.look()
     await watch.look()
 
-    assert [body for _, _, body in apple.sent] == [LATE]
+    assert home.told() == [('ann-phone', 'Marcel', LATE)]
 
 
-async def test_without_apples_key_nothing_is_sent_and_it_is_still_noted(home: Home) -> None:
+async def test_a_backup_that_works_again_while_apple_is_out_is_told_at_the_next_look(home: Home) -> None:
+    home.copy(hours_ago=30)
+    watch = home.watch()
+    await watch.look()
+    home.copy(hours_ago=1)
+    home.apple.down = True
+
+    await watch.look()
+    assert home.told() == [('ann-phone', 'Marcel', LATE)]
+
+    home.apple.down = False
+    await watch.look()
+    await watch.look()
+
+    assert home.told() == [
+        ('ann-phone', 'Marcel', LATE),
+        ('ann-phone', 'Marcel', 'The nightly backup of Marcel works again.'),
+    ]
+
+
+async def test_an_address_apple_says_is_gone_is_forgotten_and_the_new_phone_is_told_once(home: Home) -> None:
+    home.copy(hours_ago=30)
+    home.apple.gone.add('ann-phone')
+    watch = home.watch()
+
+    await watch.look()
+    await watch.look()
+    assert home.told() == []
+    [owner] = [member for member in home.family.members() if member.role == 'owner']
+    assert home.push.addresses.of('ann', token_sha256=owner.token_sha256) is None
+
+    new_phone = PushAddress(address='ann-new-phone', sandbox=True)
+    home.push.addresses.keep('ann', new_phone, token_sha256=owner.token_sha256)
+    await watch.look()
+    await watch.look()
+
+    assert home.told() == [('ann-new-phone', 'Marcel', LATE)]
+
+
+async def test_without_apples_key_nothing_is_sent_until_there_is_one(home: Home) -> None:
     home.copy(hours_ago=30)
     quiet = Push(home.push.addresses, None)
 
     await home.watch(push=quiet).look()
-    await home.watch().look()
-
     assert home.told() == []
+
+    await home.watch().look()
+    assert home.told() == [('ann-phone', 'Marcel', LATE)]
 
 
 # While the server runs.

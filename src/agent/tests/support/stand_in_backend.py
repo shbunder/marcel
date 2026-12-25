@@ -18,7 +18,9 @@ It goes on when the number goes up or the file is gone.
     echo 0 > <its folder>/held
 
 A message with "my calendar" in it makes it ask the phone for the member's calendar (MAR-113), as
-Marcel does. It answers as always once the phone has.
+Marcel does. It answers as always once the phone has. "Find Anna" asks the phone's contacts for Anna; "Text Anna I am
+late" does too, then hands the member a message to Anna's first number, "I am late", to send themselves (MAR-231).
+What the phone answers is added to the file `phone-said` in its folder, one line each.
 
 Prints the pairing link, then serves until stopped. It refuses a folder that already holds a family, so it never
 runs on a real family's data.
@@ -26,6 +28,8 @@ runs on a real family's data.
 
 import argparse
 import asyncio
+import json
+import re
 import sys
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -62,6 +66,10 @@ PHONE_SAID = 'phone-said'
 ASKS_THE_PHONE = {'my calendar': 'phone_calendar', 'where I am': 'phone_location'}
 """Words in a message that make the model ask the phone something before it answers, and what it then asks."""
 
+FIND_OR_TEXT = re.compile(r'^(Find|Text) (\w+) ?(.*)$')
+"""A message that asks the phone's contacts for someone: "Find Anna", or "Text Anna I am late", which then hands off
+a message to them (MAR-231)."""
+
 
 class HeldBack(ScriptedModel):
     """The scripted model, whose answers wait while a file says so."""
@@ -84,11 +92,18 @@ class HeldBack(ScriptedModel):
         typed = [part.content for part in messages[-1].parts if isinstance(part, UserPromptPart)]
         for words, tool in ASKS_THE_PHONE.items():
             if any(isinstance(text, str) and words in text for text in typed):
-                yield {0: DeltaToolCall(name=tool, json_args='{}', tool_call_id=f'ask-{uuid.uuid4()}')}
+                yield _ask(tool, {})
                 return
-        for part in messages[-1].parts:
-            if isinstance(part, ToolReturnPart):
-                self._phone_said.write_text(part.model_response_str())
+        for text in typed:
+            if isinstance(text, str) and (found := FIND_OR_TEXT.match(text)):
+                yield _ask('phone_contacts', {'name': found[2]})
+                return
+        answers = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+        with self._phone_said.open('a') as said:
+            said.writelines(part.model_response_str() + '\n' for part in answers)
+        if (hand_off := _hand_off(messages, answers)) is not None:
+            yield _ask('phone_hand_off', hand_off)
+            return
         async for piece in self.reply(messages, info):
             yield piece
 
@@ -100,13 +115,39 @@ class HeldBack(ScriptedModel):
             return False
 
 
+def _ask(tool: str, arguments: dict[str, str]) -> DeltaToolCalls:
+    return {0: DeltaToolCall(name=tool, json_args=json.dumps(arguments), tool_call_id=f'ask-{uuid.uuid4()}')}
+
+
+def _hand_off(messages: list[ModelMessage], answers: list[ToolReturnPart]) -> dict[str, str] | None:
+    """After the contacts answered "Text Anna I am late": the message to hand off to Anna's first number. None when
+    the message was no "Text", or the phone gave no number."""
+    if [part.tool_name for part in answers] != ['phone_contacts']:
+        return None
+    typed = [
+        part.content
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, UserPromptPart) and isinstance(part.content, str)
+    ]
+    found = FIND_OR_TEXT.match(typed[-1]) if typed else None
+    if found is None or found[1] != 'Text':
+        return None
+    people = json.loads(answers[0].model_response_str()).get('people') or [{}]
+    numbers = people[0].get('phones') or [{}]
+    if 'number' not in numbers[0]:
+        return None
+    return {'kind': 'message', 'to': numbers[0]['number'], 'text': found[3]}
+
+
 def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
     """The backend, with its data in `folder`, and the link that pairs the app with it as Tess."""
     family = folder / 'family.json'
     if family.exists():
         raise FileExistsError(f'{family} holds a family already. The stand-in backend starts in an empty folder.')
     address = f'http://{HOST}:{port}'
-    code = FamilyFile(family).add(name='Tess', connections_token='no-connection-service')
+    code = FamilyFile(family).add(name='Tess')
     settings = Settings(
         data_dir=folder,
         backup_dir=folder / 'backups',
@@ -114,6 +155,7 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
         # get the model library's own stand-in: it costs nothing, but it uses every tool, so it says nothing useful.
         model=MODEL,
         side_chat_model='test',
+        job_model='test',
         fallback_model='none',
         public_url=address,
     )

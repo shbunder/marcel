@@ -708,3 +708,20 @@ def _model_view(messages: list[ModelMessage]) -> list[dict[str, object]]:
         for bookkeeping in ('run_id', 'conversation_id', 'metadata'):
             message.pop(bookkeeping, None)
     return view
+
+
+def test_a_first_message_sent_as_parts_is_titled_by_its_words(marcel: AppDriver) -> None:
+    # A message the app sends as parts of text, not one string, is titled by its text (api._first_words_typed).
+    side = marcel.start_side_chat('ann')
+    body = turn_body('unused')
+    body['messages'] = [
+        {
+            'id': 'parts-1',
+            'role': 'user',
+            'content': [{'type': 'text', 'text': 'Trains to Antwerp'}, {'type': 'text', 'text': 'tomorrow'}],
+        }
+    ]
+    marcel.client.post(f'/side-chats/{side}/agent', json=body, headers={'Authorization': 'Bearer ann-app-token'})
+
+    [listed] = _side_chats(marcel)
+    assert listed['title'] == 'Trains to Antwerp tomorrow'

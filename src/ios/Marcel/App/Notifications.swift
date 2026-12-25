@@ -1,13 +1,14 @@
+import MarcelChat
 import MarcelCore
 import UIKit
 import UserNotifications
 
 /// PUSH-1: a reply that ends while the app is closed is announced on the phone ("Marcel · Answered your message.").
-/// The app asks iOS once whether it may show notifications, then gives marcel-agent the address Apple reaches this
-/// phone at. While the app is open, nothing is shown: the member is looking at the reply already. A notification that
+/// The app asks iOS once whether it may show notifications, after the first message Marcel answered (MAR-208), then
+/// gives marcel-agent the address Apple reaches this phone at. While the app is open, nothing is shown: the member is looking at the reply already. A notification that
 /// arrives then (a job the member asked for, JOB-1) loads the conversation again, so its note shows at once.
 @MainActor
-final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, NotificationQuestion {
     /// Where the address goes once iOS has given it.
     private var push: BackendPush?
     /// What to do when a notification arrives while the app is open.
@@ -28,9 +29,18 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         return true
     }
 
-    /// Asks iOS for permission the first time, then for this phone's address. Every launch: the address can change.
-    func start(_ push: BackendPush) async {
+    /// Where the address goes, before the conversation asks (`ChatModel.ask`).
+    func use(_ push: BackendPush) {
         self.push = push
+    }
+
+    func answeredBefore() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus != .notDetermined
+    }
+
+    /// Asks iOS for permission the first time, then for this phone's address. Every launch: the address can change.
+    func ask() async {
+        guard push != nil else { return }
         let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]))
         guard allowed == true else { return }
         UIApplication.shared.registerForRemoteNotifications()

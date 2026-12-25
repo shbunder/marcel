@@ -9,6 +9,7 @@ These pages cover installing Marcel, running it and changing its code.
 | [Quality gates](quality-gates.md) | What each check does, how to run it, what to do when it fails, and how the checks apply to Claude Code |
 | [Make your family's connection service](make-your-family-service.md) | Building your family's own tools with the connection kit, running them beside Marcel, and adding them to Claude Code |
 | [The iPhone app](../src/ios/README.md) | Building the app, its screens, and how it talks to the backend |
+| [The backend for the app](the-backend-for-the-app.md) | The addresses marcel-agent answers, with who may ask and what comes back |
 | [Using the app from the command line](testing-the-app.md) | Starting the app in the simulator and tapping, typing, reading the screen and taking pictures from the terminal, against a stand-in backend |
 
 ## How it fits together
@@ -17,7 +18,7 @@ These pages cover installing Marcel, running it and changing its code.
 flowchart LR
     app["iPhone app<br/>(SwiftUI)"] -- "AG-UI, over HTTPS" --> agent["marcel-agent<br/>the AI, on the home server"]
     agent -- "the provider's API" --> model["The AI model<br/>(Claude unless you choose another)"]
-    agent -- "MCP, with a signed note<br/>naming the member" --> conn["The family's own<br/>connection service"]
+    agent -- "MCP, with a signed proof<br/>naming the member" --> conn["The family's own<br/>connection service"]
     conn --> world["weather · news · calendar · …"]
 ```
 
@@ -34,7 +35,7 @@ Marcel uses it: AG-UI between the app and marcel-agent, and MCP for the connecti
 ## Common commands
 
 ```sh
-make install      # libraries and the git hook
+make install      # libraries
 make check        # the fast quality gates of marcel-agent and the connection kit
 make check-all    # everything, including mutation testing
 ```

@@ -72,23 +72,29 @@ class BackupWatch:
             if now_late:
                 said = f'The nightly backup of {name} has not worked since {self._day(made)}.'
                 _log.warning(said)
-                late.add(name)
             else:
                 said = f'The nightly backup of {name} works again.'
                 _log.info(said)
+            # Noted only once Apple took it: one it did not take is tried again at the next look.
+            if not await self._tell_the_owner(said):
+                continue
+            if now_late:
+                late.add(name)
+            else:
                 late.discard(name)
-            # Told first and noted after: a push that fails is tried again at the next look.
-            await self._tell_the_owner(said)
             _write(self.told, late)
 
     def _day(self, at: datetime) -> str:
         local = at.astimezone(self.timezone)
         return f'{local:%A} {local.day} {local:%B}'
 
-    async def _tell_the_owner(self, said: str) -> None:
+    async def _tell_the_owner(self, said: str) -> bool:
+        """True when every owner's phone was told."""
+        told = True
         for member in self.family.members():
             if member.role == 'owner':
-                await self.push.answered(member, body=said)
+                told = await self.push.answered(member, body=said) and told
+        return told
 
 
 def _newest_copy(folder: Path) -> datetime | None:

@@ -33,7 +33,7 @@ crap: test  ## No function may be both complicated and poorly tested
 arch:  ## The layering rules: the kit's shape, and nothing from marcel-agent
 	uv run lint-imports --no-cache
 
-check: lint types crap arch  ## The fast gate: run before every commit
+check: lint types crap arch  ## The fast gate: what a change must pass before it is finished
 	@echo "check: all kit gates passed"
 
 mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a full fresh run each time.
