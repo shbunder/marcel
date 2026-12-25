@@ -188,7 +188,8 @@ final class ChatModelTests: XCTestCase {
 
         transport.reconnecting()
         await until("out of reach") { model.status == .outOfReach }
-        XCTAssertEqual(model.statusWord, "out of reach")
+        XCTAssertNil(model.statusWord, "said in the sentence, not under the avatar as well (MAR-208)")
+        XCTAssertEqual(model.outOfReachLine, "Can't reach Marcel at home. Your messages are safe. Trying again.")
 
         transport.replayFromTheStart()
         transport.say("One, two, three.")
@@ -259,6 +260,7 @@ final class ChatModelTests: XCTestCase {
         transport.conversationIs([ChatMessage(id: "a", author: .member, text: "Hi")])
         await model.reload()
         XCTAssertEqual(model.status, .here, "back in reach")
+        XCTAssertNil(model.outOfReachLine, "and the sentence goes")
     }
 
     func testAPhoneTheBackendNoLongerKnowsIsSignedOut() async {
@@ -288,6 +290,7 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.unsent.first?.code, "failed")
         XCTAssertEqual(model.status, .problem)
         XCTAssertEqual(model.statusWord, "ran into a problem")
+        XCTAssertNil(model.outOfReachLine)
         XCTAssertEqual(unsent.load(), model.unsent, "kept on the phone")
     }
 
