@@ -38,17 +38,15 @@ _MAY_HAVE_BEEN_DONE = 'What you said yes to may have been done, and it will not 
 
 
 def _answers(run: object) -> list[tuple[str, DeferredToolApprovalResult]]:
-    """Each question this request answers, by its id, as the model library reads the answer. A malformed answer is
-    left to the library, which ends the run with an error. Not a run, nothing is answered."""
+    """Each question this request answers, by its id, as the model library reads the answer. With one malformed
+    answer among them nothing is answered: the library then ends the run with an error before any is carried out.
+    Not a run, nothing is answered."""
     if not isinstance(run, RunAgentInput):
         return []
-    answers: list[tuple[str, DeferredToolApprovalResult]] = []
-    for entry in run.resume or []:
-        try:
-            answers.append((entry.interrupt_id, resume_entry_to_approval(entry)))
-        except UserError:
-            continue
-    return answers
+    try:
+        return [(entry.interrupt_id, resume_entry_to_approval(entry)) for entry in run.resume or []]
+    except UserError:
+        return []
 
 
 def questions_answered(run: object) -> list[str]:

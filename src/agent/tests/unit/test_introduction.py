@@ -3,8 +3,10 @@ lines and offers one useful thing. Fixed words, written by the server, with no m
 
 import json
 from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 
 import httpx2
+import jwt
 import pytest
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
@@ -44,6 +46,17 @@ def test_finishing_create_your_marcel_starts_the_conversation_with_two_lines_fro
     assert shown['role'] == 'assistant'
     assert shown['content'] == NOTHING_CONNECTED
     assert len(str(shown['content']).splitlines()) == 2
+
+
+def test_the_app_is_given_the_moment_it_was_said_with_its_time_zone(marcel: AppDriver) -> None:
+    before = datetime.now(UTC)
+    _introduce(marcel)
+
+    loaded = marcel.client.get('/conversation', headers=ANN).json()
+
+    [said_at] = [datetime.fromisoformat(moment) for moment in loaded['times'].values()]
+    assert said_at.utcoffset() == timedelta(0)
+    assert before <= said_at <= datetime.now(UTC)
 
 
 def test_it_is_in_the_name_the_member_gave_their_assistant(marcel: AppDriver) -> None:
@@ -107,6 +120,8 @@ def test_the_model_reads_it_as_its_own_introduction_and_the_member_still_comes_f
     seen = ModelMessagesTypeAdapter.dump_json(sent).decode()
     assert 'introduced yourself' in seen
     assert "Hi, I'm Marcel" in seen
+    # The library names who wrote it: not the member, whose words Marcel follows.
+    assert 'was written by the introduction, not by the user or the application' in seen
 
 
 def test_the_introduction_stays_the_first_message_on_every_load(marcel: AppDriver) -> None:
@@ -128,8 +143,10 @@ class Listing:
         self.content = b'{"connections": []}'
         self.status = 200
         self.fails: Exception | None = None
+        self.asked: list[httpx2.Request] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.asked.append(request)
         if self.fails is not None:
             raise self.fails
         return httpx2.Response(self.status, content=self.content, headers={'Content-Type': 'application/json'})
@@ -171,6 +188,29 @@ def test_with_a_connection_on_it_offers_that_one(marcel_with_a_kit: AppDriver, l
     assert second == 'Family calendar is connected already, so you can ask me about it right away.'
 
 
+def test_the_service_is_asked_for_the_connections_of_this_member_in_their_role(
+    marcel_with_a_kit: AppDriver, listing: Listing
+) -> None:
+    _introduce(marcel_with_a_kit, BEN)
+
+    [request] = listing.asked
+    assert (request.method, str(request.url)) == ('GET', 'http://127.0.0.1:9/connections')
+    key = jwt.PyJWKSet.from_dict(marcel_with_a_kit.proofs.public_keys()).keys[0]
+    proof = request.headers['Authorization'].removeprefix('Bearer ')
+    claims = jwt.decode(proof, key, algorithms=['EdDSA'], audience='our-family')
+    assert (claims['sub'], claims['role']) == ('ben', 'member')
+
+
+def test_a_connection_named_in_a_refusal_is_not_offered(marcel_with_a_kit: AppDriver, listing: Listing) -> None:
+    listing.status = 403
+    listing.content = b'{"connections": [{"id": "vault", "name": "Vault", "state": "on"}]}'
+
+    _introduce(marcel_with_a_kit)
+
+    [shown] = _messages(marcel_with_a_kit)
+    assert shown['content'] == NOTHING_CONNECTED
+
+
 @pytest.mark.parametrize(
     'content',
     [
@@ -178,6 +218,7 @@ def test_with_a_connection_on_it_offers_that_one(marcel_with_a_kit: AppDriver, l
         b'{"connections": []}',
         b'not json',
         b'{"connections": "none"}',
+        b'{"connections": null}',
         b'{"connections": [{"id": "vault", "state": "on"}, 7]}',
     ],
 )

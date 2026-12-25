@@ -492,7 +492,7 @@ def test_a_reply_that_breaks_off_with_an_error_has_ended(marcel: AppDriver, tmp_
         raise RuntimeError('gone')
 
     async def heard() -> None:
-        turns.begin('ann', 'r', side_chat=side)
+        turns.begin('ann', 'r', side_chat=side, yes=False)
         pieces = turns.until_ended('ann', 'r', breaks(), side_chat=side)
         assert await anext(pieces) == 'Well'
         assert len(kept(tmp_path)) == 1
@@ -628,8 +628,8 @@ def test_a_side_turn_with_the_same_id_as_one_of_the_conversation_ends_on_its_own
 ) -> None:
     turns = marcel.server.state.cut_off
     marcel.say('ann', 'Hello')
-    turns.begin('ann', 'r')
-    turns.begin('ann', 'r', side_chat='s')
+    turns.begin('ann', 'r', yes=False)
+    turns.begin('ann', 'r', side_chat='s', yes=False)
     turns.ended('ann', 'r', side_chat='s')
     assert [(turn['run'], turn['side_chat']) for turn in kept(tmp_path)] == [('r', None)]
 

@@ -655,6 +655,22 @@ def test_a_terminal_that_does_not_say_what_it_is_gets_the_code(data_dir: Path, m
     assert _can_be_scanned(terminal)
 
 
+@pytest.mark.parametrize('action', ['add', 'change'])
+def test_the_web_is_on_or_off_and_any_other_word_is_refused_and_changes_nothing(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], action: str
+) -> None:
+    main(['add', 'Ann'])
+    before = (data_dir / 'family.json').read_bytes()
+
+    with pytest.raises(SystemExit) as refused:
+        main([action, 'ann' if action == 'change' else 'Cas', '--web', 'of'])
+
+    assert refused.value.code == 2
+    said = capsys.readouterr().err
+    assert "argument --web: invalid choice: 'of'" in said
+    assert (data_dir / 'family.json').read_bytes() == before
+
+
 def test_the_web_can_be_switched_off_for_a_member_and_on_again(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
