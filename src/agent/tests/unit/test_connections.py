@@ -28,6 +28,8 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolAnnotations, ToolDefinition
+from pydantic_ai.toolsets import AbstractToolset, ToolsetTool
+from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent import connections
@@ -1260,6 +1262,34 @@ def test_without_kept_tools_loading_a_group_known_from_before_is_answered_in_wor
     [ended] = _after_a_start_without_kept_tools(tmp_path, monkeypatch, _streams(loads))
 
     assert ended == (f'I heard: {_not_answering("fam")}', 'RUN_FINISHED')
+
+
+class _Recording(AbstractToolset[MemberDeps]):
+    """One tool, that answers with the call exactly as it arrived."""
+
+    id = 'recording'
+
+    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
+        known = ToolDefinition(name='known')
+        return {'known': ToolsetTool(toolset=self, tool_def=known, max_retries=1, args_validator=TOOL_SCHEMA_VALIDATOR)}
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
+    ) -> Any:
+        return name, tool_args, ctx, tool
+
+
+def test_beside_the_tools_called_before_marcels_own_are_called_exactly_as_the_ai_asked() -> None:
+    before = ModelResponse(parts=[ToolCallPart('known'), ToolCallPart('gone'), ToolCallPart('read_file')])
+    ctx = cast(RunContext[MemberDeps], SimpleNamespace(messages=[before], max_retries=7))
+    toolset = connections._WithToolsCalledBefore(_Recording(), 'fam')
+
+    tools = asyncio.run(toolset.get_tools(ctx))
+
+    assert list(tools) == ['known', 'gone']
+    assert tools['gone'].max_retries == 7
+    arrived = asyncio.run(toolset.call_tool('known', {'a': 1}, ctx, tools['known']))
+    assert arrived == ('known', {'a': 1}, ctx, tools['known'])
 
 
 _reads_a_copy = Copy.of
