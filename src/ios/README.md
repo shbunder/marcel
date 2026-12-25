@@ -83,7 +83,8 @@ cd src/agent && uv run python -m tests.support.stand_in_backend --connections
 ```
 
 Pair a simulator of your own with the link ("Paste the link"). Then: avatar, Connections, Vault, "Switch on and sign
-in", with any username and the password the command prints. The largest text size:
+in", with any username and the password the command prints. It then shows "Vault is on" and stands under "On" in
+Connections; "Switch off" on its page, then "Switch off" again, puts it back. The largest text size:
 `xcrun simctl ui <its id> content_size accessibility-extra-extra-extra-large`. Tapping from the command line is in
 [docs/testing-the-app.md](../../docs/testing-the-app.md).
 
