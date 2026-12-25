@@ -33,6 +33,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from pydantic_ai.tools import ToolAnnotations
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RequestUsage
+from pydantic_ai_harness.compaction._summarizing_compaction import extract_previous_summary
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import MemberDeps, build_agent
@@ -463,6 +464,8 @@ async def test_a_summary_written_during_the_turn_does_not_end_the_rule() -> None
         assert summaries == ['written']
         assert _returned(asked.all_messages(), 'read_mail') == []
         assert (_summary_in(asked.all_messages()).metadata or {}).get(OUTSIDE_CONTENT) is True
+        # Still known as Marcel's own summary, so the next one updates it.
+        assert extract_previous_summary(asked.all_messages()) == '## People\nnone'
         assert _asked(asked.output) == ['write_memory']
 
         # The member's yes continues the turn from the summary: what comes next is asked again.
