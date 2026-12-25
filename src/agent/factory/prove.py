@@ -67,9 +67,9 @@ def plant_in_package(tree: Path, package: str, commands: tuple[str, ...]) -> tup
 def file_of(package: str, bug: str) -> str:
     """The file a planted bug is in, from its name: `marcel_agent.api.x_ask__mutmut_1` and a method's
     `marcel_agent.api.xǁFooǁbar__mutmut_1` are both `marcel_agent/api.py`.
-    A line that names a file (the planting did not reach it) is its own file."""
+    A file the planting did not get to stands there itself, named from the package's folder."""
     if not _MUTANT.search(bug):
-        return bug
+        return f'{package}/{bug}'
     module = _MUTANT.split(bug, maxsplit=1)[0]
     return f'{package}/{module.replace(".", "/")}.py'
 
