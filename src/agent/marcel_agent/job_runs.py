@@ -315,9 +315,9 @@ class JobRuns:
     async def _add(self, member_id: str, done: list[JobNotePart]) -> bool:
         """Keeps the notes the conversation does not hold yet. It can hold one that is still on the job list:
         the server stopped, or a file could not be written, between the two (MAR-39). False: not now."""
+        store = self.conversations.for_the_model(member_id)
         # Stored under the member's id and scope only, so the scope here cannot change what is
         # read. Kept as a second lock. JOB-1.
-        store = self.conversations.for_the_model(member_id)
         main = await store.load(member_id, scope=member_id)  # pragma: no mutate
         if main is not None and main.deferred_tool_requests is not None:
             return False

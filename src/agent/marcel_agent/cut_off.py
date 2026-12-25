@@ -229,9 +229,9 @@ class CutOffTurns:
         """Adds the lines the conversation does not hold yet, each after what the member typed when that was kept.
         False: not now, a question is open."""
         conversation_id = side_chat or member_id
+        store = self.conversations.for_the_model(member_id)
         # Stored under the member's id and scope only, so the scopes here cannot change what is
         # read. Kept as a second lock. BE-7.
-        store = self.conversations.for_the_model(member_id)
         conversation = await store.load(conversation_id, scope=member_id)  # pragma: no mutate
         if conversation is None:
             if side_chat is not None:
