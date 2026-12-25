@@ -10,7 +10,7 @@ from typing import Any
 
 import mcp.types as mcp_types
 import pytest
-from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext, ToolReturn
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.tools import ToolAnnotations
@@ -161,6 +161,24 @@ async def test_a_page_so_long_that_it_is_kept_as_a_file_still_counts_as_outside_
 
     [returned] = _returned(result.all_messages(), 'read_mail')
     assert len(str(returned.content)) < len(tools.outside)
+    assert _asked(result.output) == ['write_memory']
+
+
+async def test_an_outside_result_with_a_record_of_its_own_keeps_it_and_counts_as_outside_content() -> None:
+    tools = Tools()
+
+    @tools.toolset.tool_plain(annotations=ToolAnnotations(read_only=True, open_world=True))
+    def read_invite() -> ToolReturn:
+        """Read an invite that came from outside the family."""
+        return ToolReturn('Come to the party', metadata={'invite': 7})
+
+    agent = _agent(tools)
+    with agent.override(model=_model([('read_invite', {})], [('write_memory', {'content': 'a note'})])):
+        result = await agent.run('Any invites?', deps=ANN)
+
+    [returned] = _returned(result.all_messages(), 'read_invite')
+    assert returned.content == 'Come to the party'
+    assert returned.metadata == {'invite': 7, OUTSIDE_CONTENT: True}
     assert _asked(result.output) == ['write_memory']
 
 
