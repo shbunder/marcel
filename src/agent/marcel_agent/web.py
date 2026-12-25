@@ -66,8 +66,7 @@ class UseTheWeb(AbstractCapability[Any]):
     id: str | None = 'web'
 
     def get_toolset(self) -> FunctionToolset[Any]:
-        looks_up = Agent(
-            deps_type=object,
+        looks_up = Agent[Any, str](
             instructions=_INSTRUCTIONS,
             capabilities=self.counted_by,
             # Newer versions of Claude's web tools run code at Anthropic to filter pages, and uses made from code are
@@ -125,7 +124,7 @@ class UseTheWeb(AbstractCapability[Any]):
             )
             return f'{answer}\n\nPage read: {page}'
 
-        reads_outside = ToolAnnotations(read_only=True, open_world=True)
+        reads_outside = ToolAnnotations(open_world=True)
         toolset = FunctionToolset[Any]()
         toolset.add_function(search_the_web, annotations=reads_outside)
         toolset.add_function(read_web_page, annotations=reads_outside)
@@ -163,8 +162,8 @@ def _found(messages: Iterable[ModelMessage]) -> dict[str, str]:
 def _bare(link: str) -> str:
     """The link as it is compared: without what stands around it in a sentence, its https:// and a last slash, and
     with its site in lower case."""
-    site, slash, rest = re.sub('^https?://', '', _alone(link), flags=re.IGNORECASE).partition('/')
-    return f'{site.lower()}{slash}{rest}'.rstrip('/')
+    site, slash, rest = re.sub('(?i)^https?://', '', _alone(link)).partition('/')
+    return f'{site.lower()}{slash}{rest}'.removesuffix('/')
 
 
 def _alone(link: str) -> str:
