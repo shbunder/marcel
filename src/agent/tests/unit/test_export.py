@@ -28,9 +28,11 @@ from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from marcel_agent import export as export_module
 from marcel_agent.export import ExportError, as_markdown, export, main
 from marcel_agent.job_runs import JobNotePart
+from marcel_agent.pictures import picture_line
 from marcel_agent.side_chats import SideChatNotePart
 from tests.support.app_driver import AppDriver
 from tests.unit.test_job_lines import asked, schedule
+from tests.unit.test_pictures import SVG, marcel_with_files, shown, write_and_show
 
 BRUSSELS = ZoneInfo('Europe/Brussels')
 SIX_PM = datetime(2026, 12, 14, 17, 0, tzinfo=UTC)
@@ -143,6 +145,18 @@ def test_the_tools_marcel_used_are_named_and_what_they_returned_is_left_out() ->
         '\n'
         'Bring an umbrella.\n'
     )
+
+
+def test_a_picture_marcel_showed_is_named_by_where_it_lies_in_the_copy() -> None:
+    call = ToolCallPart('show_picture', {'path': 'outputs/a.svg'}, tool_call_id='call-1')
+    line = picture_line('a.svg', 'svg')
+    result = ToolReturnPart(
+        'show_picture', 'The person now sees outputs/a.svg in the conversation.', tool_call_id='call-1', metadata=line
+    )
+
+    assert written(
+        ModelResponse(parts=[call], timestamp=SIX_PM), ModelRequest(parts=[result], timestamp=SIX_PM)
+    ).endswith('*Marcel used show_picture.*\n\n> A picture, 18:00: outputs/a.svg\n')
 
 
 def test_a_picture_the_member_sent_is_named_beside_their_words() -> None:
@@ -307,6 +321,18 @@ def test_the_folder_holds_the_conversation_the_side_chats_and_a_copy_of_the_memb
     assert untimed((folder / 'side-chats' / '01 Which dentist.md').read_text()) == (
         '# Which dentist?\n\n## (day)\n\n**Ann**\n\nWhich dentist?\n\n**Marcel**\n\nHeard 1. Last: Which dentist?\n'
     )
+
+
+def test_a_picture_marcel_showed_is_named_in_the_conversation_and_copied_beside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with marcel_with_files(tmp_path, monkeypatch) as marcel:
+        shown(marcel, *write_and_show())
+
+        folder = take_along(marcel, 'ann', tmp_path / 'ann-to-take-along')
+
+    assert '> A picture: outputs/chart.svg\n' in untimed((folder / 'conversation.md').read_text())
+    assert (folder / 'outputs' / 'chart.svg').read_text() == SVG
 
 
 def test_the_members_own_assistant_name_is_used(marcel: AppDriver, tmp_path: Path) -> None:

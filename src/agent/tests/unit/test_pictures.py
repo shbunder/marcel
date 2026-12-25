@@ -7,7 +7,8 @@ the member whose app token asks.
 
 import struct
 import zlib
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -44,12 +45,18 @@ def size_of(picture: bytes) -> tuple[int, int]:
     return width, height
 
 
-@pytest.fixture
-def marcel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[AppDriver]:
+@contextmanager
+def marcel_with_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[AppDriver]:
     """A Marcel whose file tools and endpoints see the same members' folders, as on the home server."""
     (tmp_path / MEMBERS).mkdir()
     monkeypatch.setattr(app_driver, 'members_folder', lambda: tmp_path / MEMBERS)
     with start_marcel(Settings(data_dir=tmp_path)) as driver:
+        yield driver
+
+
+@pytest.fixture
+def marcel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[AppDriver]:
+    with marcel_with_files(tmp_path, monkeypatch) as driver:
         yield driver
 
 

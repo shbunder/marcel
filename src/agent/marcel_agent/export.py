@@ -26,6 +26,7 @@ from marcel_agent.conversations import CONVERSATION
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.files import MEMBERS, folder_of
 from marcel_agent.history import for_the_app
+from marcel_agent.pictures import OUTPUTS, PICTURE
 from marcel_agent.side_chats import is_side_chat
 
 SIDE_CHATS = 'side-chats'
@@ -111,7 +112,10 @@ def _activity(kind: str, content: dict[str, Any], *, at: str) -> str:
         return _quoted(f'Sent from {named}{at}\n\n{content["text"]}')
     if kind == 'job_note':
         return _quoted(f'Done for the job "{content["instruction"]}"{at}\n\n{content["text"]}')
-    # The last kind the app is handed in a conversation: a job added or cancelled (JOB_LINE).
+    if kind == PICTURE:
+        # The member's outputs/ is copied beside the conversation, so the picture is found where it says.
+        return _quoted(f'A picture{at}: {OUTPUTS}/{content["name"]}')
+    # A job added or cancelled (JOB_LINE), and a task's note: the words the app shows.
     return _quoted(content['text'])
 
 
