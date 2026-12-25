@@ -39,8 +39,9 @@ from factory.land import (
 PROVEN = 'marcel-proven.json'
 """In git's folder: the commit of `next` that the last proof passed, when, and the commits that passed earlier."""
 PACKAGES = ('src/agent', 'src/kit')
-_PROBLEM = re.compile(r'^  (?P<bug>[^\s:]+): (?P<outcome>.+)$', re.MULTILINE)
-"""One line of plant.py's report for a bug nobody noticed: two spaces, the bug's name, its outcome."""
+_PROBLEM = re.compile(r'^  (?:(?P<file>[^\s:]+\.py): )?(?P<bug>[^\s:]+): (?P<outcome>.+)$', re.MULTILINE)
+"""One line of a report for a bug nobody noticed: two spaces, the bug's name, its outcome. The report of a run
+over a whole package (mutation_gate.py) says the file first, named from the package's folder; plant.py's does not."""
 _MUTANT = re.compile(r'\.x(?:_|ǁ)')
 """Where a mutmut bug's module name ends: `.x_name` for a function, `.xǁClassǁmethod` for a method."""
 _TICKET = re.compile(r'([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[a-z]?)\b')
@@ -111,7 +112,8 @@ def _not_caught(tree: Path, package: str, printed: str, span: tuple[str, str]) -
     """One line for each planted bug that no test noticed, with its file and the tickets that changed it."""
     lines = []
     for found in _PROBLEM.finditer(printed):
-        file = file_of(package, found.group('bug'))
+        said = found.group('file')
+        file = f'{package}/{said}' if said else file_of(package, found.group('bug'))
         tickets = ', '.join(tickets_of(tree, *span, file)) or 'no ticket named in its commits'
         lines.append(f'Not caught: {found.group("bug")} ({found.group("outcome")}) in {file}. Changed by: {tickets}')
     return lines
