@@ -64,14 +64,18 @@ struct RootView: View {
         let chat = member.chat
         // Something announced while the app is open (a job's note) shows at once.
         notifications?.arrived = { Task { await chat.reload() } }
-        // The conversation first: iOS may ask the member about notifications, and that waits for their answer.
         await chat.reload()
         if let first = start.firstMessage, !saidFirst {
             saidFirst = true
             chat.draft = first
             chat.send()
         }
-        if let push = start.push { await notifications?.start(push(member.backend)) }
+        // iOS's question about notifications comes after the first message Marcel answers, and holds nothing up
+        // (MAR-208).
+        if let push = start.push, let notifications {
+            notifications.use(push(member.backend))
+            chat.ask(notifications)
+        }
     }
 
     private func pair(_ text: String) async throws {

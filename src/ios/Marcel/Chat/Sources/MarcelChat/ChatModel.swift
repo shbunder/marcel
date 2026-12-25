@@ -21,7 +21,7 @@ import Observation
 @MainActor
 @Observable
 public final class ChatModel {
-    /// What the small word under the avatar says. Nothing while Marcel is simply here.
+    /// How Marcel is. The small word under the avatar says it, except out of reach: that is a sentence of its own.
     public enum Status: Equatable, Sendable {
         case here
         case answering
@@ -72,6 +72,11 @@ public final class ChatModel {
     /// How many loads and turns were started, to tell whether a load was overtaken.
     @ObservationIgnored private var loadsStarted = 0
     @ObservationIgnored private var turnsStarted = 0
+
+    /// iOS's question about notifications, waiting for the first message Marcel answers (MAR-208).
+    @ObservationIgnored private var question: (any NotificationQuestion)?
+    /// Whether Marcel answered a message since the app started.
+    @ObservationIgnored private var answeredOne = false
 
     /// The member's assistant (ADR-018), as last heard from the backend; Marcel until it says.
     public private(set) var assistant: Assistant
@@ -129,13 +134,20 @@ public final class ChatModel {
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
 
+    /// What the small word under the avatar says. Nothing while Marcel is simply here, and nothing out of reach: the
+    /// sentence says it then (`outOfReachLine`), once (MAR-208).
     public var statusWord: String? {
         switch status {
-        case .here: nil
+        case .here, .outOfReach: nil
         case .answering: "answering"
-        case .outOfReach: "out of reach"
         case .problem: "ran into a problem"
         }
+    }
+
+    /// Out of reach, in plain words, so a conversation opened on the phone's copy does not look like all there is
+    /// (MAR-208). Every way out of reach tries again by itself. The home server, so not the assistant's name.
+    public var outOfReachLine: String? {
+        status == .outOfReach ? "Can't reach Marcel at home. Your messages are safe. Trying again." : nil
     }
 
     /// The avatar's pose: thinking until something of the reply arrives, working on its laptop while a tool runs,
@@ -359,9 +371,34 @@ public final class ChatModel {
     private func ended(_ id: String, reply: String) {
         switch current?.outcome {
         case .failed(let why, let code): keep(id, reply: reply, reason: why, code: code, status: .problem)
-        case .finished, .needsApproval: settled(id)
+        case .finished, .needsApproval:
+            settled(id)
+            answered()
         case nil: break
         }
+    }
+
+    // MARK: Notifications
+
+    /// Has iOS ask whether Marcel may send notifications (PUSH-1) after the first message Marcel answers, not on
+    /// opening: a member who only opened the app has not seen what a notification would be for (MAR-208). When they
+    /// answered it before, it goes on at once: iOS shows nothing then, and the phone's address can have changed.
+    /// Returns at once; nothing of the conversation waits for it.
+    public func ask(_ question: any NotificationQuestion) {
+        Task {
+            if await question.answeredBefore() || answeredOne {
+                await question.ask()
+            } else {
+                self.question = question
+            }
+        }
+    }
+
+    private func answered() {
+        answeredOne = true
+        guard let question else { return }
+        self.question = nil
+        Task { await question.ask() }
     }
 
     /// The backend has the message for good: the phone need not keep it.

@@ -25,6 +25,11 @@ LINE = re.compile(
     r'My reply to your message of \w+day \d+ \w+ at \d\d:\d\d was cut off by a restart of the home server, '
     r'so what you asked may or may not have been done\.'
 )
+# A yes is told in the words a second yes is refused in (MAR-200).
+LINE_AFTER_A_YES = re.compile(
+    r'My reply to your yes of \w+day \d+ \w+ at \d\d:\d\d was cut off by a restart of the home server, '
+    r'so what you said yes to may have been done, and it will not be done again\.'
+)
 
 # Claude keeps one copy of a conversation; any other provider keeps two (TwoCopies).
 ONE_COPY = Settings(model='anthropic:claude-opus-5-5', fallback_model='none')
@@ -271,7 +276,7 @@ def test_a_yes_that_was_cut_off_is_told_at_once_and_added_once_no_question_is_op
         restarted.look_at_the_cut_offs()
         assert (told(restarted), stored(restarted)) == ([CUT_OFF], [])
         [line] = lines(restarted)
-        assert LINE.fullmatch(line)
+        assert LINE_AFTER_A_YES.fullmatch(line)
 
         restarted.say('ann', 'Never mind')
         restarted.look_at_the_cut_offs()

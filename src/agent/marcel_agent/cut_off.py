@@ -52,6 +52,12 @@ _LINE = (
     'so what you asked may or may not have been done.'
 )
 
+_LINE_AFTER_A_YES = (
+    'My reply to your yes of {when} was cut off by a restart of the home server, '
+    'so what you said yes to may have been done, and it will not be done again.'
+)
+"""For a turn that answered a question with yes: in the words a second yes is refused in (MAR-200)."""
+
 
 @dataclass(kw_only=True)
 class CutOffPart(
@@ -92,6 +98,8 @@ class Begun(BaseModel):
     """The side chat it is in; None: the member's conversation."""
     said: list[Said] = []
     """What it answers, oldest first. Only in a side chat: it is put back there if the turn is cut off."""
+    yes: bool = False
+    """It carries out a yes to a question, which is not carried out again (MAR-200)."""
     cut_off: bool = False
     """Found at a start: the turn is gone."""
     added: bool = False
@@ -115,10 +123,21 @@ class CutOffTurns:
     shown_within: float = SHOWN_WITHIN
     _started: float = field(default=0.0, init=False)
 
-    def begin(self, member_id: str, run: str, *, side_chat: str | None = None, said: Sequence[Said] = ()) -> None:
-        """Keep that this turn begins. Called before it does. Raises CannotKeepError: it may not begin then."""
+    def begin(
+        self,
+        member_id: str,
+        run: str,
+        *,
+        side_chat: str | None = None,
+        said: Sequence[Said] = (),
+        yes: bool = False,
+    ) -> None:
+        """Keep that this turn begins. Called before it does. Raises CannotKeepError: it may not begin then.
+        `yes`: it carries out a yes to a question."""
         # The phone is never told of a side chat's turn, so that counts as done.
-        begun = Begun(run=run, at=datetime.now(UTC), side_chat=side_chat, said=list(said), told=side_chat is not None)
+        begun = Begun(
+            run=run, at=datetime.now(UTC), side_chat=side_chat, said=list(said), yes=yes, told=side_chat is not None
+        )
         kept = self._read(member_id)
         for turn in kept:
             # A new message comes from an app that is there, and has shown the line.
@@ -268,7 +287,7 @@ class CutOffTurns:
 
     def _line(self, turn: Begun) -> str:
         at = turn.at.astimezone(self.zone)
-        return _LINE.format(when=f'{at:%A} {at.day} {at:%B} at {at:%H:%M}')
+        return (_LINE_AFTER_A_YES if turn.yes else _LINE).format(when=f'{at:%A} {at.day} {at:%B} at {at:%H:%M}')
 
     def _file(self, member_id: str) -> Path:
         return folder_of(self.conversations.members_dir, member_id) / RUNNING
