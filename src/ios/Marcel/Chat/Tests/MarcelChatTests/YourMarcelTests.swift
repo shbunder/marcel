@@ -361,6 +361,17 @@ final class YourMarcelTests: XCTestCase {
         XCTAssertEqual(rows.map(\.part), [.avatar, .name, .tone])
     }
 
+    /// Settings shows how to put your Marcel on the Home Screen (APP-WIDGET).
+    func testSettingsHasARowForTheHomeScreenWidget() {
+        let row = WidgetHowTo.row(Assistant(name: "Juno", avatar: "frog"))
+        XCTAssertEqual(row.title, "Home Screen widget")
+        XCTAssertEqual(row.line, "Ask Juno from your Home Screen")
+        XCTAssertTrue(row.opens)
+        XCTAssertEqual(WidgetHowTo.steps.count, 3)
+        XCTAssertTrue(WidgetHowTo.steps[2].contains("Ask your Marcel"), "the name the widget has in the gallery")
+        XCTAssertTrue(WidgetHowTo.after(Assistant(name: "Juno")).contains("Juno's name or avatar"))
+    }
+
     // MARK: Everywhere else
 
     func testTheScreensTakeTheAvatarsColours() {

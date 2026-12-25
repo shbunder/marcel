@@ -73,7 +73,8 @@ def test_the_test_marcel_reads_settings_files_of_its_own() -> None:
     live, test = settings_files(LIVE, REPO), settings_files(TEST, SETUP)
 
     assert live == {REPO / '.env', REPO / '.env.local'}
-    assert test == {SETUP / 'settings.env', marcel_test.settings_file(Path(HOME))}
+    # Both sides resolved: on macOS /home is /System/Volumes/Data/home.
+    assert test == {SETUP / 'settings.env', marcel_test.settings_file(Path(HOME)).resolve()}
     # The made-up family gets neither: it has no use for the model's key.
     assert 'env_file' not in TEST['services']['made-up-family']
 

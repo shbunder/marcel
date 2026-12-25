@@ -2,10 +2,11 @@
 
 A due job runs in a short run of its own, apart from the member's conversation: it does not wait
 for the member, does not grow the conversation, and does not pay for it. The run has the member's
-tools except those a run nobody watches must not have (`HIDDEN_WHEN_UNATTENDED`), and the same
-limits as a message: the daily spending limit, the per-turn token cap and the time limit. Its answer
-is added to the end of the member's conversation as a note of its own, and the member's phone is
-told, in fixed words only: what is in a notification passes through Apple.
+tools except those a run nobody watches must not have (`HIDDEN_WHEN_UNATTENDED`), a model of its own and
+a smaller dollar cap than a message (JOB-4), and a message's other limits: what it spends counts in the
+member's daily limit, and it has the same time limit. Its answer is added to the end of the member's
+conversation as a note of its own, and the member's phone is told, in fixed words only: what is in a
+notification passes through Apple.
 
 Each member's jobs run one after the other, apart from other members': one member's long job holds up
 no one else's. A job waits while Marcel is answering the member, or while the member owes Marcel an
@@ -19,6 +20,10 @@ What the phone is to be told is kept in the job file with what the job did, unti
 that cannot be written, or a restart, puts it off and does not lose it. Only a stop between telling the
 phone and writing that down tells it twice: twice is better than never (MAR-73).
 
+A job of the whole family (JOB-6) runs as the owner who added it, in one line with that owner's own jobs: their
+daily limit pays, and what it did goes to their conversation and their phone. When that member is no owner any
+more, the family's first owner takes their place.
+
 Jobs run inside marcel-agent's one process, never beside it: the memory store has one writer.
 """
 
@@ -31,15 +36,17 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pydantic_ai import DeferredToolRequests, RunContext
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.messages import AgentStreamEvent, DataCapabilityPart, ModelMessage, ModelRequest, ModelSource
+from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
+from pydantic_ai_harness.deny_unanswered import DenyUnanswered
 
-from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.agent import MarcelAgent, MemberDeps, spent_its_own_limit
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
-from marcel_agent.jobs import Job, Jobs, UnreadableJobsError
+from marcel_agent.jobs import FAMILY, Job, Jobs, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
 
@@ -55,7 +62,8 @@ JOB_FAILED = 'Something you asked for could not be done.'
 """What the member's phone says when a job failed or ran out of time."""
 
 JOB_UNSURE = 'Something you asked for may not have been done.'
-"""What the member's phone says when a job was started, and the server stopped before its answer was kept."""
+"""What the member's phone says when a job was started, and the server stopped before its answer was kept, or the
+job was stopped at the most one job may spend."""
 
 LATEST = timedelta(hours=3)
 """How late a job may run. Later, after the server was down or a backup was put back, it is noted as missed."""
@@ -70,8 +78,10 @@ _PROMPT = (
 _PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
 
-_STOPPED = 'This job reached a step that needs your yes, so it stopped: {instruction}'
+_REFUSED = 'Nobody was there to give the yes this step needs, so it did not run.'
+_UNANSWERED = 'Nobody was there to answer this question, so it was not answered.'
 _FAILED = 'This job could not be done this time: {instruction}'
+_TOO_MUCH = 'This job reached the most that one job may spend, so it stopped before it was done: {instruction}'
 _MISSED = 'This job was missed: it was due on {due}. {instruction}'
 # Nothing tells whether the server stopped before the job was done or just after, so it says neither.
 _NOT_KEPT = 'This job was started, but its answer could not be kept, so it may or may not have been done: {instruction}'
@@ -98,6 +108,25 @@ class JobNotePart(
     run: str | None = None
 
 
+@dataclass(kw_only=True)
+class _Refusal(DenyUnanswered[MemberDeps]):
+    """Refuses, in a job run on its own, each step that asks the member first, so the step does not run and the
+    run goes on to say what it found. Records whether it refused any, so the member's phone is told (JOB-1)."""
+
+    refused: bool = False
+
+    async def handle_deferred_tool_calls(
+        self, ctx: RunContext[MemberDeps], *, requests: DeferredToolRequests
+    ) -> DeferredToolResults | None:
+        result = await super().handle_deferred_tool_calls(
+            # Equivalent without it: the library's refusal reads only the requests. MAR-312.
+            ctx,  # pragma: no mutate
+            requests=requests,
+        )
+        self.refused = self.refused or result is not None
+        return result
+
+
 def job_note_in(message: ModelMessage) -> JobNotePart | None:
     """The job's note a stored message carries, if it is one."""
     return next((part for part in message.parts if isinstance(part, JobNotePart)), None)
@@ -113,6 +142,8 @@ class JobRuns:
     push: Push
     max_seconds: float
     """The time limit of one job's run, as of a member's turn."""
+    model: Model | str | None
+    """The model jobs run on (JOB-4). None: the agent's own."""
 
     _working: dict[str, asyncio.Task[None]] = field(default_factory=dict, init=False)
     _phone_told: set[str] = field(default_factory=set, init=False)
@@ -148,13 +179,14 @@ class JobRuns:
         """Each member's due jobs run one after the other, and apart from other members': one member's
         long job holds up no one else's. A member whose jobs still run is left until they are done."""
         members = {member.id: member for member in self.family.members()}
+        familys = self._familys_due(list(members.values()))
         started: list[asyncio.Task[None]] = []
-        for member_id in self.jobs.members():
+        for member_id in sorted({*self.jobs.members(), *familys}):
             member = members.get(member_id)
             if member is None or member_id in self._working:
                 continue
             try:
-                due = self.jobs.due_of(member_id)
+                due = self.jobs.due_of(member_id) + familys.get(member_id, [])
                 to_tell = self.jobs.outcomes(member_id) or self.jobs.phone_waits(member_id)
             except UnreadableJobsError as error:
                 _log.error('%s; they are skipped', error)
@@ -165,6 +197,22 @@ class JobRuns:
                 task.add_done_callback(functools.partial(self._done, member_id))
                 started.append(task)
         return started
+
+    def _familys_due(self, members: list[Member]) -> dict[str, list[Job]]:
+        """The family's due jobs, by the owner each runs as."""
+        try:
+            due = self.jobs.due_of(FAMILY)
+        except UnreadableJobsError as error:
+            _log.error('%s; they are skipped', error)
+            return {}
+        owners = [member.id for member in members if member.role == 'owner']
+        if not owners:
+            # Only in a family file made by hand. They wait, and hold up nobody's own jobs.
+            return {}
+        runs_as: dict[str, list[Job]] = {}
+        for job in due:
+            runs_as.setdefault(job.by if job.by in owners else owners[0], []).append(job)
+        return runs_as
 
     def _done(self, member_id: str, task: asyncio.Task[None]) -> None:
         del self._working[member_id]
@@ -220,21 +268,30 @@ class JobRuns:
 
     async def _run(self, member: Member, job: Job) -> tuple[str, str]:
         """What the job answered, and what the member's phone is told."""
+        refusal = _Refusal(message=_REFUSED, question_message=_UNANSWERED)
         try:
             async with asyncio.timeout(self.max_seconds):
                 result = await self.agent.run(
                     _PROMPT.format(instruction=job.instruction, due=_said(job.at), now=_said(self.jobs.now())),
+                    model=self.model,
                     deps=MemberDeps.of(member, unattended=True),
+                    # Always an answer: a run nobody watches never ends waiting for the member.
+                    output_type=str,
                     usage_limits=UsageLimits(request_limit=None),
+                    # Nobody is there to approve a step that asks first: it is refused, not left waiting (JOB-1).
+                    capabilities=[refusal],
                     # Streamed, like a member's own turn.
                     event_stream_handler=_ignore,
                 )
-        except Exception:
+        except Exception as error:
+            if spent_its_own_limit(error):
+                _log.warning('A job was stopped at the most one job may spend')
+                # The steps before the last one were done, so the phone is not told that nothing was.
+                return _TOO_MUCH.format(instruction=job.instruction), JOB_UNSURE
             _log.exception('A job could not be done')
             return _FAILED.format(instruction=job.instruction), JOB_FAILED
-        if isinstance(result.output, DeferredToolRequests):
-            return _STOPPED.format(instruction=job.instruction), NEEDS_YOU
-        return result.output, JOB_DONE
+        # What it found, and what it could not do without a yes, is its answer; the phone is told it needs the member.
+        return result.output, NEEDS_YOU if refusal.refused else JOB_DONE
 
     async def _tell(self, member_id: str) -> None:
         """Adds what the member's jobs did after everything already in their conversation, so its prompt cache
@@ -258,9 +315,9 @@ class JobRuns:
     async def _add(self, member_id: str, done: list[JobNotePart]) -> bool:
         """Keeps the notes the conversation does not hold yet. It can hold one that is still on the job list:
         the server stopped, or a file could not be written, between the two (MAR-39). False: not now."""
+        store = self.conversations.for_the_model(member_id)
         # Stored under the member's id and scope only, so the scope here cannot change what is
         # read. Kept as a second lock. JOB-1.
-        store = self.conversations.for_the_model(member_id)
         main = await store.load(member_id, scope=member_id)  # pragma: no mutate
         if main is not None and main.deferred_tool_requests is not None:
             return False

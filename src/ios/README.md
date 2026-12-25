@@ -9,14 +9,16 @@ It is written in Swift 6 and SwiftUI for iOS 18 or later. To build it you only n
 ## What is here
 
 ```
-Marcel.xcodeproj    the app project: one target, `Marcel`
+Marcel.xcodeproj    the app project: the app `Marcel` and the widget extension `MarcelWidgetExtension` inside it
 Marcel/App/         the app itself: start-up, and which screen shows
+Marcel/WidgetExtension/  the home-screen widget's extension: reads the card, hands it to MarcelWidget
+Marcel/Widget/      what the home-screen widget draws (package MarcelWidget)
 Marcel/Chat/        the conversation, the connection screens, "Create your Marcel" and Settings (package MarcelChat)
 Marcel/Welcome/     the welcome screen and the Face ID lock (package MarcelWelcome)
 MarcelCore/         what the app knows about its backend (package MarcelCore)
 PixelKit/           the design kit: colours, fonts, components (see PixelKit/README.md)
 AvatarKit/          the avatars, drawn and moved by code (see AvatarKit/README.md)
-Config/             the app's Info.plist additions (the app icon)
+Config/             the Info.plist additions: the app's (the icon, the `marcel://` link) and the widget's
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
@@ -38,7 +40,7 @@ Run them from the repo root.
 | `make -C src/ios screenshot` | Saves a picture of what the simulator shows and prints where |
 | `make -C src/ios reset` | Removes the app from the simulator, so the next run starts at the welcome screen |
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
-| `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome` |
+| `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
 | `make -C src/ios journeys` | The seventeen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios check` | `app`, `test-scripts`, then `test` |
@@ -120,6 +122,15 @@ conversation. A second phone, or a backend that does not name the assistant, goe
 
 **Settings.** A row in the sheet behind the avatar. It lists your Marcel's avatar, name and tone; each opens the same
 choice as above, with "Back" to leave it as it was. Notifications and Face ID (in the wireframe) are not there yet.
+
+**The home-screen widget (APP-WIDGET).** One small widget, "Ask your Marcel" in the gallery: the member's avatar on the
+soft tint of its main colour (the bubble's), and "Ask Juno" under it. Tapping it opens `marcel://conversation`: the app
+closes whatever sheet or screen was open and shows the conversation. The app keeps a card for it in the App Group
+`group.com.shbunder.marcel` (`WidgetCard` in MarcelCore: the assistant's name and avatar code, nothing else) and
+writes it when it pairs, when the name or the avatar changes (here or on another phone), and when it disconnects, then
+tells WidgetKit to draw again. A phone that is not paired shows the stand-in and "Ask Marcel". Settings has a row "Home
+Screen widget", under "On this phone", that opens a short screen with the widget and the three steps to add it. Adding
+it is up to the person: iOS lets no app do that.
 
 **The member's avatar is everywhere:** the conversation, the sheet, the lock, and the cover in the app switcher. Its two
 colours are the app's colours. `.memberAvatar(_:)` in `RootView` sets both, once. Until one is picked, and for an avatar this

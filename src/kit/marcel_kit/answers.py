@@ -15,7 +15,8 @@ When the connection is not on, the tool does not run: the answer is an error wit
 AI can pass on ("Admin is for the owner only.", "ben has not connected Vault yet"), and in its
 `_meta`, under `marcel/notConnected`, the connection, its state and, if it stopped, when and why.
 A tool that raises `SignInRefused` marks the member's sign-in as stopped, and is answered the
-same way. When the service's key cannot open the member's kept sign-ins, the tool does not run
+same way: but only while that sign-in is still the one the call was given. A sign-in given since
+the call began is left on. When the service's key cannot open the member's kept sign-ins, the tool does not run
 either: the answer says so plainly, and the file's path goes to the server's log alone.
 
 Every answer is checked against the tool's declared shape. A wrong answer becomes an error that
@@ -51,28 +52,24 @@ def checked(connector: Connector, tool: Declared, keep: Keep | None) -> Callable
 
     @functools.wraps(function)
     async def answer(**kwargs: Any) -> Any:
+        seen = _looked(connector, keep)
+        if isinstance(seen, ToolResult):
+            return seen
         try:
-            handed = await _hand(connector, tool, keep, kwargs)
-            if isinstance(handed, ToolResult):
-                return handed
+            handed = await _hand(connector, tool, keep, kwargs, seen)
             if inspect.iscoroutinefunction(function):
                 result = await function(**handed)
             else:
                 result = await anyio.to_thread.run_sync(functools.partial(function, **handed))
         except SignInRefused as refused:
-            return _stopped(connector, tool, keep, refused)
+            return _stopped(connector, tool, keep, refused, seen)
         return _check(tool, shape, result)
 
     return _without_hidden(answer, tool)
 
 
-async def _hand(
-    connector: Connector, tool: Declared, keep: Keep | None, kwargs: dict[str, Any]
-) -> dict[str, Any] | ToolResult:
-    """The arguments the tool runs with, or, when the member's connection is not on, the answer instead.
-
-    The client is built for this call alone, from this member's sign-in. It may raise SignInRefused.
-    """
+def _looked(connector: Connector, keep: Keep | None) -> Look | ToolResult:
+    """The calling member's connection as it stands, or, when it is not on, or cannot be read, the answer instead."""
     caller = calling()
     try:
         meet(caller, keep)
@@ -82,6 +79,17 @@ async def _hand(
         return ToolResult(f'{connector.name} {KEY_CHANGED} Nothing was done.', is_error=True)
     if seen.state != 'on':
         return _not_connected(connector, seen, sentence(connector, caller, seen))
+    return seen
+
+
+async def _hand(
+    connector: Connector, tool: Declared, keep: Keep | None, kwargs: dict[str, Any], seen: Look
+) -> dict[str, Any]:
+    """The arguments the tool runs with. The client is built for this call alone, from the sign-in it was seen with.
+
+    It may raise SignInRefused.
+    """
+    caller = calling()
     hidden: dict[str | None, Any] = {tool.caller: caller, tool.sign_in: seen.sign_in}
     if tool.folder is not None:
         hidden[tool.folder] = folder(connector, caller, keep)
@@ -90,13 +98,20 @@ async def _hand(
     return {**kwargs, **{name: value for name, value in hidden.items() if name is not None}}
 
 
-def _stopped(connector: Connector, tool: Declared, keep: Keep | None, refused: SignInRefused) -> ToolResult:
+def _stopped(connector: Connector, tool: Declared, keep: Keep | None, refused: SignInRefused, seen: Look) -> ToolResult:
     if not isinstance(connector.sign_in, Form):
         raise ToolError(f'{tool.name} said a sign-in was refused, but {connector.name} has no sign-in: {refused}')
     caller = calling()
-    stop(connector, caller, keep, str(refused))
-    seen = look(connector, caller, keep)
-    return _not_connected(connector, seen, sentence(connector, caller, seen))
+    stop(connector, caller, keep, str(refused), given=seen.values)
+    again = look(connector, caller, keep)
+    if again.state == 'on':
+        # Signed in again since this call began: the refusal was for the old values, and the new ones stay on.
+        return ToolResult(
+            f'{connector.name} refused the sign-in this call used, and {caller.member} has signed in again since. '
+            'Nothing was done.',
+            is_error=True,
+        )
+    return _not_connected(connector, again, sentence(connector, caller, again))
 
 
 def _not_connected(connector: Connector, seen: Look, said: str) -> ToolResult:

@@ -1,5 +1,6 @@
 import AvatarKit
 import MarcelCore
+import MarcelWidget
 import PixelKit
 import SwiftUI
 
@@ -88,17 +89,29 @@ public struct ChatScreen: View {
                     disconnect()
                 }
                 .memberAvatar(avatar)
+                .onOpenURL(perform: openedFromWidget)
             }
             .fullScreenCover(item: $place) { open in
-                switch open {
-                case .connections:
-                    if let connections {
-                        ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
+                Group {
+                    switch open {
+                    case .connections:
+                        if let connections {
+                            ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
+                        }
+                    case .settings:
+                        SettingsScreen(model: yours) { place = nil }
                     }
-                case .settings:
-                    SettingsScreen(model: yours) { place = nil }
                 }
+                .onOpenURL(perform: openedFromWidget)
             }
+            .onOpenURL(perform: openedFromWidget)
+    }
+
+    /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
+    /// the link to the screen in front, so the sheet and the full screens listen too.
+    private func openedFromWidget(_ url: URL) {
+        guard url == AskWidget.url else { return }
+        (showsSheet, place, opens) = (false, nil, nil)
     }
 
     /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
