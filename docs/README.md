@@ -18,7 +18,7 @@ These pages cover installing Marcel, running it and changing its code.
 flowchart LR
     app["iPhone app<br/>(SwiftUI)"] -- "AG-UI, over HTTPS" --> agent["marcel-agent<br/>the AI, on the home server"]
     agent -- "the provider's API" --> model["The AI model<br/>(Claude unless you choose another)"]
-    agent -- "MCP, with a signed note<br/>naming the member" --> conn["The family's own<br/>connection service"]
+    agent -- "MCP, with a signed proof<br/>naming the member" --> conn["The family's own<br/>connection service"]
     conn --> world["weather · news · calendar · …"]
 ```
 
