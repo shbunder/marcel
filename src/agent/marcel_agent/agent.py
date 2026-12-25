@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, RunContext, ToolReturn
-from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler
+from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler, WrapToolExecuteHandler
 from pydantic_ai.exceptions import (
     CallDeferred,
     ContentFilterError,
@@ -25,6 +25,8 @@ from pydantic_ai.exceptions import (
     ModelQuotaExceededError,
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
+    ToolFailedError,
+    ToolRetryError,
 )
 from pydantic_ai.messages import (
     INTERRUPTED_TOOL_RETURN_CONTENT,
@@ -61,6 +63,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
+from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -542,9 +545,6 @@ class WhenNobodyWatches(AbstractCapability[MemberDeps]):
         return [tool for tool in tool_defs if tool.name not in HIDDEN_WHEN_UNATTENDED]
 
 
-OUTSIDE_CONTENT = 'marcel/outside'
-"""Metadata of a tool result that came from outside the family: the tool is marked open_world (SAFE-1)."""
-
 PHONE_ASKS_AFTER_OUTSIDE = frozenset({PHONE_LOCATION.name, PHONE_CALENDAR.name})
 ASKS_AFTER_OUTSIDE = frozenset({'write_memory', 'delete_memory'}) | PHONE_ASKS_AFTER_OUTSIDE
 """Tools that ask the member first once the turn has read outside content, besides every open_world tool (SAFE-1)."""
@@ -557,20 +557,6 @@ them. Set only by what does the asking (connections.py): a tool without it is as
 
 def _is_outside(tool_def: ToolDefinition) -> bool:
     return tool_def.annotations is not None and tool_def.annotations.open_world is True
-
-
-def _read_outside_this_turn(messages: Sequence[ModelMessage]) -> bool:
-    """Whether a result of this turn came from outside the family. The turn starts at the member's last message,
-    which a resumed turn carries too, so a question answered by the member does not end the rule."""
-    for message in reversed(messages):
-        if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart) for part in message.parts):
-            return False
-        if any(
-            isinstance(part, ToolReturnPart) and (part.metadata or {}).get(OUTSIDE_CONTENT) is True
-            for part in message.parts
-        ):
-            return True
-    return False
 
 
 def _to_be_asked_about(tool_def: ToolDefinition) -> bool:
@@ -598,6 +584,28 @@ class AskAfterOutside(AbstractCapability[MemberDeps]):
             return replace(result, metadata={**(result.metadata or {}), OUTSIDE_CONTENT: True})
         return ToolReturn(result, metadata={OUTSIDE_CONTENT: True})
 
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[MemberDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: Any,
+        handler: WrapToolExecuteHandler,
+    ) -> Any:
+        """Marks what the model is told of an outside tool that failed: the error can carry the page's own words."""
+        try:
+            return await handler(args)
+        except ToolFailedError as failed:
+            if not _is_outside(tool_def):
+                raise
+            raise ToolFailedError(replace(failed.tool_failed, metadata={OUTSIDE_CONTENT: True})) from failed
+        except ToolRetryError as refused:
+            told = refused.tool_retry
+            if not _is_outside(tool_def) or not isinstance(told, ToolReturnPart):
+                raise
+            raise ToolRetryError(replace(told, metadata={OUTSIDE_CONTENT: True})) from refused
+
     async def before_tool_execute(
         self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any
     ) -> Any:
@@ -607,7 +615,7 @@ class AskAfterOutside(AbstractCapability[MemberDeps]):
         return args
 
     async def prepare_tools(self, ctx: RunContext[MemberDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
-        if not _read_outside_this_turn(ctx.messages):
+        if not read_outside_this_turn(ctx.messages):
             return tool_defs
         return [
             replace(tool_def, kind='unapproved') if _to_be_asked_about(tool_def) else tool_def for tool_def in tool_defs

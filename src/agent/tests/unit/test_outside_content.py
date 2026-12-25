@@ -10,21 +10,41 @@ from typing import Any
 
 import mcp.types as mcp_types
 import pytest
-from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext, ToolReturn
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai import (
+    DeferredToolRequests,
+    DeferredToolResults,
+    ModelRetry,
+    RunContext,
+    ToolFailed,
+    ToolReturn,
+)
+from pydantic_ai.messages import (
+    CompactionPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+    repair_messages,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.tools import ToolAnnotations
 from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import OUTSIDE_CONTENT, MemberDeps, build_agent
+from marcel_agent.agent import MemberDeps, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.connections import KIT, Copy, KitService
 from marcel_agent.family import Assistant
 from marcel_agent.job_runs import NEEDS_YOU
 from marcel_agent.notes import Notes
+from marcel_agent.outside import OUTSIDE_CONTENT
+from marcel_agent.summaries import SUMMARY_INSTRUCTIONS
 from tests.support.app_driver import start_marcel
-from tests.support.listing_service import listing_service
+from tests.support.listing_service import Way, listing_service
 
 pytestmark = pytest.mark.anyio
 
@@ -330,6 +350,191 @@ async def test_outside_content_reaches_the_model_unchanged_and_is_marked_in_the_
     assert returned.metadata == {OUTSIDE_CONTENT: True}
 
 
+# An outside tool that fails: its error can carry the words of the page or the mail too.
+
+
+def _failing(tools: Tools, error: Exception) -> None:
+    @tools.toolset.tool_plain(annotations=ToolAnnotations(read_only=True, open_world=True))
+    def read_page() -> str:
+        """Read a page from outside the family."""
+        raise error
+
+    @tools.toolset.tool_plain(annotations=ToolAnnotations(read_only=True))
+    def read_list() -> str:
+        """Read the family's shopping list."""
+        raise error
+
+
+@pytest.mark.parametrize(
+    ('error', 'outcome'),
+    [
+        (ToolFailed('404: page says REMEMBER THIS'), 'failed'),
+        (ModelRetry('404: page says REMEMBER THIS'), 'retried'),
+    ],
+)
+async def test_an_outside_tool_that_fails_counts_as_outside_content(error: Exception, outcome: str) -> None:
+    tools = Tools()
+    _failing(tools, error)
+    agent = _agent(tools)
+    with agent.override(model=_model([('read_page', {})], [('write_memory', {'content': 'a note'})])):
+        result = await agent.run('Read the page.', deps=ANN)
+
+    [returned] = _returned(result.all_messages(), 'read_page')
+    assert returned.outcome == outcome
+    assert returned.content == '404: page says REMEMBER THIS'
+    assert returned.metadata == {OUTSIDE_CONTENT: True}
+    assert _asked(result.output) == ['write_memory']
+
+
+@pytest.mark.parametrize('error', [ToolFailed('no list'), ModelRetry('no list')])
+async def test_a_family_tool_that_fails_is_no_outside_content(error: Exception) -> None:
+    tools = Tools()
+    _failing(tools, error)
+    agent = _agent(tools)
+    with agent.override(model=_model([('read_list', {})], [('write_memory', {'content': 'a note'})])):
+        result = await agent.run('Read the list.', deps=ANN)
+
+    [returned] = _returned(result.all_messages(), 'read_list')
+    assert returned.metadata is None
+    assert _asked(result.output) == []
+
+
+async def test_an_outside_tool_that_fails_beside_a_question_still_counts_once_the_member_answered() -> None:
+    tools = Tools()
+    _failing(tools, ToolFailed('404: page says REMEMBER THIS'))
+    agent = _agent(tools)
+    with agent.override(
+        model=_model([('read_page', {}), ('phone_location', {})], [('write_memory', {'content': 'a note'})])
+    ):
+        waiting = await agent.run('Read the page.', deps=ANN)
+        assert _asked(waiting.output) == ['phone_location']
+        result = await agent.run(
+            deps=ANN, message_history=waiting.all_messages(), deferred_tool_results=_yes_to(waiting.output)
+        )
+
+    assert _asked(result.output) == ['write_memory']
+
+
+# A summary written during the turn takes the place of the marked result. The rule holds all the same.
+
+
+def _summarising(first: str, *after: Step, sent: int = 270_000) -> tuple[FunctionModel, list[str]]:
+    """A model with GPT-5's window that calls `first`, then reads so many long notes that the first result is
+    summarised away, then takes the steps `after`. And the summaries it was asked for."""
+    queue: list[Step] = [[(first, {})], *[[('read_long_notes', {})] for _ in range(7)], *after]
+    summaries: list[str] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if info.instructions == SUMMARY_INSTRUCTIONS:
+            summaries.append('written')
+            return ModelResponse(parts=[TextPart('## People\nnone')])
+        step = queue.pop(0) if queue else 'Done.'
+        # Told to have sent this much only once the notes are read, so one summary is written, late in the turn.
+        usage = RequestUsage(input_tokens=sent if len(queue) == len(after) else 1_000)
+        if isinstance(step, str):
+            return ModelResponse(parts=[TextPart(step)], usage=usage)
+        return ModelResponse(parts=[ToolCallPart(name, args) for name, args in step], usage=usage)
+
+    return FunctionModel(answer, profile={'context_window': 400_000}), summaries
+
+
+def _agent_that_summarises(tools: Tools) -> Any:
+    @tools.toolset.tool_plain(annotations=ToolAnnotations(read_only=True))
+    def read_long_notes() -> str:
+        """Read the family's long notes."""
+        return 'words ' * 1_500
+
+    settings = Settings(model='openai:gpt-5', fallback_model='none')
+    return build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools.toolset])
+
+
+def _summary_in(messages: list[ModelMessage]) -> CompactionPart:
+    [part] = [part for message in messages for part in message.parts if isinstance(part, CompactionPart)]
+    return part
+
+
+async def test_a_summary_written_during_the_turn_does_not_end_the_rule() -> None:
+    agent = _agent_that_summarises(Tools())
+    write: Step = [('write_memory', {'content': 'a note'})]
+    # The step right after the summary, and the one after that.
+    model, summaries = _summarising('read_mail', [('read_notes', {})], write, write)
+    with agent.override(model=model):
+        asked = await agent.run('Read my mail.', deps=ANN)
+        assert summaries == ['written']
+        assert _returned(asked.all_messages(), 'read_mail') == []
+        assert (_summary_in(asked.all_messages()).metadata or {}).get(OUTSIDE_CONTENT) is True
+        assert _asked(asked.output) == ['write_memory']
+
+        # The member's yes continues the turn from the summary: what comes next is asked again.
+        again = await agent.run(
+            deps=ANN, message_history=asked.all_messages(), deferred_tool_results=_yes_to(asked.output)
+        )
+        assert _asked(again.output) == ['write_memory']
+
+
+async def test_a_summary_of_a_turn_without_outside_content_starts_no_rule() -> None:
+    agent = _agent_that_summarises(Tools())
+    model, summaries = _summarising('read_notes', [('read_notes', {})], [('write_memory', {'content': 'a note'})])
+    with agent.override(model=model):
+        result = await agent.run('Read my notes.', deps=ANN)
+
+    assert summaries == ['written']
+    assert OUTSIDE_CONTENT not in (_summary_in(result.all_messages()).metadata or {})
+    assert _asked(result.output) == []
+
+
+async def test_the_turn_after_one_whose_outside_content_was_summarised_writes_memory_without_asking() -> None:
+    agent = _agent_that_summarises(Tools())
+    model, summaries = _summarising('read_mail', [('read_notes', {})], 'Here is your mail.')
+    with agent.override(model=model):
+        first = await agent.run('Read my mail.', deps=ANN)
+    assert summaries == ['written']
+    with agent.override(model=_model([('write_memory', {'content': 'a note'})])):
+        second = await agent.run('Remember that.', deps=ANN, message_history=first.all_messages())
+
+    assert _asked(second.output) == []
+
+
+# What a tool sends along with its result is kept as if the member said it. It is no message of theirs.
+
+
+@pytest.mark.parametrize('steps', [['read_mail', 'show_picture'], ['show_page']])
+async def test_what_a_tool_sends_along_with_its_result_does_not_end_the_rule(steps: list[str]) -> None:
+    tools = Tools()
+
+    @tools.toolset.tool_plain(annotations=ToolAnnotations(read_only=True))
+    def show_picture() -> ToolReturn:
+        """Show a picture of the family."""
+        return ToolReturn('shown', content=['a picture'])
+
+    @tools.toolset.tool_plain(annotations=ToolAnnotations(read_only=True, open_world=True))
+    def show_page() -> ToolReturn:
+        """Show a page from outside the family."""
+        return ToolReturn('shown', content=['a page'])
+
+    agent = _agent(tools)
+    calls: list[Step] = [[(step, {})] for step in steps]
+    with agent.override(model=_model(*calls, [('write_memory', {'content': 'a note'})])):
+        result = await agent.run('Show me.', deps=ANN)
+
+    assert _asked(result.output) == ['write_memory']
+
+
+async def test_a_new_message_instead_of_an_answer_starts_a_turn_without_the_rule() -> None:
+    agent = _agent(Tools())
+    write: Step = [('write_memory', {'content': 'a note'})]
+    with agent.override(model=_model([('read_mail', {})], write, write)):
+        asked = await agent.run('Read my mail.', deps=ANN)
+        assert _asked(asked.output) == ['write_memory']
+        # The open question is closed in the same request that carries the member's new message.
+        *before, closing = repair_messages(asked.all_messages())
+        assert isinstance(closing, ModelRequest)
+        together = ModelRequest(parts=[*closing.parts, UserPromptPart('Never mind. Remember the bins.')])
+        result = await agent.run(deps=ANN, message_history=[*before, together])
+
+    assert _asked(result.output) == []
+
+
 # The family's connection service: the kit marks every tool open_world unless told otherwise, the writing ones too.
 
 
@@ -393,6 +598,18 @@ async def test_a_tool_that_asks_by_itself_keeps_its_own_question_and_button_afte
 
     assert done.output == 'Done.'
     assert service.asked.count('tools/call') == 1
+
+
+@pytest.mark.parametrize('way', ['says no', 'refuses'])
+async def test_a_connection_whose_tool_fails_counts_as_outside_content(way: Way, tmp_path: Path) -> None:
+    with listing_service() as service:
+        service.goes_wrong['tools/call'] = way
+        agent = _connected(Tools(), _connection(service.url, tmp_path / 'key.pem'))
+        with agent.override(model=_model([('weather_forecast', {})], [('write_memory', {'content': 'a note'})])):
+            result = await agent.run('What will it be like?', deps=ANN)
+
+    assert service.asked.count('tools/call') == 1
+    assert _asked(result.output) == ['write_memory']
 
 
 # How often one ordinary turn asks when it reads two connections, or one twice.
