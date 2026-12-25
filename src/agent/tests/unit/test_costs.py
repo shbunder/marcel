@@ -264,3 +264,24 @@ def test_run_from_the_command_line_it_reads_the_log_from_standard_input(
     main()
 
     assert capsys.readouterr().out == report(answers_in(LOG.splitlines())) + '\n'
+
+
+def test_what_was_looked_up_on_the_web_has_a_line_of_its_own_with_the_price_of_its_searches() -> None:
+    lines = [
+        _usage('2026-12-14T08:00:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=message',
+        _usage('2026-12-14T08:01:00Z', 'claude-opus-5-5', 'ann', (0, 0, 0, 0), 'anthropic') + ' run=web searches=3',
+        _usage('2026-12-14T08:02:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=job',
+        _usage('2026-12-14T08:10:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=message',
+    ]
+
+    printed = report(answers_in(lines)).splitlines()
+
+    assert [line.split()[:4] for line in printed[1:4]] == [
+        ['2026-12-14', 'ann', 'messages', '2'],
+        ['2026-12-14', 'ann', 'jobs', '1'],
+        ['2026-12-14', 'ann', 'web', '1'],
+    ]
+    # $10 for a thousand searches.
+    assert printed[3].split()[-1] == '0.03'
+    # Nor does it split the gap between two messages.
+    assert printed[-2:] == ['ann     0     1      0', 'all     0     1      0']
