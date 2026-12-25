@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic_ai.messages import UserPromptPart
 from pydantic_ai.models.test import TestModel
 
-from marcel_agent import cut_off
+from marcel_agent import cut_off, sent_before
 from marcel_agent.config import Settings
 from marcel_agent.cut_off import CUT_OFF, RUNNING, cut_off_in
 from marcel_agent.history import for_the_app, with_waiting_cut_offs
@@ -373,7 +374,8 @@ def test_one_members_trouble_holds_up_neither_the_start_nor_the_others(
     with caplog.at_level(logging.ERROR), start_marcel(settings) as restarted:
         shown = restarted.client.get('/conversation', headers={'Authorization': 'Bearer ben-app-token'}).json()
     assert 'cut off by a restart' in str(shown)
-    assert 'could not be told; trying again later' in caplog.text
+    said = [record.getMessage() for record in caplog.records if record.name == 'marcel_agent.cut_off']
+    assert set(said) == {'A turn that was cut off could not be told; trying again later'}
 
 
 def test_a_turn_that_cannot_be_kept_does_not_begin_and_can_be_sent_again(
@@ -400,6 +402,23 @@ def test_when_the_fingerprints_cannot_be_kept_the_turn_is_not_taken_for_one_that
     (tmp_path / 'ann' / '.turns-begun').mkdir(parents=True)
     assert marcel.client.post('/agent', json=turn_body('Hello'), headers=ANN).status_code == 503
     assert not (tmp_path / 'ann' / RUNNING).exists() or kept(tmp_path) == []
+
+
+@pytest.mark.parametrize('on_the_side', [False, True], ids=['conversation', 'side chat'])
+def test_a_turn_whose_fingerprints_cannot_be_written_is_not_kept_as_running(
+    marcel: AppDriver, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_the_side: bool
+) -> None:
+    """The disk is full after the turn itself was kept."""
+    address = f'/side-chats/{marcel.start_side_chat("ann")}/agent' if on_the_side else '/agent'
+    marcel.say('ann', 'Hello')
+
+    def on_a_full_disk(*_: object) -> None:
+        assert len(kept(tmp_path)) == 1
+        raise OSError('full')
+
+    monkeypatch.setattr(sent_before, 'write_whole', on_a_full_disk)
+    assert marcel.client.post(address, json=turn_body('Swimming'), headers=ANN).status_code == 503
+    assert kept(tmp_path) == []
 
 
 @pytest.mark.parametrize('when', ['ended', 'shown'])
@@ -429,7 +448,8 @@ def test_a_full_disk_after_the_turn_breaks_nothing(
     logged(caplog, tmp_path, 'cannot be written')
 
 
-def test_a_reply_that_breaks_off_with_an_error_has_ended(marcel: AppDriver, tmp_path: Path) -> None:
+@pytest.mark.parametrize('side', [None, 's'], ids=['conversation', 'side chat'])
+def test_a_reply_that_breaks_off_with_an_error_has_ended(marcel: AppDriver, tmp_path: Path, side: str | None) -> None:
     marcel.say('ann', 'Hello')
     turns = marcel.server.state.cut_off
 
@@ -438,8 +458,8 @@ def test_a_reply_that_breaks_off_with_an_error_has_ended(marcel: AppDriver, tmp_
         raise RuntimeError('gone')
 
     async def heard() -> None:
-        turns.begin('ann', 'r')
-        pieces = turns.until_ended('ann', 'r', breaks())
+        turns.begin('ann', 'r', side_chat=side)
+        pieces = turns.until_ended('ann', 'r', breaks(), side_chat=side)
         assert await anext(pieces) == 'Well'
         assert len(kept(tmp_path)) == 1
         with pytest.raises(RuntimeError, match='gone'):
@@ -525,6 +545,14 @@ def test_the_message_kept_in_a_side_chat_has_the_time_it_was_sent(marcel: AppDri
         given = restarted.client.get(f'/side-chats/{side}', headers=ANN).json()
         asked = given['messages'][0]
         assert before <= datetime.fromisoformat(given['times'][asked['id']]) <= after
+
+        portal = restarted.client.portal
+        assert portal is not None
+        whole = portal.call(restarted.conversations.of('ann').load, side)
+        assert whole is not None
+        [typed] = whole.messages[0].parts
+        assert isinstance(typed, UserPromptPart)
+        assert before <= typed.timestamp <= after
 
 
 def test_every_message_a_cut_off_side_turn_answered_is_kept_by_its_words(marcel: AppDriver, settings: Settings) -> None:
@@ -636,12 +664,25 @@ def test_while_a_question_is_open_in_a_side_chat_the_message_and_line_are_shown_
         assert side_chat(restarted, side)[-2:] == shown[-2:]
 
 
-def test_a_line_waits_while_its_side_chat_is_answering_and_holds_up_no_other(marcel: AppDriver, tmp_path: Path) -> None:
+def test_a_line_added_to_a_side_chat_just_before_a_stop_is_not_added_again(marcel: AppDriver, tmp_path: Path) -> None:
+    side = marcel.start_side_chat('ann')
+    marcel.say_on_the_side('ann', side, 'Hello')
+    turn = {'run': 'r', 'at': '2026-12-13T09:00:00Z', 'cut_off': True, 'told': True, 'side_chat': side}
+    for _ in range(2):
+        (tmp_path / 'ann' / RUNNING).write_text(json.dumps([turn]))
+        marcel.look_at_the_cut_offs()
+        assert [who for who, _ in side_chat(marcel, side)] == ['user', 'assistant', 'activity']
+
+
+@pytest.mark.parametrize('run', ['q', 'r'], ids=['another turn id', 'the same turn id'])
+def test_a_line_waits_while_its_side_chat_is_answering_and_holds_up_no_other(
+    marcel: AppDriver, tmp_path: Path, run: str
+) -> None:
     marcel.say('ann', 'Hello')
     side = marcel.start_side_chat('ann')
     cut_off_on_the_side(marcel, side, turn_body('Swimming'))
     turn = {'run': 'r', 'at': '2026-12-13T09:00:00Z', 'cut_off': True, 'told': True}
-    (tmp_path / 'ann' / RUNNING).write_text(json.dumps([{**turn, 'side_chat': side}, {**turn, 'run': 'q'}]))
+    (tmp_path / 'ann' / RUNNING).write_text(json.dumps([{**turn, 'side_chat': side}, {**turn, 'run': run}]))
 
     marcel.look_at_the_cut_offs()
     assert [waits['side_chat'] for waits in kept(tmp_path)] == [side]
@@ -698,3 +739,16 @@ def test_a_line_added_while_the_conversation_was_read_is_shown_once() -> None:
     [shown] = with_waiting_cut_offs(so_far, waiting)['messages']
     assert (shown['id'], shown['activityType'], shown['content']) == ('r', 'job_note', content)
     assert with_waiting_cut_offs({**so_far, 'messages': [shown]}, waiting)['messages'] == [shown]
+
+
+def test_lines_that_wait_are_all_shown_after_what_was_typed_and_one_that_is_there_holds_up_no_other() -> None:
+    at = datetime(2026, 12, 13, 9, tzinfo=UTC)
+    waiting = [
+        (cut_off.Begun(run=run, at=at, cut_off=True, said=[cut_off.Said(id=f'said-{run}', text=run)]), f'Line {run}')
+        for run in ('a', 'b', 'c')
+    ]
+    added = with_waiting_cut_offs(for_the_app([]), waiting[:1])
+
+    shown = with_waiting_cut_offs(added, waiting)
+    assert [message['id'] for message in shown['messages']] == ['said-a', 'a', 'said-b', 'b', 'said-c', 'c']
+    assert shown['times'] == dict.fromkeys(('said-a', 'said-b', 'said-c'), at.isoformat())

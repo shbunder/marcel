@@ -4,6 +4,7 @@ Through the HTTP address, as the app reaches it. A phone's connection is read in
 what it is told while the rest of the test goes on.
 """
 
+import asyncio
 import json
 import os
 import queue
@@ -15,11 +16,13 @@ import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
 import pytest
 
+from marcel_agent.live import Live
 from tests.support.app_driver import FAMILY, AppDriver, family_file, start_marcel
 from tests.support.held_port import address_of, hold_a_port
 
@@ -163,6 +166,8 @@ def test_another_members_phone_hears_nothing(marcel: AppDriver) -> None:
 
         _silence(ben, 2.5)
         assert [change['number'] for change in ben.changes()] == [0]
+        # Nor a comment: it was not quiet for long enough.
+        assert ben.kept_alive == 0
 
 
 def test_a_phone_whose_token_was_taken_back_is_cut_off(marcel: AppDriver) -> None:
@@ -179,6 +184,9 @@ def test_a_connection_that_drops_leaves_nothing_behind_on_the_server(marcel: App
     with open_phone(marcel, ANN) as phone:
         phone.next_change()
         assert marcel.server.state.live.open_count == 1
+        with open_phone(marcel, BEN) as another:
+            another.next_change()
+            assert marcel.server.state.live.open_count == 2
 
     deadline = time.monotonic() + WAIT_SECONDS
     while marcel.server.state.live.open_count and time.monotonic() < deadline:
@@ -258,6 +266,38 @@ def test_a_quiet_connection_is_kept_alive_with_a_comment(marcel: AppDriver) -> N
         _silence(phone, 3.5)
 
         assert phone.kept_alive >= 2, phone.events
+
+
+def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long(
+    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = Live(marcel.conversations, marcel.family, tick=0, keep_alive=15)
+    clock = SimpleNamespace(now=100.0, time=lambda: clock.now)
+
+    async def heard() -> list[str]:
+        monkeypatch.setattr(asyncio, 'get_running_loop', lambda: clock)
+        told = live.stream(FAMILY[0], ANN_TOKEN)
+        first = await anext(told)
+        clock.now += 15
+        second = await anext(told)
+        live.close()
+        return [first, second, *[more async for more in told]]
+
+    assert asyncio.run(heard()) == ['event: changed\ndata: {"number": 0}\n\n', ': keep-alive\n\n']
+
+
+def test_a_token_that_is_now_another_members_ends_the_connection(marcel: AppDriver) -> None:
+    _, ben = FAMILY
+
+    async def heard() -> list[str]:
+        live = Live(marcel.conversations, marcel.family, tick=0)
+        told: list[str] = []
+        async for piece in live.stream(ben, ANN_TOKEN):
+            told.append(piece)
+            live.close()
+        return told
+
+    assert asyncio.run(heard()) == []
 
 
 def test_a_phone_without_a_token_is_refused(marcel: AppDriver) -> None:
