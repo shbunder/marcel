@@ -102,6 +102,12 @@ its first message.
 A side chat that is not the member's own, another member's included, gets `404` with
 `{"detail": "There is no side chat with that id."}`.
 
+A turn in a side chat that a restart of marcel-agent cuts off is told in that side chat only, never in the
+conversation or on the phone. The member's message is kept there, under the id the app gave it and without any
+pictures or files, and after it comes the same line as in [the conversation](#the-conversation). While the side
+chat waits for the member's answer to a question, both are at the end of `GET /side-chats/<id>`, and get their
+place later.
+
 ## Connections
 
 The member's sign-ins to outside services. marcel-agent passes these requests on to the family's

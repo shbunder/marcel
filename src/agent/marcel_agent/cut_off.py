@@ -7,20 +7,23 @@ cut off: the conversation gets one plain line that says so, and the phone is tol
 
 The line waits while the member owes Marcel an answer, so it never comes between a question and its answer;
 the app is shown it meanwhile. A turn that was saved just before the stop was not cut off, and gets no line.
-Side chats are left out: their turns are not told on the phone either.
+
+A side chat's turn is told the same way, in that side chat only and never on the phone, as with its other turns
+(MAR-313). What the member typed is kept with it meanwhile, and stands before the line.
 """
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from pydantic import AwareDatetime, BaseModel, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, ConfigDict, TypeAdapter
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.messages import DataCapabilityPart, ModelMessage, ModelRequest, OperatorSource
+from pydantic_ai.messages import DataCapabilityPart, ModelMessage, ModelRequest, OperatorSource, UserPromptPart
+from pydantic_ai.ui._utils import set_ui_message_id
 
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
@@ -57,8 +60,9 @@ class CutOffPart(
     name='cut_off',
     tag='cut_off',
     note=(
-        'The accompanying {frame} was shown to the person. Their message and what you did for it are not in this '
-        'conversation. Before you do such a thing again, find out whether it was done.'
+        'The accompanying {frame} was shown to the person. What you did for their message is not in this '
+        'conversation, and the message itself may not be either. Before you do such a thing again, find out '
+        'whether it was done.'
     ),
 ):
     """That a turn was cut off, at the end of the member's conversation."""
@@ -72,11 +76,22 @@ def cut_off_in(message: ModelMessage) -> CutOffPart | None:
     return next((part for part in message.parts if isinstance(part, CutOffPart)), None)
 
 
+class Said(BaseModel):
+    """What the member typed in one message, under the id their app gave it."""
+
+    id: str
+    text: str
+
+
 class Begun(BaseModel):
     """A turn that began, kept until it ended or until the member was told it was cut off."""
 
     run: str
     at: AwareDatetime
+    side_chat: str | None = None
+    """The side chat it is in; None: the member's conversation."""
+    said: list[Said] = []
+    """What it answers, oldest first. Only in a side chat: it is put back there if the turn is cut off."""
     cut_off: bool = False
     """Found at a start: the turn is gone."""
     added: bool = False
@@ -85,7 +100,8 @@ class Begun(BaseModel):
     """The phone was told, or the app was shown the line."""
 
 
-_KEPT = TypeAdapter(list[Begun])
+# An error about the file goes to the log, where no words of a member may be.
+_KEPT = TypeAdapter(list[Begun], config=ConfigDict(hide_input_in_errors=True))
 
 
 @dataclass(kw_only=True)
@@ -93,42 +109,55 @@ class CutOffTurns:
     conversations: MemberConversations
     family: FamilyFile
     turns: Turns
+    side_turns: Turns
     push: Push
     zone: ZoneInfo
     shown_within: float = SHOWN_WITHIN
     _started: float = field(default=0.0, init=False)
 
-    def begin(self, member_id: str, run: str) -> None:
+    def begin(self, member_id: str, run: str, *, side_chat: str | None = None, said: Sequence[Said] = ()) -> None:
         """Keep that this turn begins. Called before it does. Raises CannotKeepError: it may not begin then."""
-        # A new message comes from an app that is there, and has shown the line.
-        kept = [turn.model_copy(update={'told': turn.cut_off}) for turn in self._read(member_id)]
+        # The phone is never told of a side chat's turn, so that counts as done.
+        begun = Begun(run=run, at=datetime.now(UTC), side_chat=side_chat, said=list(said), told=side_chat is not None)
+        kept = self._read(member_id)
+        for turn in kept:
+            # A new message comes from an app that is there, and has shown the line.
+            turn.told = turn.told or (turn.cut_off and turn.side_chat == side_chat)
         try:
-            self._write(member_id, [*kept, Begun(run=run, at=datetime.now(UTC))])
+            self._write(member_id, [*kept, begun])
         except OSError as error:
             _log.error('%s cannot be written, so a message is not answered', self._file(member_id), exc_info=error)
             raise CannotKeepError from error
 
-    def ended(self, member_id: str, run: str) -> None:
+    def ended(self, member_id: str, run: str, *, side_chat: str | None = None) -> None:
         """This turn has ended, well or not: nobody has to be told it was cut off."""
         try:
-            self._write(member_id, [turn for turn in self._read(member_id) if turn.run != run])
+            # With the side chat: an app could give a turn there an id it used before.
+            others = [turn for turn in self._read(member_id) if (turn.run, turn.side_chat) != (run, side_chat)]
+            self._write(member_id, others)
         except OSError as error:
             _log.error('%s cannot be written', self._file(member_id), exc_info=error)
 
-    async def until_ended[Piece](self, member_id: str, run: str, reply: AsyncIterable[Piece]) -> AsyncGenerator[Piece]:
+    async def until_ended[Piece](
+        self, member_id: str, run: str, reply: AsyncIterable[Piece], *, side_chat: str | None = None
+    ) -> AsyncGenerator[Piece]:
         """The turn's reply, and at its end, also after an error, that it has ended. Not when the server stops: that
         cancels the turn, which is not an `Exception`, and leaves it kept as running."""
         try:
             async for piece in reply:
                 yield piece
         except Exception:
-            self.ended(member_id, run)
+            self.ended(member_id, run, side_chat=side_chat)
             raise
-        self.ended(member_id, run)
+        self.ended(member_id, run, side_chat=side_chat)
 
-    def waiting(self, member_id: str) -> list[tuple[Begun, str]]:
-        """The turns that were cut off whose line is not in the conversation yet, with that line."""
-        return [(turn, self._line(turn)) for turn in self._read(member_id) if turn.cut_off and not turn.added]
+    def waiting(self, member_id: str, *, side_chat: str | None = None) -> list[tuple[Begun, str]]:
+        """The turns that were cut off whose line is not in the conversation, or this side chat, yet, with that
+        line."""
+        return [(turn, self._line(turn)) for turn in self._to_add(member_id) if turn.side_chat == side_chat]
+
+    def _to_add(self, member_id: str) -> list[Begun]:
+        return [turn for turn in self._read(member_id) if turn.cut_off and not turn.added]
 
     def shown(self, member_id: str, *, waiting_too: bool) -> None:
         """The app was given the conversation, so the phone need not be told. `waiting_too`: also the lines that
@@ -168,41 +197,57 @@ class CutOffTurns:
 
     async def _find(self, member: Member) -> None:
         kept = self._read(member.id)
-        whole = await self._whole(member.id)
-        found = [turn for turn in kept if turn.cut_off or not _saved(turn, whole)]
+        found = [
+            turn for turn in kept if turn.cut_off or not _saved(turn, await self._whole(member.id, turn.side_chat))
+        ]
         self._write(member.id, [turn.model_copy(update={'cut_off': True}) for turn in found])
 
     async def _add(self, member: Member) -> None:
+        """Adds the lines to the member's conversation and to each side chat that has any."""
+        for side_chat in {turn.side_chat for turn in self._to_add(member.id)}:
+            await self._add_to(member.id, side_chat)
+
+    async def _add_to(self, member_id: str, side_chat: str | None) -> None:
         """Adds the lines after everything already in the conversation, so its prompt cache holds. Not while a
         turn runs, and never between a question of Marcel's and the member's answer."""
-        waiting = self.waiting(member.id)
-        if not waiting or self.turns.running(member.id):
+        turns, conversation_id = (self.turns, member_id) if side_chat is None else (self.side_turns, side_chat)
+        if turns.running(conversation_id):
             return
+        waiting = self.waiting(member_id, side_chat=side_chat)
         # No wait between the check above and being kept busy, so no turn starts in between.
-        with self.turns.kept_busy(member.id):
-            if not await self._add_lines(member.id, waiting):
+        with turns.kept_busy(conversation_id):
+            if not await self._add_lines(member_id, side_chat, waiting):
                 return
         added = {turn.run for turn, _ in waiting}
         # Read again: the app may have been shown the lines meanwhile.
-        kept = self._read(member.id)
-        self._write(member.id, [turn.model_copy(update={'added': turn.added or turn.run in added}) for turn in kept])
+        kept = self._read(member_id)
+        for turn in kept:
+            turn.added = turn.added or (turn.side_chat == side_chat and turn.run in added)
+        self._write(member_id, kept)
 
-    async def _add_lines(self, member_id: str, waiting: list[tuple[Begun, str]]) -> bool:
-        """Adds the lines the conversation does not hold yet. False: not now, a question is open."""
+    async def _add_lines(self, member_id: str, side_chat: str | None, waiting: list[tuple[Begun, str]]) -> bool:
+        """Adds the lines the conversation does not hold yet, each after what the member typed when that was kept.
+        False: not now, a question is open."""
+        conversation_id = side_chat or member_id
         store = self.conversations.for_the_model(member_id)
         # Stored under the member's id and scope only, so the scopes here cannot change what is
         # read. Kept as a second lock. BE-7.
-        main = await store.load(member_id, scope=member_id)  # pragma: no mutate
-        main = main or Conversation(conversation_id=member_id)
-        if main.deferred_tool_requests is not None:
+        conversation = await store.load(conversation_id, scope=member_id)  # pragma: no mutate
+        if conversation is None:
+            if side_chat is not None:
+                # Deleted meanwhile. It does not come back for a line.
+                return True
+            conversation = Conversation(conversation_id=conversation_id)
+        if conversation.deferred_tool_requests is not None:
             return False
         # The server can stop between adding a line and keeping that it was added.
-        there = {line.run for message in await self._whole(member_id) if (line := cut_off_in(message))}
+        there = {line.run for message in await self._whole(member_id, side_chat) if (line := cut_off_in(message))}
         for turn, line in waiting:
             if turn.run not in there:
                 part = CutOffPart(content=line, source=OperatorSource(), run=turn.run)
-                main.messages.append(ModelRequest(parts=[part], timestamp=datetime.now(UTC)))
-        await store.save(main, scope=member_id)
+                line_itself = ModelRequest(parts=[part], timestamp=datetime.now(UTC))
+                conversation.messages += [*_as_typed(turn), line_itself]
+        await store.save(conversation, scope=member_id)
         return True
 
     async def _tell_the_phone(self, member: Member) -> None:
@@ -212,10 +257,13 @@ class CutOffTurns:
         if await self.push.answered(member, body=CUT_OFF):
             self.shown(member.id, waiting_too=True)
 
-    async def _whole(self, member_id: str) -> list[ModelMessage]:
-        """The whole conversation, not the model's copy: a summary may have taken the place of a message there."""
+    async def _whole(self, member_id: str, side_chat: str | None) -> list[ModelMessage]:
+        """The whole conversation, or this side chat, not the model's copy: a summary may have taken the place of
+        a message there."""
+        conversation_id = side_chat or member_id
+        store = self.conversations.of(member_id)
         # See `_add_lines`. Kept as a second lock. BE-7.
-        whole = await self.conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
+        whole = await store.load(conversation_id, scope=member_id)  # pragma: no mutate
         return [] if whole is None else whole.messages
 
     def _line(self, turn: Begun) -> str:
@@ -239,6 +287,16 @@ class CutOffTurns:
     def _write(self, member_id: str, kept: list[Begun]) -> None:
         """What is both in the conversation and told is done with."""
         write_whole(self._file(member_id), _KEPT.dump_json([turn for turn in kept if not (turn.added and turn.told)]))
+
+
+def _as_typed(turn: Begun) -> list[ModelMessage]:
+    """What the member typed, as the conversation keeps it: at its own time and under the id their app gave it."""
+    messages: list[ModelMessage] = []
+    for said in turn.said:
+        message = ModelRequest(parts=[UserPromptPart(content=said.text, timestamp=turn.at)], timestamp=turn.at)
+        set_ui_message_id(message, said.id)
+        messages.append(message)
+    return messages
 
 
 def _saved(turn: Begun, messages: list[ModelMessage]) -> bool:
