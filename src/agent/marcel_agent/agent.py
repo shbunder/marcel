@@ -34,7 +34,13 @@ from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionTools
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
-from pydantic_ai_harness.spend_limits import BatchSpendStore, Budget, InMemorySpendStore, SpendLimits
+from pydantic_ai_harness.spend_limits import (
+    BatchSpendStore,
+    Budget,
+    InMemorySpendStore,
+    SpendLimitExceeded,
+    SpendLimits,
+)
 from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
@@ -42,7 +48,7 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
-from marcel_agent.jobs import JobRefusedError, Jobs, job_line
+from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -237,6 +243,66 @@ PHONE_CALENDAR = ToolDefinition(
 )
 
 
+PHONE_CONTACTS = ToolDefinition(
+    name='phone_contacts',
+    description=(
+        "People in the member's own contacts, from every account on their phone, found by name. "
+        'Gives only the people whose name contains the words asked, each with their phone numbers, mail addresses, '
+        'birthday and addresses; never the whole address book. The phone answers this itself. The first time, it asks '
+        'the member for permission; it may answer that it is not allowed.'
+    ),
+    parameters_json_schema={
+        'type': 'object',
+        'properties': {
+            'name': {
+                'type': 'string',
+                'minLength': 1,
+                'description': 'A name or part of one, as Anna or Anna Peeters.',
+            },
+        },
+        'required': ['name'],
+        'additionalProperties': False,
+    },
+)
+
+PHONE_HAND_OFF = ToolDefinition(
+    name='phone_hand_off',
+    description=(
+        "Opens, on the member's phone, a message, a mail or a call filled in by you, or a route in Maps, for the "
+        'member to send or start themselves. Nothing is sent and no call is made by you: the member sees it and '
+        'decides. The phone answers that it opened it, never whether the member sent it.'
+    ),
+    parameters_json_schema={
+        'type': 'object',
+        'properties': {
+            'kind': {
+                'type': 'string',
+                'enum': ['message', 'mail', 'call', 'route'],
+                'description': 'A text message, a mail, a phone call, or a route in Maps.',
+            },
+            'to': {
+                'type': 'string',
+                'minLength': 1,
+                'description': 'The phone number for a message or a call, the mail address for a mail, the place or '
+                'address for a route.',
+            },
+            'text': {'type': 'string', 'description': 'The words of the message or the mail.'},
+            'subject': {'type': 'string', 'description': "The mail's subject."},
+            'travel': {
+                'type': 'string',
+                'enum': ['driving', 'walking', 'transit'],
+                'description': 'How the route goes. Driving when left out.',
+            },
+        },
+        'required': ['kind', 'to'],
+        'additionalProperties': False,
+    },
+)
+
+PHONE_TOOLS = (PHONE_LOCATION, PHONE_CALENDAR, PHONE_CONTACTS, PHONE_HAND_OFF)
+"""Every tool the member's phone answers, in the order they are offered."""
+
+
 @dataclass(kw_only=True)
 class AskThePhone(AbstractCapability[MemberDeps]):
     """Tools the member's phone answers (LOC-1): declared here, so their wording is fixed and the
@@ -248,7 +314,7 @@ class AskThePhone(AbstractCapability[MemberDeps]):
     id: str | None = 'phone'
 
     def get_toolset(self) -> ExternalToolset[MemberDeps]:
-        return ExternalToolset([PHONE_LOCATION, PHONE_CALENDAR])
+        return ExternalToolset(list(PHONE_TOOLS))
 
 
 @dataclass(kw_only=True)
@@ -256,7 +322,10 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked.
 
     A turn that fails is not kept, and the member is told so: its job changes are then taken back too, as
-    the line the app showed for each goes with the turn (JOB-3)."""
+    the line the app showed for each goes with the turn (JOB-3).
+
+    A job can be the whole family's (JOB-6): only an owner sees, adds or cancels those. The role is the
+    server's, never what the model says."""
 
     jobs: Jobs
     # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
@@ -280,36 +349,54 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     def get_toolset(self) -> FunctionToolset[MemberDeps]:
         jobs, undo = self.jobs, self._undo
 
+        def lists(ctx: RunContext[MemberDeps]) -> list[str]:
+            """Whose jobs this member may see and cancel."""
+            return [ctx.deps.member_id, FAMILY] if ctx.deps.role == 'owner' else [ctx.deps.member_id]
+
         def schedule_job(
-            ctx: RunContext[MemberDeps], instruction: str, first_time: str, repeat: str = 'once'
+            ctx: RunContext[MemberDeps],
+            instruction: str,
+            first_time: str,
+            repeat: str = 'once',
+            for_the_family: bool = False,
         ) -> str | ToolReturn:
-            """Have something done for the person later, on your own: once, or again every day or week.
+            """Have something done for the person later, on your own: once, or again every day, every week,
+            or every weekday (Monday to Friday, not at the weekend).
 
             At that time you run `instruction` in a short run of your own, apart from this conversation
-            and with nobody watching. Then you cannot ask the person anything or change your notes about
-            them; what you answer is added to this conversation, and their phone is told. For reminders
-            ("remind me every Monday at 8 to put the bins out") and checks later ("tomorrow morning, see
-            whether my parcel shipped").
+            and with nobody watching. What you answer then is added to this conversation, and their phone is
+            told. For reminders ("remind me every Monday at 8 to put the bins out") and checks later
+            ("tomorrow morning, see whether my parcel shipped").
+
+            A job has your other tools, but it cannot read the phone's calendar or the phone's place, change
+            your notes about the person, make or cancel jobs, or ask the person anything. Never promise
+            those. When what the person asks for would need one of them, still keep the job for the rest, and
+            say in your answer what it leaves out.
 
             Args:
                 instruction: What to do then, in full: it must make sense without this conversation.
                 first_time: When it runs first, on the clock where the family lives, as 2026-12-21 08:00.
-                repeat: once, daily or weekly.
+                repeat: once, daily, weekly or weekdays.
+                for_the_family: True only when the person asks for a job of the whole family instead of one of
+                    their own. Only the family's owner can; the answer still comes to the owner alone.
             """
+            if for_the_family and ctx.deps.role != 'owner':
+                return "Only the family's owner can add a job for the family."
             try:
                 at = datetime.fromisoformat(first_time)
             except ValueError:
                 return 'Give the time as 2026-12-21 08:00, where the family lives.'
             try:
-                job = jobs.add(ctx.deps.member_id, instruction, at, repeat)
+                job = jobs.add(ctx.deps.member_id, instruction, at, repeat, family=for_the_family)
             except JobRefusedError as refused:
                 return str(refused)
-            undo.append(partial(jobs.cancel, ctx.deps.member_id, job.id))
+            undo.append(partial(jobs.cancel, FAMILY if for_the_family else ctx.deps.member_id, job.id))
             return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
-            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does."""
-            return '\n'.join(job.listed() for job in jobs.of(ctx.deps.member_id)) or 'There are no jobs.'
+            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does.
+            For the family's owner, the jobs of the whole family too."""
+            return '\n'.join(job.listed() for whose in lists(ctx) for job in jobs.of(whose)) or 'There are no jobs.'
 
         def cancel_job(ctx: RunContext[MemberDeps], job_id: str) -> str | ToolReturn:
             """Cancel a job the person asked for, so it does not run again.
@@ -317,17 +404,18 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             Args:
                 job_id: The job's id, as list_jobs gives it.
             """
-            if (cancelled := jobs.cancel(ctx.deps.member_id, job_id)) is None:
-                return f'There is no job {job_id}.'
-            undo.append(partial(jobs.put_back, ctx.deps.member_id, cancelled))
-            job = cancelled.job
-            return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            for whose in lists(ctx):
+                if (cancelled := jobs.cancel(whose, job_id)) is not None:
+                    undo.append(partial(jobs.put_back, whose, cancelled))
+                    job = cancelled.job
+                    return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            return f'There is no job {job_id}.'
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 
 
 HIDDEN_WHEN_UNATTENDED = frozenset(
-    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', PHONE_LOCATION.name, PHONE_CALENDAR.name}
+    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', *(tool.name for tool in PHONE_TOOLS)}
 )
 """Tools a job running on its own does not have (JOB-1). Until SAFE-1 decides what a turn nobody
 watches may do, it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and
@@ -358,7 +446,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
     ) -> ModelResponse:
         usage = response.usage
         _log.info(
-            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d',
+            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d '
+            'run=%s',
             response.model_name,
             response.provider_name,
             response.finish_reason,
@@ -367,6 +456,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
             usage.cache_write_tokens,
             usage.cache_read_tokens,
             usage.output_tokens,
+            # So the cost report tells what jobs cost apart (JOB-4).
+            'job' if ctx.deps.unattended else 'message',
         )
         return response
 
@@ -393,10 +484,9 @@ MARCELS_OWN_TOOLS = frozenset(
         'schedule_job',
         'list_jobs',
         'cancel_job',
-        # The time, and where the phone is.
+        # The time, and what the member's phone answers.
         'current_time',
-        PHONE_LOCATION.name,
-        PHONE_CALENDAR.name,
+        *(tool.name for tool in PHONE_TOOLS),
         # The model library's, for loading a group of a connection service.
         'load_capability',
     }
@@ -410,7 +500,12 @@ read_file, yet still take their names (WS-1c). A connection's tool by any of the
 
 
 TURN_BUDGET = 'turn'
-"""The per-turn token budget's name. The library names a budget only in its error's text."""
+"""The name of the budget of one run: a message's, or a job's. The library names a budget only in its error's text."""
+
+
+def spent_its_own_limit(error: Exception) -> bool:
+    """Whether a message or a job was stopped at the most one of them may spend, and not at the member's daily limit."""
+    return isinstance(error, SpendLimitExceeded) and str(error).startswith(f'Budget {TURN_BUDGET!r} ')
 
 
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
@@ -478,8 +573,10 @@ def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
 
     def can_help(error: Exception) -> bool:
         if isinstance(error, ModelAuthenticationError | ModelQuotaExceededError):
-            # The error names the model that was asked, not its provider: the main one, or a side chat's (ADR-017).
-            asked = [model for model in (settings.model, settings.side_chat_model) if _name(model) == error.model_name]
+            # The error names the model that was asked, not its provider: the main one, a side chat's (ADR-017)
+            # or a job's (JOB-4).
+            models = (settings.model, settings.side_chat_model, settings.job_model)
+            asked = [model for model in models if _name(model) == error.model_name]
             return any(_provider(model) is not _provider(settings.fallback_model) for model in asked)
         if isinstance(error, ModelRequestRejectedError):
             return isinstance(error, ModelNotFoundError)
@@ -512,6 +609,10 @@ def build_agent(
 ) -> MarcelAgent:
     """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities.
     `kept`: where jobs, conversations and spending are kept."""
+
+    def run_budget(ctx: RunContext[MemberDeps]) -> Decimal:
+        return settings.max_usd_per_job if ctx.deps.unattended else settings.max_usd_per_turn
+
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -519,9 +620,9 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                # Dollars of one message at the model's prices, so tokens read from the cache count at their
-                # price and not in full, as a long conversation's steps do (AUDIT-2).
-                Budget(name=TURN_BUDGET, usd=settings.max_usd_per_turn, window='run'),
+                # Dollars of one message, or of one job (JOB-4), at the model's prices, so tokens read from the
+                # cache count at their price and not in full, as a long conversation's steps do (AUDIT-2).
+                Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
             ],
             store=kept.spending or InMemorySpendStore(),
         ),

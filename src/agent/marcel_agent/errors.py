@@ -21,7 +21,7 @@ from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
 from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
-from marcel_agent.agent import TURN_BUDGET
+from marcel_agent.agent import spent_its_own_limit
 
 _log = logging.getLogger(__name__)
 
@@ -34,10 +34,9 @@ def plainly(error: Exception) -> tuple[str, str]:
     """The code and the sentence the member is shown for this error."""
     if isinstance(error, TookTooLongError):
         return 'took_too_long', str(error)
-    # The per-turn cap (agent.py, Budget(name='turn')) raises the same error as the daily budget, and
-    # the library names the budget only in its text. A turn that needed too much is not today's limit,
-    # and the member can try again.
-    if isinstance(error, SpendLimitExceeded) and str(error).startswith(f'Budget {TURN_BUDGET!r} '):
+    # The per-turn cap raises the same error as the daily budget. A turn that needed too much is not today's
+    # limit, and the member can try again.
+    if spent_its_own_limit(error):
         return 'failed', (
             'This needed more work than Marcel may do for one message, so it was stopped. '
             'Try again, or ask for less at once.'

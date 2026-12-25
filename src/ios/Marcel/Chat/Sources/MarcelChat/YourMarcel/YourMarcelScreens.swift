@@ -97,13 +97,14 @@ struct CreateStepButtons: View {
 // MARK: Settings
 
 /// Settings, a full screen opened from the sheet behind the avatar: your Marcel's avatar, name and tone, each behind a
-/// row.
+/// row, and how to put your Marcel on the Home Screen.
 public struct SettingsScreen: View {
     @Bindable var model: YourMarcelModel
     /// Back to the conversation.
     var close: () -> Void
 
     @State private var path: [YourMarcelModel.Part] = []
+    @State private var showsHowTo = false
     @Environment(\.colorScheme) private var scheme
 
     public init(model: YourMarcelModel, close: @escaping () -> Void) {
@@ -114,16 +115,19 @@ public struct SettingsScreen: View {
     public var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                SettingsContent(assistant: model.assistant, back: close) { part in
+                SettingsContent(assistant: model.assistant, back: close, open: { part in
                     model.startOver()
                     path.append(part)
-                }
+                }, howTo: { showsHowTo = true })
                 .padding(ConnectionMetrics.inset)
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: YourMarcelModel.Part.self) { part in
                 SettingsPartScreen(part: part, model: model) { path = [] }
+            }
+            .navigationDestination(isPresented: $showsHowTo) {
+                WidgetHowToScreen(assistant: model.assistant) { showsHowTo = false }
             }
         }
         .memberAvatar(model.assistant.look)
@@ -135,6 +139,8 @@ struct SettingsContent: View {
     var assistant: Assistant
     var back: () -> Void
     var open: (YourMarcelModel.Part) -> Void
+    /// Opens how to add the Home Screen widget.
+    var howTo: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -143,6 +149,12 @@ struct SettingsContent: View {
                 GroupLabel(text: "Your Marcel")
                 RowCard(items: SettingsRow.rows(assistant)) { row in
                     SettingsRowView(row: row, avatar: assistant.look) { open(row.part) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                GroupLabel(text: "On this phone")
+                RowCard(items: [WidgetHowTo.row(assistant)]) { row in
+                    SheetRowView(row: row, tap: howTo)
                 }
             }
         }
