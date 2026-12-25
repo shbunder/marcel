@@ -237,6 +237,8 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 - **Stopped working.** A tool raises `SignInRefused('the password was refused')` when the outside
   refuses the values. The kit marks the member's sign-in as stopped, with the time and that
   reason, and answers as above. Until the member signs in again, the connector's tools do not run.
+  The mark is set only while the sign-in is still the one the call was given: a member who signed in
+  again while the call was going keeps the new sign-in on, and the call's answer says so.
 
 ### The client
 
@@ -370,6 +372,20 @@ changed. The owner needs to set it back, or everyone signs in again. Nothing was
 connection screens answer 500 `{"error": "The service cannot read its kept sign-ins: the
 service's key changed. The owner needs to set it back, or everyone signs in again."}`. The
 server's log (logger `marcel_kit`, level error) holds the file's full path.
+
+**One unreadable file** (an empty one, after a power cut, say) leaves out only its member: the other
+members' tasks still run, and the server's log names the file's full path, never its content.
+
+### Backing them up
+
+`python -m marcel_kit.backup <copies> --stamp-in <backups> --name <name> [--keep 14]`, run where the
+service's settings are, first checks that `MARCEL_KIT_SECRET_KEY` opens every file under `sign-ins/`. If
+it cannot open one, the command copies nothing, says how many it could not open (on standard error), and
+exits with 1. Otherwise it copies the data folder and the key into `<copies>/<day>/data` and
+`<copies>/<day>/key` (mode 700 and 600). The copy is made beside it and takes the day's place only
+when whole, and only the newest `--keep` days stay. Last, it touches `<backups>/<name>.last-backup`,
+the stamp marcel-agent watches (OPS-8). A run that fails touches no stamp. How to run it on the home
+server: [A nightly backup](../../docs/make-your-family-service.md#a-nightly-backup).
 
 ### The connection screens
 

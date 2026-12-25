@@ -98,6 +98,10 @@ If `make check` passes, your setup works. The checks never call a real model, so
      the member (`message`) and a code the app can act on (`code`): `took_too_long`,
      `daily_limit` or `failed`. The technical cause is only in the server's log.
    - Only the latest turn can be replayed. It is kept in memory, so restarting marcel-agent clears it.
+   - A restart ends a turn that is still running, and nothing of it is kept. At the next start the
+     member's conversation gets one line saying the reply was cut off and that what was asked may or may
+     not have been done. The phone is told if the app does not load the conversation within half a minute.
+     A side chat gets the same line, after the member's message, and the phone is not told.
 
 6. Load the conversation so far, as the app does when it starts.
 
@@ -126,7 +130,7 @@ If `make check` passes, your setup works. The checks never call a real model, so
      ```sh
      curl -s -X PATCH http://127.0.0.1:7420/assistant \
        -H "Authorization: Bearer <the app token>" -H "Content-Type: application/json" \
-       -d '{"name":"Juno","tone":"warm","avatar":"giraffe-00k8-0jeq"}'
+       -d '{"name":"Juno","tone":"warm","avatar":"giraffe"}'
      ```
 
      Leave out what stays as it was. The answer is the assistant as it is now; a value that is
@@ -153,6 +157,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `ANTHROPIC_API_KEY` | Your key for the Claude API. Another provider has its own: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `CO_API_KEY` (Cohere), `XAI_API_KEY`, and so on; Amazon Bedrock takes the usual AWS credentials and `AWS_DEFAULT_REGION`. Only the key of a provider in use is needed |
 | `MARCEL_MODEL` | The model, as provider and model name: `anthropic:claude-opus-5-5`, `openai:gpt-6.1-sol`, `google:gemini-3.8-flash`, `mistral:mistral-large-latest` [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Answers when the main model cannot: it is down, overloaded, rate limited, too slow or no longer exists. Not tried when the request itself is refused, for example as too long. After a refused key or an empty account, tried only when it is at another provider. Empty: `anthropic:claude-opus-4-8` when the main model is a Claude model, none for any other provider. `none` turns it off. The repository's `.env` sets `anthropic:claude-opus-4-8`: on another provider, set this to `none` or to a model of that provider |
+| `MARCEL_JOB_MODEL` | The model jobs run on: what a member asked Marcel to do later or on a schedule. Empty: `anthropic:claude-sonnet-5-5` when the main model is a Claude model, the main model for any other provider |
 | `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`]. On the home server the image sets it to `/data`, which is `~/.marcel` on the server (`MARCEL_DATA_FOLDER`; see [The data folder](running-on-a-home-server.md#the-data-folder)) |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
 | `MARCEL_GET_THE_APP` | The one line the pairing page shows a member who taps the link in Messages, on how to get the app, for example where to install it. Plain text; the page escapes it. Empty: no such line [none] |
@@ -163,13 +168,14 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_CONNECTIONS_URL` | The family's connection service's address: a service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
 | `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Every call carries a note signed by marcel-agent naming the member and that name. Required: marcel-agent does not start without it [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
-| `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. Not the daily limit, which is per member and per day [5] |
+| `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. Not the daily limit, which is per member and per day. Must be more than 0, or Marcel does not start [5] |
+| `MARCEL_MAX_USD_PER_JOB` | The same for one run of a job. A job that reaches it stops, and its message in the conversation says so. What a job spends also counts in the daily limit of the member who asked for it. Must be more than 0, or Marcel does not start [0.50] |
 
 `MARCEL_CONNECTIONS` is no longer read: marcel-agent has one connection service. A settings file
 that still has it stops the start with one sentence saying what to change. Remove the line and start again.
 
-Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL` and `MARCEL_SIDE_CHAT_MODEL`
-when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
+Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL`, `MARCEL_SIDE_CHAT_MODEL`
+and `MARCEL_JOB_MODEL` when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
 example `OPENAI_API_KEY is empty, and MARCEL_MODEL ('openai:gpt-6.1-sol') needs it`. Every such model must
 also be in the model library's price list. If one is missing, Marcel does not start and the log names
 the setting, because the daily dollar limits would count that model's replies as free. Updating
@@ -231,6 +237,7 @@ src/agent/
   marcel_agent/    the product
     api.py           the endpoints the app uses
     turns.py         keeps a turn going when the app's connection drops, and keeps the latest one
+    cut_off.py       tells the member of a reply that a restart cut off
     history.py       the conversation so far, in the form the app is handed it
     family.py        members, roles, limits, app tokens, pairing a phone; keeps family.json
     members.py       the owner's command for adding a member

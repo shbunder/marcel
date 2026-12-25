@@ -29,10 +29,12 @@ ADDED = f'Job added: every Monday at 08:00, first on Monday 21 December 2026. {B
 Call = tuple[str, dict[str, object]]
 
 
-def asked(marcel: AppDriver, *calls: Call, model: FunctionModel | None = None) -> list[dict[str, Any]]:
-    """One turn of Ann's in which Marcel makes these calls; the events the app is sent."""
+def asked(
+    marcel: AppDriver, *calls: Call, model: FunctionModel | None = None, token: str = 'ann-app-token'
+) -> list[dict[str, Any]]:
+    """One turn, Ann's unless told, in which Marcel makes these calls; the events the app is sent."""
     with marcel.agent.override(model=model or streaming(*calls)):
-        response = marcel.post_turn('Please', token='ann-app-token')
+        response = marcel.post_turn('Please', token=token)
     assert response.status_code == 200, response.text
     return events_in(response.text)
 
@@ -70,6 +72,16 @@ def test_the_line_stays_in_the_conversation_the_app_loads(marcel: AppDriver) -> 
     asked(marcel, schedule())
 
     assert lines_kept(marcel) == [('tool', ADDED)]
+
+
+def test_a_job_every_weekday_is_shown_as_every_weekday_in_the_conversation(marcel: AppDriver) -> None:
+    weekdays: Call = ('schedule_job', {'instruction': BINS, 'first_time': '2026-12-21 07:00', 'repeat': 'weekdays'})
+
+    events = asked(marcel, weekdays)
+
+    added = f'Job added: every weekday at 07:00, first on Monday 21 December 2026. {BINS}'
+    assert lines_in(events) == [added]
+    assert lines_kept(marcel) == [('tool', added)]
 
 
 def test_a_cancelled_job_is_shown_with_what_it_did(marcel: AppDriver) -> None:

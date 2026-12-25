@@ -20,6 +20,7 @@ import glob
 import os
 import re
 import shutil
+import shlex
 import signal
 import socket
 import subprocess
@@ -270,6 +271,11 @@ class Tester:
         self.phone.simctl("install", self.phone.udid, hands.APP)
         self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS, *arguments)
 
+    def copy(self, text: str) -> None:
+        """Puts the words on the simulator's clipboard, as copying them in Messages does."""
+        udid = self.phone.udid
+        self.phone.run(["sh", "-c", f"printf %s {shlex.quote(text)} | xcrun simctl pbcopy {shlex.quote(udid)}"])
+
     def restart(self, *arguments: str) -> None:
         """The app closed and opened again, with these arguments."""
         self.phone.simctl("launch", "--terminate-running-process", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS,
@@ -438,6 +444,15 @@ class Tester:
         if found is None:
             raise Failed(f'"{words}" is not on screen after {timeout:g} s.\n{self.on_screen()}')
         return found
+
+    def see_animal(self, animal: str) -> None:
+        """Waits until this animal is the one shown, in words: "A golden lion with a bandana"."""
+
+        def shown(elements: list[hands.Element]) -> Optional[hands.Element]:
+            return next((e for e in elements if e.label.startswith(("A ", "An ")) and animal in e.label), None)
+
+        if self.look_for(shown, 10.0) is None:
+            raise Failed(f"The animal shown is not the {animal}.\n{self.on_screen()}")
 
     def phone_answers(self, *parts: str) -> None:
         """The phone tells the backend all of this, within IN_TIME seconds by the clock. Does not look at the screen:
@@ -614,10 +629,9 @@ class Journey:
 def first_answer(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install()
-    t.tap("Paste the link")
-    t.tap("Link to your family's Marcel")
-    t.type(backend.pairing_link)
-    t.tap("Connect")
+    # The whole message is copied, as a newcomer does in Messages; one tap on the system's Paste pairs (MAR-209).
+    t.copy(f"Welcome to our Marcel! Open the app and tap Paste: {backend.pairing_link}")
+    t.tap("Paste")
     t.see("Step 1 of 3")
     t.tap("This is my Marcel")
     t.tap("Continue")
@@ -631,7 +645,7 @@ def refused_links(t: Tester) -> None:
     backend = t.start_backend()
     used = backend.pairing_link.rsplit("#", 1)[0] + "#made-up-code"
     t.fresh_install()
-    t.tap("Paste the link")
+    t.tap("Type the link")
     t.tap("Link to your family's Marcel")
     t.type(used)
     t.tap("Connect")
@@ -652,7 +666,7 @@ def your_own_marcel(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install("-MarcelPairingLink", backend.pairing_link)
     animal = t.tap_first("Take the ")
-    t.see(f"{'An' if animal[0] in 'aeiou' else 'A'} {animal}")
+    t.see_animal(animal)
     t.tap("This is my Marcel")
     t.tap("Name of your Marcel")
     t.clear()
@@ -753,7 +767,7 @@ def disconnect(t: Tester) -> None:
     t.tap("Disconnect")
     t.see("Welcome to Marcel")
     t.restart()
-    t.see("Paste the link")
+    t.see("Type the link")
     t.not_see("Message to")
 
 
@@ -830,10 +844,12 @@ def opened_out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.restart()
     t.see("Marcel, out of reach")
-    t.back_in_reach()
-    t.see("You said: Nora has swimming at five", timeout=TRIES_AGAIN)
+    t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
-    t.not_see("out of reach")
+    t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.see("You said: Nora has swimming at five")
+    t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
     t.see("Marcel, out of reach")
@@ -846,6 +862,37 @@ def opened_out_of_reach(t: Tester) -> None:
     t.see("Heard 2. Last: Are you back")
     t.see("You said: Nora has swimming at five")
     t.not_see("That didn't work")
+
+
+WHILE_AWAY = "The bins go out tonight."
+"""What reaches the conversation while the home server is out of the phone's reach."""
+
+
+def read_out_of_reach(t: Tester) -> None:
+    t.paired()
+    assert t.backend is not None
+    t.send(FIRST_NOTE)
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    for number in range(2, FIND_OLD + 1):
+        t.send(f"Note number {number}")
+        t.see(f"Heard {number}. Last: Note number {number}")
+    t.phone.sleep(LOADED)
+    t.out_of_reach()
+    t.restart()
+    t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
+    t.see("Marcel, out of reach")
+    t.out_of_sight(f"You said: {FIRST_NOTE}")
+    t.scroll_up_to(f"You said: {FIRST_NOTE}")
+    t.see(f"Heard 1. Last: {FIRST_NOTE}")
+    t.backend.add_note(WHILE_AWAY)
+    t.back_in_reach()
+    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.phone.sleep(LOADED)
+    t.in_sight(f"You said: {FIRST_NOTE}")
+    t.out_of_reach()
+    t.restart()
+    t.see(WHILE_AWAY)
+    t.see_once_above(WHILE_AWAY, "Message to Marcel")
 
 
 def left_during_an_answer(t: Tester) -> None:
@@ -1027,18 +1074,18 @@ def bounce_past_the_end(t: Tester) -> None:
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
-        'Paste the link, "Create your Marcel" as offered, say "Hello from the tester"',
+        'Copy a message with the link, tap Paste once, "Create your Marcel" as offered, say "Hello from the tester"',
         '"Heard 1. Last: Hello from the tester"', first_answer,
     ),
     Journey(
         "refused-links", "A link that does not work is explained", "The app never installed",
-        "Paste a link with a made-up code, then a plain-http link to another machine",
+        "Type a link with a made-up code, then a plain-http link to another machine",
         '"This link no longer works. Ask for a new one." with the link still in the field, then "This link '
         'starts with http://, which is not safe. …"', refused_links,
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
-        'Take the gold duck, name it Juno, choose Playful, then open Settings',
+        'Take one of the three other animals, name it Juno, choose Playful, then open Settings',
         '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
     ),
     Journey(
@@ -1089,11 +1136,11 @@ JOURNEYS = [
         '"Heard 2. …" and without "That didn\'t work"', closed_while_sending,
     ),
     Journey(
-        "opened-out-of-reach", "The conversation comes back by itself with the home server", "Paired, in the conversation",
+        "opened-out-of-reach", "Opened without the home server, and in reach again by itself", "Paired, in the conversation",
         'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
         'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
-        '"out of reach", then "Heard 1. …" without touching anything. The second time "Heard 1. …" too, then '
-        '"Heard 2. Last: Are you back"', opened_out_of_reach,
+        '"Heard 1. …" with "out of reach", which goes away without touching anything. The second time "Heard 1. …" '
+        'too, then "Heard 2. Last: Are you back"', opened_out_of_reach,
     ),
     Journey(
         "left-during-an-answer", "Leaving the app during an answer and coming back", "Paired, in the conversation",
@@ -1124,6 +1171,14 @@ JOURNEYS = [
         "and let go, the last three after a scroll up first; the spring back is recorded each time",
         "Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of "
         "the spring back is kept under .build/journeys/bounce, with a sheet of them", bounce_past_the_end,
+    ),
+    Journey(
+        "read-out-of-reach", "The whole conversation can be read without the home server", "Paired, in the conversation",
+        f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more; the home server goes out of reach; close and open the app, scroll '
+        f'up; the note "{WHILE_AWAY}" reaches the conversation; the home server comes back, goes out of reach; close '
+        "and open the app",
+        f'The newest messages with "out of reach"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
+        "the home server is back; after opening again the note, once", read_out_of_reach,
     ),
 ]
 

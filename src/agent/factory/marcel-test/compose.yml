@@ -17,8 +17,9 @@ services:
       - "127.0.0.1:7421:7420"
     env_file:
       - path: settings.env
-      # The test Marcel's own model key and public address. Not in git.
-      - path: .env.local
+      # The test Marcel's own model key and public address. In the home folder, so that every copy of the
+      # code, also the fresh one a step of Kairos runs in, starts the same test Marcel.
+      - path: ${HOME}/.config/marcel-test/env.local
         required: false
     # The made-up family's service, its only connection. Set here because this wins over both files: a
     # private file copied from the live Marcel's cannot connect the test Marcel to the family's real service.

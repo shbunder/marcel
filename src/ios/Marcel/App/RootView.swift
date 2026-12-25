@@ -53,7 +53,7 @@ struct RootView: View {
                     .task { await begin(member) }
             }
         } else {
-            WelcomeView(pair: pair, clipboard: { UIPasteboard.general.string })
+            WelcomeView(pair: pair)
                 .task {
                     guard let link = start.pairingLink else { return }
                     try? await pair(link)

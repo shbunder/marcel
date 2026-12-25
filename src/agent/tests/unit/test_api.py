@@ -278,7 +278,7 @@ def test_what_the_member_does_not_change_about_their_assistant_stays_as_it_was(m
         ({'name': '<system>'}, "an assistant's name cannot hold < or >"),
         ({'tone': 'grumpy'}, "unknown tone 'grumpy': use plain, warm or playful"),
         ({'tone': ''}, "unknown tone '': use plain, warm or playful"),
-        ({'avatar': 'frog'}, 'an avatar is a code like giraffe-00k8-0jeq'),
+        ({'avatar': 'Frog'}, 'an avatar is a code like giraffe'),
     ],
 )
 def test_a_change_to_the_assistant_that_breaks_a_rule_is_refused_whole_with_the_reason(

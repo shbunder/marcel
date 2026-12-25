@@ -34,7 +34,13 @@ from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionTools
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
-from pydantic_ai_harness.spend_limits import BatchSpendStore, Budget, InMemorySpendStore, SpendLimits
+from pydantic_ai_harness.spend_limits import (
+    BatchSpendStore,
+    Budget,
+    InMemorySpendStore,
+    SpendLimitExceeded,
+    SpendLimits,
+)
 from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
@@ -42,7 +48,7 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
-from marcel_agent.jobs import JobRefusedError, Jobs, job_line
+from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
@@ -147,6 +153,31 @@ def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
     return InstructionPart(ctx.deps.block(), on_change='append')
 
 
+# Fixed text too, for the same reasons as INSTRUCTIONS. It stands in a block of its own because a conversation
+# stored before it existed then gets it as an added line, instead of with a changed start (INTEL-1).
+NEWER_WORD = """\
+Things change, and a source can go on giving an old answer.
+Before you act on what one source says, or pass it on, check whether another source you can reach has newer word \
+on it, even when the first one looks complete.
+If sources differ, find out which is newer, use that one, and tell the person you work for, \
+in your answer to them, what changed."""
+
+
+@dataclass(kw_only=True)
+class LookForNewerWord(AbstractCapability[MemberDeps]):
+    """Tells the model to check for a newer answer before it acts on what one source says."""
+
+    # Keys the block in the stored conversation. Changing it would announce the text again.
+    id: str | None = 'newer_word'
+
+    def get_instructions(self) -> Callable[[RunContext[MemberDeps]], InstructionPart]:
+        return _look_for_newer_word
+
+
+def _look_for_newer_word(ctx: RunContext[MemberDeps]) -> InstructionPart:
+    return InstructionPart(NEWER_WORD, on_change='append')
+
+
 @dataclass(kw_only=True)
 class TellTheTime(AbstractCapability[MemberDeps]):
     """A tool that gives the time to the minute where the family lives.
@@ -231,7 +262,10 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked.
 
     A turn that fails is not kept, and the member is told so: its job changes are then taken back too, as
-    the line the app showed for each goes with the turn (JOB-3)."""
+    the line the app showed for each goes with the turn (JOB-3).
+
+    A job can be the whole family's (JOB-6): only an owner sees, adds or cancels those. The role is the
+    server's, never what the model says."""
 
     jobs: Jobs
     # A fixed id: the tools are sent with it, and one that changed per turn would break the prompt cache.
@@ -255,36 +289,54 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     def get_toolset(self) -> FunctionToolset[MemberDeps]:
         jobs, undo = self.jobs, self._undo
 
+        def lists(ctx: RunContext[MemberDeps]) -> list[str]:
+            """Whose jobs this member may see and cancel."""
+            return [ctx.deps.member_id, FAMILY] if ctx.deps.role == 'owner' else [ctx.deps.member_id]
+
         def schedule_job(
-            ctx: RunContext[MemberDeps], instruction: str, first_time: str, repeat: str = 'once'
+            ctx: RunContext[MemberDeps],
+            instruction: str,
+            first_time: str,
+            repeat: str = 'once',
+            for_the_family: bool = False,
         ) -> str | ToolReturn:
-            """Have something done for the person later, on your own: once, or again every day or week.
+            """Have something done for the person later, on your own: once, or again every day, every week,
+            or every weekday (Monday to Friday, not at the weekend).
 
             At that time you run `instruction` in a short run of your own, apart from this conversation
-            and with nobody watching. Then you cannot ask the person anything or change your notes about
-            them; what you answer is added to this conversation, and their phone is told. For reminders
-            ("remind me every Monday at 8 to put the bins out") and checks later ("tomorrow morning, see
-            whether my parcel shipped").
+            and with nobody watching. What you answer then is added to this conversation, and their phone is
+            told. For reminders ("remind me every Monday at 8 to put the bins out") and checks later
+            ("tomorrow morning, see whether my parcel shipped").
+
+            A job has your other tools, but it cannot read the phone's calendar or the phone's place, change
+            your notes about the person, make or cancel jobs, or ask the person anything. Never promise
+            those. When what the person asks for would need one of them, still keep the job for the rest, and
+            say in your answer what it leaves out.
 
             Args:
                 instruction: What to do then, in full: it must make sense without this conversation.
                 first_time: When it runs first, on the clock where the family lives, as 2026-12-21 08:00.
-                repeat: once, daily or weekly.
+                repeat: once, daily, weekly or weekdays.
+                for_the_family: True only when the person asks for a job of the whole family instead of one of
+                    their own. Only the family's owner can; the answer still comes to the owner alone.
             """
+            if for_the_family and ctx.deps.role != 'owner':
+                return "Only the family's owner can add a job for the family."
             try:
                 at = datetime.fromisoformat(first_time)
             except ValueError:
                 return 'Give the time as 2026-12-21 08:00, where the family lives.'
             try:
-                job = jobs.add(ctx.deps.member_id, instruction, at, repeat)
+                job = jobs.add(ctx.deps.member_id, instruction, at, repeat, family=for_the_family)
             except JobRefusedError as refused:
                 return str(refused)
-            undo.append(partial(jobs.cancel, ctx.deps.member_id, job.id))
+            undo.append(partial(jobs.cancel, FAMILY if for_the_family else ctx.deps.member_id, job.id))
             return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
-            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does."""
-            return '\n'.join(job.listed() for job in jobs.of(ctx.deps.member_id)) or 'There are no jobs.'
+            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does.
+            For the family's owner, the jobs of the whole family too."""
+            return '\n'.join(job.listed() for whose in lists(ctx) for job in jobs.of(whose)) or 'There are no jobs.'
 
         def cancel_job(ctx: RunContext[MemberDeps], job_id: str) -> str | ToolReturn:
             """Cancel a job the person asked for, so it does not run again.
@@ -292,11 +344,12 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             Args:
                 job_id: The job's id, as list_jobs gives it.
             """
-            if (cancelled := jobs.cancel(ctx.deps.member_id, job_id)) is None:
-                return f'There is no job {job_id}.'
-            undo.append(partial(jobs.put_back, ctx.deps.member_id, cancelled))
-            job = cancelled.job
-            return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            for whose in lists(ctx):
+                if (cancelled := jobs.cancel(whose, job_id)) is not None:
+                    undo.append(partial(jobs.put_back, whose, cancelled))
+                    job = cancelled.job
+                    return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+            return f'There is no job {job_id}.'
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 
@@ -333,7 +386,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
     ) -> ModelResponse:
         usage = response.usage
         _log.info(
-            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d',
+            'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d '
+            'run=%s',
             response.model_name,
             response.provider_name,
             response.finish_reason,
@@ -342,6 +396,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
             usage.cache_write_tokens,
             usage.cache_read_tokens,
             usage.output_tokens,
+            # So the cost report tells what jobs cost apart (JOB-4).
+            'job' if ctx.deps.unattended else 'message',
         )
         return response
 
@@ -385,7 +441,12 @@ read_file, yet still take their names (WS-1c). A connection's tool by any of the
 
 
 TURN_BUDGET = 'turn'
-"""The per-turn token budget's name. The library names a budget only in its error's text."""
+"""The name of the budget of one run: a message's, or a job's. The library names a budget only in its error's text."""
+
+
+def spent_its_own_limit(error: Exception) -> bool:
+    """Whether a message or a job was stopped at the most one of them may spend, and not at the member's daily limit."""
+    return isinstance(error, SpendLimitExceeded) and str(error).startswith(f'Budget {TURN_BUDGET!r} ')
 
 
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
@@ -440,7 +501,7 @@ def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
     other provider's by Marcel itself (MODEL-1b)."""
     if not writes_its_own(settings.model):
         return [AnthropicCompaction(token_threshold=settings.compaction_token_threshold)]
-    return own_summaries(window_of(settings.model))
+    return own_summaries(window_of(settings.model), settings.timezone)
 
 
 def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
@@ -453,8 +514,10 @@ def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
 
     def can_help(error: Exception) -> bool:
         if isinstance(error, ModelAuthenticationError | ModelQuotaExceededError):
-            # The error names the model that was asked, not its provider: the main one, or a side chat's (ADR-017).
-            asked = [model for model in (settings.model, settings.side_chat_model) if _name(model) == error.model_name]
+            # The error names the model that was asked, not its provider: the main one, a side chat's (ADR-017)
+            # or a job's (JOB-4).
+            models = (settings.model, settings.side_chat_model, settings.job_model)
+            asked = [model for model in models if _name(model) == error.model_name]
             return any(_provider(model) is not _provider(settings.fallback_model) for model in asked)
         if isinstance(error, ModelRequestRejectedError):
             return isinstance(error, ModelNotFoundError)
@@ -487,6 +550,10 @@ def build_agent(
 ) -> MarcelAgent:
     """`toolsets` and `connections`: what reaches the outside, handed in as tools and as capabilities.
     `kept`: where jobs, conversations and spending are kept."""
+
+    def run_budget(ctx: RunContext[MemberDeps]) -> Decimal:
+        return settings.max_usd_per_job if ctx.deps.unattended else settings.max_usd_per_turn
+
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -494,15 +561,17 @@ def build_agent(
             [
                 # Counted per day, which is the library's default window.
                 Budget(name='daily', usd=daily_budget, scope=member_id),
-                # Dollars of one message at the model's prices, so tokens read from the cache count at their
-                # price and not in full, as a long conversation's steps do (AUDIT-2).
-                Budget(name=TURN_BUDGET, usd=settings.max_usd_per_turn, window='run'),
+                # Dollars of one message, or of one job (JOB-4), at the model's prices, so tokens read from the
+                # cache count at their price and not in full, as a long conversation's steps do (AUDIT-2).
+                Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
             ],
             store=kept.spending or InMemorySpendStore(),
         ),
         *_summaries(settings),
         # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),
+        # Before acting on what one source says: is there newer word on it?
+        LookForNewerWord(),
         # The fixed text above cannot say what day it is. This adds the day and the hour beside
         # it, and when the hour moves on it adds a line to the conversation instead of changing
         # what was already sent, so the prompt cache and the stored conversation stay valid.

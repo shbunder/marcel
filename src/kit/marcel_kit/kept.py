@@ -20,6 +20,7 @@ Nothing is held in memory between calls: every read goes to the file, so a resta
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -31,6 +32,8 @@ from typing import Any
 from cryptography.fernet import Fernet, InvalidToken
 
 from marcel_kit.caller import Caller
+
+_log = logging.getLogger('marcel_kit')
 
 SECRET_KEY = 'MARCEL_KIT_SECRET_KEY'
 DATA = 'MARCEL_KIT_DATA'
@@ -89,12 +92,35 @@ class Keep:
             self._write(caller.member, {**record, CALLER: met})
 
     def met(self) -> list[Caller]:
-        """Every member the service has met, by id, with their role as last met."""
-        records = [
-            self._read_file(path) for path in sorted(self.folder.glob('*')) if _A_MEMBER_FILE.fullmatch(path.name)
-        ]
-        found = [Caller(**record[CALLER]) for record in records if CALLER in record]
+        """Every member the service has met, by id, with their role as last met.
+
+        A member's file that cannot be read is left out, and named in the server's log: the others still count.
+        """
+        found: list[Caller] = []
+        for path in sorted(self.folder.glob('*')):
+            if not _A_MEMBER_FILE.fullmatch(path.name):
+                continue
+            try:
+                record = self._read_file(path)
+            except KeyChangedError as error:
+                _log.error(str(error))
+                continue
+            if CALLER in record:
+                found.append(Caller(**record[CALLER]))
         return sorted(found, key=lambda caller: caller.member)
+
+    def files(self) -> list[Path]:
+        """Every kept file: one per member, and the family's."""
+        names = (path for path in sorted(self.folder.glob('*')) if path.is_file())
+        return [path for path in names if path.name == _file_name(None) or _A_MEMBER_FILE.fullmatch(path.name)]
+
+    def opens(self, path: Path) -> bool:
+        """Whether the key opens this kept file."""
+        try:
+            self._fernet.decrypt(path.read_bytes())
+        except InvalidToken:
+            return False
+        return True
 
     def folder_of(self, whose: str | None, connection: str) -> 'Folder':
         """The data folder of one connector, for one member (or, given None, the family)."""
@@ -138,6 +164,9 @@ def write_whole(path: Path, content: bytes, *, make_folder: bool = True) -> None
     try:
         with os.fdopen(handle, 'wb') as file:
             file.write(content)
+            # On the disk before the move, so a power cut cannot leave an empty file in its place.
+            file.flush()
+            os.fsync(file.fileno())
         os.replace(written, path)
     except OSError:
         os.unlink(written)

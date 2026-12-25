@@ -43,11 +43,11 @@ def test_no_token_gets_into_an_empty_family(token: str) -> None:
     assert Family([]).authenticate(token) is None
 
 
-@pytest.mark.parametrize(('role', 'manages'), [('owner', True), ('parent', True), ('member', False)])
-def test_owners_and_parents_manage_the_family(role: str, manages: bool) -> None:
+@pytest.mark.parametrize('role', ['owner', 'parent', 'member'])
+def test_each_role_is_loaded_from_the_file(role: str) -> None:
     [member] = _load([{**_record(), 'role': role}])
 
-    assert member.can_manage_family is manages
+    assert member.role == role
 
 
 def test_a_family_is_loaded_from_a_json_file(tmp_path: Path) -> None:
@@ -244,7 +244,6 @@ def test_a_member_can_be_added_as_a_parent_with_a_daily_limit_and_a_chosen_id(tm
 
     [_, dee] = family.members()
     assert (dee.id, dee.name, dee.role, dee.daily_budget_usd) == ('dee', 'Dé Vos', 'parent', Decimal('3.50'))
-    assert dee.can_manage_family
 
 
 @pytest.mark.parametrize(
@@ -830,16 +829,33 @@ def test_a_family_file_from_before_avatars_still_loads() -> None:
 
 
 # Which animals there are is the app's to know: a new one needs no new server.
-@pytest.mark.parametrize('avatar', ['giraffe-00k8-0jeq', 'unicorn-zzzz-9999', 'x' * 20 + '-0000-0000'])
-def test_an_avatar_is_a_short_code(avatar: str) -> None:
-    assert Assistant(avatar=avatar).avatar == avatar
+@pytest.mark.parametrize('avatar', ['giraffe', 'x', 'x' * 20])
+def test_an_avatar_is_an_animals_name(tmp_path: Path, avatar: str) -> None:
+    path = tmp_path / 'family.json'
+    family = FamilyFile(path)
+    family.add(name='Ann')
+
+    assert family.change_assistant('ann', avatar=avatar).assistant.avatar == avatar
+
+    assert FamilyFile(path).members()[0].assistant.avatar == avatar
+
+
+def test_a_family_file_with_an_avatar_from_before_the_ready_made_animals_still_loads() -> None:
+    [member] = _load([{**_record(), 'assistant': {'name': 'Juno', 'tone': 'warm', 'avatar': 'frog-00k8-0jeq'}}])
+
+    assert member.assistant.name == 'Juno'
 
 
 @pytest.mark.parametrize(
     'avatar',
     [
         '',
-        'giraffe',
+        'Giraffe',
+        'giraffe1',
+        'giraffe\n',
+        ' giraffe',
+        'x' * 21,
+        'giraffe-',
         'giraffe-00k8',
         'giraffe-00k8-0jeq-1',
         'giraffe-00k-0jeq',
@@ -858,7 +874,7 @@ def test_anything_else_is_refused_as_an_avatar_and_changes_nothing(tmp_path: Pat
     family = FamilyFile(tmp_path / 'family.json')
     family.add(name='Ann', assistant=Assistant(avatar='frog-00k8-0jeq'))
 
-    with pytest.raises(ValueError, match=r'^an avatar is a code like giraffe-00k8-0jeq$'):
+    with pytest.raises(ValueError, match=r'^an avatar is a code like giraffe$'):
         family.change_assistant('ann', avatar=avatar)
 
     assert family.members()[0].assistant.avatar == 'frog-00k8-0jeq'

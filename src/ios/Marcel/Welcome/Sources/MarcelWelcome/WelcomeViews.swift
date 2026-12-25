@@ -9,9 +9,9 @@ extension EnvironmentValues {
 }
 
 /// The welcome screen (wireframes, Welcome): the avatar, "Welcome to Marcel" in bold, one grey line, and one thing at a
-/// time: first "Scan the code" and "Paste the link", then the camera, or the paste field with "Connect". "Back" returns
-/// to the two choices. `pair` gets what was scanned or pasted and throws the reason it did not work. "Paste the link"
-/// pairs at once with what `clipboard` gives.
+/// time: first "Scan the code", "Paste" and "Type the link", then the camera, or the link field with "Connect". "Back"
+/// returns to the choices. `pair` gets what was scanned or pasted and throws the reason it did not work. "Paste" is the
+/// system's paste button, which pairs at once with what is copied, with no question from iOS (MAR-209).
 public struct WelcomeView: View {
     @State private var flow: WelcomeFlow
 
@@ -19,8 +19,8 @@ public struct WelcomeView: View {
     @Environment(\.welcomeStill) private var still
     @Environment(\.dynamicTypeSize) private var textSize
 
-    public init(pair: @escaping (String) async throws -> Void, clipboard: @escaping () -> String? = { nil }) {
-        _flow = State(initialValue: WelcomeFlow(pair: pair, clipboard: clipboard))
+    public init(pair: @escaping (String) async throws -> Void) {
+        _flow = State(initialValue: WelcomeFlow(pair: pair))
     }
 
     /// A given flow, for the snapshot tests of each step.
@@ -77,9 +77,16 @@ public struct WelcomeView: View {
         case .choose:
             VStack(spacing: PixelMetrics.steps(3)) {
                 WelcomeButton(title: "Scan the code", fills: true, enabled: true) { flow.scan() }
-                WelcomeButton(title: "Paste the link", isMain: false, fills: true, enabled: true) {
-                    Task { await flow.paste() }
+                WelcomePasteButton(still: still, enabled: !flow.working) { copied in
+                    Task { await flow.paste(copied) }
                 }
+                // Quiet grey words, as "Back": for a link that cannot be copied, or nothing is copied yet (iOS greys
+                // "Paste" out then).
+                Button("Type the link") { flow.type() }
+                    .font(.subheadline)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
+                    .buttonStyle(.plain)
             }
         case .scan:
             Group {
@@ -152,7 +159,7 @@ struct Scrolling<Content: View>: View {
     }
 }
 
-/// The member's avatar; before a member is known, the pink giraffe.
+/// The member's avatar; before a member is known, the stand-in (the two eyes on gold).
 struct WelcomeAvatar: View {
     var still: Bool
     @Environment(\.memberAvatar) private var avatar
@@ -199,7 +206,9 @@ struct WelcomeField: View {
     var body: some View {
         Group {
             if still {
+                // One line, as the real field: the still drawing is laid out as the screen is (MAR-180).
                 Text(text.isEmpty ? placeholder : text)
+                    .lineLimit(1)
                     .foregroundStyle((text.isEmpty ? Neutral.quiet(scheme) : Neutral.text(scheme)).color)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -218,8 +227,44 @@ struct WelcomeField: View {
     }
 }
 
+/// "Paste": the system's paste button, so iOS asks nothing before it hands over what is copied (an app reading the
+/// clipboard itself gets the "Allow Paste" question first). Its words and icon are the system's; it gets the colour and
+/// shape of the screen's other buttons. Still, for the pictures, a stand-in of the same size and look: `ImageRenderer`
+/// does not draw the system's button. The real one is in the simulator screenshots the owner approved (MAR-209).
+struct WelcomePasteButton: View {
+    var still: Bool
+    var enabled: Bool
+    var paste: ([String]) -> Void
+
+    @Environment(\.memberLook) private var look
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        Group {
+            if still {
+                // A filled system button, as the paste button is: the same room around its words and white words.
+                Button {} label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(look.button.color)
+                    // At xxxLarge the paste button stays about as small as at xxLarge (WelcomeLargeTextTests).
+                    .dynamicTypeSize(textSize == .xxxLarge ? .xxLarge : textSize)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+            } else {
+                PasteButton(payloadType: String.self, onPaste: paste)
+                    .buttonBorderShape(.capsule)
+                    .tint(look.button.color)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+                    .disabled(!enabled)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 /// A button, at least 44 pt tall. The screen's main one is a pill in the member's second colour with bold dark words
-/// (ADR-015: what you tap to act pops; before a member is known the pink giraffe's colours stand in); any other is the
+/// (ADR-015: what you tap to act pops; before a member is known the stand-in's blue buttons stand in); any other is the
 /// neutral field colour with normal words, so one thing pops.
 struct WelcomeButton: View {
     var title: String
