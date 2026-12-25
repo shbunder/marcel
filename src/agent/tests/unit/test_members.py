@@ -357,7 +357,7 @@ def test_a_change_must_say_what_changes(data_dir: Path, capsys: pytest.CaptureFi
         main(['change', 'ann'])
 
     assert capsys.readouterr().err.endswith(
-        ': error: say what changes: --role, --daily-budget, --no-daily-limit, --assistant-name or --tone\n'
+        ': error: say what changes: --role, --daily-budget, --no-daily-limit, --web, --assistant-name or --tone\n'
     )
 
 
@@ -653,3 +653,24 @@ def test_a_terminal_that_does_not_say_what_it_is_gets_the_code(data_dir: Path, m
     main(['add', 'Cas'])
 
     assert _can_be_scanned(terminal)
+
+
+def test_the_web_can_be_switched_off_for_a_member_and_on_again(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['add', 'Ann'])
+    main(['add', 'Cas', '--web', 'off'])
+    main(['add', 'Dee', '--web', 'on'])
+    assert [member.web for member in FamilyFile(data_dir / 'family.json').members()] == [True, False, True]
+
+    capsys.readouterr()
+    main(['list'])
+    assert 'cas: Cas, member, no daily limit, web off, waiting for their phone' in capsys.readouterr().out
+
+    # Another change leaves it as it was.
+    main(['change', 'cas', '--tone', 'warm'])
+    assert capsys.readouterr().out == 'Cas is now a member, no daily limit, web off, assistant Marcel (warm).\n'
+    main(['change', 'cas', '--web', 'on'])
+    assert capsys.readouterr().out == 'Cas is now a member, no daily limit, assistant Marcel (warm).\n'
+    main(['change', 'ann', '--web', 'off'])
+    assert [member.web for member in FamilyFile(data_dir / 'family.json').members()] == [False, True, True]

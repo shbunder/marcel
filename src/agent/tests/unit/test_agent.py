@@ -34,6 +34,7 @@ from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member
 from marcel_agent.jobs import Jobs
+from marcel_agent.web import WEB_TOOLS
 from tests.support.cached_steps import cached_steps
 
 pytestmark = pytest.mark.anyio
@@ -446,7 +447,9 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
     with agent.override(model=FunctionModel(reply)):
         await agent.run('Hi', deps=ANN)
 
-    assert offered == MARCELS_OWN_TOOLS
+    # The web tools are only offered with Claude itself, which the stand-in model is not (test_web.py).
+    assert offered | set(WEB_TOOLS) == MARCELS_OWN_TOOLS
+    assert not offered & set(WEB_TOOLS)
 
 
 def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
@@ -462,3 +465,4 @@ def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
         unattended=False,
     )
     assert MemberDeps.of(ben, unattended=True).unattended is True
+    assert MemberDeps.of(replace(ben, web=False)).web is False

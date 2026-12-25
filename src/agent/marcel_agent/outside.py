@@ -21,18 +21,24 @@ that took the place of one."""
 def read_outside_this_turn(messages: Sequence[ModelMessage]) -> bool:
     """Whether this turn read content from outside the family. The turn starts at the member's last message, which a
     resumed turn carries too, so a question answered by the member does not end the rule."""
+    return any(
+        isinstance(part, ToolReturnPart | CompactionPart) and (part.metadata or {}).get(OUTSIDE_CONTENT) is True
+        for message in this_turn(messages)
+        for part in message.parts
+    )
+
+
+def this_turn(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """The messages of the turn under way, in order, from the member's last message on."""
+    latest_first = []
     for message in reversed(messages):
-        if any(
-            isinstance(part, ToolReturnPart | CompactionPart) and (part.metadata or {}).get(OUTSIDE_CONTENT) is True
-            for part in message.parts
-        ):
-            return True
-        if _starts_a_turn(message):
-            return False
-    return False
+        latest_first.append(message)
+        if starts_a_turn(message):
+            break
+    return latest_first[::-1]
 
 
-def _starts_a_turn(message: ModelMessage) -> bool:
+def starts_a_turn(message: ModelMessage) -> bool:
     """Whether the member said something here. What a tool sends along with its result is kept the same way, in the
     request with that result; a result the library made up, to close a call left open, was sent by no tool."""
     return (

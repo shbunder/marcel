@@ -326,6 +326,7 @@ def test_a_member_waiting_for_their_phone_is_kept_on_file_like_this(tmp_path: Pa
             'daily_budget_usd': None,
             'pairing': {'code_sha256': hash_token(code), 'expires': '2026-12-14T12:00:00+00:00'},
             'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
+            'web': True,
         }
     ]
 
@@ -878,3 +879,15 @@ def test_anything_else_is_refused_as_an_avatar_and_changes_nothing(tmp_path: Pat
         family.change_assistant('ann', avatar=avatar)
 
     assert family.members()[0].assistant.avatar == 'frog-00k8-0jeq'
+
+
+def test_a_member_on_file_from_before_the_web_may_use_it() -> None:
+    [before] = Family.from_file(_file([_record()])).members
+    [off] = Family.from_file(_file([{**_record(), 'web': False}])).members  # type: ignore[arg-type]  # as in the file
+    assert (before.web, off.web) == (True, False)
+
+
+def test_a_switch_for_the_web_that_is_not_yes_or_no_is_named() -> None:
+    assert _refusal([{**_record(), 'web': 'false'}]) == (
+        "family.json, member 1 ('ann'): web is 'false', and must be true or false"
+    )

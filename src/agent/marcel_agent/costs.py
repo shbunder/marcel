@@ -4,7 +4,8 @@
         python -m marcel_agent.costs
 
 Reads the usage line logged for every model answer (`LogUsage` in agent.py: counts only, never
-content) and prints one line per member and day (UTC), and one more for that member's jobs (JOB-4):
+content) and prints one line per member and day (UTC), and one more for that member's jobs (JOB-4)
+and for what was looked up on the web (WEB-1):
 the answers, the tokens by how they are billed, the dollars, how often the cache had gone cold, the pauses
 longer than the cache lives, and the largest prompt. Below it, the gaps between each member's messages over
 the whole log, sorted by which cache lives through them (AUDIT-3). These numbers set when to compact and how
@@ -25,7 +26,7 @@ _LINE = re.compile(
     r'^(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S* .*model answered: model=(?P<model>\S+)'
     r'(?: provider=(?P<provider>\S+))? finish=(?P<finish>\S+) '
     r'member=(?P<member>\S+) input=(?P<input>\d+) cache_write=(?P<write>\d+) cache_read=(?P<read>\d+) '
-    r'output=(?P<output>\d+)(?: run=(?P<run>\S+))?'
+    r'output=(?P<output>\d+)(?: run=(?P<run>\S+))?(?: searches=(?P<searches>\d+))?'
 )
 
 # Lines logged before MODEL-1 name no provider: Claude was the only one.
@@ -54,6 +55,10 @@ class Answer:
     job: bool = False
     # The model stopped to call a tool: its next answer goes on with the same message.
     calls_tool: bool = False
+    # Looked up on the web for a message or a job (WEB-1), in a call apart from the conversation.
+    web: bool = False
+    # Searches of the web, which cost money of their own.
+    searches: int = 0
 
     @property
     def day(self) -> str:
@@ -77,6 +82,7 @@ class Answer:
             cache_write_tokens=self.cache_write,
             cache_read_tokens=self.cache_read,
             output_tokens=self.output,
+            web_searches=self.searches,
         )
         try:
             return calc_price(usage, self.model, provider_id=self.provider).total_price
@@ -105,6 +111,8 @@ def answers_in(lines: Iterable[str]) -> list[Answer]:
                 output=int(found['output']),
                 job=found['run'] == 'job',
                 calls_tool=found['finish'] == 'tool_call',
+                web=found['run'] == 'web',
+                searches=int(found['searches'] or 0),
             )
         )
     return answers
@@ -121,6 +129,7 @@ class DayReport:
     day: str
     member: str
     job: bool
+    web: bool
     answers: int
     new: int
     cache_write: int
@@ -132,21 +141,30 @@ class DayReport:
     # None when an answer came from a model without a known price.
     dollars: Decimal | None
 
+    @property
+    def made_for(self) -> str:
+        if self.web:
+            return 'web'
+        return 'jobs' if self.job else 'messages'
+
 
 def day_reports(answers: Iterable[Answer]) -> list[DayReport]:
-    """One report per day and member, by day and then by member, their messages before their jobs."""
-    ordered = sorted(answers, key=lambda answer: (answer.day, answer.member, answer.job, answer.at))
+    """One report per day and member, by day and then by member: their messages, their jobs, then the web."""
+    ordered = sorted(answers, key=lambda answer: (answer.day, answer.member, answer.web, answer.job, answer.at))
     return [
-        _day_report(day, member, job, list(group))
-        for (day, member, job), group in groupby(ordered, key=lambda answer: (answer.day, answer.member, answer.job))
+        _day_report(day, member, web, job, list(group))
+        for (day, member, web, job), group in groupby(
+            ordered, key=lambda answer: (answer.day, answer.member, answer.web, answer.job)
+        )
     ]
 
 
-def _day_report(day: str, member: str, job: bool, those: list[Answer]) -> DayReport:
+def _day_report(day: str, member: str, web: bool, job: bool, those: list[Answer]) -> DayReport:
     return DayReport(
         day=day,
         member=member,
         job=job,
+        web=web,
         answers=len(those),
         new=sum(answer.new for answer in those),
         cache_write=sum(answer.cache_write for answer in those),
@@ -174,8 +192,11 @@ class Gaps:
 
 def gaps_of(answers: Iterable[Answer]) -> dict[str, Gaps]:
     """Each member's gaps over the whole log, so a night counts too; the day reports stop at midnight.
-    A job runs apart from the conversation and leaves its cache alone, so jobs are left out (JOB-4)."""
-    ordered = sorted((answer for answer in answers if not answer.job), key=lambda answer: (answer.member, answer.at))
+    A job runs apart from the conversation and leaves its cache alone, so jobs are left out (JOB-4),
+    and so is what was looked up on the web (WEB-1)."""
+    ordered = sorted(
+        (answer for answer in answers if not (answer.job or answer.web)), key=lambda answer: (answer.member, answer.at)
+    )
     return {
         member: _sorted_gaps(list(pairwise(those)))
         for member, those in groupby(ordered, key=lambda answer: answer.member)
@@ -249,7 +270,7 @@ def report(answers: list[Answer]) -> str:
                 (
                     day.day,
                     day.member,
-                    'jobs' if day.job else 'messages',
+                    day.made_for,
                     day.answers,
                     day.new,
                     day.cache_write,
