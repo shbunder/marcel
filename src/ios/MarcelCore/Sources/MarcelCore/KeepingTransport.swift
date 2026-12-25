@@ -175,4 +175,5 @@ public actor KeepingTransport: ChatTransport {
     public nonisolated func follow() -> AsyncThrowingStream<TurnUpdate, Error> { server.follow() }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
     public func seen(_ runId: String) async { await server.seen(runId) }
+    public func stopTurn() async { await server.stopTurn() }
 }

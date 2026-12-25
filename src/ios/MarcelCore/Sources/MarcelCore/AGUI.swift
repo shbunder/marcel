@@ -18,6 +18,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case jobLine(text: String)
     /// The turn is over. `interrupts` holds what Marcel asks the member's say-so for; empty when it simply finished.
     case runFinished(interrupts: [String])
+    /// The turn is over because the member stopped it (MAR-259): AG-UI's `cancelled` outcome.
+    case runStopped
     /// The turn failed or ran over its time. `message` is the backend's plain sentence for the member; `code` says
     /// which kind (`took_too_long`, `daily_limit`, `failed`), nil from a backend that sends none.
     case runError(message: String, code: String?)
@@ -48,6 +50,7 @@ public enum AGUIEvent: Equatable, Sendable {
         case "TOOL_CALL_RESULT": return .toolResult(id: text("toolCallId"))
         case "RUN_FINISHED":
             let outcome = object["outcome"] as? [String: Any]
+            if outcome?["type"] as? String == "cancelled" { return .runStopped }
             let interrupts = outcome?["interrupts"] as? [[String: Any]] ?? []
             return .runFinished(interrupts: interrupts.map { $0["message"] as? String ?? "" })
         case "RUN_ERROR": return .runError(message: text("message"), code: object["code"] as? String)
@@ -75,6 +78,8 @@ public struct Reply: Equatable, Sendable {
         case needsApproval
         /// The backend's sentence for what went wrong, and its code.
         case failed(message: String, code: String?)
+        /// The member stopped it (MAR-259). What was written by then is kept in the conversation.
+        case stopped
     }
 
     public struct Step: Equatable, Sendable {
@@ -127,6 +132,7 @@ public struct Reply: Equatable, Sendable {
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
         case .jobLine(let line): jobLines.append(line)
         case .runFinished(let interrupts): outcome = interrupts.isEmpty ? .finished : .needsApproval
+        case .runStopped: outcome = .stopped
         case .runError(let message, let code): outcome = .failed(message: message, code: code)
         default: break
         }

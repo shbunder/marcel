@@ -34,6 +34,9 @@ public protocol ChatTransport: Sendable {
     /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
     /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
     func seen(_ runId: String) async
+    /// Stops the turn that is running, and returns once it is over (MAR-259): the stream of `send` then ends with the
+    /// outcome `stopped`. Never fails: a stop that does not arrive leaves the reply to go on.
+    func stopTurn() async
     /// The newest messages of the copy on this phone, to show before the backend answers (MAR-141). Nil without a copy.
     func held() -> Conversation?
     /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
@@ -43,6 +46,7 @@ public protocol ChatTransport: Sendable {
 extension ChatTransport {
     public func held() -> Conversation? { nil }
     public func forget() {}
+    public func stopTurn() async {}
 }
 
 /// A transport that can also say what changed in the conversation after a mark, for the phone's copy (ADR-026).

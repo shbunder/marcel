@@ -22,7 +22,7 @@ Config/             the Info.plist additions: the app's (the icon, the `marcel:/
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the eighteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the nineteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -42,7 +42,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The eighteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The nineteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios check` | `app`, `test-scripts`, then `test` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
@@ -176,6 +176,12 @@ calendar and place, and the reminders not yet done that are due by the last day 
 phone's time zone. Notes are searched but never sent. The first time, iOS asks permission for the calendar and for
 reminders separately; with neither, the answer says so. `PhoneCalendar` asks iOS, `CalendarPage` makes the answer,
 and `ThePhone` sends each question to the part of iOS that knows.
+
+**Stopping a reply (MAR-259).** While a reply arrives, Stop stands in place of Send in the message box. It asks
+marcel-agent to stop the turn (`POST /agent/stop`); the reply's stream then ends with AG-UI's `cancelled` outcome
+(`Reply.Outcome.stopped`). What was written stays, with the small line "You stopped this reply." under it, also after
+a load (`"stopped": true` in `GET /conversation`), and the message box can send again. A stop that does not arrive
+leaves the reply to go on.
 
 **Notifications (PUSH-1).** Once paired, the app asks iOS once whether it may show notifications, and at every
 start gives marcel-agent the address Apple reaches the phone at (`BackendPush`, `PUT /push`). marcel-agent then
@@ -367,7 +373,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: eighteen fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: nineteen fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

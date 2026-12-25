@@ -276,6 +276,39 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertNil(try waiting(tool: "send_mail"))
     }
 
+    /// MAR-259: what Marcel wrote of a reply the member stopped, as a real marcel-agent gives it.
+    func testAStoppedReplyIsMarkedAsStopped() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Count to a hundred"},
+            {"id": "e.0", "role": "assistant", "content": "Heard 1. ", "stopped": true},
+            {"id": "b", "role": "user", "content": "Hello"},
+            {"id": "f.0", "role": "assistant", "content": "Heard 2. Last: Hello"}
+        ], "times": {}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["Count to a hundred", "Heard 1. ", "Hello", "Heard 2. Last: Hello"])
+        XCTAssertEqual(rows.map(\.stopped), [false, true, false, false])
+    }
+
+    /// A tool Marcel was calling when the member stopped the reply was stopped with it: nothing waits for an answer.
+    func testAStoppedReplyWaitsNeitherForTheMembersYesNorForThePhone() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Mail the plumber and is it dry?"},
+            {"id": "b", "role": "assistant", "content": "Let me look.", "stopped": true, "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "send_mail", "arguments": "{}"}},
+                {"id": "t2", "type": "function", "function": {"name": "phone_location", "arguments": "{}"}}]}
+        ], "times": {}}
+        """
+        let conversation = try ConversationHistory.conversation(from: Data(json.utf8))
+
+        XCTAssertEqual(conversation.messages.last?.text, "Let me look.")
+        XCTAssertEqual(conversation.messages.last?.stopped, true)
+        XCTAssertNil(conversation.waiting)
+    }
+
     func testAnEmptyConversationIsEmptyAndSomethingElseIsRefused() throws {
         XCTAssertEqual(try ConversationHistory.messages(from: Data(#"{"messages": [], "times": {}}"#.utf8)), [])
         XCTAssertThrowsError(try ConversationHistory.messages(from: Data("<html>".utf8)))

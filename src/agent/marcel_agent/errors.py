@@ -13,7 +13,7 @@ library's own "Approve tool(arguments)?".
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent
+from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome, RunFinishedEvent
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import NativeToolReturnPart
 from pydantic_ai.tools import DeferredToolApprovalResult, ToolApproved
@@ -109,7 +109,13 @@ class _PlainEventStream(AGUIEventStream):
 
     async def after_stream(self) -> AsyncIterator[BaseEvent]:
         async for event in super().after_stream():
-            yield _in_declared_words(event)
+            yield _as_stopped(event) if self.cancelled is not None else _in_declared_words(event)
+
+
+def _as_stopped(event: BaseEvent) -> BaseEvent:
+    """The last event of a turn the member stopped (MAR-259), with AG-UI's own outcome for it. The library gives that
+    only to an app that says it speaks AG-UI 1.0; without it, a stopped turn would read as one that finished."""
+    return event.model_copy(update={'outcome': RunFinishedCancelledOutcome()})
 
 
 def _in_declared_words(event: BaseEvent) -> BaseEvent:
@@ -127,8 +133,8 @@ def _asked(interrupt: Interrupt) -> Interrupt:
 
 class PlainAdapter(AGUIAdapter):
     """The model library's AG-UI handling, except that errors reach the app in plain words, a
-    question in its tool's own words, a turn says first what it answers (MAR-103), and a search
-    result whose search the stream did not see is left out (LIB-1)."""
+    question in its tool's own words, a turn says first what it answers (MAR-103), a search
+    result whose search the stream did not see is left out (LIB-1), and a stopped turn says so (MAR-259)."""
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()

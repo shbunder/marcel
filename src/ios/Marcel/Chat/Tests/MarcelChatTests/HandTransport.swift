@@ -223,6 +223,17 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         lock.withLock { turn }?.finish()
     }
 
+    /// How often the chat asked the backend to stop the running turn (MAR-259).
+    var stops: Int { lock.withLock { stopsAsked } }
+    private var stopsAsked = 0
+
+    /// As the backend does: the turn ends as stopped, with what was written so far.
+    func stopTurn() async {
+        lock.withLock { stopsAsked += 1 }
+        apply(.runStopped)
+        lock.withLock { turn }?.finish()
+    }
+
     /// The turn could not be followed: the transport throws.
     func breakOff(_ error: Error = Broke()) { lock.withLock { turn }?.finish(throwing: error) }
 }

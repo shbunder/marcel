@@ -1,0 +1,10 @@
+data: {"type":"RUN_STARTED","timestamp":1798194909027,"threadId":"from-the-app","runId":"run-1","protocolVersion":"1.0","input":{"threadId":"from-the-app","runId":"run-1","messages":[{"id":"b361830d-b758-459a-8801-2ad324b45afc","role":"user","content":"Count to a hundred"}],"tools":[],"context":[]}}
+
+data: {"type":"TEXT_MESSAGE_START","timestamp":1798194909075,"messageId":"7431b298-c1ef-4295-9bc5-7f0d06815489","role":"assistant"}
+
+data: {"type":"TEXT_MESSAGE_CONTENT","timestamp":1798194909075,"messageId":"7431b298-c1ef-4295-9bc5-7f0d06815489","delta":"Heard 1. "}
+
+data: {"type":"TEXT_MESSAGE_END","messageId":"7431b298-c1ef-4295-9bc5-7f0d06815489"}
+
+data: {"type":"RUN_FINISHED","timestamp":1798194909129,"threadId":"from-the-app","runId":"run-1","outcome":{"type":"cancelled"}}
+

@@ -105,6 +105,25 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 1, "tried once: the backend then announces the reply, which is harmless")
     }
 
+    /// MAR-259: the member's stop goes to the backend, which stops whatever of theirs is running.
+    func testStoppingATurnAsksTheBackendToStopIt() async throws {
+        server.on("POST /agent/stop", .status(204))
+
+        await transport.stopTurn()
+
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual("\(request.method) \(request.path)", "POST /agent/stop")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+    }
+
+    func testStoppingATurnWhileOfflineFailsQuietly() async {
+        server.on("POST /agent/stop", .offline)
+
+        await transport.stopTurn()
+
+        XCTAssertEqual(server.requests.count, 1, "tried once: the reply then simply goes on")
+    }
+
     func testEveryMessageAndTurnGetsAFreshId() async throws {
         answerTurns(with: "plain-reply.sse")
 

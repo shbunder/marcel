@@ -111,10 +111,11 @@ public struct ChatScreen: View {
         (showsSheet, place, opens) = (false, nil, nil)
     }
 
-    /// Never disabled for typing; only the send button waits for the reply to finish.
+    /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259).
     private var composer: some View {
         ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                          focused: $typing, sendEnabled: model.canSend, look: look) {
+                          focused: $typing, sendEnabled: model.canSend, look: look,
+                          stop: model.canStop ? { model.stop() } : nil) {
             if model.send() != nil { following.sent() }
         }
     }

@@ -19,9 +19,11 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var work: Work?
     /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
     public var jobLines: [String]
+    /// The member stopped this reply while it was being written: it is only what was written by then (MAR-259).
+    public var stopped: Bool
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = []) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], stopped: Bool = false) {
         self.id = id
         self.author = author
         self.text = text
@@ -29,7 +31,24 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.time = time
         self.work = work
         self.jobLines = jobLines
+        self.stopped = stopped
     }
+
+    /// A copy kept on the phone before replies could be stopped has no `stopped`: none of its replies was.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        author = try values.decode(Author.self, forKey: .author)
+        text = try values.decode(String.self, forKey: .text)
+        isArriving = try values.decode(Bool.self, forKey: .isArriving)
+        time = try values.decodeIfPresent(Date.self, forKey: .time)
+        work = try values.decodeIfPresent(Work.self, forKey: .work)
+        jobLines = try values.decode([String].self, forKey: .jobLines)
+        stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+    }
+
+    /// The small grey line under a reply the member stopped.
+    public static let stoppedLine = "You stopped this reply."
 }
 
 /// What Marcel did for one reply besides writing: the tools it used, and how long the reply took.

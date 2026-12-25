@@ -1,0 +1,137 @@
+"""MAR-259: the member can stop their running turn.
+
+Since BE-2 hanging up no longer stops a turn: it belongs to the server. So the app asks the server to stop it. What
+Marcel wrote so far is kept, marked as stopped, and the model is asked for nothing more.
+"""
+
+import time
+
+from pydantic_ai.messages import ModelResponse
+
+from tests.support.app_driver import AppDriver, events_in, reply_text, turn_body
+
+ANN = {'Authorization': 'Bearer ann-app-token'}
+BEN = {'Authorization': 'Bearer ben-app-token'}
+
+
+def test_a_stop_ends_the_running_turn_and_keeps_what_was_written_marked_as_stopped(marcel: AppDriver) -> None:
+    marcel.say('ann', 'Hello')
+    assert marcel.say_and_lose_the_connection('ann', 'Tell me a long story', marcel_finishes=False) == 'Heard 2. '
+    asked_so_far = len(marcel.model.sent)
+
+    stopped = marcel.client.post('/agent/stop', headers=ANN)
+
+    # The answer comes once the turn is over, so the app can send its next message at once.
+    assert stopped.status_code == 204
+    assert not marcel.server.state.turns.running('ann')
+    # Further spending ends: the model's reply was broken off, and it is asked for nothing more.
+    assert marcel.model.stopped_mid_reply
+    assert len(marcel.model.sent) == asked_so_far
+    # The reply ends as one that was stopped, in AG-UI's own words for it: neither finished nor failed.
+    replay = marcel.get_turn(token='ann-app-token').text
+    assert reply_text(replay) == 'Heard 2. '
+    last = events_in(replay)[-1]
+    assert (last['type'], last['outcome']) == ('RUN_FINISHED', {'type': 'cancelled'})
+    # The conversation keeps the message and what Marcel wrote of its answer, marked as stopped.
+    shown = marcel.client.get('/conversation', headers=ANN).json()
+    said = [(message['role'], message.get('content'), message.get('stopped')) for message in shown['messages']]
+    assert said == [
+        ('user', 'Hello', None),
+        ('assistant', 'Heard 1. Last: Hello', None),
+        ('user', 'Tell me a long story', None),
+        ('assistant', 'Heard 2. ', True),
+    ]
+    assert shown['running'] is False
+    # The model goes on from it: the stopped message is the second one it heard.
+    assert marcel.say('ann', 'A short one then') == 'Heard 3. Last: A short one then'
+
+
+def test_what_a_stopped_turn_wrote_is_kept_in_the_conversation_as_the_model_library_marks_it(
+    marcel: AppDriver,
+) -> None:
+    marcel.say_and_lose_the_connection('ann', 'The very first message', marcel_finishes=False)
+
+    marcel.client.post('/agent/stop', headers=ANN)
+
+    portal = marcel.client.portal
+    assert portal is not None
+    stored = portal.call(marcel.conversations.of('ann').load, 'ann')
+    assert stored is not None
+    *_, written = stored.messages
+    assert isinstance(written, ModelResponse)
+    assert written.state == 'interrupted'
+
+
+def test_a_stopped_reply_is_not_announced_on_the_phone(marcel: AppDriver) -> None:
+    """The member stopped it, so they saw where it ended."""
+    phone = {'address': 'a1' * 32, 'sandbox': True}
+    assert marcel.client.put('/push', json=phone, headers=ANN).status_code == 204
+    marcel.say_and_lose_the_connection('ann', 'Plan my week', marcel_finishes=False)
+
+    marcel.client.post('/agent/stop', headers=ANN)
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == []
+
+
+def test_a_stop_when_no_turn_runs_changes_nothing(marcel: AppDriver) -> None:
+    nothing_yet = marcel.client.post('/agent/stop', headers=ANN)
+    marcel.say('ann', 'Hello')
+    before = marcel.client.get('/conversation', headers=ANN).json()
+
+    after_the_end = marcel.client.post('/agent/stop', headers=ANN)
+
+    assert (nothing_yet.status_code, after_the_end.status_code) == (204, 204)
+    assert marcel.client.get('/conversation', headers=ANN).json() == before
+    assert events_in(marcel.get_turn(token='ann-app-token').text)[-1].get('outcome') != {'type': 'cancelled'}
+    assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+
+
+def test_a_member_cannot_stop_another_members_turn(marcel: AppDriver) -> None:
+    marcel.say_and_lose_the_connection('ann', 'Hello', marcel_finishes=False)
+
+    by_ben = marcel.client.post('/agent/stop', headers=BEN)
+
+    assert by_ben.status_code == 204
+    assert marcel.server.state.turns.running('ann')
+    assert not marcel.model.stopped_mid_reply
+    marcel.let_marcel_finish()
+    assert marcel.catch_up('ann') == 'Heard 1. Last: Hello'
+
+
+def test_only_a_paired_phone_may_stop_a_turn(marcel: AppDriver) -> None:
+    marcel.say_and_lose_the_connection('ann', 'Hello', marcel_finishes=False)
+
+    assert marcel.client.post('/agent/stop').status_code == 401
+    assert marcel.client.post('/agent/stop', headers={'Authorization': 'Bearer made-up'}).status_code == 401
+    assert marcel.server.state.turns.running('ann')
+    marcel.let_marcel_finish()
+
+
+def test_the_connection_that_asked_hears_the_reply_end_as_stopped(marcel: AppDriver) -> None:
+    marcel.model.hold()
+    with marcel.client.stream('POST', '/agent', json=turn_body('Count to a hundred'), headers=ANN) as asked:
+        pieces = asked.iter_text()
+        heard = ''
+        while 'TEXT_MESSAGE_CONTENT' not in heard:
+            heard += next(pieces)
+        assert marcel.client.post('/agent/stop', headers=ANN).status_code == 204
+        heard += ''.join(pieces)
+
+    assert reply_text(heard) == 'Heard 1. '
+    assert events_in(heard)[-1]['outcome'] == {'type': 'cancelled'}
+
+
+def test_a_stop_after_the_reply_ended_leaves_its_announcement_alone(marcel: AppDriver) -> None:
+    """A reply that ended after the app hung up is announced. A stop that comes too late changes nothing of that."""
+    phone = {'address': 'a1' * 32, 'sandbox': True}
+    assert marcel.client.put('/push', json=phone, headers=ANN).status_code == 204
+    marcel.say_and_lose_the_connection('ann', 'Plan my week')
+    over_by = time.monotonic() + 5
+    while marcel.server.state.turns.running('ann') and time.monotonic() < over_by:
+        time.sleep(0.01)
+
+    assert marcel.client.post('/agent/stop', headers=ANN).status_code == 204
+    marcel.wait_for_the_reply('ann')
+
+    assert len(marcel.pushed) == 1

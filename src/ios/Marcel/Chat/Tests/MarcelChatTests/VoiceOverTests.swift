@@ -1,5 +1,6 @@
 import AvatarKit
 import MarcelCore
+import PixelKit
 import SwiftUI
 import XCTest
 
@@ -47,6 +48,37 @@ final class VoiceOverTests: XCTestCase {
         let warmButton = found.first { $0.label == warm }
         XCTAssertEqual(warmButton?.activate(), true)
         XCTAssertEqual(model.tone, .warm)
+    }
+
+    /// MAR-259: while a reply arrives, the round button is "Stop", and a double tap on it stops the reply.
+    func testWhileAReplyArrivesTheButtonIsStop() {
+        var stopped = 0
+        let field = ChatComposerField(text: .constant("Next"), placeholder: "Message Marcel…", fieldLabel: "Message",
+                                      still: true, sendEnabled: false, stop: { stopped += 1 },
+                                      send: { XCTFail("not sent") })
+        let found = VoiceOverTree.elements(of: field)
+
+        let stop = found.first { $0.label == "Stop" }
+        XCTAssertEqual(stop?.isButton, true, "\(found)")
+        XCTAssertFalse(found.contains { $0.label == "Send" })
+        XCTAssertEqual(stop?.activate(), true)
+        XCTAssertEqual(stopped, 1)
+    }
+
+    /// Otherwise it is "Send".
+    func testWithoutAReplyToStopTheButtonIsSend() {
+        let field = ChatComposerField(text: .constant("Next"), placeholder: "Message Marcel…", fieldLabel: "Message",
+                                      still: true, send: {})
+        let found = VoiceOverTree.elements(of: field)
+
+        XCTAssertTrue(found.contains { $0.label == "Send" && $0.isButton }, "\(found)")
+        XCTAssertFalse(found.contains { $0.label == "Stop" })
+    }
+
+    /// A stopped reply says so, after its words.
+    func testAStoppedReplySaysItWasStopped() {
+        let found = VoiceOverTree.elements(of: MarcelReply(text: "Once upon", work: nil, jobLines: [], stopped: true))
+        XCTAssertEqual(found.map(\.label), ["Once upon", "You stopped this reply."])
     }
 
     /// The avatar at the top of the conversation is one button with the assistant's name. That nothing sits inside it

@@ -85,7 +85,9 @@ public struct WaitingForThePhone: Equatable, Sendable {
 
     /// Nil when nothing in these stored messages waits for the phone.
     fileprivate init?(_ stored: [SoFar.Message]) {
-        guard let at = stored.lastIndex(where: { $0.role == "user" }) else { return nil }
+        // A reply the member stopped asks nothing any more (MAR-259).
+        guard let at = stored.lastIndex(where: { $0.role == "user" }), !stored[at...].contains(where: \.stopped)
+        else { return nil }
         var reply = Reply()
         for message in stored[at...] {
             if message.role == "assistant" {
@@ -213,6 +215,8 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
+    /// The member stopped this reply (MAR-259).
+    var stopped = false
     /// The tool calls nobody answered yet, by call id, with the tool's name.
     var waiting: [String: String] = [:]
     var last: Date?
@@ -225,6 +229,7 @@ private struct ReplySoFar {
 
     mutating func add(_ message: SoFar.Message, at time: Date?) {
         if let text = message.content, !text.isEmpty { paragraphs.append(text) }
+        stopped = stopped || message.stopped
         for call in message.toolCalls ?? [] {
             steps.append(call.function.name)
             waiting[call.id] = call.function.name
@@ -241,14 +246,16 @@ private struct ReplySoFar {
         // A tool call nobody answered waits for the member's say-so, or else for the phone (MAR-120). An open
         // approval is what the member must answer, so its sentence alone shows (MAR-121 review).
         var shown = paragraphs
-        if waiting.values.contains(where: { !PhoneAnswer.tools.contains($0) }) {
+        // A stopped reply waits for nothing: a tool it was calling was stopped with it.
+        let open = stopped ? [] : Array(waiting.values)
+        if open.contains(where: { !PhoneAnswer.tools.contains($0) }) {
             shown.append(Reply.approvalsComeLater(assistant: assistant))
-        } else if waiting.values.contains(where: PhoneAnswer.tools.contains) {
+        } else if open.contains(where: PhoneAnswer.tools.contains) {
             shown.append(Reply.waitingForThePhone)
         }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines)
+                           jobLines: jobLines, stopped: stopped)
     }
 }
 
@@ -274,10 +281,12 @@ private struct SoFar: Decodable {
         var activityType: String?
         /// An activity's content, such as what a job did.
         var note: Note?
+        /// Marcel's words in a reply the member stopped (MAR-259).
+        var stopped: Bool
 
         struct Note: Decodable { var text: String? }
 
-        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType }
+        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType, stopped }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -288,6 +297,7 @@ private struct SoFar: Decodable {
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
+            stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         }
     }
 
