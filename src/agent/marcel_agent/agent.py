@@ -25,12 +25,22 @@ from pydantic_ai.exceptions import (
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
 )
-from pydantic_ai.messages import InstructionPart, ModelMessage, ModelResponse
+from pydantic_ai.messages import (
+    INTERRUPTED_TOOL_RETURN_CONTENT,
+    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
+    InstructionPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models import ModelRequestContext, parse_model_id
 from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.providers import Provider, infer_provider_class
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionToolset
+from pydantic_ai.ui.ag_ui._interrupt import INTERRUPT_ID_PREFIX
 from pydantic_ai_harness.announce_current_time import AnnounceCurrentTime
 from pydantic_ai_harness.conversation_search import ConversationSearch
 from pydantic_ai_harness.memory import Memory, MemoryStore
@@ -77,6 +87,9 @@ class MemberDeps:
     name: str = ''
     # A job running on its own (JOB-1), with nobody watching: some tools are then hidden.
     unattended: bool = False
+    # Whether a yes to the question about this tool call ever began, however its turn ended (MAR-200). None: no yes
+    # can be given here, as in a job.
+    yes_began: Callable[[str], bool] | None = None
 
     @classmethod
     def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
@@ -151,6 +164,101 @@ class AnnounceAssistant(AbstractCapability[MemberDeps]):
 
 def _announce_the_assistant(ctx: RunContext[MemberDeps]) -> InstructionPart:
     return InstructionPart(ctx.deps.block(), on_change='append')
+
+
+MAY_HAVE_BEEN_DONE = (
+    'The tool call was interrupted before its result was known, so what it did may have been done. '
+    'Do not run it again unless the member asks.'
+)
+"""What the model is told of a tool call that was said yes to and then cut off: the library's own words only say it
+was interrupted, which invites sending the action again (MAR-200)."""
+
+NOT_DONE = 'The member did not say yes to this tool call, so it was not done.'
+"""What the model is told of a tool call that waited for an answer and got none: the member wrote something else."""
+
+
+class SaysWhenAnActionMayBeDone(AbstractCapability[MemberDeps]):
+    """A tool call that waited for the member's answer and has no result is closed by the model library only after
+    the hooks run, with a placeholder that says only that it was interrupted, which invites sending the action again.
+    Said yes to, what it did is not known, so the model is sent a closing return that says it may have been done.
+    Never said yes to, it was not done, and the closing return says so. A turn that fails keeps nothing, so a call
+    that ran without a question is never open here. Changes what the model is sent for this request only; the stored
+    conversation is not touched."""
+
+    async def before_model_request(
+        self, ctx: RunContext[MemberDeps], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        request_context.messages = _said_may_have_been_done(request_context.messages, partial(_told, ctx.deps))
+        return request_context
+
+
+def _closed_as_interrupted(part: object) -> bool:
+    return (
+        isinstance(part, ToolReturnPart)
+        and bool(part.metadata and part.metadata.get(SYNTHESIZED_TOOL_RETURN_METADATA_KEY))
+        and part.content == INTERRUPTED_TOOL_RETURN_CONTENT
+    )
+
+
+def _told(deps: MemberDeps, tool_call_id: str) -> str:
+    """What the model is told of an open call: whether a yes to it began. The question's id is the call's, prefixed."""
+    yes_began = deps.yes_began is not None and deps.yes_began(f'{INTERRUPT_ID_PREFIX}{tool_call_id}')
+    return MAY_HAVE_BEEN_DONE if yes_began else NOT_DONE
+
+
+def _said_may_have_been_done(messages: list[ModelMessage], told: Callable[[str], str]) -> list[ModelMessage]:
+    """Every call a response made and no request answered, once the next request follows it, is closed with a
+    return that says what became of it. The last response is left alone: its calls may still be answered."""
+    answered = {
+        part.tool_call_id
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    }
+    sent: list[ModelMessage] = []
+    previous: ModelMessage | None = None
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            message = _request_told(message, previous, answered, told)
+        sent.append(message)
+        previous = message
+    return sent
+
+
+def _request_told(
+    request: ModelRequest, previous: ModelMessage | None, answered: set[str], told: Callable[[str], str]
+) -> ModelRequest:
+    """The request with its cut-off returns reworded, and closing returns first for the calls of the response before."""
+    parts = [
+        _reworded(part, told) if isinstance(part, ToolReturnPart) and _closed_as_interrupted(part) else part
+        for part in request.parts
+    ]
+    if isinstance(previous, ModelResponse):
+        closing = [
+            _closing_return(call, previous, told(call.tool_call_id))
+            for call in previous.tool_calls
+            if call.tool_call_id not in answered
+        ]
+        parts = [*closing, *parts]
+    # Only a request that changes is built again: building one runs its checks once more.
+    return request if parts == request.parts else replace(request, parts=parts)
+
+
+def _closing_return(call: ToolCallPart, response: ModelResponse, content: str) -> ToolReturnPart:
+    return ToolReturnPart(
+        tool_name=call.tool_name,
+        content=content,
+        tool_call_id=call.tool_call_id,
+        tool_kind=call.tool_kind,
+        metadata={SYNTHESIZED_TOOL_RETURN_METADATA_KEY: True},
+        timestamp=response.timestamp,
+        outcome='interrupted',
+    )
+
+
+def _reworded(part: ToolReturnPart, told: Callable[[str], str]) -> ToolReturnPart:
+    return replace(part, content=told(part.tool_call_id))
 
 
 # Fixed text too, for the same reasons as INSTRUCTIONS. It stands in a block of its own because a conversation
@@ -646,6 +754,8 @@ def build_agent(
         ToolOutputLimits(store=MemberLongResults()),
         # Tokens per answer by how they are billed, in the server's log.
         LogUsage(),
+        # A tool call that was cut off may already have done what it was for (MAR-200).
+        SaysWhenAnActionMayBeDone(),
     ]
     if kept.jobs is not None:
         capabilities.append(KeepJobs(jobs=kept.jobs))

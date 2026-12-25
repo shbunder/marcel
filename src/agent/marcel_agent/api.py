@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, NotRequired, TypedDict
 
@@ -34,7 +34,7 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
 from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
-from marcel_agent.errors import PlainAdapter, TookTooLongError
+from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
@@ -348,7 +348,9 @@ def _took_too_long(_: RunCancelled) -> None:
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TookTooLongError('Marcel took too long to answer and was stopped. Nothing from this turn was kept.')
+    raise TookTooLongError(
+        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
+    )
 
 
 def _without_a_token(family: FamilyFile, notes: Notes) -> APIRouter:
@@ -449,11 +451,18 @@ async def _connected(service: KitService | None, member: Member) -> str | None:
     return next(on, None)
 
 
-def _deps(member: Member) -> MemberDeps:
-    return MemberDeps.of(member)
+def _deps(member: Member, sent_before: SentBefore, conversation_id: str) -> MemberDeps:
+    """What a turn of this conversation knows of the member, and where it looks whether a yes to a question began."""
+    return replace(
+        MemberDeps.of(member),
+        yes_began=lambda question: sent_before.begun(member.id, conversation_id, {question}),
+    )
 
 
 _HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
+_ANSWER_HAD_BEFORE = (
+    'Marcel already acted on a yes to this, and what it was for may have been done. This answer was not carried out.'
+)
 _CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
 
 
@@ -487,9 +496,14 @@ class _Conversation:
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
         new_ids = [message.id for message in new]
-        ids = {run.run_id, *new_ids}
+        # A yes to a question carries no message: the question's own id stands for it (MAR-200). A yes that was had
+        # before is not carried out again, whatever run id the app sends it with. A no carries out nothing, so it is
+        # not kept; but a no to a question whose yes already began comes too late, and is refused as a second yes is.
+        asked = questions_said_yes(run)
+        answers = questions_answered(run)
+        ids = {run.run_id, *new_ids, *asked}
         # What says which turn this is. A client may send along an earlier message whose turn failed.
-        own = {run.run_id, *new_ids[:1]}
+        own = {run.run_id, *new_ids[:1], *asked}
         # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
@@ -497,11 +511,11 @@ class _Conversation:
         if latest is not None and not latest.ids.isdisjoint(own):
             return StreamingResponse(latest.follow(), media_type=latest.media_type)
         try:
-            if answered or self.sent_before.begun(self.member_id, self.id, own):
-                raise HTTPException(status_code=409, detail=_HAD_BEFORE)
+            if answered or self.sent_before.begun(self.member_id, self.id, {*own, *answers}):
+                raise HTTPException(status_code=409, detail=_ANSWER_HAD_BEFORE if answers else _HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
-            self._begin(run.run_id, ids, new)
+            self._begin(run.run_id, ids, new, yes=bool(asked))
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
             raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
@@ -513,18 +527,19 @@ class _Conversation:
             reply,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=frozenset(new_ids),
+            message_ids=frozenset({*new_ids, *asked}),
             when_unheard=when_unheard,
         )
         response.body_iterator = turn.follow()
         return response
 
-    def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage]) -> None:
-        """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept."""
+    def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage], *, yes: bool) -> None:
+        """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept. `yes`: it carries out
+        a yes to a question."""
         # The fingerprints last: once they are kept, the same message is refused.
         # What was typed is kept only for a side chat: the conversation's line stands alone.
         said = [] if self.side_chat is None else _typed(new)
-        self.cut_off.begin(self.member_id, run_id, side_chat=self.side_chat, said=said)
+        self.cut_off.begin(self.member_id, run_id, side_chat=self.side_chat, said=said, yes=yes)
         try:
             self.sent_before.begin(self.member_id, self.id, ids)
         except CannotKeepError:
@@ -699,7 +714,7 @@ def _conversation(
         response = await PlainAdapter.dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member),
+            deps=_deps(member, sent_before, member.id),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
             conversation_store=conversations.for_the_model(member.id),
@@ -918,7 +933,7 @@ def _side_chat_turns(
         response = await PlainAdapter.dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member),
+            deps=_deps(member, sent_before, side_chat_id),
             model=answering.side_chat_model,
             conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
