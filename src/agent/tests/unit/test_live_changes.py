@@ -283,7 +283,10 @@ def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long
         live.close()
         return [first, second, *[more async for more in told]]
 
-    assert asyncio.run(heard()) == ['event: changed\ndata: {"number": 0}\n\n', ': keep-alive\n\n']
+    assert asyncio.run(asyncio.wait_for(heard(), WAIT_SECONDS)) == [
+        'event: changed\ndata: {"number": 0}\n\n',
+        ': keep-alive\n\n',
+    ]
 
 
 def test_a_token_that_is_now_another_members_ends_the_connection(marcel: AppDriver) -> None:
@@ -297,7 +300,7 @@ def test_a_token_that_is_now_another_members_ends_the_connection(marcel: AppDriv
             live.close()
         return told
 
-    assert asyncio.run(heard()) == []
+    assert asyncio.run(asyncio.wait_for(heard(), WAIT_SECONDS)) == []
 
 
 def test_a_phone_without_a_token_is_refused(marcel: AppDriver) -> None:
