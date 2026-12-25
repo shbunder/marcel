@@ -278,8 +278,15 @@ def _not_named(listed: Entries, entries: list[dict[str, str]], name: str, but: s
         raise NotAccepted(400, f'{listed.label} already has an entry named {name!r}')
 
 
-def stop(connector: Connector, caller: Caller, keep: Keep | None, reason: str) -> None:
-    _kept(keep).stop(caller.member, connector.id, reason)
+def stop(connector: Connector, caller: Caller, keep: Keep | None, reason: str, *, given: Mapping[str, str]) -> None:
+    """Mark the member's sign-in as stopped, but only if it is still on, with the values the failing call was given.
+
+    A sign-in given since that call began is not stopped by its failure. A member who switched the
+    connection off has nothing to stop, and nothing is written for them.
+    """
+    seen = look(connector, caller, keep)
+    if seen.state == 'on' and seen.values == dict(given):
+        _kept(keep).stop(caller.member, connector.id, reason)
 
 
 def _kept(keep: Keep | None) -> Keep:

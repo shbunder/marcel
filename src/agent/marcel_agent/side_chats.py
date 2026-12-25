@@ -182,19 +182,23 @@ class SideChats:
         await self._conversations.of(member_id).save(
             Conversation(conversation_id=side_chat_id, messages=messages), scope=member_id
         )
-        # Saved under this member's scope on the line above, so the scope here cannot change what
-        # is written. Kept as a second lock. SIDE-1.
         return await self._conversations.of(member_id).update(
-            side_chat_id, metadata=dict(_MARK), scope=member_id
+            side_chat_id,
+            metadata=dict(_MARK),
+            scope=member_id,
+            # Saved under this member's scope just before, so the scope here cannot change what
+            # is written. Kept as a second lock. SIDE-1.
         )  # pragma: no mutate
 
     async def name_after(self, member_id: str, record: ConversationRecord, first_message: str) -> None:
         """Title a side chat after the first message sent in it. The caller checks it has no title yet."""
         if (title := title_from(first_message)) is not None:
-            # Only ever called for a side chat just found under this member's scope, so the scope here
-            # cannot change what is written. Kept as a second lock. SIDE-1.
             await self._conversations.of(member_id).update(
-                record.conversation_id, title=title, scope=member_id
+                record.conversation_id,
+                title=title,
+                scope=member_id,
+                # Only ever called for a side chat just found under this member's scope, so the scope here
+                # cannot change what is written. Kept as a second lock. SIDE-1.
             )  # pragma: no mutate
 
     async def delete(self, member_id: str, side_chat_id: str) -> None:
@@ -211,9 +215,9 @@ class SideChats:
         model, is changed. Refused while the conversation waits for an answer to a question: the
         answer has to come right after the question.
         """
+        store = self._conversations.for_the_model(member_id)
         # The member's main conversation is stored under their id and their scope only, so the
         # scope here cannot change what is read. Kept as a second lock. SIDE-1.
-        store = self._conversations.for_the_model(member_id)
         main = await store.load(member_id, scope=member_id)  # pragma: no mutate
         main = main or Conversation(conversation_id=member_id)
         if main.deferred_tool_requests is not None:

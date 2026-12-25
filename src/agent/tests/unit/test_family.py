@@ -43,11 +43,11 @@ def test_no_token_gets_into_an_empty_family(token: str) -> None:
     assert Family([]).authenticate(token) is None
 
 
-@pytest.mark.parametrize(('role', 'manages'), [('owner', True), ('parent', True), ('member', False)])
-def test_owners_and_parents_manage_the_family(role: str, manages: bool) -> None:
+@pytest.mark.parametrize('role', ['owner', 'parent', 'member'])
+def test_each_role_is_loaded_from_the_file(role: str) -> None:
     [member] = _load([{**_record(), 'role': role}])
 
-    assert member.can_manage_family is manages
+    assert member.role == role
 
 
 def test_a_family_is_loaded_from_a_json_file(tmp_path: Path) -> None:
@@ -244,7 +244,6 @@ def test_a_member_can_be_added_as_a_parent_with_a_daily_limit_and_a_chosen_id(tm
 
     [_, dee] = family.members()
     assert (dee.id, dee.name, dee.role, dee.daily_budget_usd) == ('dee', 'Dé Vos', 'parent', Decimal('3.50'))
-    assert dee.can_manage_family
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,6 @@
 import Foundation
 import MarcelCore
+import WidgetKit
 
 /// What the app starts with: how it pairs, what answers in the conversation, and where unsent messages are kept.
 /// The development switches below are compiled out of release builds.
@@ -27,7 +28,10 @@ struct AppStart {
 
     /// A normal launch: pairing and the conversation go to the real backend.
     static var normal: AppStart {
-        let pairing = Pairing(service: BackendPairingService())
+        // The widget reads the assistant's name and avatar from the App Group; it draws again when they change.
+        let widget = UserDefaultsWidgetShelf(changed: { WidgetCenter.shared.reloadAllTimelines() })
+        let pairing = Pairing(service: BackendPairingService(), widget: widget)
+        pairing.shareWithWidget()
         return AppStart(
             pairing: pairing,
             transport: {
@@ -156,6 +160,8 @@ private actor DemoAssistant: AssistantClient {
         now = Assistant(name: change.name ?? now.name, tone: change.tone ?? now.tone, avatar: change.avatar ?? now.avatar)
         return now
     }
+
+    func introduce() async throws {}
 }
 
 private struct DemoTokens: TokenStore {
