@@ -1,9 +1,8 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// The avatar of the member this phone belongs to. Before a member is known, or until they pick one, the first
-    /// Marcel: the pink giraffe.
-    @Entry public var memberAvatar: AvatarLook = .pinkGiraffe
+    /// The avatar of the member this phone belongs to. Before a member is known, or until they pick one, the stand-in.
+    @Entry public var memberAvatar: AvatarLook = .standIn
 }
 
 /// An avatar as one still picture, its resting face: where it is a sign or a choice rather than Marcel at work.

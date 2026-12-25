@@ -15,13 +15,10 @@ import pytest
 
 import factory.image as factory_image
 from factory.image import BUILT, COMMIT, Images, main, run_docker
+from tests.unit.test_land import git
 
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / 'docker-compose.yml').exists())
 START = datetime(2026, 12, 18, 9, 5, 7, tzinfo=UTC)
-
-
-def git(folder: Path, *words: str) -> str:
-    return subprocess.run(['git', *words], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
 
 
 @pytest.fixture(autouse=True)
@@ -238,7 +235,7 @@ def test_a_commit_that_is_not_on_main_gets_no_image(marcel: Marcel) -> None:
     marcel.commit()
     mine = marcel.commit(push=False)
 
-    with pytest.raises(SystemExit, match=rf'^{mine} is not on main\. Only what landed gets an image\.$'):
+    with pytest.raises(SystemExit, match=rf'^{mine} is not on main\. Only what is on main gets an image\.$'):
         marcel.build(mine)
     with pytest.raises(SystemExit, match=r'^git rev-parse --verify .*nope.* failed: fatal: '):
         marcel.build('nope')
@@ -499,32 +496,35 @@ def test_the_real_one_gives_what_docker_prints_and_stops_when_it_fails(
         run_docker(['fail'])
 
 
-@pytest.mark.parametrize(('landed', 'image', 'code'), [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1)])
-def test_make_land_lands_and_then_makes_the_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, landed: int, image: int, code: int
-) -> None:
-    """The Makefile itself, with a stand-in for uv. A failure of either shows, and a branch that did not land
-    does not keep the others from getting their image."""
+@pytest.mark.parametrize('landed', [0, 1])
+def test_make_land_runs_the_landing_and_no_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, landed: int) -> None:
+    """The Makefile itself, with a stand-in for uv. The landing puts branches on next; the image comes with promote
+    (main only), so make land builds none. A failure shows in the exit code."""
     ran = tmp_path / 'ran'
-    _program(
-        tmp_path / 'bin',
-        'uv',
-        f'echo "$*" >> {ran}\ncase "$*" in *.land*) exit {landed};; *.image*) exit {image};; esac\nexit 9',
-    )
+    _program(tmp_path / 'bin', 'uv', f'echo "$*" >> {ran}\ncase "$*" in *.land*) exit {landed};; esac\nexit 9')
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
     (tmp_path / 'src/agent').mkdir(parents=True)
     make = ['make', '-f', str(REPO / 'Makefile')]
 
     done = subprocess.run([*make, 'land', 'BRANCHES=story/a story/b'], capture_output=True, cwd=tmp_path)
 
-    assert (done.returncode != 0) == (code != 0)
-    assert ran.read_text().splitlines() == [
-        'run python -m factory.land story/a story/b',
-        'run python -m factory.image --after-landing',
-    ]
-    ran.unlink()
+    assert (done.returncode != 0) == (landed != 0)
+    assert ran.read_text().splitlines() == ['run python -m factory.land story/a story/b']
+
+
+def test_make_promote_takes_the_proven_commit_or_the_one_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = tmp_path / 'ran'
+    _program(tmp_path / 'bin', 'uv', f'echo "$*" >> {ran}\nexit 0')
+    monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
+    (tmp_path / 'src/agent').mkdir(parents=True)
+    make = ['make', '-f', str(REPO / 'Makefile')]
+
+    subprocess.run([*make, 'promote'], capture_output=True, cwd=tmp_path, check=True)
+    subprocess.run([*make, 'promote', 'COMMIT=1a2b3c4d'], capture_output=True, cwd=tmp_path, check=True)
+
+    assert ran.read_text().splitlines() == ['run python -m factory.promote', 'run python -m factory.promote 1a2b3c4d']
     subprocess.run([*make, 'image', 'COMMIT=1a2b3c4d'], capture_output=True, cwd=tmp_path)
-    assert ran.read_text() == 'run python -m factory.image 1a2b3c4d\n'
+    assert ran.read_text().splitlines()[-1] == 'run python -m factory.image 1a2b3c4d'
 
 
 def test_the_dockerfile_hands_the_commit_to_marcel_agent_and_the_guide_says_where_to_see_it() -> None:

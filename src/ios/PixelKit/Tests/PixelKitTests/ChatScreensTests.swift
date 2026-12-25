@@ -43,7 +43,7 @@ final class ChatScreensTests: XCTestCase {
     /// The arrow stays inside its circle at the largest text (MAR-99): above and below the button there is only background.
     func testTheSendArrowStaysInItsCircleAtTheLargestText() throws {
         let composer = ChatComposerField(text: .constant("Hi"), placeholder: "", fieldLabel: "Message", still: true,
-                                         look: .pinkGiraffe, send: {})
+                                         look: MemberLook.standIn, send: {})
         let image = try XCTUnwrap(Snapshot.render(composer, variant: .largestText, padding: 0))
         let bytes = Snapshot.rgba(image)
         let scale = Int(Snapshot.scale)

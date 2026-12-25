@@ -54,8 +54,6 @@ public final class YourMarcelModel {
     public private(set) var avatar: AvatarLook
     /// Three more, to take instead.
     public private(set) var others: [AvatarLook] = []
-    /// What a shuffle leaves as it is; nil: nothing.
-    public private(set) var kept: AvatarLook.Kept?
     public var name: String
     public var tone: Tone
 
@@ -77,7 +75,7 @@ public final class YourMarcelModel {
         self.assistant = assistant
         self.client = client
         self.saved = saved
-        avatar = assistant.look
+        avatar = Self.startingAvatar(for: assistant)
         name = assistant.name
         tone = assistant.knownTone
         others = threeOthers()
@@ -85,8 +83,7 @@ public final class YourMarcelModel {
 
     /// Forgets what was chosen but not saved.
     public func startOver() {
-        (avatar, name, tone) = (assistant.look, assistant.name, assistant.knownTone)
-        kept = nil
+        (avatar, name, tone) = (Self.startingAvatar(for: assistant), assistant.name, assistant.knownTone)
         problem = nil
         others = threeOthers()
     }
@@ -112,12 +109,6 @@ public final class YourMarcelModel {
         others = threeOthers()
     }
 
-    /// Keeps this in the next shuffles, or lets it go again. One at a time: keeping both leaves nothing to shuffle.
-    public func keep(_ part: AvatarLook.Kept) {
-        guard !saving else { return }
-        kept = kept == part ? nil : part
-    }
-
     /// Takes one of the others. The one shown goes in its place, so there is a way back.
     public func take(_ other: AvatarLook) {
         guard !saving, let at = others.firstIndex(of: other) else { return }
@@ -132,14 +123,15 @@ public final class YourMarcelModel {
         (0..<3).reduce(into: []) { others, _ in others.append(another(not: [avatar] + others)) }
     }
 
-    /// An avatar a person sees as another one than all of these: not only a different code.
+    /// The avatar a member starts on: their own, or, with none yet, one of the fifteen. The stand-in is never offered
+    /// to save, so a member without an avatar always starts on an animal.
+    static func startingAvatar(for assistant: Assistant) -> AvatarLook {
+        assistant.look.isStandIn ? AvatarLook.readyMade.joined().randomElement()! : assistant.look
+    }
+
+    /// Another of the fifteen, not any of these. Each recipe has its own colours, so a shuffle picks an animal.
     private func another(not these: [AvatarLook]) -> AvatarLook {
-        while true {
-            let new = kept.map { avatar.shuffled(keeping: $0) } ?? .shuffled()
-            let looksLikeOne = these.contains { $0.species == new.species && $0.main == new.main && $0.second == new.second }
-            let sameAnimal = kept == .colours && these.contains { $0.species == new.species }
-            if !looksLikeOne && !sameAnimal { return new }
-        }
+        AvatarLook.readyMade.joined().filter { !these.contains($0) }.randomElement()!
     }
 
     // MARK: Saving
@@ -174,6 +166,16 @@ public final class YourMarcelModel {
         return false
     }
 
+    /// Asks the backend for the assistant's introduction, the first message of the conversation (MAR-6). It is a
+    /// welcome, not a step: when it does not come, the member goes on to their conversation all the same.
+    public func introduce() async {
+        do {
+            try await client.introduce()
+        } catch AssistantError.signedOut {
+            signedOut = true
+        } catch {}
+    }
+
     /// What to ask of the backend for this part; nil when it has it already.
     private func change(_ part: Part) -> AssistantChange? {
         switch part {
@@ -185,8 +187,8 @@ public final class YourMarcelModel {
 }
 
 extension Assistant {
-    /// The avatar to draw: the pink giraffe until one is picked, and for an animal this version does not know.
-    public var look: AvatarLook { avatar.flatMap(AvatarLook.init(code:)) ?? .pinkGiraffe }
+    /// The avatar to draw: the stand-in until one is picked, and for a code this version does not know.
+    public var look: AvatarLook { AvatarLook.forCode(avatar) }
 
     var knownTone: Tone { Tone(rawValue: tone) ?? .plain }
 }
@@ -216,7 +218,13 @@ public final class CreateMarcel {
 
     func next() async {
         guard await model.save(part) else { return }
-        if at + 1 < Self.parts.count { part = Self.parts[at + 1] } else { done = true }
+        guard at + 1 == Self.parts.count else {
+            part = Self.parts[at + 1]
+            return
+        }
+        // Before the conversation opens, so it opens on the introduction.
+        await model.introduce()
+        done = true
     }
 
     func back() { if canGoBack, !model.saving { part = Self.parts[at - 1] } }

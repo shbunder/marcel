@@ -8,6 +8,7 @@
     python -m marcel_agent.members change cas --assistant-name Juno --tone playful
     python -m marcel_agent.members relink cas      a new pairing link; their old phone is cut off
     python -m marcel_agent.members remove cas
+    python -m marcel_agent.members add "Cas" --same-person      Cas, who was removed, comes back
 
 Each member's assistant has its own name (1 to 30 characters, Marcel unless given) and tone
 (plain, warm or playful; plain unless given).
@@ -64,6 +65,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument('--daily-budget', type=_amount)
     parser.add_argument('--no-daily-limit', action='store_true')
     parser.add_argument('--id')
+    parser.add_argument('--same-person', action='store_true')
     parser.add_argument('--assistant-name')
     parser.add_argument('--tone', choices=['plain', 'warm', 'playful'])
     wanted = parser.parse_args(argv)
@@ -113,6 +115,7 @@ def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str) -> Non
             daily_budget_usd=wanted.daily_budget,
             member_id=wanted.id,
             assistant=_assistant_wanted(wanted),
+            same_person=wanted.same_person,
         )
     except ValueError as problem:
         sys.exit(f'Not added: {problem}')

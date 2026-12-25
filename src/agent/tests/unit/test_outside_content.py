@@ -2,20 +2,29 @@
 calendar, and any further search or fetch ask the member first, for the rest of that turn. Text from outside
 (a mail, a page) cannot then keep a note, look at the phone, or put private text in a web address unasked."""
 
+from collections.abc import AsyncIterator
+from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
+import mcp.types as mcp_types
 import pytest
 from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.tools import ToolAnnotations
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import OUTSIDE_CONTENT, MemberDeps, build_agent
 from marcel_agent.config import Settings
+from marcel_agent.connections import KIT, Copy, KitService
 from marcel_agent.family import Assistant
+from marcel_agent.job_runs import NEEDS_YOU
+from marcel_agent.notes import Notes
+from tests.support.app_driver import start_marcel
+from tests.support.listing_service import listing_service
 
 pytestmark = pytest.mark.anyio
 
@@ -141,6 +150,18 @@ async def test_reading_outside_content_makes_the_next_memory_write_ask_first(tri
 
     assert _asked(result.output) == ['write_memory']
     assert _returned(result.all_messages(), 'write_memory') == []
+
+
+async def test_a_page_so_long_that_it_is_kept_as_a_file_still_counts_as_outside_content(tmp_path: Path) -> None:
+    tools = Tools(outside='a very long page ' * 1_000)
+    settings = Settings(data_dir=tmp_path)
+    agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[tools.toolset])
+    with agent.override(model=_model([('read_mail', {})], [('write_memory', {'content': 'a note'})])):
+        result = await agent.run('Read my mail.', deps=ANN)
+
+    [returned] = _returned(result.all_messages(), 'read_mail')
+    assert len(str(returned.content)) < len(tools.outside)
+    assert _asked(result.output) == ['write_memory']
 
 
 # Each guarded tool asks first once the turn has read outside content.
@@ -289,3 +310,128 @@ async def test_outside_content_reaches_the_model_unchanged_and_is_marked_in_the_
     [returned] = _returned(result.all_messages(), 'search_web')
     assert returned.content == 'Results for x: a page from outside'
     assert returned.metadata == {OUTSIDE_CONTENT: True}
+
+
+# The family's connection service: the kit marks every tool open_world unless told otherwise, the writing ones too.
+
+
+def _connection(url: str, key: Path) -> KitService:
+    """A connection with two tools that read and one that changes something, all of them open_world."""
+
+    def tool(name: str, *, reads: bool, **more: str) -> mcp_types.Tool:
+        return mcp_types.Tool(
+            name=name,
+            description=name,
+            input_schema={'type': 'object'},
+            annotations=mcp_types.ToolAnnotations(read_only_hint=reads, open_world_hint=True),
+            meta={
+                'marcel/summary': 'The weather',
+                'marcel/group': 'weather',
+                'marcel/for': 'everyone',
+                'marcel/startsLoaded': True,
+            }
+            | {f'marcel/{word}': said for word, said in more.items()},
+        )
+
+    kit = KitService(url, service='fam', notes=Notes(key))
+    group = {'id': 'weather', 'description': 'The weather', 'for': 'everyone'}
+    kit.copy = Copy.of(
+        {KIT: {'kit': 1, 'groups': [group]}},
+        [
+            tool('weather_forecast', reads=True),
+            tool('weather_slowly', reads=True),
+            tool('weather_change', reads=False, asks='Change the weather in {town}?', button='Change'),
+        ],
+    )
+    return kit
+
+
+def _connected(tools: Tools, kit: KitService) -> Any:
+    return build_agent(
+        Settings(), memory_store=InMemoryMemoryStore(), toolsets=[tools.toolset], connections=[kit.capability()]
+    )
+
+
+@pytest.mark.parametrize('read_before', ['read_notes', 'read_mail'])
+async def test_a_tool_that_asks_by_itself_keeps_its_own_question_and_button_after_outside_content(
+    read_before: str, tmp_path: Path
+) -> None:
+    with listing_service() as service:
+        service.declare('weather_change', reads=False, asks='Change the weather in {town}?', button='Change')
+        agent = _connected(Tools(), _connection(service.url, tmp_path / 'key.pem'))
+        with agent.override(model=_model([(read_before, {})], [('weather_change', {'town': 'Ghent'})])):
+            asked = await agent.run('Look into it.', deps=ANN)
+            assert _asked(asked.output) == ['weather_change']
+            [call] = asked.output.approvals
+            assert asked.output.metadata[call.tool_call_id] == {
+                'question': 'Change the weather in Ghent?',
+                'button': 'Change',
+            }
+            assert 'tools/call' not in service.asked
+
+            done = await agent.run(
+                deps=ANN, message_history=asked.all_messages(), deferred_tool_results=_yes_to(asked.output)
+            )
+
+    assert done.output == 'Done.'
+    assert service.asked.count('tools/call') == 1
+
+
+# How often one ordinary turn asks when it reads two connections, or one twice.
+
+
+@pytest.mark.parametrize(
+    ('steps', 'questions'),
+    [
+        ([[('weather_forecast', {}), ('weather_slowly', {})]], []),
+        ([[('weather_forecast', {})], [('weather_slowly', {})]], ['weather_slowly']),
+    ],
+    ids=['both at once', 'one after the other'],
+)
+async def test_a_turn_that_reads_two_connections_asks_only_for_what_it_reads_after_the_first_answer(
+    steps: list[Step], questions: list[str], tmp_path: Path
+) -> None:
+    asked: list[str] = []
+    with listing_service() as service:
+        agent = _connected(Tools(), _connection(service.url, tmp_path / 'key.pem'))
+        with agent.override(model=_model(*steps)):
+            result = await agent.run('What will it be like?', deps=ANN)
+            while _asked(result.output):
+                asked += _asked(result.output)
+                result = await agent.run(
+                    deps=ANN, message_history=result.all_messages(), deferred_tool_results=_yes_to(result.output)
+                )
+
+    assert result.output == 'Done.'
+    assert asked == questions
+    assert service.asked.count('tools/call') == 2
+
+
+def test_a_job_that_reads_two_connections_one_after_the_other_is_refused_the_second_and_needs_the_member(
+    tmp_path: Path,
+) -> None:
+    told: list[str] = []
+
+    async def reads_both(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        told[:] = [
+            str(part.content) for message in messages for part in message.parts if isinstance(part, ToolReturnPart)
+        ]
+        if len(told) == 2:
+            yield 'It will be sunny.'
+            return
+        yield {0: DeltaToolCall(name=['weather_forecast', 'weather_slowly'][len(told)], json_args='{}')}
+
+    with listing_service() as service:
+        kit = _connection(service.url, tmp_path / 'key.pem')
+        with start_marcel(connections=[kit.capability()]) as marcel:
+            address = {'address': 'a1' * 32, 'sandbox': True}
+            marcel.client.put('/push', json=address, headers={'Authorization': 'Bearer ann-app-token'})
+            marcel.jobs.add('ann', 'Tell me the weather.', datetime(2026, 12, 13, 9, 0), 'once')
+            with marcel.agent.override(model=FunctionModel(stream_function=reads_both)):
+                marcel.run_due_jobs()
+            pushed = [body for _, _, body in marcel.pushed]
+
+    assert 'sunny, says the service' in told[0]
+    assert told[1] == 'Nobody was there to give the yes this step needs, so it did not run.'
+    assert service.asked.count('tools/call') == 1
+    assert pushed == [NEEDS_YOU]

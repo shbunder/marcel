@@ -27,23 +27,6 @@ public enum AvatarState: Hashable, Sendable {
         }
     }
 
-    /// The loop in the sprite sheet that plays this state.
-    /// `working(n)` clamps n to 1…3: the sheet has `working1`, `working2` and `working3`. `reading` and `error` are
-    /// extra loops; a sheet without them plays idle.
-    public var loopName: String {
-        switch self {
-        case .idle: "idle"
-        case .thinking: "thinking"
-        case .working(let n): "working\(min(max(n, 1), 3))"
-        case .needsYou: "needs_you"
-        case .done: "done"
-        case .reading: "reading"
-        case .error: "error"
-        case .talking: "talking"
-        case .mood(let loop): loop
-        }
-    }
-
     /// What VoiceOver reads for the avatar, for an assistant called "Marcel".
     public var accessibilityDescription: String { accessibilityDescription(name: "Marcel") }
 

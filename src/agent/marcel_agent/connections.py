@@ -38,7 +38,7 @@ from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
 
-from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.agent import ASKS_BY_ITSELF, TAKEN_TOOL_NAMES, MemberDeps
 from marcel_agent.family import Role
 from marcel_agent.notes import ISSUER, Notes
 
@@ -109,7 +109,16 @@ class Declaration:
 def declared(tool: ToolDefinition) -> Declaration:
     """Read one tool's declaration, as the family's connection service describes it."""
     read_only = tool.annotations is not None and tool.annotations.read_only is True
-    meta = (tool.metadata or {}).get('meta') or {}
+    return _declaration(read_only, (tool.metadata or {}).get('meta') or {})
+
+
+def _declared_now(tool: mcp_types.Tool) -> Declaration:
+    """The same, of a tool as the service has just listed it."""
+    read_only = tool.annotations is not None and tool.annotations.read_only_hint is True
+    return _declaration(read_only, tool.meta or {})
+
+
+def _declaration(read_only: bool, meta: dict[str, Any]) -> Declaration:
     return Declaration(
         reads=read_only and _a_whole_reader(meta),
         audience=_audience(meta.get('marcel/for')),
@@ -186,9 +195,10 @@ class _ConnectionService(MCPToolset[MemberDeps]):
             return await super().list_tools()
 
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
-        """Only the tools this member may have. The others are not offered, so not even found."""
+        """Only the tools this member may have. The others are not offered, so not even found. Those that call_tool
+        asks about are marked so, for the rule on outside content to leave the asking to them (SAFE-1)."""
         return {
-            name: tool
+            name: tool if declared(tool.tool_def).reads else _asks_by_itself(tool)
             for name, tool in (await super().get_tools(ctx)).items()
             if declared(tool.tool_def).offered_to(ctx.deps.role)
         }
@@ -198,15 +208,15 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> Any:
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
-        self._ask_first(tool_args, ctx, tool)
+        self._ask_first(tool_args, ctx, declared(tool.tool_def))
         if not self.client.is_connected():
             raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
         refusals = caller.refusals
         try:
-            # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
-            # connection service offers yet, so no test can tell it from None. KIT-1b.
             async with asyncio.timeout(CALL_ANSWERS_WITHIN):
+                # The library reads `ctx` here only for tools with a page of their own (MCP Apps), which no
+                # connection service offers yet, so no test can tell it from None. KIT-1b.
                 return await super().call_tool(name, tool_args, ctx, tool)  # pragma: no mutate
         except Exception as error:
             if not _by_the_service(error):
@@ -222,11 +232,15 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         assert isinstance(auth, _Caller)
         return auth
 
-    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]) -> None:
+    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
-        declaration = declared(tool.tool_def)
         if not declaration.reads and not ctx.tool_call_approved:
             raise ApprovalRequired(metadata=declaration.approval(tool_args))
+
+
+def _asks_by_itself(tool: ToolsetTool[MemberDeps]) -> ToolsetTool[MemberDeps]:
+    marked = {**(tool.tool_def.metadata or {}), ASKS_BY_ITSELF: True}
+    return dataclasses.replace(tool, tool_def=dataclasses.replace(tool.tool_def, metadata=marked))
 
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
@@ -396,19 +410,33 @@ class _Group(_ConnectionService):
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
-        self._ask_first(tool_args, ctx, tool)
+        # Asked from the copy first: a tool the copy has as writing is not sent to the service at all.
+        self._ask_first(tool_args, ctx, declared(tool.tool_def))
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
             # The MCP library needs the list once per session, to check an answer, and would ask for it after
             # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
-            await self.list_tools()
+            listed = await self.list_tools()
         except Exception as error:
             if not _by_the_service(error):
                 raise
             _log.warning('%s could not be reached at %s', name, self._url, exc_info=error)
             raise ToolFailed(not_answering(self._service)) from error
+        # What the service says now decides whether to ask, not the copy: it may have changed since it was read.
+        current = next((found for found in listed if found.name == name), None)
+        if current is None:
+            raise ToolFailed(tool_gone(self._service, name))
+        self._ask_first(tool_args, ctx, _declared_now(current))
         return await super().call_tool(name, tool_args, ctx, tool)
+
+
+def tool_gone(service: str, name: str) -> str:
+    """What the AI is told when the service no longer has the tool it was asked to call."""
+    return (
+        f'The {service} service no longer offers the tool {name}, so it was not called and nothing was done. '
+        'Tell the person.'
+    )
 
 
 def not_answering(service: str) -> str:
