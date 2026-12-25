@@ -160,6 +160,8 @@ private actor DemoAssistant: AssistantClient {
         now = Assistant(name: change.name ?? now.name, tone: change.tone ?? now.tone, avatar: change.avatar ?? now.avatar)
         return now
     }
+
+    func introduce() async throws {}
 }
 
 private struct DemoTokens: TokenStore {

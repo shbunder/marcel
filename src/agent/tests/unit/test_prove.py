@@ -11,7 +11,12 @@ from factory.land import land_branches
 from factory.promote import promote as run_promote
 from factory.prove import PROVEN, file_of, plant_in_package, read_proven, tickets_of
 from factory.prove import prove as run_prove
-from tests.unit.test_land import Repo, git
+from tests.unit.test_land import (
+    Repo,
+    # Used by pytest, not by name: the tests stand in a throwaway folder, without the git settings of a commit hook.
+    _away_from_the_real_repository,  # noqa: F401
+    git,
+)
 
 ONE = 'src/agent/marcel_agent/one.py'
 
