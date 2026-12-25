@@ -117,7 +117,9 @@ camera, so paste the link there. VoiceOver calls the field "Link to your family'
 steps. The avatar: "Shuffle" draws another of the fifteen ready-made animals. The name, at most 30 letters. The tone (plain, warm or playful), each
 with the same answer said its way; VoiceOver reads each as one button ("Plain. Short and to the point. For example: …"),
 and says "Selected" only for the chosen one. Each step is saved on the backend as it is left (`PATCH /assistant`), so an app
-closed halfway loses nothing. When a step cannot be saved, the reason shows and "Do this later" goes on to the
+closed halfway loses nothing. After the last step the app asks the backend for the assistant's introduction
+(`POST /assistant/introduction`, MAR-6), so the conversation opens on its two lines; when that does not come, the
+conversation opens all the same. When a step cannot be saved, the reason shows and "Do this later" goes on to the
 conversation. A second phone, or a backend that does not name the assistant, goes straight to the conversation.
 
 **Settings.** A row in the sheet behind the avatar. It lists your Marcel's avatar, name and tone; each opens the same

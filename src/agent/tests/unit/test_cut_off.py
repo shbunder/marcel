@@ -132,6 +132,35 @@ def test_the_first_message_ever_cut_off_is_told_too(marcel: AppDriver, settings:
         assert LINE.fullmatch(line)
 
 
+def test_a_conversation_with_the_introduction_and_a_cut_off_line_is_read_back_whole(
+    marcel: AppDriver, settings: Settings
+) -> None:
+    """MAR-6 beside BE-7: each is shown as what it is, in its place, and the model is sent both."""
+    introduction = marcel.client.post('/assistant/introduction', headers=ANN).json()
+    marcel.say('ann', 'Hello')
+    marcel.say_and_lose_the_connection('ann', 'Book the plumber', marcel_finishes=False)
+
+    with start_marcel(settings) as restarted:
+        so_far = loaded(restarted)
+        first, hello, reply, line = so_far['messages']
+        assert first == introduction
+        assert first['content'].startswith("Hi, I'm Marcel, your own assistant.")
+        assert (hello['role'], hello['content']) == ('user', 'Hello')
+        assert reply['role'] == 'assistant'
+        assert (line['role'], line['activityType']) == ('activity', 'job_note')
+        assert LINE.fullmatch(line['content']['text'])
+        assert set(so_far['times']) == {message['id'] for message in so_far['messages']}
+
+        assert restarted.client.post('/assistant/introduction', headers=ANN).status_code == 204
+        assert loaded(restarted) == so_far
+
+        restarted.say('ann', 'Was it done?')
+        sent = str(restarted.model.sent[-1][1])
+        assert '<introduction>' in sent
+        assert '<cut_off>' in sent
+        assert loaded(restarted)['messages'][:4] == so_far['messages']
+
+
 @pytest.mark.parametrize('breaks', [False, True], ids=['answered', 'failed'])
 def test_a_turn_that_ended_gets_no_line(marcel: AppDriver, settings: Settings, breaks: bool) -> None:
     if breaks:
