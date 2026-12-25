@@ -241,27 +241,37 @@ final class LargeTextTests: XCTestCase {
         }
     }
 
-    /// Waits until the scroll view has stopped moving: its offset stays the same for half a second. A fixed pause was
-    /// too short on a busy Mac, so the reason was measured before its scroll had landed (MAR-186). Stops after three
-    /// seconds at most, so a screen that never scrolls still fails.
-    private func untilScrollEnds(_ scroll: UIScrollView) async {
-        let started = Date()
-        var last = scroll.contentOffset.y
-        var stillSince = started
-        while Date().timeIntervalSince(started) < 3 {
+    /// Waits until `holds` is true, looking every 20 ms, and says whether it came. A test waits for the state it
+    /// checks, not for a time: a fixed pause (MAR-186), and then waiting until the scroll had been still for half a
+    /// second (MAR-307), both measured on a busy Mac before the screen had scrolled at all. `within` only ends the wait
+    /// for a screen that never gets there, so that one still fails.
+    private func until(within seconds: TimeInterval = 20, _ holds: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !holds() {
+            if Date() > deadline { return false }
             try? await Task.sleep(nanoseconds: 20_000_000)
-            if scroll.contentOffset.y != last {
-                last = scroll.contentOffset.y
-                stillSince = Date()
-            } else if Date().timeIntervalSince(stillSince) >= 0.5 {
-                return
-            }
         }
+        return true
     }
 
     /// Where the screen reports its parts, in window points: "field", "reason" and "buttons" (MAR-106).
     private final class Layout {
         var boxes: [String: CGRect] = [:]
+
+        /// What is wrong with where the name field and its reason are, in `shown` (the scroll view, in window points):
+        /// nothing when both are on the screen above the buttons. What the buttons cover starts at their top.
+        func faults(shown: CGRect) -> [String] {
+            guard let buttons = boxes["buttons"] else { return ["the buttons were not reported"] }
+            return ["field", "reason"].flatMap { part -> [String] in
+                guard let box = boxes[part] else { return ["the \(part) was not reported"] }
+                var faults: [String] = []
+                if box.minY < shown.minY - 1 { faults.append("the \(part) is above the screen (\(box.minY) < \(shown.minY))") }
+                if box.maxY > buttons.minY + 1 {
+                    faults.append("the \(part) is behind the buttons (\(box.maxY) > \(buttons.minY))")
+                }
+                return faults
+            }
+        }
     }
 
     /// With the keyboard up (MAR-106) the area above it is about 540 points on an iPhone 17. A name too long for the
@@ -285,17 +295,77 @@ final class LargeTextTests: XCTestCase {
             for (label, screen) in screens {
                 layout.boxes = [:]
                 let scroll = try XCTUnwrap(scrollView(of: screen, height: keyboardUp), "\(label) \(size): no scroll view")
-                await untilScrollEnds(scroll)
                 let host = try XCTUnwrap(self.window)
                 let shown = scroll.convert(scroll.bounds, to: host)
-                let buttons = try XCTUnwrap(layout.boxes["buttons"], "\(label) \(size): the buttons were not reported")
-                // What the buttons cover starts at their top: nothing of the content may reach below it.
-                for part in ["field", "reason"] {
-                    let box = try XCTUnwrap(layout.boxes[part], "\(label) \(size): the \(part) was not reported")
-                    XCTAssertGreaterThanOrEqual(box.minY, shown.minY - 1, "\(label) \(size): the \(part) is above the screen")
-                    XCTAssertLessThanOrEqual(box.maxY, buttons.minY + 1, "\(label) \(size): the \(part) is behind the buttons")
-                }
+                // The screen scrolls the reason up by itself (MAR-106); on a busy Mac that can take seconds.
+                _ = await until { layout.faults(shown: shown).isEmpty }
+                XCTAssertEqual(layout.faults(shown: shown), [], "\(label) \(size)")
             }
         }
+    }
+
+    /// The wait above ends when the field is above the buttons, so it must not pass a screen that leaves the field
+    /// behind them: here a screen that never scrolls it up (MAR-307).
+    func testAFieldLeftBehindTheButtonsStillFails() async throws {
+        let layout = Layout()
+        let screen = ScrollView {
+            VStack(spacing: 16) {
+                Color.clear.frame(height: 600)
+                Text("field").onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { layout.boxes["field"] = $0 }
+                Text("reason").onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { layout.boxes["reason"] = $0 }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            Text("Continue").frame(maxWidth: .infinity, minHeight: 60)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { layout.boxes["buttons"] = $0 }
+        }
+        let scroll = try XCTUnwrap(scrollView(of: screen, height: 540))
+        let shown = scroll.convert(scroll.bounds, to: try XCTUnwrap(self.window))
+        let came = await until(within: 1) { layout.faults(shown: shown).isEmpty }
+        XCTAssertFalse(came)
+        XCTAssertTrue(layout.faults(shown: shown).contains { $0.hasPrefix("the field is behind the buttons") },
+                      "\(layout.faults(shown: shown))")
+    }
+
+    // PROBE MAR-307 (temporary)
+    func testProbeMAR307() async throws {
+        var lines: [String] = []
+        for round in 0..<30 {
+            for size in [DynamicTypeSize.accessibility1, .accessibility3] {
+                let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
+                let create = CreateMarcel(model: model)
+                await create.next()
+                model.name = String(repeating: "a", count: 31)
+                let layout = Layout()
+                let report: (String, CGRect) -> Void = { layout.boxes[$0] = $1 }
+                let screen = CreateMarcelScreen(create: create) {}.dynamicTypeSize(size).environment(\.reportNameLayout, report)
+                let start = Date()
+                let scroll = try XCTUnwrap(scrollView(of: screen, height: 540))
+                let shownAfter = Date().timeIntervalSince(start)
+                let offsetAtShown = scroll.contentOffset.y
+                func above() -> Bool {
+                    guard let f = layout.boxes["field"], let b = layout.boxes["buttons"] else { return false }
+                    return f.maxY <= b.minY + 1
+                }
+                var lastMove = Date(); var last = scroll.contentOffset.y
+                var cameAt: Double? = above() ? 0 : nil
+                var oldWaitReturnedAt: Double?
+                while Date().timeIntervalSince(start) < 15 {
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                    if scroll.contentOffset.y != last { last = scroll.contentOffset.y; lastMove = Date() }
+                    else if oldWaitReturnedAt == nil, Date().timeIntervalSince(lastMove) >= 0.5 {
+                        oldWaitReturnedAt = Date().timeIntervalSince(start)
+                        if !above() { lines.append("PROBE OLDWAIT-WOULD-FAIL r\(round) \(size) field=\(layout.boxes["field"]?.maxY ?? -1)") }
+                    }
+                    if cameAt == nil, above() { cameAt = Date().timeIntervalSince(start) }
+                    if cameAt != nil, oldWaitReturnedAt != nil { break }
+                }
+                lines.append(String(format: "PROBE r%d %@ shown=%.2f offsetAtShown=%.1f cameAt=%@ oldWaitReturned=%@ final=%.1f",
+                    round, "\(size)", shownAfter, offsetAtShown, cameAt.map { String(format: "%.2f", $0) } ?? "NEVER",
+                    oldWaitReturnedAt.map { String(format: "%.2f", $0) } ?? "-", scroll.contentOffset.y))
+            }
+        }
+        try lines.joined(separator: "\n").write(toFile: NSTemporaryDirectory() + "probe307.txt", atomically: true, encoding: .utf8)
+        print(lines.joined(separator: "\n"))
     }
 }
