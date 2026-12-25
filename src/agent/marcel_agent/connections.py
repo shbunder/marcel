@@ -4,15 +4,16 @@ Every connection (mail, calendar, ...) lives in the family's one connection serv
 connection kit (`src/kit`, ADR-016). This module is the only place that knows such a service
 exists. The agent just receives a set of tools.
 
-Who is calling travels in each request's header, never through the model: the service gets a note
-signed for the member and the service (notes.py).
+Who is calling travels in each request's header, never through the model: the service gets a proof
+signed for the member and the service (proofs.py).
 
 The service says more about each tool than plain MCP does, in the tool's `_meta` under `marcel/`: the
 question a writing tool asks and the words on its button, and who may have it. Those are read here,
 cautiously: whatever is missing or not exactly right counts as "changes something, asks first".
 
 The service is offered to the AI one group at a time (`KitService`): one line per group the member may
-have, loaded when the AI asks for it, from a copy of the service's tools read when marcel-agent starts.
+have, loaded when the AI asks for it, from a copy of the service's tools read when marcel-agent starts. The copy
+is kept on disk too, for a start while the service is out of reach.
 """
 
 import asyncio
@@ -22,25 +23,30 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
 import mcp.types as mcp_types
 from mcp import MCPError
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
-from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool
+from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool, WrapperToolset
+from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
-from marcel_agent.agent import TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.agent import ASKS_BY_ITSELF, TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
-from marcel_agent.notes import ISSUER, Notes
+from marcel_agent.files import write_whole
+from marcel_agent.proofs import ISSUER, Proofs
 
 MANY_GROUPS = 15
 """Above this many groups for one member, the AI is shown only their names, and a tool to search them."""
@@ -148,7 +154,8 @@ def _a_whole_reader(meta: dict[str, Any]) -> bool:
 
 def _filled(asks: str, arguments: dict[str, Any]) -> str | None:
     """The question with its {blanks} filled. An [optional part] stays only if all its blanks have a
-    value. None if a blank outside an optional part has none."""
+    value. None if a blank outside an optional part has none. What the AI chose stands between quotes, so it
+    cannot pass for the connection's own words."""
 
     def has(name: str) -> bool:
         return arguments.get(name) not in (None, '')
@@ -159,11 +166,38 @@ def _filled(asks: str, arguments: dict[str, Any]) -> str | None:
     kept = _PART.sub(part, asks)
     if not all(has(name) for name in _BLANK.findall(kept)):
         return None
-    return _BLANK.sub(lambda found: _written(arguments[found[1]]), kept)
+
+    def blank(found: re.Match[str]) -> str:
+        value = _written(arguments[found[1]])
+        # The connection's own words may have the quotes already.
+        beside = kept[: found.start()][-1:] + kept[found.end() :][:1]
+        return value if len(beside) == 2 and all(mark in _QUOTES for mark in beside) else f'“{value}”'
+
+    return _BLANK.sub(blank, kept)
+
+
+LONGEST_VALUE = 200
+"""Characters of one value the AI chose that a question shows, the … of a longer one included."""
+_QUOTES = '"“”„‟«»″‶〝〞〟\uff02˝ˮʺ'
+"""Every character that reads as a double quote: inside a value it could seem to end it."""
+_NO_QUOTES = str.maketrans(_QUOTES, "'" * len(_QUOTES))
 
 
 def _written(value: Any) -> str:
-    return value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))
+    """A value the AI chose, as a question shows it: one plain line, cut short, with no double quotes of its own.
+    Characters nobody sees, such as line breaks and those that turn the direction of the text, become spaces."""
+    text = value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))
+    seen = ''.join(' ' if unicodedata.category(character).startswith('C') else character for character in text)
+    # `split` takes every kind of space and line end as one.
+    line = ' '.join(seen.split()).translate(_NO_QUOTES)
+    return line if len(line) <= LONGEST_VALUE else f'{line[: LONGEST_VALUE - 1].rstrip()}…'
+
+
+def _every_argument(tool: str, arguments: dict[str, Any]) -> str:
+    """The question for a call that has none in the connection's own words: the tool's name and everything the AI
+    chose, the names of the arguments too, as the AI may add one the tool does not have."""
+    chosen = ', '.join(f'“{_written(name)}”: “{_written(value)}”' for name, value in arguments.items())
+    return f'Approve {tool}({chosen})?'
 
 
 class _ConnectionService(MCPToolset[MemberDeps]):
@@ -195,9 +229,10 @@ class _ConnectionService(MCPToolset[MemberDeps]):
             return await super().list_tools()
 
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
-        """Only the tools this member may have. The others are not offered, so not even found."""
+        """Only the tools this member may have. The others are not offered, so not even found. Those that call_tool
+        asks about are marked so, for the rule on outside content to leave the asking to them (SAFE-1)."""
         return {
-            name: tool
+            name: tool if declared(tool.tool_def).reads else _asks_by_itself(tool)
             for name, tool in (await super().get_tools(ctx)).items()
             if declared(tool.tool_def).offered_to(ctx.deps.role)
         }
@@ -207,9 +242,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> Any:
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
-        self._ask_first(tool_args, ctx, declared(tool.tool_def))
-        if not self.client.is_connected():
-            raise ToolFailed(call_not_sent(self._who))
+        self._ask_first(name, tool_args, ctx, declared(tool.tool_def))
         caller = self._caller()
         refusals = caller.refusals
         try:
@@ -231,10 +264,18 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         assert isinstance(auth, _Caller)
         return auth
 
-    def _ask_first(self, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration) -> None:
+    def _ask_first(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], declaration: Declaration
+    ) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
         if not declaration.reads and not ctx.tool_call_approved:
-            raise ApprovalRequired(metadata=declaration.approval(tool_args))
+            asked = declaration.approval(tool_args) or {UNDECLARED: _every_argument(name, tool_args)}
+            raise ApprovalRequired(metadata=asked)
+
+
+def _asks_by_itself(tool: ToolsetTool[MemberDeps]) -> ToolsetTool[MemberDeps]:
+    marked = {**(tool.tool_def.metadata or {}), ASKS_BY_ITSELF: True}
+    return dataclasses.replace(tool, tool_def=dataclasses.replace(tool.tool_def, metadata=marked))
 
 
 _SERVICES_OWN = (httpx2.HTTPError, TimeoutError, MCPError, ValidationError)
@@ -318,20 +359,20 @@ class _Caller(httpx2.Auth):
             self.refusals += 1
 
 
-class SignedNote(_Caller):
-    """Puts a newly signed note on every request, as its bearer token. A note lasts a minute and a
-    turn can last fifteen, so one note per turn would not do."""
+class SignedProof(_Caller):
+    """Puts a newly signed proof on every request, as its bearer token. A proof lasts a minute and a
+    turn can last fifteen, so one proof per turn would not do."""
 
     def __init__(
         self,
-        notes: Notes,
+        proofs: Proofs,
         *,
         member: str,
         role: str,
         audience: str,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        self._sign = functools.partial(notes.signed, member=member, role=role, audience=audience)
+        self._sign = functools.partial(proofs.signed, member=member, role=role, audience=audience)
         self._clock = clock
 
     def _bearer(self) -> str:
@@ -378,6 +419,16 @@ class Copy:
         return [tool for tool in self.tools if (tool.meta or {}).get('marcel/group') == group]
 
 
+@dataclass(frozen=True)
+class _Kept:
+    """The copy as it is kept on disk, with the name of the service it is of."""
+
+    service: str
+    copy: Copy
+
+
+_KEPT = TypeAdapter(_Kept)
+
 KIT = 'marcel/kit'
 """Where a kit service describes itself: a key of MCP's `experimental` capability."""
 
@@ -397,21 +448,29 @@ class _Group(_ConnectionService):
     The service is opened at the first call."""
 
     def __init__(self, url: str, *, service: str, **settings: Any) -> None:
-        super().__init__(url, who=f'{service} service', **settings)
+        # Not kept by the library, so each call is judged by what the service says at that moment (MAR-296).
+        super().__init__(url, who=f'{service} service', cache_tools=False, **settings)
         self._url = url
         self._service = service
+        self._listed = False
+        """Whether it has given its list in this turn. A connection that is gone after that broke later, at a call
+        or at a next list; one that never gave a list is a service that does not answer."""
 
     async def call_tool(
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
     ) -> Any:
         # Asked from the copy first: a tool the copy has as writing is not sent to the service at all.
-        self._ask_first(tool_args, ctx, declared(tool.tool_def))
+        self._ask_first(name, tool_args, ctx, declared(tool.tool_def))
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
-            # The MCP library needs the list once per session, to check an answer, and would ask for it after
-            # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
+            if self._listed and not self.client.is_connected():
+                raise ToolFailed(call_not_sent(self._who))
+            # Asked for before every call. The MCP library needs the list too, to check an answer, and would
+            # ask for it after the call, without our limit. Asked for here, a service that hangs on it has not
+            # done anything yet.
             listed = await self.list_tools()
+            self._listed = True
         except Exception as error:
             if not _by_the_service(error):
                 raise
@@ -421,7 +480,7 @@ class _Group(_ConnectionService):
         current = next((found for found in listed if found.name == name), None)
         if current is None:
             raise ToolFailed(tool_gone(self._service, name))
-        self._ask_first(tool_args, ctx, _declared_now(current))
+        self._ask_first(name, tool_args, ctx, _declared_now(current))
         return await super().call_tool(name, tool_args, ctx, tool)
 
 
@@ -461,6 +520,11 @@ class KitService:
     The copy is read again when there is none (the service was down) and when a load finds the
     group's tools changed. A service that does not answer is said to be unavailable, plainly, in
     the answer to the load or the call.
+
+    The copy is also kept on disk. When the service is out of reach from the start, its groups are offered
+    from there: a tool the conversation called before is then still known, and a call to it is answered in
+    words. An unknown tool would end the turn without an answer (MAR-171). With nothing kept either, whatever the
+    AI calls that nobody has is taken for a tool of the service, and answered the same (`_NothingKept`).
     """
 
     def __init__(
@@ -468,29 +532,57 @@ class KitService:
         url: str,
         *,
         service: str,
-        notes: Notes,
+        proofs: Proofs,
+        kept: Path | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
         answers_within: float = ANSWERS_WITHIN,
     ) -> None:
-        """`transport`: how the connection screens' requests travel. Left out, over the network."""
+        """`kept`: the file the copy is kept in. Left out, a restart forgets it.
+        `transport`: how the connection screens' requests travel. Left out, over the network."""
         self.url = url.rstrip('/')
         self.service = service
-        self._notes = notes
+        self._proofs = proofs
         self._transport = transport
         self._answers_within = answers_within
         self.lists_within = LISTS_WITHIN
         self._told: set[str] = set()
         self.copy: Copy | None = None
+        self._kept = kept
+        self._from_before = self._read_kept()
 
-    def _note(self, member: str, role: str) -> 'SignedNote':
-        return SignedNote(self._notes, member=member, role=role, audience=self.service)
+    def _read_kept(self) -> Copy | None:
+        """The copy an earlier start kept, if it is of this service."""
+        if self._kept is None or not self._kept.exists():
+            return None
+        try:
+            kept = _KEPT.validate_json(self._kept.read_bytes())
+        except (OSError, ValidationError) as error:
+            # Only a help for when the service is out of reach: it is made again once the service answers.
+            _log.warning('The kept tools in %s could not be read', self._kept, exc_info=error)
+            return None
+        return kept.copy if kept.service == self.service else None
 
-    def _reader(self, address: str, note: 'SignedNote') -> _ConnectionService:
+    def _keep(self, copy: Copy) -> None:
+        if self._kept is None:
+            return
+        try:
+            write_whole(self._kept, _KEPT.dump_json(_Kept(self.service, copy)))
+        except OSError as error:
+            _log.warning('The tools of %s could not be kept in %s', self.service, self._kept, exc_info=error)
+
+    def _latest(self) -> Copy | None:
+        """What was read since the start, or else what an earlier start kept."""
+        return self.copy or self._from_before
+
+    def _proof(self, member: str, role: str) -> 'SignedProof':
+        return SignedProof(self._proofs, member=member, role=role, audience=self.service)
+
+    def _reader(self, address: str, proof: 'SignedProof') -> _ConnectionService:
         """To read the service's tools with at this address, outside any turn's tools."""
         return _ConnectionService(
             address,
             who=f'{self.service} service',
-            auth=note,
+            auth=proof,
             init_timeout=self._answers_within,
             lists_within=self.lists_within,
         )
@@ -499,7 +591,7 @@ class KitService:
         """Read the service's groups and tools at its address for all groups. False if it did not answer;
         the last copy is kept then. Read as the owner, who may have every group; the copy is filtered
         per member."""
-        reader = self._reader(self.url, self._note(ISSUER, 'owner'))
+        reader = self._reader(self.url, self._proof(ISSUER, 'owner'))
         try:
             async with reader:
                 # The library types this as possibly missing; it is set once the session is open,
@@ -510,6 +602,7 @@ class KitService:
             _log.warning('The tools of %s could not be read at %s', self.service, self.url, exc_info=error)
             return False
         self.copy = Copy.of(described, tools)
+        self._keep(self.copy)
         return True
 
     def capability(self) -> AbstractCapability[MemberDeps]:
@@ -519,15 +612,16 @@ class KitService:
     async def _for_turn(self, ctx: RunContext[MemberDeps]) -> AbstractCapability[MemberDeps]:
         if self.copy is None:
             await self.refresh()
-        if self.copy is None:
+        copy = self._latest()
+        if copy is None:
             # One line for the whole service, so the AI can say it is unavailable when asked for it.
             line = Capability[MemberDeps](id=self.service, description=NOT_ANSWERING_LINE, defer_loading=True)
-            return CombinedCapability([_Loads(self), line])
-        return self._offered(self.copy, ctx.deps)
+            return CombinedCapability([_NothingKept(self), line])
+        return self._offered(copy, ctx.deps)
 
     def _offered(self, copy: Copy, member: MemberDeps) -> AbstractCapability[MemberDeps]:
         """The member's groups, one deferred capability each, and the tools that start loaded."""
-        note = self._note(member.member_id, member.role)
+        proof = self._proof(member.member_id, member.role)
         groups = [group for group in copy.groups if group.offered_to(member.role)]
         many = len(groups) > MANY_GROUPS
         for name in self.names() & TAKEN_TOOL_NAMES:
@@ -537,12 +631,12 @@ class KitService:
             return [tool for tool in copy.tools_of(group) if tool.name not in TAKEN_TOOL_NAMES]
 
         first: list[AbstractToolset[MemberDeps]] = [FunctionToolset([_finder(self.service, groups)])] if many else []
-        first += [self._toolset(group.id, own(group.id), note, starting=True) for group in groups]
+        first += [self._toolset(group.id, own(group.id), proof, starting=True) for group in groups]
         deferred = [
             Capability[MemberDeps](
                 id=self._id(group.id),
                 description=None if many else group.description,
-                toolsets=[self._toolset(group.id, own(group.id), note, starting=False)],
+                toolsets=[self._toolset(group.id, own(group.id), proof, starting=False)],
                 defer_loading=True,
             )
             for group in groups
@@ -551,19 +645,20 @@ class KitService:
 
     def names(self) -> frozenset[str]:
         """The names of every tool in the copy, whoever may have it. Empty while there is no copy."""
-        return frozenset() if self.copy is None else frozenset(tool.name for tool in self.copy.tools)
+        copy = self._latest()
+        return frozenset() if copy is None else frozenset(tool.name for tool in copy.tools)
 
     def _id(self, group: str) -> str:
         """The group's name as the AI sees it: the service's name and the group's, so a group named like one of
         Marcel's own capabilities never clashes."""
         return f'{self.service}/{group}'
 
-    def _toolset(self, group: str, tools: list[mcp_types.Tool], note: 'SignedNote', *, starting: bool) -> _Group:
+    def _toolset(self, group: str, tools: list[mcp_types.Tool], proof: 'SignedProof', *, starting: bool) -> _Group:
         """The group's tools that start loaded, or the others, at the group's own address."""
         return _Group(
             f'{self.url}/{group}',
             service=self.service,
-            auth=note,
+            auth=proof,
             tools=[tool for tool in tools if _starts_loaded(tool) is starting],
             tool_error_behavior='failed',
             init_timeout=self._answers_within,
@@ -574,14 +669,14 @@ class KitService:
         """Called when the AI loaded a capability. What to tell it instead of the library's words, if anything."""
         if capability == self.service:
             return answering_again(self.service) if await self.refresh() else not_answering(self.service)
-        copy = self.copy
+        copy = self._latest()
         if copy is None:
             return None
         group = next((group.id for group in copy.groups if self._id(group.id) == capability), None)
         if group is None:
             return None
         address = f'{self.url}/{group}'
-        checker = self._reader(address, self._note(ctx.deps.member_id, ctx.deps.role))
+        checker = self._reader(address, self._proof(ctx.deps.member_id, ctx.deps.role))
         try:
             async with checker:
                 listed = await checker.list_tools()
@@ -598,23 +693,23 @@ class KitService:
         """Ask the service's connection screens at `path` (under /connections) for this member: GET
         without a body, POST with one. The body and the answer are passed on unchanged, and so is
         the answer's status when it is one the kit promises. The member's app token never travels:
-        only a note signed for them."""
+        only a proof signed for them."""
         method = 'GET' if body is None else 'POST'
         async with httpx2.AsyncClient(
-            auth=self._note(member, role), transport=self._transport, timeout=SCREENS_WAIT
+            auth=self._proof(member, role), transport=self._transport, timeout=SCREENS_WAIT
         ) as client:
             try:
                 answer = await client.request(method, f'{self.origin}{path}', content=body, headers=_JSON)
             except httpx2.HTTPError as error:
                 _log.warning('%s did not answer %s %s at %s', self.service, method, path, self.origin, exc_info=error)
                 return Relayed.error(503, SCREENS_NOT_ANSWERING)
-        if answer.status_code not in _PASSED_ON:
+        if answer.status_code not in _PASSED_ON and not _kit_cannot_read(answer):
             _log.warning('%s answered %s %s with %s', self.service, method, path, answer.status_code)
             return Relayed.error(503, SCREENS_CANNOT_USE)
         return Relayed(answer.status_code, answer.content)
 
     async def health(self) -> bytes:
-        """What the service says at /health, which answers anyone: no note is sent. Raises httpx2.HTTPError
+        """What the service says at /health, which answers anyone: no proof is sent. Raises httpx2.HTTPError
         when it does not answer, or not with a 200."""
         async with httpx2.AsyncClient(transport=self._transport, timeout=SCREENS_WAIT) as client:
             answer = await client.get(f'{self.origin}/health')
@@ -636,7 +731,19 @@ SCREENS_CANNOT_USE = (
     'If it keeps happening, tell whoever looks after the family server.'
 )
 _PASSED_ON = frozenset({200, 400, 403, 404, 422})
-"""The statuses the kit promises its connection screens answer with, other than 401."""
+"""The statuses the kit promises its connection screens answer with, other than 401 and, with a sentence, 500."""
+
+
+def _kit_cannot_read(answer: httpx2.Response) -> bool:
+    """Whether this is the kit saying, in a sentence for the app, that it cannot read its kept sign-ins because
+    its key changed. A service that crashed answers 500 as well, but not with such a sentence."""
+    if answer.status_code != httpx2.codes.INTERNAL_SERVER_ERROR:
+        return False
+    try:
+        said = json.loads(answer.content)
+    except ValueError:
+        return False
+    return isinstance(said, dict) and isinstance(said.get('error'), str)
 
 
 NO_SUCH_CONNECTION = 'There is no connection with that name.'
@@ -700,6 +807,58 @@ class _Loads(AbstractCapability[MemberDeps]):
             return result
         # The library's answer also says which tools the load revealed; that part is kept.
         return dataclasses.replace(result, return_value={'message': said})
+
+
+class _NothingKept(_Loads):
+    """The same while nothing is known of the service's tools: not read since the start, and none kept. The
+    conversation may still hold calls to them, and the AI may make one again."""
+
+    def get_wrapper_toolset(self, toolset: AbstractToolset[MemberDeps]) -> AbstractToolset[MemberDeps]:
+        return _WithToolsCalledBefore(toolset, self._kit.service)
+
+    async def before_tool_execute(
+        self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: dict[str, Any]
+    ) -> dict[str, Any]:
+        # A group the conversation knows. The library would not know it, and end the turn if the AI insists.
+        if tool_def.name == 'load_capability' and args['id'].startswith(f'{self._kit.service}/'):
+            raise ToolFailed(not_answering(self._kit.service))
+        return args
+
+
+@dataclass
+class _WithToolsCalledBefore(WrapperToolset[MemberDeps]):
+    """Marcel's tools, and every tool called in the conversation that is not among them, which answers that the
+    service is not answering. The first call of a name the conversation does not hold is refused by the library;
+    it is in the conversation from then on."""
+
+    service: str
+
+    async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
+        tools = await super().get_tools(ctx)
+        called = [
+            part.tool_name for message in ctx.messages for part in message.parts if isinstance(part, ToolCallPart)
+        ]
+        # In the order they were first called, so what the AI is shown stays the same from turn to turn.
+        for name in called:
+            if name not in tools and name not in TAKEN_TOOL_NAMES:
+                tools[name] = _CalledBefore(
+                    toolset=self,
+                    tool_def=ToolDefinition(name=name, description=not_answering(self.service)),
+                    max_retries=ctx.max_retries,
+                    args_validator=TOOL_SCHEMA_VALIDATOR,
+                )
+        return tools
+
+    async def call_tool(
+        self, name: str, tool_args: dict[str, Any], ctx: RunContext[MemberDeps], tool: ToolsetTool[MemberDeps]
+    ) -> Any:
+        if isinstance(tool, _CalledBefore):
+            raise ToolFailed(not_answering(self.service))
+        return await super().call_tool(name, tool_args, ctx, tool)
+
+
+class _CalledBefore(ToolsetTool[MemberDeps]):
+    """A tool known only from a call in the conversation."""
 
 
 def _finder(service: str, groups: Sequence[Group]) -> Callable[[str], list[dict[str, str | None]]]:

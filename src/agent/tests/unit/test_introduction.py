@@ -10,7 +10,7 @@ from pydantic_ai.messages import ModelMessagesTypeAdapter
 
 from marcel_agent.connections import KitService
 from marcel_agent.family import Assistant
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from tests.support.app_driver import AppDriver, start_marcel
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -142,9 +142,9 @@ def listing() -> Listing:
 
 @pytest.fixture
 def marcel_with_a_kit(listing: Listing) -> Generator[AppDriver]:
-    def service(notes: Notes) -> KitService:
+    def service(proofs: Proofs) -> KitService:
         return KitService(
-            'http://127.0.0.1:9/mcp', service='our-family', notes=notes, transport=httpx2.MockTransport(listing)
+            'http://127.0.0.1:9/mcp', service='our-family', proofs=proofs, transport=httpx2.MockTransport(listing)
         )
 
     with start_marcel(kit=service) as driver:

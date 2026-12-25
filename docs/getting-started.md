@@ -165,7 +165,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |
 | `MARCEL_BACKUPS_TO_KEEP` | How many days of copies are kept [14] |
 | `MARCEL_CONNECTIONS_URL` | The family's connection service's address: a service built with the connection kit (`src/kit`) [`http://localhost:7430/mcp`] |
-| `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Every call carries a note signed by marcel-agent naming the member and that name. Required: marcel-agent does not start without it [empty] |
+| `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Every call carries a proof signed by marcel-agent naming the member and that name. Required: marcel-agent does not start without it [empty] |
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. Not the daily limit, which is per member and per day. Must be more than 0, or Marcel does not start [5] |
 | `MARCEL_MAX_USD_PER_JOB` | The same for one run of a job. A job that reaches it stops, and its message in the conversation says so. What a job spends also counts in the daily limit of the member who asked for it. Must be more than 0, or Marcel does not start [0.50] |
@@ -199,7 +199,7 @@ it with the kit's example service:
 3. Point marcel-agent at it by address and name, and start it again:
    `MARCEL_CONNECTIONS_URL=http://127.0.0.1:7430/mcp MARCEL_CONNECTIONS_SERVICE=example-family`.
 
-marcel-agent signs a note for every call with the member, their role and the service's name. The note
+marcel-agent signs a proof for every call with the member, their role and the service's name. The proof
 is valid for one minute, and the service rejects calls without one (or without a personal token, if
 you set those up). When a tool changes something, its question and button are sent to the app with
 the approval request. Connectors meant for the owner are only offered to the owner.
@@ -242,7 +242,7 @@ src/agent/
     members.py       the owner's command for adding a member
     agent.py         the one agent
     connections.py   all code for connection services: reads what a kit service declares and offers its groups to the AI
-    notes.py         the signed note that tells a kit service who is calling, and the key it is signed with
+    proofs.py        the signed proof that tells a kit service who is calling, and the key it is signed with
     errors.py        a failed turn in plain words; a question in its tool's own words; a built-in tool's
                      result left out when its call started in an earlier reply
     files.py         each member's own folder, and Marcel's file tools on it

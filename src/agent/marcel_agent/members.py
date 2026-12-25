@@ -6,6 +6,7 @@
     python -m marcel_agent.members add "Cas" --assistant-name Juno --tone warm
     python -m marcel_agent.members change cas --role parent --daily-budget 4.50   (or --no-daily-limit)
     python -m marcel_agent.members change cas --assistant-name Juno --tone playful
+    python -m marcel_agent.members change cas --web off      Marcel does not use the web for Cas (or: on)
     python -m marcel_agent.members relink cas      a new pairing link; their old phone is cut off
     python -m marcel_agent.members remove cas
     python -m marcel_agent.members add "Cas" --same-person      Cas, who was removed, comes back
@@ -68,6 +69,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument('--same-person', action='store_true')
     parser.add_argument('--assistant-name')
     parser.add_argument('--tone', choices=['plain', 'warm', 'playful'])
+    parser.add_argument('--web', choices=['on', 'off'])
     wanted = parser.parse_args(argv)
 
     settings = Settings()
@@ -98,12 +100,12 @@ def _check(parser: argparse.ArgumentParser, wanted: argparse.Namespace) -> None:
     if wanted.daily_budget is not None and wanted.no_daily_limit:
         parser.error('a daily limit, or no daily limit: not both')
     if wanted.action == 'change' and not _says_what_changes(wanted):
-        parser.error('say what changes: --role, --daily-budget, --no-daily-limit, --assistant-name or --tone')
+        parser.error('say what changes: --role, --daily-budget, --no-daily-limit, --web, --assistant-name or --tone')
 
 
 def _says_what_changes(wanted: argparse.Namespace) -> bool:
     # An empty name is a change too: one to refuse, with the reason, not to take for no change.
-    given = (wanted.role, wanted.tone, wanted.no_daily_limit)
+    given = (wanted.role, wanted.tone, wanted.no_daily_limit, wanted.web)
     return any(given) or wanted.daily_budget is not None or wanted.assistant_name is not None
 
 
@@ -120,6 +122,9 @@ def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str) -> Non
     except ValueError as problem:
         sys.exit(f'Not added: {problem}')
     added = family.members()[-1]
+    if wanted.web == 'off':
+        # Before their phone can pair: nobody has the code yet.
+        family.switch_web(added.id, on=False)
 
     # Printing is the point in this file: it is what the owner reads and passes on.
     print(f'Added {added.name} as {_AS[added.role]}.')  # noqa: T201
@@ -200,13 +205,19 @@ def _change(family: FamilyFile, wanted: argparse.Namespace) -> None:
             assistant_name=wanted.assistant_name,
             tone=wanted.tone,
         )
+        if wanted.web is not None:
+            changed = family.switch_web(wanted.who, on=wanted.web == 'on')
     except ValueError as problem:
         sys.exit(f'Not changed: {problem}')
-    print(f'{changed.name} is now {_AS[changed.role]}, {_limit(changed)}, {_assistant(changed)}.')  # noqa: T201
+    print(f'{changed.name} is now {_AS[changed.role]}, {_limit(changed)}{_web(changed)}, {_assistant(changed)}.')  # noqa: T201
 
 
 def _limit(member: Member) -> str:
     return 'no daily limit' if member.daily_budget_usd is None else f'${member.daily_budget_usd} a day'
+
+
+def _web(member: Member) -> str:
+    return '' if member.web else ', web off'
 
 
 def _assistant(member: Member) -> str:
@@ -236,7 +247,8 @@ def _list(family: FamilyFile) -> None:
         print('Nobody yet. Add the first member: python -m marcel_agent.members add "<name>"')  # noqa: T201
     for member in members:
         phone = 'phone paired' if member.token_sha256 else 'waiting for their phone'
-        print(f'{member.id}: {member.name}, {member.role}, {_limit(member)}, {phone}, {_assistant(member)}')  # noqa: T201
+        may = f'{_limit(member)}{_web(member)}'
+        print(f'{member.id}: {member.name}, {member.role}, {may}, {phone}, {_assistant(member)}')  # noqa: T201
 
 
 # Not covered: this line only runs when the file is started as a program, and the tests call main().

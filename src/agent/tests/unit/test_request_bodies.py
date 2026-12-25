@@ -28,7 +28,7 @@ NO_TOKEN_NEEDED = {'/pair'}
 @pytest.fixture
 def marcel() -> Generator[AppDriver]:
     # With a connection service, or its screens would be answered before anything is read. Nobody listens there.
-    with start_marcel(kit=lambda notes: KitService('http://127.0.0.1:9/mcp', service='ours', notes=notes)) as driver:
+    with start_marcel(kit=lambda proofs: KitService('http://127.0.0.1:9/mcp', service='ours', proofs=proofs)) as driver:
         yield driver
 
 

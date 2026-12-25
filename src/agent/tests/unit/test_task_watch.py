@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from marcel_agent.api import Answering, create_app
 from marcel_agent.connections import KitService
 from marcel_agent.export import as_markdown
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import PushAddress
 from marcel_agent.task_watch import TaskWatch
 from tests.support.app_driver import AppDriver, start_marcel
@@ -57,9 +57,9 @@ class Harry:
             raise self.instead
         return self.instead or httpx2.Response(200, json={'status': 'ok', 'tasks': self.rows})
 
-    def service(self, notes: Notes) -> KitService:
+    def service(self, proofs: Proofs) -> KitService:
         return KitService(
-            f'http://{self.name}:7430/mcp', service=self.name, notes=notes, transport=httpx2.MockTransport(self)
+            f'http://{self.name}:7430/mcp', service=self.name, proofs=proofs, transport=httpx2.MockTransport(self)
         )
 
 
@@ -149,7 +149,7 @@ def test_a_task_that_works_tells_no_one(marcel: AppDriver, harry: Harry) -> None
     assert notes(marcel) == []
     [asked] = harry.requests
     assert (asked.method, str(asked.url)) == ('GET', 'http://harry:7430/health')
-    # /health answers anyone, so no member's note is sent; and a slow service is given its time.
+    # /health answers anyone, so no member's proof is sent; and a slow service is given its time.
     assert 'Authorization' not in asked.headers
     assert asked.extensions['timeout']['read'] == 20
 
@@ -834,10 +834,10 @@ def test_while_the_server_runs_it_keeps_looking_and_logs_a_look_that_fails(
     server = create_app(
         answering=Answering(marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in, look_at_tasks_every=0.01),
         family=marcel.family,
-        notes=marcel.notes,
+        proofs=marcel.proofs,
         conversations=marcel.conversations,
         push=watch(marcel).push,
-        services=[harry.service(marcel.notes)],
+        services=[harry.service(marcel.proofs)],
     )
     with TestClient(server):
         for _ in range(200):

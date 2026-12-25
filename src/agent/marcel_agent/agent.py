@@ -14,8 +14,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, AgentRunResult, DeferredToolRequests, RunContext, ToolReturn
-from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler
+from pydantic_ai.capabilities import AbstractCapability, ModelFallback, WrapRunHandler, WrapToolExecuteHandler
 from pydantic_ai.exceptions import (
+    CallDeferred,
     ContentFilterError,
     ModelAPIError,
     ModelAuthenticationError,
@@ -24,6 +25,8 @@ from pydantic_ai.exceptions import (
     ModelQuotaExceededError,
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
+    ToolFailedError,
+    ToolRetryError,
 )
 from pydantic_ai.messages import (
     INTERRUPTED_TOOL_RETURN_CONTENT,
@@ -59,7 +62,9 @@ from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
+from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
+from marcel_agent.web import WEB_TOOLS, UseTheWeb
 
 # Keep this text fixed. It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
@@ -90,6 +95,8 @@ class MemberDeps:
     # Whether a yes to the question about this tool call ever began, however its turn ended (MAR-200). None: no yes
     # can be given here, as in a job.
     yes_began: Callable[[str], bool] | None = None
+    # Whether Marcel may search the web and read pages for this member (WEB-1).
+    web: bool = True
 
     @classmethod
     def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
@@ -100,6 +107,7 @@ class MemberDeps:
             assistant=member.assistant,
             name=member.name,
             unattended=unattended,
+            web=member.web,
         )
 
     def block(self) -> str:
@@ -217,7 +225,8 @@ def _said_may_have_been_done(messages: list[ModelMessage], told: Callable[[str],
         if isinstance(part, ToolReturnPart)
     }
     sent: list[ModelMessage] = []
-    previous: ModelMessage | None = None
+    # Only ever asked whether it is a response, so a planted empty text is the same as None (MAR-323).
+    previous: ModelMessage | None = None  # pragma: no mutate
     for message in messages:
         if isinstance(message, ModelRequest):
             message = _request_told(message, previous, answered, told)
@@ -525,9 +534,9 @@ class KeepJobs(AbstractCapability[MemberDeps]):
 HIDDEN_WHEN_UNATTENDED = frozenset(
     {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', *(tool.name for tool in PHONE_TOOLS)}
 )
-"""Tools a job running on its own does not have (JOB-1). Until SAFE-1 decides what a turn nobody
-watches may do, it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and
-it cannot wait for the phone, which nobody is holding."""
+"""Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
+it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and it cannot wait for the
+phone, which nobody is holding."""
 
 
 @dataclass(kw_only=True)
@@ -540,6 +549,83 @@ class WhenNobodyWatches(AbstractCapability[MemberDeps]):
         return [tool for tool in tool_defs if tool.name not in HIDDEN_WHEN_UNATTENDED]
 
 
+PHONE_ASKS_AFTER_OUTSIDE = frozenset({PHONE_LOCATION.name, PHONE_CALENDAR.name})
+ASKS_AFTER_OUTSIDE = frozenset({'write_memory', 'delete_memory'}) | PHONE_ASKS_AFTER_OUTSIDE
+"""Tools that ask the member first once the turn has read outside content, besides every open_world tool (SAFE-1)."""
+
+
+ASKS_BY_ITSELF = 'marcel/asksByItself'
+"""Metadata of a tool that asks the member first at every call, whatever the turn has read, in its own words if it has
+them. Set only by what does the asking (connections.py): a tool without it is asked about by AskAfterOutside."""
+
+
+def _is_outside(tool_def: ToolDefinition) -> bool:
+    return tool_def.annotations is not None and tool_def.annotations.open_world is True
+
+
+def _to_be_asked_about(tool_def: ToolDefinition) -> bool:
+    """Whether the rule must ask about this tool. Not one that asks by itself: asked about here, it would never get to
+    put its own question and button to the member."""
+    if (tool_def.metadata or {}).get(ASKS_BY_ITSELF) is True:
+        return False
+    return _is_outside(tool_def) or tool_def.name in ASKS_AFTER_OUTSIDE
+
+
+@dataclass(kw_only=True)
+class AskAfterOutside(AbstractCapability[MemberDeps]):
+    """SAFE-1, decision 93e8f45e601d: once a turn has read outside content, writing memory, the phone's location and
+    calendar, and any further search or fetch ask the member first, for the rest of that turn. Changes nothing in a
+    turn that read no outside content. Text from outside (a mail, a page) can then not make Marcel keep a note, look
+    at the phone, or put private text into a web address without the member seeing it first."""
+
+    async def after_tool_execute(
+        self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any, result: Any
+    ) -> Any:
+        """Marks the result, so the next step knows this turn read outside content. The model gets the same result."""
+        if not _is_outside(tool_def):
+            return result
+        if isinstance(result, ToolReturn):
+            return replace(result, metadata={**(result.metadata or {}), OUTSIDE_CONTENT: True})
+        return ToolReturn(result, metadata={OUTSIDE_CONTENT: True})
+
+    async def wrap_tool_execute(
+        self,
+        ctx: RunContext[MemberDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: Any,
+        handler: WrapToolExecuteHandler,
+    ) -> Any:
+        """Marks what the model is told of an outside tool that failed: the error can carry the page's own words."""
+        try:
+            return await handler(args)
+        except ToolFailedError as failed:
+            if not _is_outside(tool_def):
+                raise
+            raise ToolFailedError(replace(failed.tool_failed, metadata={OUTSIDE_CONTENT: True})) from failed
+        except ToolRetryError as refused:
+            told = refused.tool_retry
+            if not _is_outside(tool_def) or not isinstance(told, ToolReturnPart):
+                raise
+            raise ToolRetryError(replace(told, metadata={OUTSIDE_CONTENT: True})) from refused
+
+    async def before_tool_execute(
+        self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any
+    ) -> Any:
+        """A phone tool the member said yes to is answered by the phone, as without the rule: never run here."""
+        if tool_def.name in PHONE_ASKS_AFTER_OUTSIDE and ctx.tool_call_approved:
+            raise CallDeferred()
+        return args
+
+    async def prepare_tools(self, ctx: RunContext[MemberDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
+        if not read_outside_this_turn(ctx.messages):
+            return tool_defs
+        return [
+            replace(tool_def, kind='unapproved') if _to_be_asked_about(tool_def) else tool_def for tool_def in tool_defs
+        ]
+
+
 _log = logging.getLogger(__name__)
 
 
@@ -549,10 +635,18 @@ class LogUsage(AbstractCapability[MemberDeps]):
     content: so the turn cap, the cache's life and compaction can be measured on the home server.
     """
 
+    # Whether these answers look something up on the web (WEB-1), apart from the conversation: then the searches
+    # are logged too, which cost money of their own.
+    web: bool = False
+
     async def after_model_request(
         self, ctx: RunContext[MemberDeps], *, request_context: ModelRequestContext, response: ModelResponse
     ) -> ModelResponse:
         usage = response.usage
+        # So the cost report tells what jobs cost apart (JOB-4).
+        run = 'job' if ctx.deps.unattended else 'message'
+        if self.web:
+            run = f'web searches={getattr(usage, "web_searches", 0)}'
         _log.info(
             'model answered: model=%s provider=%s finish=%s member=%s input=%d cache_write=%d cache_read=%d output=%d '
             'run=%s',
@@ -564,8 +658,7 @@ class LogUsage(AbstractCapability[MemberDeps]):
             usage.cache_write_tokens,
             usage.cache_read_tokens,
             usage.output_tokens,
-            # So the cost report tells what jobs cost apart (JOB-4).
-            'job' if ctx.deps.unattended else 'message',
+            run,
         )
         return response
 
@@ -592,6 +685,8 @@ MARCELS_OWN_TOOLS = frozenset(
         'schedule_job',
         'list_jobs',
         'cancel_job',
+        # The web (WEB-1).
+        *WEB_TOOLS,
         # The time, and what the member's phone answers.
         'current_time',
         *(tool.name for tool in PHONE_TOOLS),
@@ -721,19 +816,22 @@ def build_agent(
     def run_budget(ctx: RunContext[MemberDeps]) -> Decimal:
         return settings.max_usd_per_job if ctx.deps.unattended else settings.max_usd_per_turn
 
+    # One for the conversation and for what is looked up on the web for it (WEB-1), so both count in one limit.
+    limits = SpendLimits(
+        [
+            # Counted per day, which is the library's default window.
+            Budget(name='daily', usd=daily_budget, scope=member_id),
+            # Dollars of one message, or of one job (JOB-4), at the model's prices, so tokens read from the
+            # cache count at their price and not in full, as a long conversation's steps do (AUDIT-2).
+            Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
+        ],
+        store=kept.spending or InMemorySpendStore(),
+    )
+    the_hour = _announce_the_hour(timezone=settings.timezone)
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
-        SpendLimits(
-            [
-                # Counted per day, which is the library's default window.
-                Budget(name='daily', usd=daily_budget, scope=member_id),
-                # Dollars of one message, or of one job (JOB-4), at the model's prices, so tokens read from the
-                # cache count at their price and not in full, as a long conversation's steps do (AUDIT-2).
-                Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
-            ],
-            store=kept.spending or InMemorySpendStore(),
-        ),
+        limits,
         *_summaries(settings),
         # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),
@@ -742,7 +840,7 @@ def build_agent(
         # The fixed text above cannot say what day it is. This adds the day and the hour beside
         # it, and when the hour moves on it adds a line to the conversation instead of changing
         # what was already sent, so the prompt cache and the stored conversation stay valid.
-        _announce_the_hour(timezone=settings.timezone),
+        the_hour,
         # The minute, when the model needs it, without changing the instructions every minute.
         TellTheTime(timezone=settings.timezone),
         # Where the member's phone is, answered by the phone itself, with the member's permission.
@@ -752,6 +850,8 @@ def build_agent(
         # A tool result of 10,000 characters or more is kept as a file in that folder, and the model
         # gets a short note with its path instead, so it is not re-sent whole with every message (WS-1c).
         ToolOutputLimits(store=MemberLongResults()),
+        # Searching the web and reading pages, each in a short call of its own, held to the same limits (WEB-1).
+        UseTheWeb(counted_by=[limits, LogUsage(web=True), the_hour]),
         # Tokens per answer by how they are billed, in the server's log.
         LogUsage(),
         # A tool call that was cut off may already have done what it was for (MAR-200).
@@ -762,6 +862,7 @@ def build_agent(
     if kept.conversations is not None:
         # Exact words the summary of older messages lost, from the member's own conversation only.
         capabilities.append(ConversationSearch(MainConversations(kept.conversations), scope='conversation'))
+    capabilities.append(AskAfterOutside())
     capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:
         capabilities.append(_fallback(settings))

@@ -72,7 +72,10 @@ call the client a "connector". In the kit, a connector is what the member connec
 ## 3. Declare a connector and its tools
 
 A read-only tool runs immediately. When a tool changes something, Marcel first asks the member, using the
-question and button text that you provide.
+question and button text that you provide. A tool marked `open_world` reaches outside the family (a website,
+or mail from outside it). Once a turn has had a result or an error from such a tool, Marcel asks the member first
+for the rest of that turn before it writes memory, looks at the phone's location or calendar, or uses another
+`open_world` tool. A tool that changes something still asks with its own question and button.
 
 ```python
 from pathlib import Path
@@ -112,6 +115,10 @@ service = serve('our-family', notes, kit=1)  # every connector, in the order the
   pixels and a few kilobytes. Keep it small: newer clients get it whole with every answer. Draw your own, or use one whose licence allows
   it. Do not export Apple's SF Symbols: their licence limits where they may be used.
 - The service does not start when the file is missing or is not a PNG. It says which connector it is.
+- Marcel shows what the AI fills in for a blank in `ask` between quotes, on one line and cut off at 200
+  characters. If you already put quotes around the blank, as above, it adds none.
+- When a blank outside `[ ]` has no value, Marcel asks in its own words instead: the tool's name and every
+  argument, each between quotes and cut off the same way.
 - `icon='note.text'` is something else, and optional: the name of the SF Symbol the iPhone app shows.
 - The return type is a `TypedDict` or a pydantic model. The kit checks every answer against it before
   sending it.
@@ -333,8 +340,8 @@ export MARCEL_CONNECTIONS_SERVICE=our-family      # the name in serve('our-famil
 
 and in Marcel's folder: `docker compose up -d marcel-agent`.
 
-With every call, marcel-agent sends a note that names the member and is signed with its private key. Your
-service checks the signature with the public key from step 3. The note expires after a minute. If
+With every call, marcel-agent sends a proof that names the member and is signed with its private key. Your
+service checks the signature with the public key from step 3. The proof expires after a minute. If
 marcel-agent's key is ever replaced, copy the new public key to your service.
 
 The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted with the
@@ -383,7 +390,7 @@ To put a copy back, stop the service, empty the volume, copy `<day>/data/.` into
 
 ## 7. Add it to Claude Code with a personal token
 
-Claude Code can't sign notes as marcel-agent does, so each member gets a fixed personal token for it.
+Claude Code can't sign proofs as marcel-agent does, so each member gets a fixed personal token for it.
 
 1. Make a token (on the server; the member id is the one `members list` shows, the role is
    `owner`, `parent` or `member`):

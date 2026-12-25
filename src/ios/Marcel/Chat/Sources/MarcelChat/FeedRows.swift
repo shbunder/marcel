@@ -11,29 +11,38 @@ struct FeedRow: View {
         switch message.author {
         case .member: UserBubble(text: message.text, look: look)
         case .marcel:
-            MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines, stopped: message.stopped)
+            MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
+                        stopped: message.stopped, isArriving: message.isArriving)
         }
     }
 }
 
-/// Your message: a rounded bubble on the right in the soft tint of your Marcel's colour (ADR-015).
+/// Your message: a rounded bubble on the right in the soft tint of your Marcel's colour (ADR-015). A long press on it
+/// opens Copy and Share (MAR-140).
 struct UserBubble: View {
     var text: String
     var look: MemberLook
 
+    @State private var sharing = false
+
     var body: some View {
         HStack {
             Spacer(minLength: 64)
+            // The menu sits on the bubble, not the whole row, so its preview is the bubble in its own shape.
             ChatBubble(text, look: look)
+                .contentShape(.contextMenuPreview, ChatBubbleShape())
+                .modifier(MessageMenu(text: text, sharing: $sharing))
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("You said: \(text)")
+        .modifier(MessageActions(text: text, share: { sharing = true }))
     }
 }
 
 /// Marcel's reply: plain formatted text across the full width, no bubble, drawn by PixelKit's shared Markdown view
-/// in its chat style, with the work line at its foot when a tool was used.
+/// in its chat style, with the work line at its foot when a tool was used. A long press on it opens Copy and Share,
+/// which take the whole answer; no menu while it is still arriving (MAR-140).
 struct MarcelReply: View {
     var text: String
     var work: Work?
@@ -41,20 +50,26 @@ struct MarcelReply: View {
     var jobLines: [String]
     /// The member stopped it while it was written (MAR-259).
     var stopped = false
+    /// True while more of the text is on its way.
+    var isArriving = false
 
     @Environment(\.openURL) private var openURL
+    @State private var sharing = false
 
     var body: some View {
         let parts = ItemMarkdown.parse(text)
+        let copied: String? = isArriving ? nil : MessageCopy.reply(text: text, jobLines: jobLines)
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty {
                 // Not combined into one element: each paragraph, heading and table row is read on its own, so a
                 // heading is only the heading. Each part's web links are named actions of that part alone, so the
-                // "Open" action sits on the sentence that holds the link (MAR-104).
+                // "Open" action sits on the sentence that holds the link (MAR-104). Copy and Share are on every part:
+                // each copies the whole answer.
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                         MarkdownView(parts: [part], style: .chat)
                             .modifier(LinkActions(links: part.links, open: { openURL($0) }))
+                            .modifier(MessageActions(text: copied, share: { sharing = true }))
                     }
                 }
             }
@@ -64,6 +79,7 @@ struct MarcelReply: View {
             if stopped { JobLine(text: ChatMessage.stoppedLine) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(MessageMenu(text: copied, sharing: $sharing))
     }
 }
 

@@ -6,8 +6,8 @@ server's log: its text is written for developers, and can hold things the member
 A question for the member is the model library's AG-UI interrupt. Its `message` is the one
 standard place for the words the member is shown, so a tool's own question (see
 connections.py) goes there. The button has no standard place; it travels in the interrupt's
-`metadata`, beside a copy of the question, so the app can tell a declared question from the
-library's own "Approve tool(arguments)?".
+`metadata`, beside a copy of the question, so the app can tell a declared question from an
+"Approve tool(arguments)?" of the library or of connections.py.
 """
 
 import logging
@@ -126,8 +126,16 @@ def _in_declared_words(event: BaseEvent) -> BaseEvent:
     return event.model_copy(update={'outcome': event.outcome.model_copy(update={'interrupts': interrupts})})
 
 
+UNDECLARED = 'undeclared'
+"""Where connections.py puts the question of a call that has none in its tool's own words. The app gets it as the
+message alone, with no metadata, as it gets the library's own question."""
+
+
 def _asked(interrupt: Interrupt) -> Interrupt:
-    question = (interrupt.metadata or {}).get('question')
+    asked = interrupt.metadata or {}
+    if UNDECLARED in asked:
+        return interrupt.model_copy(update={'message': asked[UNDECLARED], 'metadata': None})
+    question = asked.get('question')
     return interrupt if question is None else interrupt.model_copy(update={'message': question})
 
 
