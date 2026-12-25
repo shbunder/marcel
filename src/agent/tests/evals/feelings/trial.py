@@ -10,6 +10,7 @@ model a line in `ledger.jsonl`, both in `.quality/feelings/`; the ledger is read
 import argparse
 import asyncio
 import json
+import re
 import sys
 import tempfile
 import time
@@ -40,6 +41,10 @@ KEPT_BACK = Decimal('1')
 """No call to a model starts within this much of the cap: one that is running can still cost something."""
 UNSEEN = Decimal('0.15')
 """Counted for a call that began and left no usage line, such as one that broke off: a cold start."""
+
+
+_MARK = re.compile(r'.{0,40}(\[\[\s*feeling|feeling\s*:).{0,40}', re.IGNORECASE)
+"""Anything of a marker, where the member could see it."""
 
 
 class Ledger(run.Spending):
@@ -130,7 +135,7 @@ class Trial:
             'endings': list(outcome.endings),
             'tools': list(outcome.tools),
             'shown': [asdict(shown) for shown in SHOWN],
-            'leaked': any('feeling:' in place or '[[' in place for place in (written, *screens)),
+            'leaked': [found[0] for place in (written, *screens) for found in [_MARK.search(place)] if found],
             'answers': [
                 {'model': a.model, 'new': a.new, 'write': a.cache_write, 'read': a.cache_read, 'out': a.output,
                  'dollars': str(a.dollars)}
