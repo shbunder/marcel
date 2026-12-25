@@ -9,12 +9,24 @@ from typing import Any
 
 import pytest
 from httpx2 import Response
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
+from pydantic_ai.capabilities import Toolset
+from pydantic_ai.messages import (
+    INTERRUPTED_TOOL_RETURN_CONTENT,
+    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolKind,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent import sent_before
+from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.sent_before import FINGERPRINTS
 from tests.support import app_driver
@@ -392,6 +404,74 @@ def test_a_question_typed_past_is_still_told_as_not_done_on_the_turn_after(marce
     told = _tool_returns_told(marcel)
     assert any(NOT_DONE in content for content in told), told
     assert not any(MAY_HAVE_BEEN_DONE in content or 'interrupted before' in content for content in told), told
+
+
+def test_a_yes_that_failed_is_still_told_as_maybe_done_on_the_turn_after(marcel: AppDriver) -> None:
+    """By then the library's own words stand in the conversation, and the yes is looked up again by the call's id."""
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    with marcel.agent.override(model=BROKEN):
+        _yes(marcel, question)
+    marcel.say('ann', 'Other')
+
+    marcel.say('ann', 'What is the weather')
+
+    told = _tool_returns_told(marcel)
+    assert any(MAY_HAVE_BEEN_DONE in content for content in told), told
+    assert not any(NOT_DONE in content or INTERRUPTED_TOOL_RETURN_CONTENT in content for content in told), told
+
+
+RESERVES_A_TABLE = ToolKind('marcel_tests', 'reserves_a_table')
+
+
+def test_the_model_is_sent_a_closing_return_that_belongs_to_the_open_call_and_is_marked_as_made_up(
+    settings: Settings,
+) -> None:
+    """All of the call it closes, not only the words: its tool, its kind and its moment. Marked as cut off, so it does
+    not pass for a success, and as made up, so it does not pass for what a tool sent."""
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain(requires_approval=True, tool_kind=RESERVES_A_TABLE)
+    def reserve_table() -> str:
+        """Reserve a table."""
+        return 'reserved'  # pragma: no cover
+
+    with start_marcel(settings, connections=[Toolset(tools)]) as marcel:
+        with marcel.agent.override(model=TestModel(call_tools=['reserve_table'])):
+            _post(marcel, MAIN, turn_body('Reserve a table'))
+        marcel.say('ann', 'Never mind')
+
+    sent = marcel.model.sent[-1][1]
+    [(response, call)] = [
+        (message, part)
+        for message in sent
+        if isinstance(message, ModelResponse)
+        for part in message.parts
+        if isinstance(part, ToolCallPart)
+    ]
+    [closing] = [part for message in sent for part in message.parts if isinstance(part, ToolReturnPart)]
+    assert (closing.tool_name, closing.tool_call_id) == ('reserve_table', call.tool_call_id)
+    assert closing.tool_kind == RESERVES_A_TABLE.id
+    assert closing.timestamp == response.timestamp
+    assert closing.outcome == 'interrupted'
+    assert closing.metadata == {SYNTHESIZED_TOOL_RETURN_METADATA_KEY: True}
+    assert NOT_DONE in str(closing.content)
+
+
+def test_what_a_tool_itself_said_is_not_reworded_even_in_the_words_of_the_library(settings: Settings) -> None:
+    """The tool ran and this is its result: telling the model it was not done would be untrue."""
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain
+    def ask_the_boiler() -> str:
+        """Ask the boiler."""
+        return INTERRUPTED_TOOL_RETURN_CONTENT
+
+    with start_marcel(settings, connections=[Toolset(tools)]) as marcel:
+        with marcel.agent.override(model=TestModel(call_tools=['ask_the_boiler'])):
+            _post(marcel, MAIN, turn_body('How is the boiler?'))
+        marcel.say('ann', 'And now?')
+
+    assert _tool_returns_told(marcel) == [INTERRUPTED_TOOL_RETURN_CONTENT]
 
 
 def test_a_no_after_a_yes_whose_turn_failed_is_refused_and_says_it_may_have_been_done(marcel: AppDriver) -> None:
