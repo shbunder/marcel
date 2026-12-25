@@ -172,6 +172,16 @@ public actor KeepingTransport: ChatTransport {
         catchingUp = Task { _ = try? await conversation() }
     }
 
+    // MARK: A reaction
+
+    /// The backend first; once it took the reaction, the copy keeps it too, so it shows after a restart (MAR-244).
+    public func react(to message: String, with emoji: String?) async throws {
+        try await server.react(to: message, with: emoji)
+        guard !forgotten else { return }
+        copy?.react(to: message, with: emoji)
+        save()
+    }
+
     public nonisolated func follow() -> AsyncThrowingStream<TurnUpdate, Error> { server.follow() }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
     public func seen(_ runId: String) async { await server.seen(runId) }

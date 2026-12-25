@@ -19,9 +19,11 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var work: Work?
     /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
     public var jobLines: [String]
+    /// The member's reaction on Marcel's message: one emoji, or nil (MAR-244).
+    public var reaction: String?
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = []) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], reaction: String? = nil) {
         self.id = id
         self.author = author
         self.text = text
@@ -29,6 +31,7 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.time = time
         self.work = work
         self.jobLines = jobLines
+        self.reaction = reaction
     }
 }
 

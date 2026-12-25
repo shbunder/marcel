@@ -57,6 +57,12 @@ struct ConversationCopy: Codable, Equatable, Sendable {
         }
     }
 
+    /// The member's reaction on the message by this id, wherever the copy holds it (MAR-244).
+    mutating func react(to id: String, with emoji: String?) {
+        if let at = newest.index(of: id) { newest.messages[at].reaction = emoji }
+        if let at = rest?.index(of: id) { rest?.messages[at].reaction = emoji }
+    }
+
     /// This copy without what left the conversation. Nil when it cannot be told what that is: it is filled again.
     func without(_ changes: ConversationChanges) -> ConversationCopy? {
         guard changes.fits else { return nil }

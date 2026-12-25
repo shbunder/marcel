@@ -72,6 +72,9 @@ public final class ChatModel {
     /// How many loads and turns were started, to tell whether a load was overtaken.
     @ObservationIgnored private var loadsStarted = 0
     @ObservationIgnored private var turnsStarted = 0
+    /// The replies shown as they arrived, by the id the phone gave them, with the id of the member's message each
+    /// answers. The backend knows such a reply by another id, which the next load brings (MAR-244).
+    @ObservationIgnored private var repliesTo: [String: String] = [:]
 
     /// iOS's question about notifications, waiting for the first message Marcel answers (MAR-208).
     @ObservationIgnored private var question: (any NotificationQuestion)?
@@ -261,6 +264,7 @@ public final class ChatModel {
     private func run(_ message: UnsentMessage) async {
         let started = now()
         let replyId = UUID().uuidString
+        repliesTo[replyId] = message.id
         backendHasIt = false
         leaving = false
         do {
@@ -376,6 +380,48 @@ public final class ChatModel {
             answered()
         case nil: break
         }
+    }
+
+    // MARK: Reactions
+
+    /// Whether the member can react to this message: one of Marcel's, complete (MAR-244).
+    public func canReact(to message: ChatMessage) -> Bool { message.author == .marcel && !message.isArriving }
+
+    /// The member's reaction on Marcel's message: one emoji in place of the one before, or nil to take it away
+    /// (MAR-244). It shows at once, and goes back to what it was when the backend does not take it. A reply that just
+    /// arrived is known to the backend by another id: the conversation is loaded first, which brings that id.
+    @discardableResult
+    public func react(to id: String, with emoji: String?) -> Task<Void, Never>? {
+        guard let at = messages.firstIndex(where: { $0.id == id }), canReact(to: messages[at]),
+              messages[at].reaction != emoji else { return nil }
+        let before = messages[at].reaction
+        messages[at].reaction = emoji
+        return Task {
+            let id = await backendId(of: id, showing: emoji)
+            do {
+                try await transport.react(to: id, with: emoji)
+            } catch TransportError.signedOut {
+                signedOut = true
+            } catch {
+                // Not when the member changed it again meanwhile: theirs is the newer word.
+                if let at = messages.firstIndex(where: { $0.id == id }), messages[at].reaction == emoji {
+                    messages[at].reaction = before
+                }
+            }
+        }
+    }
+
+    /// The id the backend knows the message by. For a reply that arrived on this phone, the conversation is loaded,
+    /// and the reply after the member's message it answers is the one, now showing `emoji`.
+    private func backendId(of id: String, showing emoji: String?) async -> String {
+        guard let asked = repliesTo[id] else { return id }
+        await reload()
+        guard let at = messages.firstIndex(where: { $0.id == asked }),
+              let reply = messages[(at + 1)...].firstIndex(where: { $0.author == .marcel }),
+              messages[reply].id != id else { return id }
+        repliesTo[id] = nil
+        messages[reply].reaction = emoji
+        return messages[reply].id
     }
 
     // MARK: Notifications

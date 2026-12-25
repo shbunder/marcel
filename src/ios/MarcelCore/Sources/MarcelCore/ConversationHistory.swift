@@ -195,6 +195,10 @@ public enum ConversationHistory {
             }
         }
         endReply()
+        // The member's reactions on Marcel's messages on this page, by the message's id (MAR-244).
+        for index in rows.indices where rows[index].author == .marcel {
+            rows[index].reaction = soFar.reactions?[rows[index].id]
+        }
         return rows
     }
 
@@ -293,4 +297,6 @@ private struct SoFar: Decodable {
 
     var messages: [Message]
     var times: [String: String]
+    /// Nil from a backend from before reactions (MAR-244).
+    var reactions: [String: String]?
 }

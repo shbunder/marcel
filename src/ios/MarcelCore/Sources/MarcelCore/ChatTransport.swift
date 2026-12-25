@@ -34,6 +34,9 @@ public protocol ChatTransport: Sendable {
     /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
     /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
     func seen(_ runId: String) async
+    /// The member's reaction on Marcel's message by this id: one emoji, or nil to take it away (MAR-244). Throws when
+    /// the backend did not take it, such as for a message it does not know (`refused(404)`).
+    func react(to message: String, with emoji: String?) async throws
     /// The newest messages of the copy on this phone, to show before the backend answers (MAR-141). Nil without a copy.
     func held() -> Conversation?
     /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
@@ -41,6 +44,8 @@ public protocol ChatTransport: Sendable {
 }
 
 extension ChatTransport {
+    /// A transport with no backend keeps nothing: the reaction shows until the next load.
+    public func react(to message: String, with emoji: String?) async throws {}
     public func held() -> Conversation? { nil }
     public func forget() {}
 }

@@ -142,6 +142,26 @@ public struct BackendTransport: ConversationServer {
         _ = try? await session.data(for: request)
     }
 
+    /// `PUT /conversation/reactions/{id}` with the emoji, or `DELETE` to take it away (MAR-244).
+    public func react(to message: String, with emoji: String?) async throws {
+        var request = try request("conversation/reactions/\(message)", method: emoji == nil ? "DELETE" : "PUT")
+        if let emoji {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["emoji": emoji])
+        }
+        let response: URLResponse
+        do {
+            (_, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code != .cancelled {
+            throw TransportError.unreachable
+        }
+        switch Self.status(response) {
+        case 204: return
+        case 401: throw TransportError.signedOut
+        case let status: throw TransportError.refused(status)
+        }
+    }
+
     private typealias Yield = @Sendable (TurnUpdate) -> Void
 
     private enum Heard: Equatable {

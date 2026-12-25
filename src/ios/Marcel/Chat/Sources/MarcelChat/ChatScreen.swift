@@ -148,7 +148,9 @@ public struct ChatScreen: View {
                     ForEach(Feed.items(model.messages)) { item in
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
-                        case .message(let message): FeedRow(message: message, look: look)
+                        case .message(let message):
+                            FeedRow(message: message, look: look,
+                                    react: model.canReact(to: message) ? { model.react(to: message.id, with: $0) } : nil)
                         }
                     }
                     ForEach(model.unsent) { message in

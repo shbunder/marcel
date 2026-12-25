@@ -22,20 +22,47 @@ enum MessageCopy {
     }
 }
 
-/// A message's Copy and Share. A long press opens Apple's own menu with those two and nothing else. `text` nil means
-/// no menu: a reply still arriving has none, so Share never sends half an answer; the menu waits until it is complete.
+/// A message's Copy and Share. A long press opens Apple's own menu with those two. `text` nil means no menu: a reply
+/// still arriving has none, so Share never sends half an answer; the menu waits until it is complete.
+///
+/// On Marcel's message the menu starts with the six quick reactions in one row and "More emoji" for the full list
+/// (MAR-244). Tapping the one that is there takes it away.
 struct MessageMenu: ViewModifier {
     var text: String?
     @Binding var sharing: Bool
+    /// Nil: no reactions, as on the member's own message.
+    var reacting: Reacting? = nil
+    @Binding var choosingEmoji: Bool
+
+    init(text: String?, sharing: Binding<Bool>, reacting: Reacting? = nil,
+         choosingEmoji: Binding<Bool> = .constant(false)) {
+        self.text = text
+        _sharing = sharing
+        self.reacting = reacting
+        _choosingEmoji = choosingEmoji
+    }
 
     @ViewBuilder func body(content: Content) -> some View {
         if let text, !text.isEmpty {
             content
                 .contextMenu {
+                    if let reacting {
+                        ControlGroup {
+                            ForEach(Reacting.quick, id: \.self) { emoji in
+                                Button { reacting.tap(emoji) } label: { Text(emoji) }
+                                    .accessibilityLabel(reacting.name(of: emoji))
+                            }
+                        }
+                        .controlGroupStyle(.compactMenu)
+                        Button("More emoji", systemImage: "face.smiling") { choosingEmoji = true }
+                    }
                     Button("Copy") { MessageCopy.copy(text) }
                     Button("Share") { sharing = true }
                 }
                 .shareSheet(isPresented: $sharing, text: text)
+                .sheet(isPresented: $choosingEmoji) {
+                    if let reacting { EmojiSheet(reacting: reacting) }
+                }
         } else {
             content
         }

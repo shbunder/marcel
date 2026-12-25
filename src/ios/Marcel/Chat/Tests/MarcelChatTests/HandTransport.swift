@@ -36,6 +36,17 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     /// The turns the chat said it showed to their end, by run id: "r1" is the first message sent (PUSH-3).
     var seen: [String] { lock.withLock { shown } }
 
+    /// The reactions sent, in order: the message's id and the emoji, nil when taken away (MAR-244).
+    private var reactionsSent: [(message: String, emoji: String?)] = []
+    var reactions: [(message: String, emoji: String?)] { lock.withLock { reactionsSent } }
+    /// What a reaction fails with, while set.
+    var reactingFails: Error?
+
+    func react(to message: String, with emoji: String?) async throws {
+        let fails = lock.withLock { reactionsSent.append((message, emoji)); return reactingFails }
+        if let fails { throw fails }
+    }
+
     /// The copy on the phone (MAR-141), and whether it was thrown away.
     var copy: Conversation?
     private(set) var copyIsForgotten = false

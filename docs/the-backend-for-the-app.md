@@ -39,6 +39,8 @@ One continuous conversation per member, kept on the server. The phone is shown a
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
 | `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
+| `PUT /conversation/reactions/<message id>` | Body `{"emoji": "👍"}`: the member's reaction on one of Marcel's messages, in place of the one before. `204`. `422` when it is not one emoji; `404` when the member's conversation holds no message of Marcel's by that id. See below |
+| `DELETE /conversation/reactions/<message id>` | Takes the member's reaction away. `204`, also when there was none; `404` as above |
 
 `GET /conversation` answers with:
 
@@ -48,7 +50,13 @@ One continuous conversation per member, kept on the server. The phone is shown a
 - `assistant`: the member's assistant as it is now (`name`, `tone`, `avatar`);
 - `older`: where the next older part begins, or `null` when this is the very first message;
 - `latest`: the number of the newest change to the conversation and the entry it put in (`{"number": 0,
-  "entry": null}` when there has been no change yet).
+  "entry": null}` when there has been no change yet);
+- `reactions`: the member's reaction on each of Marcel's messages in this part that has one, by the message's id.
+
+A reaction goes on Marcel's own messages only: an `assistant` message, or an `activity` of type `job_note` or
+`task_note`, by the id `GET /conversation` gives it. It is any one emoji. Marcel is told of the reactions that
+changed at the member's next message, in a note of its own before that message; the note is not among the
+`messages`. A change of reaction moves no change number, so another phone sees it at its next newest page.
 
 The changes are numbered in order. An app keeps the number of the last change it has shown, and asks with
 `after` (and `after_entry`, the entry that number put in its copy) for what came after it. That answer is:
