@@ -221,7 +221,8 @@ def _said_may_have_been_done(messages: list[ModelMessage], told: Callable[[str],
         if isinstance(part, ToolReturnPart)
     }
     sent: list[ModelMessage] = []
-    previous: ModelMessage | None = None
+    # Only ever asked whether it is a response, so a planted empty text is the same as None (MAR-323).
+    previous: ModelMessage | None = None  # pragma: no mutate
     for message in messages:
         if isinstance(message, ModelRequest):
             message = _request_told(message, previous, answered, told)
