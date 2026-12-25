@@ -97,10 +97,21 @@ class Tapping(Steps):
         self.assertEqual(taps(phone), [["-x", "120", "-y", "522"], ["-x", "201", "-y", "426"]])
 
     def test_the_first_that_starts_with_some_words_and_tells_the_rest(self):
-        others = screen(button("Take the gold duck", x=100), button("Take the green axolotl", x=300))
+        others = screen(button("Take the duck", x=100), button("Take the axolotl", x=300))
         phone, tester = self.phone_and_tester(others)
-        self.assertEqual(tester.tap_first("Take the "), "gold duck")
+        self.assertEqual(tester.tap_first("Take the "), "duck")
         self.assertEqual(taps(phone), [["-x", "100", "-y", "400"]])
+
+    def test_the_animal_shown_is_the_one_in_words_not_the_button_that_takes_it(self):
+        _, tester = self.phone_and_tester(screen(text("A golden lion with a bandana"), button("Take the duck")))
+        tester.see_animal("lion")
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see_animal("duck")
+        self.assertIn("duck", str(failed.exception))
+
+    def test_an_animal_with_an_is_seen_too(self):
+        _, tester = self.phone_and_tester(screen(text("An orange tiger with a bow")))
+        tester.see_animal("tiger")
 
     def test_the_avatar_is_the_button_with_the_name_not_the_app_around_it(self):
         chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Disconnect this phone"))
@@ -647,6 +658,31 @@ class WhatThePhoneSaid(Steps):
             self.expect([100.0], '{"error":"Something else"}')
         self.assertIn("Something else", str(failed.exception))
 
+    def answers(self, said, *checks):
+        """Checks the phone's answers in turn against what the backend gives at each look."""
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.backend = mock.Mock()
+        tester.backend.phone_said.side_effect = said
+        with mock.patch.object(journeys.time, "monotonic", return_value=100.0):
+            for parts, without in checks:
+                tester.phone_answers(*parts, without=without)
+
+    def test_answers_are_taken_one_at_a_time_whether_they_are_read_together_or_not(self):
+        """MAR-231: the contacts' answer, then the hand-off's."""
+        for said in (['{"people":["Anna"]}\n{"opened":"message"}\n'],
+                     ['{"people":["Anna"]}\n', None, '{"opened":"message"}\n']):
+            self.answers(said, (('"Anna"',), ()), (('"opened":"message"',), ()))
+
+    def test_an_answer_with_what_must_not_be_said_fails_with_it(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.answers(['{"people":["Anna","Hanna"]}\n'], (('"Anna"',), ("Hanna", "Bob")))
+        self.assertIn('with Hanna.', str(failed.exception))
+
+    def test_the_next_answer_is_checked_not_a_later_one(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.answers(['{"people":["Anna"]}\n{"opened":"message"}\n'], (('"opened"',), ()))
+        self.assertIn('{"people":["Anna"]}, without "opened"', str(failed.exception))
+
     def test_is_read_once_from_the_backends_folder(self):
         backend = journeys.Backend.__new__(journeys.Backend)
         with tempfile.TemporaryDirectory() as backend.folder:
@@ -656,6 +692,41 @@ class WhatThePhoneSaid(Steps):
                     said.write(written)
                 self.assertEqual(backend.phone_said(), read)
             self.assertIsNone(backend.phone_said())
+
+
+class ThePhonesContacts(Steps):
+    def test_are_added_to_the_simulator_from_a_vcard(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.add_contacts(journeys.PEOPLE)
+        [added] = [command for command in phone.commands if "addmedia" in command]
+        self.assertEqual(added[:4], ["xcrun", "simctl", "addmedia", UDID])
+        self.assertTrue(added[4].endswith(".vcf"))
+        self.assertFalse(os.path.exists(added[4]), "the vCard is left behind")
+
+    def test_the_member_allows_or_refuses_them_beforehand(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.contacts_are(allowed=False)
+        tester.contacts_are(allowed=True)
+        privacy = [command[3:] for command in phone.commands if command[2:3] == ["privacy"]]
+        self.assertEqual(privacy, [[UDID, "revoke", "contacts", hands.BUNDLE_ID],
+                                   [UDID, "grant", "contacts", hands.BUNDLE_ID]])
+
+    def test_what_was_handed_off_is_seen_in_messages_not_in_marcel(self):
+        messages = [node("Application", "Messages", children=[text("I am late")])]
+        phone, tester = self.phone_and_tester(screen(text("You said: Text Anna I am late")), messages)
+        tester.see_in("Messages", "I am late")
+
+    def test_in_marcel_it_is_not_handed_off(self):
+        phone, tester = self.phone_and_tester(screen(text("You said: Text Anna I am late")))
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see_in("Messages", "I am late", timeout=1)
+        self.assertIn('"I am late" is not in Messages', str(failed.exception))
+
+    def test_coming_back_opens_the_app_as_it_was(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.come_back()
+        [launched] = [command for command in phone.commands if "launch" in command]
+        self.assertEqual(launched[2:], ["launch", UDID, hands.BUNDLE_ID])
 
 
 class HoldingAnswersBack(unittest.TestCase):
@@ -710,10 +781,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheSixteen(unittest.TestCase):
-    def test_are_sixteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 16)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 16)
+class TheEighteen(unittest.TestCase):
+    def test_are_eighteen_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 18)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 18)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

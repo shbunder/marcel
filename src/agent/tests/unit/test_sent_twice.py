@@ -1,6 +1,5 @@
 """MAR-110: a request that reaches Marcel twice loses nothing already said, and is not carried out again."""
 
-import asyncio
 import errno
 import logging
 import os
@@ -13,6 +12,7 @@ from httpx2 import Response
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent import sent_before
 from marcel_agent.config import Settings
@@ -180,7 +180,11 @@ def test_a_message_whose_turn_was_cut_off_by_a_restart_is_not_run_again_by_the_s
 
         assert (again.status_code, again.json()) == ALREADY_HERE
         assert restarted.model.sent == []
-        assert restarted.client.get(place[0], headers=ANN).json()['messages'] == []
+        # Beside the line that the reply was cut off (BE-7): in a side chat the message, once (MAR-313), in the
+        # conversation nothing. Nothing of the reply.
+        shown = restarted.client.get(place[0], headers=ANN).json()['messages']
+        kept = ['Swimming at five'] if place[0].startswith('/side-chats') else []
+        assert [message['content'] for message in shown if message['role'] != 'activity'] == kept
 
 
 def test_a_message_refused_because_marcel_was_busy_can_be_sent_again_by_the_same_id(
@@ -224,28 +228,38 @@ async def _breaks_stream(messages: list[ModelMessage], info: AgentInfo) -> Async
     yield ''  # pragma: no cover
 
 
-async def _hangs(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    await asyncio.Event().wait()
-    raise AssertionError('never reached')  # pragma: no cover
+BROKEN = FunctionModel(_breaks, stream_function=_breaks_stream, model_name='broken')
 
 
-async def _hangs_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
-    # The first words come out, then the model never finishes, as a time limit is tested against.
-    yield 'Sending. '
-    await asyncio.Event().wait()
+async def _at_the_daily_limit(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """The member's day runs out on the model call after the mail went out."""
+    raise SpendLimitExceeded("Budget 'daily' exceeded: spent $1.01 of $1.00")
+
+
+async def _at_the_daily_limit_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    raise SpendLimitExceeded("Budget 'daily' exceeded: spent $1.01 of $1.00")
     yield ''  # pragma: no cover
 
 
-BROKEN = FunctionModel(_breaks, stream_function=_breaks_stream, model_name='broken')
-STUCK = FunctionModel(_hangs, stream_function=_hangs_stream, model_name='stuck')
+AT_THE_DAILY_LIMIT = FunctionModel(
+    _at_the_daily_limit, stream_function=_at_the_daily_limit_stream, model_name='at the daily limit'
+)
 
 
-def _yes_body(question: str) -> dict[str, Any]:
+def _answer_body(question: str, payload: object) -> dict[str, Any]:
     """The app's answer to a question: no message, the question's id, and a run id of its own."""
     body = turn_body('')
     body['messages'] = []
-    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': True}}]
+    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': payload}]
     return body
+
+
+def _yes_body(question: str) -> dict[str, Any]:
+    return _answer_body(question, {'approved': True})
+
+
+def _no(marcel: AppDriver, question: str) -> Response:
+    return marcel.client.post('/agent', json=_answer_body(question, {'approved': False}), headers=ANN)
 
 
 def _yes(marcel: AppDriver, question: str) -> Response:
@@ -310,11 +324,17 @@ def test_a_yes_cut_off_by_a_restart_after_the_mail_went_out_is_not_carried_out_a
                 break
 
     with start_marcel(settings) as restarted:
+        shown = restarted.client.get('/conversation', headers=ANN).json()['messages']
         again = _yes(restarted, question)
 
     assert len(marcel.outbox) == 1
     assert restarted.outbox == []
     assert (again.status_code, MAY_HAVE_BEEN_DONE in again.text) == (409, True)
+    # One account of it, not two that disagree: the line about the restart speaks of the yes, as the refusal does.
+    lines = [message['content']['text'] for message in shown if message['role'] == 'activity']
+    assert len(lines) == 1
+    assert 'your yes of' in lines[0]
+    assert 'what you said yes to may have been done, and it will not be done again' in lines[0]
 
 
 def test_when_the_member_types_after_a_yes_that_failed_the_model_is_told_it_may_have_been_done(
@@ -335,6 +355,96 @@ def test_when_the_member_types_after_a_yes_that_failed_the_model_is_told_it_may_
     ]
     assert any(MAY_HAVE_BEEN_DONE in str(content) for content in told)
     assert not any('interrupted before a result' in str(content) for content in told)
+
+
+def _tool_returns_told(marcel: AppDriver) -> list[str]:
+    """What the model was told, in the last request, of the tool calls before it."""
+    return [
+        str(part.content)
+        for message in marcel.model.sent[-1][1]
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    ]
+
+
+NOT_DONE = 'was not done'
+
+
+def test_when_the_member_types_past_a_question_the_model_is_told_it_was_not_done(marcel: AppDriver) -> None:
+    marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.say('ann', 'Never mind, what is the weather')
+
+    told = _tool_returns_told(marcel)
+    assert marcel.outbox == []
+    assert any(NOT_DONE in content for content in told), told
+    assert not any(MAY_HAVE_BEEN_DONE in content for content in told), told
+
+
+def test_a_question_typed_past_is_still_told_as_not_done_on_the_turn_after(marcel: AppDriver) -> None:
+    """The library keeps its own words for the open call in the conversation; they are reworded on every turn."""
+    marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.say('ann', 'Never mind')
+
+    marcel.say('ann', 'What is the weather')
+
+    told = _tool_returns_told(marcel)
+    assert any(NOT_DONE in content for content in told), told
+    assert not any(MAY_HAVE_BEEN_DONE in content or 'interrupted before' in content for content in told), told
+
+
+def test_a_no_after_a_yes_whose_turn_failed_is_refused_and_says_it_may_have_been_done(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    with marcel.agent.override(model=BROKEN):
+        _yes(marcel, question)
+
+    refused = _no(marcel, question)
+    marcel.say('ann', 'Did it go?')
+
+    assert (refused.status_code, MAY_HAVE_BEEN_DONE in refused.text) == (409, True)
+    assert len(marcel.outbox) == 1
+    told = _tool_returns_told(marcel)
+    assert any(MAY_HAVE_BEEN_DONE in content for content in told), told
+    assert not any('denied' in content for content in told), told
+
+
+def test_a_no_with_no_yes_before_it_is_carried_out_as_a_no(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    with marcel.agent.override(model=TestModel(call_tools=[])):
+        answered = _no(marcel, question)
+
+    assert answered.status_code == 200
+    assert events_in(answered.text)[-1]['type'] == 'RUN_FINISHED'
+    assert marcel.outbox == []
+
+
+def test_a_yes_whose_turn_ended_on_the_daily_limit_keeps_that_code_and_says_it_may_have_been_done(
+    marcel: AppDriver,
+) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    with marcel.agent.override(model=AT_THE_DAILY_LIMIT):
+        stopped = _yes(marcel, question)
+
+    told = events_in(stopped.text)[-1]
+    assert (told['type'], told['code']) == ('RUN_ERROR', 'daily_limit')
+    assert "today's spending limit" in told['message']
+    assert MAY_HAVE_BEEN_DONE in told['message']
+    assert len(marcel.outbox) == 1
+
+
+def test_a_malformed_answer_is_not_kept_as_a_yes_and_a_yes_after_it_is_carried_out(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    malformed = marcel.client.post('/agent', json=_answer_body(question, {'approved': 'perhaps'}), headers=ANN)
+    with marcel.agent.override(model=TestModel(call_tools=[])):
+        yes = _yes(marcel, question)
+
+    assert events_in(malformed.text)[-1]['type'] == 'RUN_ERROR'
+    assert MAY_HAVE_BEEN_DONE not in malformed.text
+    assert (yes.status_code, len(marcel.outbox)) == (200, 1)
 
 
 def test_a_message_from_before_the_fingerprints_is_known_too(marcel: AppDriver, tmp_path: Path) -> None:

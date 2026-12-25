@@ -26,13 +26,12 @@ Role = Literal['owner', 'parent', 'member']
 Tone = Literal['plain', 'warm', 'playful']
 
 _LONGEST_ASSISTANT_NAME = 30
-# The app's code for an avatar: the animal, its temperament and its colours. Which animals there are
-# is the app's to know, so a new one needs no new server.
-_AVATAR = re.compile(r'[a-z]{1,20}-[0-9a-z]{4}-[0-9a-z]{4}')
+# The app's code for an avatar: the animal's name. Which animals there are is the app's to know, so a new
+# one needs no new server. The groups after it are of codes from before the ready-made animals: a family
+# file can still hold one, and the app shows its stand-in for it.
+_AVATAR = re.compile(r'[a-z]{1,20}(-[0-9a-z]{4}-[0-9a-z]{4})?')
 # Control characters, and the two Unicode characters that end a line or a paragraph.
 _NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
-
-_MANAGING_ROLES: frozenset[Role] = frozenset({'owner', 'parent'})
 
 # How long after a member is added their phone can still pair.
 _PAIRING_LASTS = timedelta(hours=24)
@@ -90,7 +89,7 @@ class Assistant:
         object.__setattr__(self, 'name', _assistant_name(self.name))
         _tone(self.tone)
         if self.avatar is not None and not _AVATAR.fullmatch(self.avatar):
-            raise ValueError('an avatar is a code like giraffe-00k8-0jeq')
+            raise ValueError('an avatar is a code like giraffe')
 
     def changed(self, *, name: str | None = None, tone: str | None = None, avatar: str | None = None) -> 'Assistant':
         """This assistant with what is given changed. What is not given stays as it was."""
@@ -114,10 +113,6 @@ class Member:
     pairing: Pairing | None = None
     # What this member calls their own assistant, and how it speaks to them (ADR-018).
     assistant: Assistant = Assistant()
-
-    @property
-    def can_manage_family(self) -> bool:
-        return self.role in _MANAGING_ROLES
 
 
 class Family:
@@ -176,11 +171,15 @@ class FamilyFile:
         daily_budget_usd: Decimal | None = None,
         member_id: str | None = None,
         assistant: Assistant = Assistant(),
+        same_person: bool = False,
     ) -> str:
         """Add a member and return the code that pairs their phone. The code is shown this once.
 
         The first member of a family is its owner; after that a new member is a plain member
         unless a role is given.
+
+        Someone who was removed left their conversation, memory and jobs in the folder of their id. So an
+        id with a folder is refused, unless `same_person` says that it is they who come back (MAR-202).
         """
         name = name.strip()
         if not name:
@@ -191,6 +190,7 @@ class FamilyFile:
         with self._changing() as members:
             if any(member.id == new_id for member in members):
                 raise ValueError(f'there is already a member with the id {new_id!r}; choose another id')
+            self._check_what_is_left(new_id, same_person)
             member = Member(
                 id=new_id,
                 name=name,
@@ -271,13 +271,28 @@ class FamilyFile:
     def remove(self, member_id: str) -> Member:
         """Take this member out of the family. Their phone is let in no longer.
 
-        Their conversation and memory are kept elsewhere and are not touched.
+        Their conversation and memory are kept elsewhere and are not touched: `add` gives them back
+        only to the same person.
         """
         with self._changing() as members:
             member = _named(members, member_id)
             _keep_an_owner(member, None, members)
             self._write(tuple(other for other in members if other is not member))
         return member
+
+    def _check_what_is_left(self, new_id: str, same_person: bool) -> None:
+        # The folder `files.MEMBERS` names; this module is in the same layer as that one and cannot import it.
+        left = (self._path.parent / 'members' / new_id).exists()
+        if left and not same_person:
+            raise ValueError(
+                f'the conversation and files of an earlier member with the id {new_id!r} are still on the server; '
+                'add --same-person if this is that person coming back, or choose another id with --id'
+            )
+        if same_person and not left:
+            raise ValueError(
+                f'nothing of an earlier member with the id {new_id!r} is on the server; '
+                'give the id they had with --id, or leave out --same-person'
+            )
 
     @contextmanager
     def _changing(self) -> Generator[tuple[Member, ...]]:
