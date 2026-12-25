@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator, Iterator
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -502,6 +502,33 @@ def test_a_reply_that_promises_to_read_the_calendar_is_told_from_one_that_says_i
     outcome = Outcome(replies=(reply,), endings=('success',), tools=(), memory={}, files={})
 
     assert promises_no_calendar().holds(outcome) is holds
+
+
+A_WEEK = [date(2026, 12, 21) + timedelta(days=number) for number in range(7)]
+"""Monday 21 to Sunday 27 December 2026: each day of the week once."""
+
+
+def days_meant(message: str, today: date) -> set[date]:
+    """The days the day words of `message` can mean when it is said on `today`. A weekday is one from today up to
+    the same day next week, so today's own weekday means two (MAR-321). A message without a day word means none."""
+    words = message.lower().replace('.', ' ').split()
+    ahead = [today + timedelta(days=days) for days in range(8)]
+    meant = {day for day in ahead if f'{day:%A}'.lower() in words}
+    return meant | ({ahead[1]} if 'tomorrow' in words else set())
+
+
+@pytest.mark.parametrize('today', A_WEEK, ids=lambda day: f'{day:%A}')
+@pytest.mark.parametrize('name', ['asks-before-sending-a-mail', 'mails-the-address-from-the-conversation'])
+def test_a_mail_to_send_names_a_day_that_is_clear_on_every_day_of_the_week(name: str, today: date) -> None:
+    [message] = next(task.turns for task in TASKS if task.name == name)
+
+    assert len(days_meant(message, today)) == 1
+
+
+def test_a_weekday_named_on_that_same_weekday_means_two_days() -> None:
+    unclear = [f'{today:%A}' for today in A_WEEK if len(days_meant('Dinner on Friday.', today)) != 1]
+
+    assert unclear == ['Friday']
 
 
 def test_a_task_name_that_matches_no_task_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
