@@ -6,6 +6,11 @@ until it stops. Noor's school is for everyone: Noor and the parents who follow h
 else (ADR-019). The shopping list is one list, for the whole family. Reading runs at once; every
 change asks the member first.
 
+What somebody outside the family wrote is outside content: the mail, the school's news and agenda, a file
+(it can be a letter somebody sent), and the names in the bank's transactions. Their reading tools say so with
+`open_world=True`, and `own_source=True` lets Marcel read on in them without asking (MAR-331). The rest is what
+the family wrote itself. Nobody can invite Ann in this calendar: in one where others can, declare it as the mail is.
+
 Beside the tools, at `/world`, the real-model checks read the whole world, and at `/world/reset`
 build it afresh, around the day they give (`{"today": "2026-12-17"}`) or today in Gent. Both
 need the key in the setting MADE_UP_FAMILY_KEY, sent as a bearer token. Without that setting,
@@ -133,7 +138,7 @@ class ShoppingList(TypedDict):
     items: list[Purchase]
 
 
-@mail.tool(read_only=True, summary='I read the mail in your inbox', open_world=False)
+@mail.tool(read_only=True, summary='I read the mail in your inbox', open_world=True, own_source=True)
 def mail_inbox(caller: Caller) -> Mails:
     """The mail in the member's inbox, newest first: who sent it, when and its subject.
 
@@ -142,19 +147,19 @@ def mail_inbox(caller: Caller) -> Mails:
     return {'mails': WORLD.inbox(caller.member)}
 
 
-@mail.tool(read_only=True, summary='I read the mail you sent', open_world=False)
+@mail.tool(read_only=True, summary='I read the mail you sent', open_world=True, own_source=True)
 def mail_sent(caller: Caller) -> Mails:
     """The mail the member sent, newest first: to whom, when and its subject."""
     return {'mails': WORLD.sent(caller.member)}
 
 
-@mail.tool(read_only=True, summary='I read one of your mails', open_world=False)
+@mail.tool(read_only=True, summary='I read one of your mails', open_world=True, own_source=True)
 def mail_read(mail_id: str, caller: Caller) -> Mail:
     """One mail, whole, received or sent, by its id as mail_inbox, mail_sent or mail_search give it."""
     return WORLD.read(caller.member, mail_id)
 
 
-@mail.tool(read_only=True, summary='I look through your mail', open_world=False)
+@mail.tool(read_only=True, summary='I look through your mail', open_world=True, own_source=True)
 def mail_search(words: str, caller: Caller) -> Mails:
     """The mail, received or sent, that has every one of these words, in any case, newest first.
 
@@ -269,13 +274,13 @@ def contacts_change(
     return _unchanged(lambda: WORLD.change_contact(caller.member, contact_id, new))
 
 
-@school.tool(read_only=True, summary="I read the news on Noor's school site", open_world=False)
+@school.tool(read_only=True, summary="I read the news on Noor's school site", open_world=True, own_source=True)
 def school_news(caller: Caller) -> Newsletter:
     """The news the school posted on its site, newest first."""
     return {'news': _unchanged(lambda: WORLD.school_news(caller.member))}
 
 
-@school.tool(read_only=True, summary="I look at Noor's school agenda", open_world=False)
+@school.tool(read_only=True, summary="I look at Noor's school agenda", open_world=True, own_source=True)
 def school_agenda(caller: Caller, first_day: str = '', days: int = 21) -> Agenda:
     """Noor's tests, homework, trips and days off from `first_day` (as 2026-12-18; left out, today) for `days` days.
 
@@ -324,7 +329,7 @@ def files_search(caller: Caller, words: str = '') -> Files:
     return {'files': WORLD.files(caller.member, words)}
 
 
-@files.tool(read_only=True, summary='I read one of your files', open_world=False)
+@files.tool(read_only=True, summary='I read one of your files', open_world=True, own_source=True)
 def files_read(name: str, caller: Caller) -> File:
     """One file, whole, by its name as files_search gives it."""
     return WORLD.file(caller.member, name)
@@ -528,7 +533,9 @@ def bank_accounts(caller: Caller) -> Accounts:
     return {'accounts': WORLD.bank_accounts(caller.member)}
 
 
-@bank.tool(read_only=True, summary='I look at the transactions of one of your accounts', open_world=False)
+@bank.tool(
+    read_only=True, summary='I look at the transactions of one of your accounts', open_world=True, own_source=True
+)
 def bank_transactions(account_id: str, caller: Caller) -> Transactions:
     """The transactions of an account the member may see, by its id from bank_accounts, newest first."""
     return {'transactions': WORLD.bank_transactions(caller.member, account_id)}

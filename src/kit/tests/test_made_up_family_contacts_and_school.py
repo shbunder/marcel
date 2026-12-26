@@ -78,8 +78,10 @@ async def test_contacts_and_school_read_at_once_and_ask_before_every_change(fami
         dict.fromkeys(asks, False)
     )
     assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.open_world_hint} == {
-        'school_absence_report'
-    }, 'only reporting an absence reaches outside the family: the school'
+        'school_news',
+        'school_agenda',
+        'school_absence_report',
+    }, 'the school is outside the family: what it writes, and what is reported to it'
     assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.destructive_hint} == set()
 
 
