@@ -102,6 +102,29 @@ async def test_a_reading_tool_left_to_its_defaults_reaches_outside_and_does_not_
     }
 
 
+async def test_a_reading_tool_of_the_members_own_source_says_so_and_still_reaches_outside() -> None:
+    class Mail(TypedDict):
+        subjects: list[str]
+
+    mail = Connector('mail', 'Mail', for_='adults', png=PNG)
+
+    @mail.tool(read_only=True, summary='I read your mail', own_source=True)
+    def mail_list() -> Mail:
+        """The newest mail."""
+        return {'subjects': []}
+
+    [tool] = (await listed(serve('test-family', mail, kit=1))).values()
+
+    assert tool['annotations']['openWorldHint'] is True
+    assert marcel_meta(tool) == {
+        'marcel/summary': 'I read your mail',
+        'marcel/group': 'mail',
+        'marcel/for': 'adults',
+        'marcel/startsLoaded': False,
+        'marcel/ownSource': True,
+    }
+
+
 async def test_a_connector_left_to_its_defaults_is_not_main_and_not_opt_in() -> None:
     family = serve('test-family', Connector('weather', 'Weather', for_='everyone', png=PNG), kit=1)
 

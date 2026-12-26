@@ -270,6 +270,22 @@ def test_a_writing_tool_does_not_take_the_one_place_to_start_loaded() -> None:
     assert [tool.starts_loaded for connector in service.connectors for tool in connector.tools] == [False, True]
 
 
+def test_a_tool_that_changes_something_is_never_the_members_own_source() -> None:
+    def media_request(title: str) -> Answer:
+        """Ask for a film."""
+        return {'ok': True}
+
+    connector: Any = a_connector()
+    declare = connector.tool(
+        read_only=False, summary='I ask for a film', ask='Request {title}?', button='Request', own_source=True
+    )
+
+    assert refusal(lambda: declare(media_request)) == (
+        "media.media_request: changes something, and only a reading tool may be the member's own source"
+    )
+    assert connector.tools == []
+
+
 def test_the_decorator_gives_back_the_function_itself_so_it_can_still_be_called() -> None:
     def media_search(title: str) -> Answer:
         """Find a film."""

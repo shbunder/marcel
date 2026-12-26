@@ -73,7 +73,13 @@ service = serve('our-family', media, kit=1)
 - Other words for a changing tool: `may_stand` (may "yes, and do not ask again" be offered),
   `destructive` (True unless said otherwise, the careful side, as in MCP) and `idempotent`.
   `open_world` (whether it reaches outside the family) and `title` fit both kinds;
-  `starts_loaded` only a read-only one.
+  `own_source` and `starts_loaded` only a read-only one.
+- `own_source=True` says that a tool reads only what is the member's own: their mail, calendar or notes.
+  Once a turn has read text from outside, Marcel asks before any other `open_world` read, because a web
+  address or a search can carry private text out. A tool with `own_source=True` is read without asking,
+  also in a job. Its answers still count as text from outside, so keep `open_world=True` for mail and
+  shared calendars. Never declare it on a tool that opens an address or searches a place the AI picks,
+  such as a web page, a web search or a link in a mail. Left out, Marcel asks.
 - The AI reads the docstring, and the member sees the `summary`.
 - Every answer is checked against the return type (a `TypedDict` or a pydantic model) before it is sent.
   If it doesn't match, the caller gets an error that says where, without the value itself. For a tool
@@ -94,6 +100,7 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | `ask` | at most 200 characters; `{blanks}` name the tool's own arguments; `[optional parts]` in pairs, not nested |
 | `button` | at most 3 words and 24 characters; not a negation ("No", "Cancel", "Don't ...") |
 | Starts loaded | at most one reading tool in the whole service |
+| Own source | only a reading tool |
 
 ## Running a service
 
@@ -553,6 +560,7 @@ outside; it goes when they switch it off.
 - Also standard: `icons` in serverInfo, the PNG of the address's connector, as a `data:` address, so
   there is nothing more to fetch. `/mcp` sends that of the `main` connector, or without one, of the first.
 - In the tool's `_meta`: `marcel/summary`, `marcel/group`, `marcel/for`, `marcel/startsLoaded`,
+  for a reading tool declared so `marcel/ownSource` (true; otherwise it is not sent),
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
   `{"kit": 1, "groups": [{"id", "description", "for", "main", "optIn"}]}`. Each connector address

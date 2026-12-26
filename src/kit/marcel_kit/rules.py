@@ -29,6 +29,8 @@ PNG = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
 VERB = re.compile(r'[a-z][a-z0-9_]*')
 BLANK = re.compile(r'\{([^{}]*)\}')
 
+WRITES_NO_OWN_SOURCE = "changes something, and only a reading tool may be the member's own source"
+
 
 def kit_problems(kit: object) -> list[str]:
     return [] if kit == KIT and type(kit) is int else [f'built for kit {kit}, and this kit speaks kit {KIT}']
