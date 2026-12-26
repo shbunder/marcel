@@ -207,6 +207,11 @@ async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
             changed(READER, meta__marcel_asks='Look up {title}?'),
             'only reads, so it must not carry marcel/asks, marcel/button or marcel/mayStand',
         ),
+        (changed(READER, meta__marcel_ownSource='true'), 'needs marcel/ownSource as true or false'),
+        (
+            changed(WRITER, meta__marcel_ownSource=True),
+            "changes something, and only a reading tool may be the member's own source",
+        ),
         (changed(WRITER, meta__marcel_asks=None), 'changes something, so it needs marcel/asks'),
         (changed(WRITER, meta__marcel_button=None), 'changes something, so it needs marcel/button'),
         (changed(WRITER, meta__marcel_mayStand=None), 'needs marcel/mayStand as true or false'),
@@ -226,6 +231,11 @@ async def test_a_hand_built_server_that_follows_every_rule_passes() -> None:
 )
 async def test_a_tool_that_breaks_one_rule_is_named_with_the_rule(tool: dict[str, Any], expected: str) -> None:
     assert await find_problems(HandBuilt([tool], [CONNECTOR])) == [f'{tool["name"]}: {expected}']
+
+
+async def test_a_reading_tool_may_say_whether_it_is_the_members_own_source() -> None:
+    for said in (True, False):
+        assert await find_problems(HandBuilt([changed(READER, meta__marcel_ownSource=said)], [CONNECTOR])) == []
 
 
 async def test_a_tool_that_carries_nothing_but_its_name_is_named_with_everything_it_lacks() -> None:

@@ -60,6 +60,7 @@ class Declared:
     destructive: bool
     idempotent: bool
     open_world: bool
+    own_source: bool = False
     starts_loaded: bool = False
     asks: str | None = None
     button: str | None = None
@@ -213,6 +214,7 @@ class Connector:
         summary: str,
         title: str | None = None,
         open_world: bool = True,
+        own_source: bool = False,
         starts_loaded: bool = False,
     ) -> Callable[[F], F]: ...
 
@@ -242,6 +244,7 @@ class Connector:
         destructive: bool | None = None,
         idempotent: bool | None = None,
         open_world: bool = True,
+        own_source: bool = False,
         title: str | None = None,
         starts_loaded: bool = False,
     ) -> Callable[[F], F]:
@@ -252,8 +255,11 @@ class Connector:
         and do not ask again" may be offered; never for sending, deleting, paying or reaching
         outside. `destructive` starts at True, the careful side, as in MCP.
 
-        `open_world`: whether it reaches outside the family (a website, a shop). `starts_loaded`:
-        offer a reading tool to the AI from the start; at most one tool in a service may.
+        `open_world`: whether it reaches outside the family (a website, a shop). `own_source`: a
+        reading tool that reads only what is the member's own, such as their mail or calendar, never an
+        address or a place the AI picks. Marcel then reads it without asking, also after it read text from
+        outside. `starts_loaded`: offer a reading tool to the AI from the start; at most one tool in a
+        service may.
         """
 
         def declare(function: F) -> F:
@@ -269,12 +275,14 @@ class Connector:
                     destructive=False,
                     idempotent=True,
                     open_world=open_world,
+                    own_source=own_source,
                     starts_loaded=starts_loaded,
                 )
                 return function
             arguments = set(inspect.signature(function).parameters) - set(self._hidden(function).values())
             loaded = ['changes something, and only a reading tool may start loaded'] if starts_loaded else []
-            _refuse(where, rules.asks_problems(ask, arguments) + rules.button_problems(button) + loaded)
+            own = [rules.WRITES_NO_OWN_SOURCE] if own_source else []
+            _refuse(where, rules.asks_problems(ask, arguments) + rules.button_problems(button) + loaded + own)
             self._add(
                 function,
                 kind='writes',

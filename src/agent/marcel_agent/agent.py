@@ -619,14 +619,22 @@ class WhenNobodyWatches(AbstractCapability[MemberDeps]):
         return [tool for tool in tool_defs if tool.name not in HIDDEN_WHEN_UNATTENDED]
 
 
-PHONE_ASKS_AFTER_OUTSIDE = frozenset({PHONE_LOCATION.name, PHONE_CALENDAR.name})
-ASKS_AFTER_OUTSIDE = frozenset({'write_memory', 'delete_memory'}) | PHONE_ASKS_AFTER_OUTSIDE
-"""Tools that ask the member first once the turn has read outside content, besides every open_world tool (SAFE-1)."""
+PHONE_ASKS_AFTER_OUTSIDE = frozenset(tool.name for tool in PHONE_TOOLS) - {PHONE_HAND_OFF.name}
+"""Every tool that reads the phone's data, so one added later too. The hand-off reads none, and the member sends it."""
+ASKS_AFTER_OUTSIDE = frozenset({'write_memory', 'delete_memory', 'schedule_job'}) | PHONE_ASKS_AFTER_OUTSIDE
+"""Tools that ask the member first once the turn has read outside content, besides the open_world tools (SAFE-1,
+MAR-322). A job is an instruction that runs later on its own."""
 
 
 ASKS_BY_ITSELF = 'marcel/asksByItself'
 """Metadata of a tool that asks the member first at every call, whatever the turn has read, in its own words if it has
 them. Set only by what does the asking (connections.py): a tool without it is asked about by AskAfterOutside."""
+
+
+OWN_SOURCE = 'marcel/readsOwnSource'
+"""Metadata of an open_world tool that reads only the member's own source, such as their mail: it is not asked about,
+and what it gives is outside content all the same (MAR-322). Set only by connections.py, from what the connection
+declares."""
 
 
 def _is_outside(tool_def: ToolDefinition) -> bool:
@@ -636,17 +644,19 @@ def _is_outside(tool_def: ToolDefinition) -> bool:
 def _to_be_asked_about(tool_def: ToolDefinition) -> bool:
     """Whether the rule must ask about this tool. Not one that asks by itself: asked about here, it would never get to
     put its own question and button to the member."""
-    if (tool_def.metadata or {}).get(ASKS_BY_ITSELF) is True:
+    metadata = tool_def.metadata or {}
+    if metadata.get(ASKS_BY_ITSELF) is True or metadata.get(OWN_SOURCE) is True:
         return False
     return _is_outside(tool_def) or tool_def.name in ASKS_AFTER_OUTSIDE
 
 
 @dataclass(kw_only=True)
 class AskAfterOutside(AbstractCapability[MemberDeps]):
-    """SAFE-1, decision 93e8f45e601d: once a turn has read outside content, writing memory, the phone's location and
-    calendar, and any further search or fetch ask the member first, for the rest of that turn. Changes nothing in a
-    turn that read no outside content. Text from outside (a mail, a page) can then not make Marcel keep a note, look
-    at the phone, or put private text into a web address without the member seeing it first."""
+    """SAFE-1 and MAR-322: once a turn has read outside content, writing memory, reading the phone's data, a new job
+    and any further search or fetch ask the member first, for the rest of that turn. Changes nothing in a turn that
+    read no outside content. Text from outside (a mail, a page) can then not make Marcel keep a note, look at the
+    phone, leave a job behind, or put private text into a web address without the member seeing it first. Reading
+    the member's own sources goes on freely: that sends nothing out."""
 
     async def after_tool_execute(
         self, ctx: RunContext[MemberDeps], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any, result: Any
