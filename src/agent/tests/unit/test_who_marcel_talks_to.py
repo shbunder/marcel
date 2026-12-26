@@ -17,13 +17,17 @@ from pydantic_ai import models
 from pydantic_ai.messages import (
     CompactionPart,
     InstructionBaselinePart,
+    InstructionDeltaPart,
     InstructionDigest,
     ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
+    ModelResponse,
+    TextPart,
 )
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -296,6 +300,27 @@ async def test_after_a_summary_an_old_conversation_starts_with_todays_fixed_text
     assert _text(sent).count(_as_sent(INSTRUCTIONS)) == 1
     assert _as_sent(INSTRUCTIONS_BEFORE) not in _text(sent)
     assert REPLACES_THE_FIRST not in _text(sent)
+
+
+async def test_todays_fixed_text_is_kept_in_an_old_conversation_under_a_fixed_key(tmp_path: Path) -> None:
+    """Under another key every old conversation would be told the text again."""
+    data = _copy_of(KEPT, tmp_path)
+    conversations = MemberConversations(data / MEMBERS)
+    kept = await conversations.of('ann').load('ann', scope='ann')
+    assert kept is not None
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart('Brouilly.')])
+
+    store = memory_store(data / MEMBERS)
+    agent = build_agent(Settings(), memory_store=store, toolsets=[], kept=Kept(conversations=conversations))
+    ann = MemberDeps.of(Member('ann', 'Ann', 'owner', 'hash'))
+    with agent.override(model=FunctionModel(answer)):
+        result = await agent.run('Which wine do I like?', deps=ann, conversation=kept)
+
+    told = [part for message in result.new_messages() for part in message.parts]
+    keys = [str(part.id) for part in told if isinstance(part, InstructionDeltaPart) and part.content]
+    assert keys.count('capability:fixed_text') == 1
 
 
 async def test_a_new_conversation_starts_with_todays_fixed_text_alone(tmp_path: Path) -> None:

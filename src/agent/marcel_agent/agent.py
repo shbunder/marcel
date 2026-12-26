@@ -341,7 +341,6 @@ class KeepTheStartItHad(AbstractCapability[MemberDeps]):
             told = InstructionPart(
                 f'{REPLACES_THE_FIRST}\n{INSTRUCTIONS.strip()}',
                 id=InstructionId(CapabilityInstructionSource('fixed_text')),
-                dynamic=True,
                 on_change='append',
             )
             request_context.model_request_parameters = replace(parameters, instruction_parts=[*as_before, told])
