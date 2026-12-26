@@ -14,14 +14,31 @@ import pytest
 from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 from pydantic_ai import models
-from pydantic_ai.messages import ModelMessagesTypeAdapter, ModelRequest
+from pydantic_ai.messages import (
+    CompactionPart,
+    InstructionBaselinePart,
+    InstructionDigest,
+    ModelMessage,
+    ModelMessagesTypeAdapter,
+    ModelRequest,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.openai import OpenAIResponsesModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from marcel_agent.agent import INSTRUCTIONS, NEWER_WORD, Kept, MemberDeps, assistant_block, build_agent, member_block
+from marcel_agent.agent import (
+    INSTRUCTIONS,
+    INSTRUCTIONS_BEFORE,
+    NEWER_WORD,
+    REPLACES_THE_FIRST,
+    Kept,
+    MemberDeps,
+    assistant_block,
+    build_agent,
+    member_block,
+)
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import Assistant, Member
@@ -168,22 +185,43 @@ def _without_cache_marks(sent: object) -> object:
     return [_without_cache_marks(value) for value in sent] if isinstance(sent, list) else sent
 
 
-async def test_the_fixed_instructions_are_those_the_kept_conversation_was_stored_with(tmp_path: Path) -> None:
-    data = Path(shutil.copytree(KEPT, tmp_path / 'data'))
+# Each fixed text has a conversation that was stored with it, and that one is never made again. When INSTRUCTIONS
+# changes, the text it had moves beside INSTRUCTIONS_BEFORE, and a conversation stored with the new one is added.
+# Neither was told Ann's name. The first is of 2026-12-16; the second of 2026-12-26, through Marcel's own agent with
+# a scripted model.
+KEPT_AFTER = KEPT.parent / 'kept_after_audit_5'
+STORED_WITH = [
+    pytest.param(KEPT, INSTRUCTIONS_BEFORE, id='before'),
+    pytest.param(KEPT_AFTER, INSTRUCTIONS, id='after'),
+]
+
+
+def _copy_of(kept: Path, tmp_path: Path) -> Path:
+    data = Path(shutil.copytree(kept, tmp_path / 'data'))
     split_shared_conversations(data)
+    return data
+
+
+@pytest.mark.parametrize(('folder', 'stored_with'), STORED_WITH)
+async def test_the_fixed_instructions_are_those_the_kept_conversation_was_stored_with(
+    tmp_path: Path, folder: Path, stored_with: str
+) -> None:
+    data = _copy_of(folder, tmp_path)
     kept = await MemberConversations(data / MEMBERS).of('ann').load('ann', scope='ann')
 
     assert kept is not None
     assert isinstance(kept.messages[0], ModelRequest)
-    assert (kept.messages[0].instructions or '').startswith(INSTRUCTIONS.strip())
+    assert (kept.messages[0].instructions or '').startswith(stored_with.strip())
 
 
+@pytest.mark.parametrize(('folder', 'stored_with'), STORED_WITH)
 @pytest.mark.parametrize('provider', ['anthropic', 'openai'])
-async def test_a_conversation_stored_before_goes_on_and_is_told_the_name_once(tmp_path: Path, provider: str) -> None:
-    """Ann's conversation as kept on 2026-12-16, when Marcel was not told her name. What the provider gets of it
-    must stay as it was: a changed start loses the prompt cache, and can make Claude refuse the conversation."""
-    data = Path(shutil.copytree(KEPT, tmp_path / 'data'))
-    split_shared_conversations(data)
+async def test_a_conversation_stored_before_goes_on_and_is_told_the_name_once(
+    tmp_path: Path, provider: str, folder: Path, stored_with: str
+) -> None:
+    """Ann's conversation as kept when Marcel was not told her name. What the provider gets of it must stay as it
+    was: a changed start loses the prompt cache, and can make Claude refuse the conversation."""
+    data = _copy_of(folder, tmp_path)
     conversations = MemberConversations(data / MEMBERS)
     store = conversations.of('ann')
     ann = MemberDeps.of(Member('ann', 'Ann', 'owner', 'hash'))
@@ -232,10 +270,86 @@ async def test_a_conversation_stored_before_goes_on_and_is_told_the_name_once(tm
     assert _text(new).count(TOLD_ANN) == 1
     assert newer[: len(new)] == new
     assert _text(newer).count(TOLD_ANN) == 1
-    # So is the text on newer word, which this conversation was stored without too (INTEL-1).
-    newer_word = NEWER_WORD.splitlines()[0]
-    assert newer_word not in _text([first.get('system'), new[:stored]])
-    assert _text(new).count(newer_word) == _text(newer).count(newer_word) == 1
+    start = _text([first.get('system'), new[:stored]])
+    assert start.count(_as_sent(stored_with)) == 1
+    _assert_told_once(start, first, second, told_later=folder == KEPT)
+
+
+def _assert_told_once(start: str, *sent: object, told_later: bool) -> None:
+    """The text on newer word (INTEL-1) and today's fixed text (AUDIT-5), each sent once in every request. The first
+    conversation was stored without them, so it is told both after what was said; the second has both at its start."""
+    for text in (NEWER_WORD.splitlines()[0], _as_sent(INSTRUCTIONS)):
+        assert start.count(text) == (0 if told_later else 1)
+        assert [_text(whole).count(text) for whole in sent] == [1] * len(sent)
+    assert [_text(whole).count(REPLACES_THE_FIRST) for whole in sent] == [int(told_later)] * len(sent)
+
+
+@pytest.mark.parametrize('provider', ['anthropic', 'openai'])
+async def test_after_a_summary_an_old_conversation_starts_with_todays_fixed_text(tmp_path: Path, provider: str) -> None:
+    data = _copy_of(KEPT, tmp_path)
+    kept = await MemberConversations(data / MEMBERS).of('ann').load('ann', scope='ann')
+    assert kept is not None
+    summary = ModelRequest(parts=[CompactionPart('Ann likes Brouilly.')])
+
+    sent = await _sent_to(provider, data, [*kept.messages, summary])
+
+    assert _text(sent).count(_as_sent(INSTRUCTIONS)) == 1
+    assert _as_sent(INSTRUCTIONS_BEFORE) not in _text(sent)
+    assert REPLACES_THE_FIRST not in _text(sent)
+
+
+async def test_a_new_conversation_starts_with_todays_fixed_text_alone(tmp_path: Path) -> None:
+    sent = await _sent_to('anthropic', tmp_path, [])
+
+    assert _as_sent(INSTRUCTIONS) in _text(sent.get('system'))
+    assert _as_sent(INSTRUCTIONS_BEFORE) not in _text(sent)
+    assert REPLACES_THE_FIRST not in _text(sent)
+
+
+async def test_a_start_that_changes_anyway_gets_todays_fixed_text(tmp_path: Path) -> None:
+    """Another fixed block is not what it was, as after an update of the library: nothing of the start is saved."""
+    data = _copy_of(KEPT, tmp_path)
+    kept = await MemberConversations(data / MEMBERS).of('ann').load('ann', scope='ann')
+    assert kept is not None
+    [began] = [part for part in kept.messages[0].parts if isinstance(part, InstructionBaselinePart)]
+    [memory] = [
+        block for block in began.instructions if isinstance(block, InstructionDigest) and str(block.id) == MEMORY_BLOCK
+    ]
+    memory.content_hash = 'of another text'
+
+    sent = await _sent_to('anthropic', data, kept.messages)
+
+    assert _as_sent(INSTRUCTIONS) in _text(sent.get('system'))
+    assert _as_sent(INSTRUCTIONS_BEFORE) not in _text(sent)
+    assert REPLACES_THE_FIRST not in _text(sent)
+
+
+MEMORY_BLOCK = 'capability:memory'
+
+
+async def _sent_to(provider: str, data: Path, history: list[ModelMessage]) -> dict[str, object]:
+    """What the provider gets when Ann says one thing more."""
+    claude = provider == 'anthropic'
+    wire = Provider(anthropic_says('Brouilly.') if claude else openai_says('Brouilly.'))
+    agent = build_agent(
+        Settings(model='anthropic:claude-opus-5-5' if claude else 'openai:gpt-6.1-sol'),
+        memory_store=memory_store(data / MEMBERS),
+        toolsets=[],
+        kept=Kept(conversations=MemberConversations(data / MEMBERS)),
+    )
+    ann = MemberDeps.of(Member('ann', 'Ann', 'owner', 'hash'))
+    with models.override_allow_model_requests(True):
+        await agent.run(
+            'Which wine do I like?', deps=ann, message_history=history, model=(_claude if claude else _openai)(wire)
+        )
+    sent = wire.requests[-1]
+    assert isinstance(sent, dict)
+    return sent
+
+
+def _as_sent(text: str) -> str:
+    """The text as `_text` shows it: its line ends written out."""
+    return _text(text.strip())[1:-1]
 
 
 def _text(sent: object) -> str:

@@ -31,6 +31,11 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.messages import (
     INTERRUPTED_TOOL_RETURN_CONTENT,
     SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
+    CapabilityInstructionSource,
+    CompactionPart,
+    InstructionBaselinePart,
+    InstructionDigest,
+    InstructionId,
     InstructionPart,
     ModelMessage,
     ModelRequest,
@@ -66,10 +71,27 @@ from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 from marcel_agent.web import WEB_TOOLS, UseTheWeb
 
-# Keep this text fixed. It is sent on every turn; changing it per member or per day would
+# Keep this text fixed. When it must change, a stored conversation keeps the text it began with
+# (INSTRUCTIONS_BEFORE, AUDIT-5). It is sent on every turn; changing it per member or per day would
 # throw away the prompt cache and can make Claude reject the stored conversation. What is the
 # member's own, their assistant's name and tone and their own name, is sent after it in a block of its own.
 INSTRUCTIONS = """\
+You are a personal assistant for one member of a family. Your name and your tone are given below.
+You have one continuous conversation with this person. Earlier parts may be summarised.
+Use your memory tools to keep what matters about them, and check memory before asking again.
+Each memory note is about one subject and starts with a one-line description of it. \
+MEMORY.md is a short index of the notes.
+Write each fact with its date. Add its source when the source is not the person: a mail, a web page.
+You reach the outside world only through the tools you are given.
+When you need a tool you do not have, search for it, or load the group of the family service that has it.
+If a tool says a connection is missing or signed out, tell the person and send them to \
+Connections in the app. You cannot connect it yourself.
+Say plainly what you did, what you could not do, and what you need from them.
+"""
+
+# The fixed text until AUDIT-5, word for word. A conversation that began with it is still sent it, so its start
+# stays as it was (KeepTheStartItHad). It can go once every kept conversation was summarised after that change.
+INSTRUCTIONS_BEFORE = """\
 You are a personal assistant for one member of a family. Your name and your tone are given below.
 You have one continuous conversation with this person. Earlier parts may be summarised.
 Use your memory tools to keep what matters about them, and check memory before asking again.
@@ -78,6 +100,8 @@ When you need a tool you do not have, search for it, or load the group of the fa
 If a tool says a connection is missing or signed out, tell the person and offer to connect it.
 Say plainly what you did, what you could not do, and what you need from them.
 """
+
+REPLACES_THE_FIRST = 'These instructions replace the ones this conversation began with:'
 
 
 @dataclass(frozen=True)
@@ -293,6 +317,53 @@ class LookForNewerWord(AbstractCapability[MemberDeps]):
 
 def _look_for_newer_word(ctx: RunContext[MemberDeps]) -> InstructionPart:
     return InstructionPart(NEWER_WORD, on_change='append')
+
+
+@dataclass(kw_only=True)
+class KeepTheStartItHad(AbstractCapability[MemberDeps]):
+    """A conversation that began with the fixed text of before AUDIT-5 goes on with that text at its start, and is
+    told today's once, as a line after what was said. With a changed start the whole conversation would be read
+    again at full price, and the member's name would move into it. After a summary the start is new anyway: then
+    it is today's text, and nothing is added."""
+
+    # Keys the added text in the stored conversation. Changing it would add the text again.
+    id: str | None = 'fixed_text'
+
+    async def before_model_request(
+        self, ctx: RunContext[MemberDeps], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        parameters = request_context.model_request_parameters
+        as_before = [
+            replace(part, content=INSTRUCTIONS_BEFORE.strip()) if str(part.id) == 'agent' else part
+            for part in parameters.instruction_parts or []
+        ]
+        if _began_with(request_context.messages, as_before):
+            told = InstructionPart(
+                f'{REPLACES_THE_FIRST}\n{INSTRUCTIONS.strip()}',
+                id=InstructionId(CapabilityInstructionSource('fixed_text')),
+                dynamic=True,
+                on_change='append',
+            )
+            request_context.model_request_parameters = replace(parameters, instruction_parts=[*as_before, told])
+        return request_context
+
+
+def _began_with(messages: Sequence[ModelMessage], parts: Sequence[InstructionPart]) -> bool:
+    """Whether the messages since the last summary began with these instructions. The model library keeps a checksum
+    of each fixed block there; if one of them changed, the start is new whatever is sent."""
+    fixed = [block for block in _beginning(messages) if isinstance(block, InstructionDigest)]
+    return bool(fixed) and all(any(block.matches(part) for part in parts) for block in fixed)
+
+
+def _beginning(messages: Sequence[ModelMessage]) -> Sequence[InstructionPart | InstructionDigest]:
+    """The instructions the messages since the last summary began with, as the model library keeps them."""
+    began: Sequence[InstructionPart | InstructionDigest] = []
+    for part in (part for message in messages for part in message.parts):
+        if isinstance(part, InstructionBaselinePart):
+            began = part.instructions
+        elif isinstance(part, CompactionPart):
+            began = []
+    return began
 
 
 @dataclass(kw_only=True)
@@ -837,6 +908,8 @@ def build_agent(
         AnnounceAssistant(),
         # Before acting on what one source says: is there newer word on it?
         LookForNewerWord(),
+        # After the summaries above: a summary written for this very request gives the conversation a new start.
+        KeepTheStartItHad(),
         # The fixed text above cannot say what day it is. This adds the day and the hour beside
         # it, and when the hour moves on it adds a line to the conversation instead of changing
         # what was already sent, so the prompt cache and the stored conversation stay valid.

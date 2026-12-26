@@ -305,6 +305,20 @@ def test_the_fixed_instructions_name_no_assistant_and_point_to_the_block_below()
     assert 'Your name and your tone are given below.' in INSTRUCTIONS
 
 
+def test_the_fixed_instructions_send_a_member_to_connections_in_the_app_and_offer_no_connect() -> None:
+    # Marcel has no tool that connects: a connection is made on the app's Connections screen (AUDIT-5).
+    assert 'offer to connect' not in INSTRUCTIONS
+    assert 'send them to Connections in the app. You cannot connect it yourself.' in INSTRUCTIONS
+
+
+def test_the_fixed_instructions_say_how_a_memory_note_is_written() -> None:
+    # MEM-3: one subject per note with a one-line description, MEMORY.md a short index, dated facts with a source.
+    assert 'Each memory note is about one subject and starts with a one-line description of it.' in INSTRUCTIONS
+    assert 'MEMORY.md is a short index' in INSTRUCTIONS
+    assert 'Write each fact with its date.' in INSTRUCTIONS
+    assert 'Add its source when the source is not the person' in INSTRUCTIONS
+
+
 def test_the_fixed_instructions_cover_loading_a_group_of_a_family_service_as_well_as_searching() -> None:
     # A kit service is offered one group at a time (KIT-3): the AI loads a group rather than searching.
     assert 'search for it, or load the group of the family service that has it' in INSTRUCTIONS
