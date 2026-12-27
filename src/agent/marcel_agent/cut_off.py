@@ -130,7 +130,7 @@ class CutOffTurns:
         *,
         side_chat: str | None = None,
         said: Sequence[Said] = (),
-        yes: bool = False,
+        yes: bool,
     ) -> None:
         """Keep that this turn begins. Called before it does. Raises CannotKeepError: it may not begin then.
         `yes`: it carries out a yes to a question."""

@@ -55,9 +55,9 @@ def words(name: str, connected: str | None) -> str:
 async def introduce(conversations: MemberConversations, member_id: str, text: str) -> ConversationEntry | None:
     """Start the member's conversation with `text`. None when it has begun already: then nothing is written. The
     caller keeps the conversation busy meanwhile, so no turn starts in between."""
-    # The member's conversation is stored under their id and their scope only, so the scope here cannot change what
-    # is read. Kept as a second lock, as side chats do.
     store = conversations.for_the_model(member_id)
+    # The member's conversation is stored under their id and their scope only, so the scope here cannot change what
+    # is read: no test can tell. Kept as a second lock, as side chats do. MAR-6.
     kept = await store.load(member_id, scope=member_id)  # pragma: no mutate
     if kept is not None and kept.messages:
         return None

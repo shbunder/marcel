@@ -1,6 +1,7 @@
-"""SAFE-1, decision 93e8f45e601d: once a turn has read outside content, writing memory, the phone's location and
-calendar, and any further search or fetch ask the member first, for the rest of that turn. Text from outside
-(a mail, a page) cannot then keep a note, look at the phone, or put private text in a web address unasked."""
+"""SAFE-1 and MAR-322: once a turn has read outside content, writing memory, reading the phone's data, a new job and
+any further search or fetch ask the member first, for the rest of that turn. Text from outside (a mail, a page)
+cannot then keep a note, look at the phone, leave a job behind, or put private text in a web address unasked. The
+member's own sources, declared so by their connection, are read freely."""
 
 from collections.abc import AsyncIterator
 from datetime import datetime
@@ -36,11 +37,13 @@ from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness.compaction._summarizing_compaction import extract_previous_summary
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import MemberDeps, build_agent
+from marcel_agent.agent import PHONE_TOOLS, Kept, MemberDeps, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.connections import KIT, Copy, KitService
+from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Assistant
 from marcel_agent.job_runs import NEEDS_YOU
+from marcel_agent.jobs import Jobs
 from marcel_agent.outside import OUTSIDE_CONTENT
 from marcel_agent.proofs import Proofs
 from marcel_agent.summaries import SUMMARY_INSTRUCTIONS
@@ -228,6 +231,55 @@ async def test_each_guarded_tool_asks_the_member_first_after_outside_content(
     assert _asked(result.output) == [guarded]
     assert isinstance(result.output, DeferredToolRequests)
     assert tools.ran == ['search_web x']
+
+
+# What the phone does for the member without handing over any of its data: these never ask by this rule. A new tool of
+# the phone asks, unless it is added here.
+READS_NO_PHONE_DATA = {'phone_hand_off'}
+
+
+@pytest.mark.parametrize('phone_tool', [tool.name for tool in PHONE_TOOLS])
+@pytest.mark.parametrize('read_before', ['read_notes', 'read_mail'])
+async def test_every_tool_that_reads_the_phones_data_asks_first_only_after_outside_content(
+    phone_tool: str, read_before: str
+) -> None:
+    agent = _agent(Tools())
+    args = {'phone_contacts': {'name': 'Anna'}, 'phone_hand_off': {'kind': 'call', 'to': '+32'}}.get(phone_tool, {})
+    with agent.override(model=_model([(read_before, {})], [(phone_tool, args)])):
+        result = await agent.run('Look into it.', deps=ANN)
+        assert isinstance(result.output, DeferredToolRequests)
+        if read_before == 'read_mail' and phone_tool not in READS_NO_PHONE_DATA:
+            assert [call.tool_name for call in result.output.approvals] == [phone_tool]
+            assert result.output.calls == []
+            # After the yes it is the phone that answers.
+            result = await agent.run(
+                deps=ANN, message_history=result.all_messages(), deferred_tool_results=_yes_to(result.output)
+            )
+
+    assert isinstance(result.output, DeferredToolRequests)
+    assert result.output.approvals == []
+    assert [call.tool_name for call in result.output.calls] == [phone_tool]
+
+
+@pytest.mark.parametrize(('read_before', 'asked'), [('read_notes', []), ('read_mail', ['schedule_job'])])
+async def test_a_new_job_asks_first_only_after_outside_content(
+    read_before: str, asked: list[str], tmp_path: Path
+) -> None:
+    jobs = Jobs(tmp_path, 'Europe/Brussels')
+    agent = build_agent(
+        Settings(), memory_store=InMemoryMemoryStore(), toolsets=[Tools().toolset], kept=Kept(jobs=jobs)
+    )
+    job = {'instruction': 'Put the bins out.', 'first_time': '2099-12-21 08:00'}
+    with agent.override(model=_model([(read_before, {})], [('schedule_job', job)])):
+        result = await agent.run('Look into it.', deps=ANN)
+        assert _asked(result.output) == asked
+        assert len(jobs.of('ann')) == (0 if asked else 1)
+        if isinstance(result.output, DeferredToolRequests):
+            await agent.run(
+                deps=ANN, message_history=result.all_messages(), deferred_tool_results=_yes_to(result.output)
+            )
+
+    assert [kept.instruction for kept in jobs.of('ann')] == ['Put the bins out.']
 
 
 @pytest.mark.parametrize('guarded', ['search_web', 'write_memory', 'phone_location'])
@@ -541,10 +593,11 @@ async def test_a_new_message_instead_of_an_answer_starts_a_turn_without_the_rule
 # The family's connection service: the kit marks every tool open_world unless told otherwise, the writing ones too.
 
 
-def _connection(url: str, key: Path) -> KitService:
-    """A connection with two tools that read and one that changes something, all of them open_world."""
+def _connection(url: str, key: Path, *, own_source: object = None) -> KitService:
+    """A connection with two tools that read and one that changes something, all of them open_world. `own_source`:
+    what weather_slowly declares about reading only the member's own source. None: nothing."""
 
-    def tool(name: str, *, reads: bool, **more: str) -> mcp_types.Tool:
+    def tool(name: str, *, reads: bool, **more: object) -> mcp_types.Tool:
         return mcp_types.Tool(
             name=name,
             description=name,
@@ -565,7 +618,7 @@ def _connection(url: str, key: Path) -> KitService:
         {KIT: {'kit': 1, 'groups': [group]}},
         [
             tool('weather_forecast', reads=True),
-            tool('weather_slowly', reads=True),
+            tool('weather_slowly', reads=True, **({} if own_source is None else {'ownSource': own_source})),
             tool('weather_change', reads=False, asks='Change the weather in {town}?', button='Change'),
         ],
     )
@@ -645,8 +698,93 @@ async def test_a_turn_that_reads_two_connections_asks_only_for_what_it_reads_aft
     assert service.asked.count('tools/call') == 2
 
 
-def test_a_job_that_reads_two_connections_one_after_the_other_is_refused_the_second_and_needs_the_member(
+async def test_a_source_declared_as_the_members_own_is_read_freely_and_still_counts_as_outside_content(
     tmp_path: Path,
+) -> None:
+    with listing_service() as service:
+        agent = _connected(Tools(), _connection(service.url, tmp_path / 'key.pem', own_source=True))
+        steps: list[Step] = [[('read_mail', {})], [('weather_slowly', {})], [('write_memory', {'content': 'a note'})]]
+        with agent.override(model=_model(*steps)):
+            after_a_mail = await agent.run('Look into it.', deps=ANN)
+        with agent.override(model=_model(*steps[1:])):
+            by_itself = await agent.run('Look into it.', deps=ANN)
+
+    assert service.asked.count('tools/call') == 2
+    for result in (after_a_mail, by_itself):
+        [returned] = _returned(result.all_messages(), 'weather_slowly')
+        assert returned.metadata is not None
+        assert returned.metadata[OUTSIDE_CONTENT] is True
+        assert _asked(result.output) == ['write_memory']
+
+
+@pytest.mark.parametrize('own_source', [None, False, 'true', 1])
+async def test_an_outside_source_not_exactly_declared_as_the_members_own_asks_first(
+    own_source: object, tmp_path: Path
+) -> None:
+    with listing_service() as service:
+        agent = _connected(Tools(), _connection(service.url, tmp_path / 'key.pem', own_source=own_source))
+        with agent.override(model=_model([('read_mail', {})], [('weather_slowly', {})])):
+            result = await agent.run('Look into it.', deps=ANN)
+
+    assert _asked(result.output) == ['weather_slowly']
+    assert 'tools/call' not in service.asked
+
+
+async def test_a_tool_that_changes_something_asks_in_its_own_words_even_when_declared_as_an_own_source(
+    tmp_path: Path,
+) -> None:
+    with listing_service() as service:
+        kit = _connection(service.url, tmp_path / 'key.pem')
+        assert kit.copy is not None
+        for tool in kit.copy.tools:
+            assert tool.meta is not None
+            tool.meta['marcel/ownSource'] = True
+        agent = _connected(Tools(), kit)
+        with agent.override(model=_model([('read_mail', {})], [('weather_change', {'town': 'Ghent'})])):
+            result = await agent.run('Look into it.', deps=ANN)
+
+    assert _asked(result.output) == ['weather_change']
+    [call] = result.output.approvals
+    assert result.output.metadata[call.tool_call_id]['question'] == 'Change the weather in “Ghent”?'
+    assert 'tools/call' not in service.asked
+
+
+# What the service says now decides, not the copy Marcel read of it earlier.
+
+
+@pytest.mark.parametrize(
+    ('read_before', 'outside', 'own_source', 'asks'),
+    [
+        ('read_mail', True, False, True),
+        ('read_mail', True, True, False),
+        ('read_mail', False, False, False),
+        ('read_notes', True, False, False),
+    ],
+)
+async def test_a_source_that_no_longer_says_it_is_the_members_own_asks_first_after_outside_content(
+    read_before: str, outside: bool, own_source: bool, asks: bool, tmp_path: Path
+) -> None:
+    with listing_service() as service:
+        service.declare('weather_slowly', reads=True, outside=outside, ownSource=own_source)
+        agent = _connected(Tools(), _connection(service.url, tmp_path / 'key.pem', own_source=True))
+        with agent.override(model=_model([(read_before, {})], [('weather_slowly', {})])):
+            result = await agent.run('Look into it.', deps=ANN)
+            assert _asked(result.output) == (['weather_slowly'] if asks else [])
+            assert service.asked.count('tools/call') == (0 if asks else 1)
+            if asks:
+                [call] = result.output.approvals
+                assert result.output.metadata[call.tool_call_id] == {UNDECLARED: 'Approve weather_slowly()?'}
+                result = await agent.run(
+                    deps=ANN, message_history=result.all_messages(), deferred_tool_results=_yes_to(result.output)
+                )
+
+    assert result.output == 'Done.'
+    assert service.asked.count('tools/call') == 1
+
+
+@pytest.mark.parametrize('own_source', [False, True])
+def test_a_job_reads_a_second_connection_after_the_first_only_when_it_is_the_members_own(
+    own_source: bool, tmp_path: Path
 ) -> None:
     told: list[str] = []
 
@@ -660,7 +798,7 @@ def test_a_job_that_reads_two_connections_one_after_the_other_is_refused_the_sec
         yield {0: DeltaToolCall(name=['weather_forecast', 'weather_slowly'][len(told)], json_args='{}')}
 
     with listing_service() as service:
-        kit = _connection(service.url, tmp_path / 'key.pem')
+        kit = _connection(service.url, tmp_path / 'key.pem', own_source=own_source)
         with start_marcel(connections=[kit.capability()]) as marcel:
             address = {'address': 'a1' * 32, 'sandbox': True}
             marcel.client.put('/push', json=address, headers={'Authorization': 'Bearer ann-app-token'})
@@ -670,6 +808,12 @@ def test_a_job_that_reads_two_connections_one_after_the_other_is_refused_the_sec
             pushed = [body for _, _, body in marcel.pushed]
 
     assert 'sunny, says the service' in told[0]
-    assert told[1] == 'Nobody was there to give the yes this step needs, so it did not run.'
-    assert service.asked.count('tools/call') == 1
-    assert pushed == [NEEDS_YOU]
+    if own_source:
+        assert 'sunny at last' in told[1]
+        assert service.asked.count('tools/call') == 2
+        assert len(pushed) == 1
+        assert pushed != [NEEDS_YOU]
+    else:
+        assert told[1] == 'Nobody was there to give the yes this step needs, so it did not run.'
+        assert service.asked.count('tools/call') == 1
+        assert pushed == [NEEDS_YOU]

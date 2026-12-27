@@ -76,7 +76,9 @@ async def test_files_and_shopping_read_at_once_and_ask_before_every_change(famil
     assert {name: (tool.meta or {}).get('marcel/mayStand') for name, tool in tools.items() if name in asks} == (
         dict.fromkeys(asks, False)
     )
-    assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.open_world_hint} == set()
+    assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.open_world_hint} == {
+        'files_read'
+    }, 'a file can be a letter somebody else wrote'
     assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.destructive_hint} == {
         'files_change',
         'files_delete',

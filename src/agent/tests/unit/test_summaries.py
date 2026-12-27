@@ -1,6 +1,7 @@
 """MODEL-1b: Marcel's own summary while working, on every provider but Claude for now (ADR-021)."""
 
 import asyncio
+import shutil
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -32,15 +33,25 @@ from pydantic_ai.usage import RequestUsage
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
-from marcel_agent.agent import INSTRUCTIONS, MarcelAgent, MemberDeps, assistant_block, build_agent
+from marcel_agent.agent import (
+    INSTRUCTIONS,
+    INSTRUCTIONS_BEFORE,
+    REPLACES_THE_FIRST,
+    MarcelAgent,
+    MemberDeps,
+    assistant_block,
+    build_agent,
+)
 from marcel_agent.config import Settings
-from marcel_agent.conversations import MODELS_COPY, MemberConversations, TwoCopies
+from marcel_agent.conversations import MODELS_COPY, MemberConversations, TwoCopies, split_shared_conversations
 from marcel_agent.family import Assistant
+from marcel_agent.files import MEMBERS
 from marcel_agent.history import for_the_app
 from marcel_agent.job_runs import job_note_in
 from marcel_agent.side_chats import where_it_stood
 from marcel_agent.summaries import SUMMARY_INSTRUCTIONS, last_sent, window_of
 from tests.support.app_driver import AppDriver, start_marcel
+from tests.unit.test_kept_files import KEPT
 
 pytestmark = pytest.mark.anyio
 
@@ -287,6 +298,32 @@ async def test_after_a_summary_the_notes_the_hour_and_the_assistants_name_are_st
     assert assistant_block(Assistant('Juno', 'playful')) in sent
     assert 'Europe/Brussels' in sent
     assert 'Ann is allergic to peanuts.' not in sent, "Ben's turn reads Ben's notes"
+
+
+async def test_a_summary_written_for_a_request_gives_that_request_todays_fixed_text(tmp_path: Path) -> None:
+    """AUDIT-5: a conversation that began with the older fixed text, summarised in the very turn that goes on."""
+    data = Path(shutil.copytree(KEPT, tmp_path / 'data'))
+    split_shared_conversations(data)
+    began = await MemberConversations(data / MEMBERS).of('ann').load('ann', scope='ann')
+    assert began is not None
+    told: list[str] = []
+    model = StandIn()
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if info.instructions != SUMMARY_INSTRUCTIONS:
+            told.append((info.instructions or '') + _texts(messages))
+        return model(messages, info)
+
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    history = [*began.messages, *_exchanges(10, sent_last=270_000)]
+    with agent.override(model=_answering(reply)):
+        await agent.run('the new message', message_history=history, deps=ANN)
+
+    assert len(model.summaries) == 1
+    [sent] = told
+    assert INSTRUCTIONS.strip() in sent
+    assert INSTRUCTIONS_BEFORE.strip() not in sent
+    assert REPLACES_THE_FIRST not in sent
 
 
 async def test_after_a_summary_the_members_own_notes_are_still_sent() -> None:

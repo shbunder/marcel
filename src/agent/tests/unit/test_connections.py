@@ -46,6 +46,7 @@ from marcel_agent.connections import (
     SignedProof,
     declared,
 )
+from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Assistant, Role
 from marcel_agent.proofs import Proofs
 from tests.support import app_driver
@@ -881,6 +882,27 @@ def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_i
     assert 'tools/call' not in service.asked
 
 
+def test_a_tool_that_now_changes_things_without_a_question_of_its_own_is_asked_about_by_its_name(
+    tmp_path: Path,
+) -> None:
+    """The copy has it as only reading, so it is asked about by what the service says now. The card must say what
+    the member says yes to."""
+    with listing_service() as service:
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        service.declare('weather_forecast', reads=False)
+        call = {0: DeltaToolCall(name='weather_forecast', json_args='{"town": "Ghent"}')}
+
+        async def asks(_: list[ModelMessage], __: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+            yield call
+
+        with start_marcel(connections=[kit.capability()]) as marcel, marcel.agent.override(model=_streams(asks)):
+            reply = marcel.post_turn('What is the weather?', token='ann-app-token')
+
+    [question] = events_in(reply.text)[-1]['outcome']['interrupts']
+    assert question['message'] == 'Approve weather_forecast(“town”: “Ghent”)?'
+    assert 'tools/call' not in service.asked
+
+
 def test_a_tool_the_service_no_longer_offers_is_not_called_and_the_model_is_told_in_words(tmp_path: Path) -> None:
     with listing_service() as service:
         kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
@@ -1138,19 +1160,30 @@ def test_a_kit_service_whose_connection_breaks_while_its_tools_are_read_is_named
     assert told.exc_info is not None
 
 
-def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ('meta', 'asks'),
+    [
+        (
+            {'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'},
+            {'question': 'Change the weather in “Gent”?', 'button': 'Change'},
+        ),
+        ({}, {UNDECLARED: 'Approve weather_change(“town”: “Gent”)?'}),
+    ],
+    ids=['in its own words', 'no question of its own'],
+)
+def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(
+    meta: dict[str, Any], asks: dict[str, str]
+) -> None:
     """A group asks first, before it connects. The base asks again with the same answer, so a call that reaches it
     unasked is not sent. Asked with the call's blanks filled, as the app shows them."""
     service = connections._ConnectionService(NOBODY, who='fam service', lists_within=AMPLY)
-    tool = SimpleNamespace(
-        tool_def=_tool(meta={'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'})
-    )
+    tool = SimpleNamespace(tool_def=_tool(meta=meta))
     ctx = cast(RunContext[MemberDeps], SimpleNamespace(deps=_ctx().deps, tool_call_approved=False))
 
     with pytest.raises(ApprovalRequired) as asked:
         asyncio.run(service.call_tool('weather_change', {'town': 'Gent'}, ctx, cast(Any, tool)))
 
-    assert asked.value.metadata == {'question': 'Change the weather in “Gent”?', 'button': 'Change'}
+    assert asked.value.metadata == asks
 
 
 def test_each_refusal_of_the_family_service_is_counted_once() -> None:
