@@ -76,6 +76,7 @@ def test_a_stopped_reply_is_not_announced_on_the_phone(marcel: AppDriver) -> Non
     marcel.say_and_lose_the_connection('ann', 'Plan my week', marcel_finishes=False)
 
     marcel.client.post('/agent/stop', headers=ANN)
+    assert not marcel.server.state.turns.running('ann')
     marcel.wait_for_the_reply('ann')
 
     assert marcel.pushed == []
@@ -123,8 +124,12 @@ def test_the_connection_that_asked_hears_the_reply_end_as_stopped(marcel: AppDri
         while 'TEXT_MESSAGE_CONTENT' not in heard:
             heard += next(pieces)
         assert marcel.client.post('/agent/stop', headers=ANN).status_code == 204
+        still_running = marcel.server.state.turns.running('ann')
+        # One that was not stopped still has to end, or this would wait for it for ever.
+        marcel.let_marcel_finish()
         heard += ''.join(pieces)
 
+    assert not still_running
     assert reply_text(heard) == 'Heard 1. '
     assert events_in(heard)[-1]['outcome'] == {'type': 'cancelled'}
 
