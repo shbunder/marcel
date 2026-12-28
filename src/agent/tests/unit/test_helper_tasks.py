@@ -81,7 +81,7 @@ class Garden(KitService):
         self.silent: str | None = None
         self.ending = self.most_ending = self.ends_after = 0
         self.takes = 0.0
-        """Seconds each look takes, on the loop's clock."""
+        """Seconds each look takes, on the loop's clock, or that pass while a step hangs."""
         self.on_look: Callable[[], Awaitable[None]] = _nothing
 
     async def refresh(self) -> bool:
@@ -107,6 +107,7 @@ class Garden(KitService):
         async def garden_hang() -> str:
             """Never answers."""
             self.did.append('hangs')
+            move_the_loops_clock(self.takes)
             await asyncio.Event().wait()
             return 'never'
 
@@ -383,10 +384,12 @@ def test_at_its_time_a_task_asks_and_the_message_does_not_run_out_meanwhile() ->
         assert here.garden.did[-2:] == ['ann looked at pond', 'ann stopped']
 
 
-def test_a_step_that_hangs_is_broken_off_after_the_tasks_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(helper_tasks, 'GRACE', 0.0)
-    settings = Settings(max_seconds_per_task=0.2)
+def test_a_step_that_hangs_is_broken_off_after_the_tasks_time() -> None:
+    settings = Settings(max_seconds_per_task=600)
     with digging(marcel=[DIG, 'Sorry'], helper=[('garden_hang', {})], settings=settings) as here:
+        here.garden.takes = 600 + helper_tasks.GRACE
+        # The request's own patience goes by the same clock.
+        here.marcel.patience.seconds = 3600
         assert finished(here.say()) == 'Sorry'
 
         [told] = here.told()
