@@ -217,13 +217,12 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
         told = events_in(stuck.text)[-1]
         assert told['type'] == 'RUN_ERROR'
         assert told['message'] == (
-            'Marcel took too long to answer and was stopped. '
-            'Its words were not kept, and what it did may have been done.'
+            'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.'
         )
         assert told['code'] == 'took_too_long'
         assert marcel.model.stopped_mid_reply
-        # The turn that ran out of time is not kept, like any turn that failed.
-        assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+        # The turn that ran out of time is kept, as a stopped one is (MAR-226).
+        assert marcel.say('ann', 'Again') == 'Heard 3. Last: Again'
 
 
 def test_a_turn_well_within_its_time_is_left_alone() -> None:

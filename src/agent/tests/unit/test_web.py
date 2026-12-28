@@ -448,9 +448,8 @@ async def test_what_searches_cost_counts_in_the_members_day_and_stops_the_next_m
     assert Decimal(spent) == Decimal('0.02')
 
     api.steps = [[SEARCH]]
-    with pytest.raises(SpendLimitExceeded, match='daily'):
-        # Two more searches reach the limit, and Marcel's next step is refused.
-        await marcel.hears('Rain?', deps=child)
+    # Two more searches reach the limit, and Marcel's next step is not taken: it asks to go on (MAR-226).
+    assert _asked((await marcel.hears('Rain?', deps=child)).output) == ['go_on']
     with pytest.raises(SpendLimitExceeded, match='daily'):
         await marcel.hears('Hi', deps=child)
     # Another member's day is their own.
@@ -460,8 +459,12 @@ async def test_what_searches_cost_counts_in_the_members_day_and_stops_the_next_m
 async def test_what_searches_cost_counts_in_the_limit_of_the_message() -> None:
     api = Anthropic([SEARCH])
 
-    with pytest.raises(SpendLimitExceeded, match='turn'):
-        await Marcel(api, settings=Settings(fallback_model='none', max_usd_per_turn=Decimal('0.01'))).hears('Rain?')
+    stopped = await Marcel(api, settings=Settings(fallback_model='none', max_usd_per_turn=Decimal('0.01'))).hears(
+        'Rain?'
+    )
+
+    # Marcel's next step is not taken: it asks to go on (MAR-226).
+    assert _asked(stopped.output) == ['go_on']
 
 
 async def test_a_look_on_the_web_is_logged_apart_with_its_searches(caplog: pytest.LogCaptureFixture) -> None:

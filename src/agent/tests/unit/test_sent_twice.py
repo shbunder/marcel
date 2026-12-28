@@ -334,9 +334,10 @@ def test_a_yes_whose_turn_took_too_long_after_the_mail_went_out_is_not_carried_o
 
     assert events_in(stuck.text)[-1]['type'] == 'RUN_ERROR'
     assert len(marcel.outbox) == 1
-    # Said once: the sentence about the time says it already.
+    # Not "try again": what was done is kept (MAR-226).
     assert events_in(stuck.text)[-1]['message'] == (
-        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
+        'Marcel took too long to answer and was stopped. What it did and wrote so far is kept. '
+        'What you said yes to may have been done, and it will not be done again.'
     )
     assert MAY_HAVE_BEEN_DONE in again.text
 

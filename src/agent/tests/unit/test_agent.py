@@ -30,6 +30,7 @@ from marcel_agent.agent import (
     member_id,
     spent_its_own_limit,
 )
+from marcel_agent.at_the_limit import GO_ON, stopped_at
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member
@@ -107,9 +108,18 @@ async def test_a_message_that_runs_away_is_stopped_at_the_per_message_limit() ->
     settings = Settings(max_usd_per_turn=Decimal('0.10'))
     agent = build_agent(settings, memory_store=InMemoryMemoryStore(), toolsets=[])
 
-    # The cap is checked before each model request, so the message is stopped partway through its steps.
-    with agent.override(model=cached_steps(20)), pytest.raises(SpendLimitExceeded, match="Budget 'turn' "):
-        await agent.run('Hi', deps=ANN)
+    # The cap is checked before each model request, so the message is stopped partway through its steps, and Marcel
+    # asks whether to go on (MAR-226).
+    with agent.override(model=cached_steps(20)):
+        stopped = await agent.run('Hi', deps=ANN)
+
+    assert isinstance(stopped.output, DeferredToolRequests)
+    assert [call.tool_name for call in stopped.output.approvals] == [GO_ON]
+    assert stopped_at(stopped.all_messages()) == 'turn'
+    steps = [
+        call for message in stopped.all_messages() if isinstance(message, ModelResponse) for call in message.tool_calls
+    ]
+    assert 1 < len(steps) < 20
 
 
 async def test_a_member_with_no_budget_left_is_stopped_before_the_model_is_called() -> None:
@@ -129,13 +139,13 @@ async def test_a_job_is_stopped_at_its_own_smaller_limit_and_a_message_is_not() 
 
     with agent.override(model=cached_steps(20)):
         assert (await agent.run('Hi', deps=ANN)).output == 'Done'
-    with (
-        agent.override(model=cached_steps(20, tool='current_time')),
-        pytest.raises(SpendLimitExceeded, match="Budget 'turn' ") as stopped,
-    ):
-        await agent.run('Hi', deps=replace(ANN, unattended=True))
+    with agent.override(model=cached_steps(20, tool='current_time')):
+        stopped = await agent.run('Hi', deps=replace(ANN, unattended=True))
 
-    assert spent_its_own_limit(stopped.value)
+    # Nobody is there to ask (MAR-226).
+    assert stopped_at(stopped.all_messages()) == 'turn'
+    assert isinstance(stopped.output, str)
+    assert stopped.output.startswith('I stopped before I was done: this job reached the most that one job may spend.')
 
 
 async def test_a_job_spends_the_daily_limit_of_its_own_member_and_of_nobody_else() -> None:

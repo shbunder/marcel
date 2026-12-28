@@ -26,6 +26,10 @@ It has no key from Apple, so it sends no notification. Each one it would send is
 folder instead, one line of JSON each: the phone's push address, its title and its text (MAR-306). To see it arrive on
 a simulator, hand it to `xcrun simctl push`.
 
+"Work on it" starts a long piece of work: twenty steps of three seconds each. With --seconds-per-message 10 it reaches
+that limit after its third step, keeps what it did and asks with a card whether to go on (MAR-226); a yes gives it ten
+seconds more, from where it was.
+
 A second phone or simulator pairs as Tess too, with the owner's own command on its folder (MAR-306):
 
     MARCEL_DATA_DIR=<its folder> MARCEL_PUBLIC_URL=http://127.0.0.1:7466 \\
@@ -65,6 +69,7 @@ from marcel_agent.files import MEMBERS
 from marcel_agent.job_runs import JobNotePart
 from marcel_agent.main import assemble
 from marcel_agent.members import pairing_link
+from marcel_agent.outside import this_turn
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, PushAddress
 from marcel_agent.summaries import writes_its_own
@@ -99,6 +104,12 @@ FIND_OR_TEXT = re.compile(r'^(Find|Text) (\w+) ?(.*)$')
 a message to them (MAR-231)."""
 
 
+WORK = 'Work on it'
+"""A message that starts a long piece of work (MAR-226)."""
+WORK_STEPS = 20
+STEP_SECONDS = 3.0
+
+
 class HeldBack(ScriptedModel):
     """The scripted model, whose answers wait while a file says so."""
 
@@ -127,6 +138,10 @@ class HeldBack(ScriptedModel):
             if isinstance(text, str) and (found := FIND_OR_TEXT.match(text)):
                 yield _ask('phone_contacts', {'name': found[2]})
                 return
+        if (work := _work_step(messages)) is not None:
+            await asyncio.sleep(STEP_SECONDS)
+            yield work
+            return
         if (step := _mail_step(messages, self._sent)) is not None:
             yield step
             return
@@ -145,6 +160,18 @@ class HeldBack(ScriptedModel):
             return said >= int(self._file.read_text() or 0)
         except FileNotFoundError:
             return False
+
+
+def _work_step(messages: list[ModelMessage]) -> str | DeltaToolCalls | None:
+    """The next step of "Work on it": the time, until twenty steps are done. None when the member's last message was no
+    such message."""
+    turn = this_turn(messages)
+    typed = [part.content for part in turn[0].parts if isinstance(part, UserPromptPart)]
+    if not (typed and typed[-1] == WORK):
+        return None
+    done = [part for message in turn for part in message.parts if isinstance(part, ToolReturnPart)]
+    steps = [part for part in done if part.tool_name == 'current_time']
+    return _ask('current_time', {}) if len(steps) < WORK_STEPS else f'Done: all {WORK_STEPS} steps.'
 
 
 def _mail_step(messages: list[ModelMessage], sent: Path) -> str | DeltaToolCalls | None:
@@ -227,9 +254,12 @@ class Recorded:
         return Outcome.SENT
 
 
-def start(folder: Path, *, port: int, connection: str | None = None) -> tuple[FastAPI, str]:
+def start(
+    folder: Path, *, port: int, connection: str | None = None, seconds_per_message: float = 900
+) -> tuple[FastAPI, str]:
     """The backend, with its data in `folder`, and the link that pairs the app with it as Tess. `connection`: the
-    address of the made-up family's service, which it then has as the family's connection service."""
+    address of the made-up family's service, which it then has as the family's connection service.
+    `seconds_per_message`: how long one message may take."""
     family = folder / 'family.json'
     if family.exists():
         raise FileExistsError(f'{family} holds a family already. The stand-in backend starts in an empty folder.')
@@ -245,6 +275,7 @@ def start(folder: Path, *, port: int, connection: str | None = None) -> tuple[Fa
         job_model='test',
         fallback_model='none',
         public_url=address,
+        max_seconds_per_turn=seconds_per_message,
     )
     services = (
         () if connection is None else (KitService(connection, service=MADE_UP_FAMILY, proofs=Proofs.in_folder(folder)),)
@@ -277,6 +308,9 @@ def main(argv: Sequence[str] | None = None, *, serve: Callable[..., object] = uv
     parser.add_argument(
         '--made-up-family', action='store_true', help="with the kit's made-up family as a connection that asks first"
     )
+    parser.add_argument(
+        '--seconds-per-message', type=float, default=900, help='how long one message may take (MAR-226)'
+    )
     args = parser.parse_args(argv)
     if args.add_note is not None:
         if not args.folder:
@@ -287,7 +321,12 @@ def main(argv: Sequence[str] | None = None, *, serve: Callable[..., object] = uv
         nullcontext(Path(args.folder)) if args.folder else own_folder('marcel-stand-in-') as folder,
         made_up_family(folder) if args.made_up_family else nullcontext() as family,
     ):
-        app, link = start(folder, port=args.port, connection=None if family is None else family.address)
+        app, link = start(
+            folder,
+            port=args.port,
+            connection=None if family is None else family.address,
+            seconds_per_message=args.seconds_per_message,
+        )
         sys.stdout.write(f'Pair the app with: {link}\nIts data is in {folder}\n')
         sys.stdout.flush()
         serve(app, host=HOST, port=args.port)
