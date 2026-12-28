@@ -46,6 +46,11 @@ public protocol ChatTransport: Sendable {
     func held() -> Conversation?
     /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
     func forget()
+    /// The backend's live stream of changes while the app is open (MAR-160, ADR-026 point 8): the number of the newest
+    /// change to the member's conversation, once on connecting and again each time it moves. It carries no messages:
+    /// the app loads the conversation for those. Ends when the connection ends; throws `signedOut` for a token taken
+    /// back. Nil for a transport with no live stream.
+    func liveChanges() -> AsyncThrowingStream<Int, Error>?
 }
 
 extension ChatTransport {
@@ -57,6 +62,7 @@ extension ChatTransport {
     public func held() -> Conversation? { nil }
     public func forget() {}
     public func stopTurn() async {}
+    public func liveChanges() -> AsyncThrowingStream<Int, Error>? { nil }
 }
 
 /// A transport that can also say what changed in the conversation after a mark, for the phone's copy (ADR-026).
