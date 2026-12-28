@@ -54,13 +54,10 @@ from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
 
-LARGEST_WORDS = 4 * 1024 * 1024
-"""The most bytes the words of one request may bring (MAR-203). The app sets no limit to a message, so this is what the
-largest model window holds: a million tokens, about four million letters. A longer message could not be answered."""
-
 LARGEST_BODY = 40 * 1024 * 1024
 """The most bytes one request may bring (MAR-203): the words, and the photos and files a message may carry (MAR-242),
-which come written as text, a third larger than they are. Together about 37 MB."""
+which come written as text, a third larger than they are. Together about 37 MB. Each has its own limit as well:
+`attachments.LARGEST_WORDS` for the words (MAR-343), `attachments.LARGEST_FILE` for each file."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
