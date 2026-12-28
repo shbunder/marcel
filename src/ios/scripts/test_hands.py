@@ -388,6 +388,19 @@ class Tap(OwnSimulator):
         hands_on(phone, "tap", "'Hi'")
         self.assertEqual(phone.actions(), [["axe", "tap", "-x", "50", "-y", "20", "--udid", UDID]])
 
+    def test_takes_what_is_on_the_sheet_in_front_as_voiceover_does_not_what_lies_under_it(self):
+        # AXe lists what lies under a sheet too; VoiceOver reads only the sheet, which starts at iOS's "dismiss popup".
+        field = "Message to Marcel"
+        under_a_sheet = [node("Application", "Marcel", children=[
+            node("Group", "dismiss popup"),
+            node("TextField", field, frame=(0, 740, 402, 44)),
+            node("Group", "dismiss popup"),
+            node("TextField", field, frame=(0, 780, 402, 44)),
+        ])]
+        phone = Phone(under_a_sheet)
+        hands_on(phone, "tap", field)
+        self.assertEqual(phone.actions(), [["axe", "tap", "-x", "201", "-y", "802", "--udid", UDID]])
+
     def test_does_not_guess_between_two_labels_that_contain_the_words(self):
         phone = Phone(ALERT)
         _, err, code = hands_on(phone, "tap", "Al", "--timeout", "0")

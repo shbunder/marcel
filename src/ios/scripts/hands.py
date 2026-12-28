@@ -186,8 +186,20 @@ class Phone:
             waited += LOOK_EVERY
 
 
+SHEET_STARTS = "dismiss popup"
+"""What iOS puts in front of a sheet. AXe lists what lies under the sheet too; VoiceOver reads only what comes after it."""
+
+
+def in_front(elements: list[Element]) -> list[Element]:
+    """What VoiceOver can reach: with a sheet up, only what is on it."""
+    starts = [at for at, element in enumerate(elements) if element.kind == "Group" and element.label == SHEET_STARTS]
+    return elements[starts[-1] + 1:] if starts else elements
+
+
 def by_name(elements: list[Element], words: str) -> Optional[Element]:
-    """The element called exactly this, or else the one element whose label or value contains it."""
+    """The element called exactly this, or else the one element whose label or value contains it. With a sheet up, only
+    what is on the sheet, as VoiceOver reads it."""
+    elements = in_front(elements)
     exact = [element for element in elements if element.called(words)]
     if exact:
         return exact[0]
