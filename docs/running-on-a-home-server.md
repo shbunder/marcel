@@ -519,6 +519,16 @@ make rollback DESPITE_DATA_CHANGE=yes
 Changes to the family since that copy are then lost. If a phone was cut off or a member removed since, do that
 again at once, because the copy lets the old phone in.
 
+**Which commits are proven** is written in `~/.local/state/marcel/proofs.json` (under `$XDG_STATE_HOME` when
+that is set; `MARCEL_PROOFS` names another file), for every copy of the repository on this computer, under the
+address of the repository's origin. `make prove` writes it, in whatever folder Kairos proves in, and
+`make deploy-prod` reads it here: the two folders need not be the same. Each copy also keeps its own last proof
+in `.git/marcel-proven.json`, which `make promote` reads. A proof from before 28 December 2026 was written only
+there; it counts as soon as `make prove` or `make promote` has run once more in that folder, also when it has
+nothing to do. If `proofs.json` cannot be read, `make deploy-prod` refuses every version and `make prove` proves
+nothing, until you repair it or move it away. Never write a commit in it by hand: only what passed `make prove`
+goes live.
+
 What is live is written in `docker-compose.override.yml` and `.marcel-live/`, in the same folder. Git ignores
 both. Because of the first, every `docker compose` command on this page keeps to the version that is live. After
 a change to `.env.local`, `docker compose up -d marcel-agent` still works, and `--build` builds nothing.
@@ -531,14 +541,17 @@ started from:
 
 1. If `docker volume ls` shows `marcel-data`, do [Moving from the Docker volume](#moving-from-the-docker-volume)
    first.
-2. Run `git pull`. The version before keeps the settings it runs with, also if `.env` changes now.
+2. Run `git checkout main`, then `git pull`. A folder on one commit of its own (`git status` says "HEAD
+   detached at ...", as after installing one particular commit) cannot pull until it is back on main. The
+   version before keeps the settings it runs with, also if `.env` changes now.
 3. Look in `.env.local` for `MARCEL_CONNECTIONS`. A version after 20 December 2026 does not start while it has a
    value: put a `#` before it, and name the one service in `MARCEL_CONNECTIONS_URL` and
    `MARCEL_CONNECTIONS_SERVICE`. If you forget, step 1 above stops the deploy and nothing changes.
 4. If you set `MARCEL_DATA_FOLDER` or `MARCEL_BACKUP_FOLDER` when you started Marcel, set them in this shell too.
    Without them the command refuses.
-5. Run `make deploy-prod`. If it says the commit is not proven or has no image, run `make prove` and
-   `make promote`, or `make image`, in this same folder.
+5. Run `make deploy-prod`. If it says the commit is not proven, it has not passed `make prove` on this computer
+   yet: wait for Kairos to prove and promote it, or run `make prove` and `make promote` yourself in the folder
+   Kairos works in. If it has no image, run `make image COMMIT=...`.
 
 From an image of before 24 December 2026 it shows two changes to the data, both in `family.json`. So if this
 first move fails, it does not go back by itself: follow the message.

@@ -5,9 +5,11 @@ Marcel is started from. No step of the flow and no session runs these:
     make deploy-prod COMMIT=1a2b3c4d    this commit on main
     make rollback                       the version that was live before
 
-Only a commit that is on main and passed `make prove` goes live, with the image `make promote` built. Nothing is
-built or tested again. First the family's data is copied, and the copy is checked. Afterwards the new version
-must answer, name its commit in its log, and read every member in family.json. If not, the one before is put back.
+Only a commit that is on main and passed `make prove` on this computer goes live, with the image `make promote`
+built. The proof is read from the computer's record (factory/prove.py), not from this folder: Kairos proves in
+another copy of the repository. Nothing is built or tested again. First the family's data is copied, and the
+copy is checked. Afterwards the new version must answer, name its commit in its log, and read every member in
+family.json. If not, the one before is put back.
 
 Going back does not undo a change to the data. Such a change has a line in src/agent/data-changes.md. It is said
 beforehand, and going back over it is the owner's decision: it never happens by itself, and by hand only with
@@ -50,7 +52,7 @@ from factory.deploying import (
     say,
 )
 from factory.image import NAME, NEWEST
-from factory.prove import all_proven
+from factory.prove import UnreadableProofsError, all_proven, proofs_file
 
 LIVE = 'marcel-agent-live'
 SERVICE = 'marcel-agent'
@@ -258,8 +260,15 @@ def _commit_to_deploy(live: Live, asked: str | None) -> str:
         if not git_agrees(live.folder, 'merge-base', '--is-ancestor', commit, main):
             raise DeployError(f'{asked} is not on main. Only what is on main goes live.')
     short = commit[:8]
-    if commit not in all_proven(Path(git(live.folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'))):
-        raise DeployError(f'{short} did not pass `make prove` in this repository. Only a proven commit goes live.')
+    try:
+        proven = all_proven(Path(git(live.folder, 'rev-parse', '--path-format=absolute', '--git-common-dir')))
+    except UnreadableProofsError as error:
+        raise DeployError(f'{error} Only a proven commit goes live, so none does until it is repaired.') from error
+    if commit not in proven:
+        raise DeployError(
+            f'{short} did not pass `make prove` for this repository on this computer (record: {proofs_file()}). '
+            'Only a proven commit goes live.'
+        )
     if not git_agrees(live.folder, 'cat-file', '-e', f'{commit}:{DATA_CHANGES}'):
         raise DeployError(f'{short} is from before `make deploy-prod`: it cannot say whether it changes the data.')
     return commit
