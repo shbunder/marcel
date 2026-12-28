@@ -73,6 +73,52 @@ final class ConnectionSnapshotTests: XCTestCase {
         }.environment(\.fieldsDrawnStill, true)), named: "SignInForm", variants: [.light, .dark], padding: 0)
     }
 
+    /// A connection's list (KIT-12c, Kairos `design/connection-list-screen`): the calendars with their links, and empty.
+    func testTheListOfCalendars() async throws {
+        let model = await model([Sample.calendars()])
+        let page = try XCTUnwrap(model.listPage("ics_calendar", list: "calendars"))
+        Snapshot.assert(screen(VStack(spacing: 24) {
+            EntryListContent(page: page, back: {}, open: { _ in })
+            WideButton(title: page.addTitle, isMain: true) {}
+        }), named: "EntryList", padding: 0)
+
+        let emptyModel = await self.model([Sample.calendars([])])
+        let empty = try XCTUnwrap(emptyModel.listPage("ics_calendar", list: "calendars"))
+        Snapshot.assert(screen(VStack(spacing: 24) {
+            EntryListContent(page: empty, back: {}, open: { _ in })
+            WideButton(title: empty.addTitle, isMain: true) {}
+        }), named: "EntryListEmpty", variants: [.light], padding: 0)
+    }
+
+    /// The calendar connection's own screen, which leads to the list.
+    func testAConnectionWithAList() async throws {
+        let model = await model([Sample.calendars()])
+        let page = try XCTUnwrap(model.page("ics_calendar"))
+        Snapshot.assert(screen(ConnectionDetailContent(page: page)), named: "ConnectionWithList",
+                        variants: [.light, .dark], padding: 0)
+    }
+
+    /// Adding a calendar, refused; and one calendar, to rename or remove.
+    func testAddingRenamingAndRemoving() async throws {
+        let client = HandConnections()
+        client.listIs([Sample.calendars()])
+        let model = ConnectionsModel(client: client)
+        await model.load()
+        let adding = try XCTUnwrap(model.editor("ics_calendar", list: "calendars"))
+        adding.name = "Old"
+        adding.value = "https://calendar.example/withdrawn.ics"
+        client.changeAnswers(.failure(.refused("The calendar could not be read: it answered 404")))
+        await adding.send()
+        let one = try XCTUnwrap(model.editor("ics_calendar", list: "calendars", entry: Sample.work.id))
+
+        for (name, editor) in [("EntryAdd", adding), ("EntryOne", one)] {
+            Snapshot.assert(screen(VStack(spacing: 24) {
+                EntryEditorContent(editor: editor)
+                EntryEditorButtons(editor: editor) {}
+            }.environment(\.fieldsDrawnStill, true)), named: name, variants: [.light, .dark, .largestText], padding: 0)
+        }
+    }
+
     func testTheWarningColoursAreReadable() {
         for scheme in [ColorScheme.light, .dark] {
             let contrast = ConnectionColors.warningText(scheme).contrast(with: ConnectionColors.warningBackground(scheme))

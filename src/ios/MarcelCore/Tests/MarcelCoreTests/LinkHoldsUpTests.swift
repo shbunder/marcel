@@ -93,6 +93,30 @@ final class LinkHoldsUpTests: XCTestCase {
                                 "\(AssistantError.outOfReach)"])
     }
 
+    func testTheListChangesTakeAnUnreadableKeychainAndTheTunnelAsOutOfReach() async throws {
+        let changes: [EntryChange] = [.add(name: "Work", value: "https://example.org/a.ics"),
+                                      .rename(entry: "work", name: "Office"), .remove(entry: "work")]
+        let server = StubServer()
+        server.on("POST /connections/ics_calendar/lists/calendars/entries", .tunnel(530))
+        server.on("POST /connections/ics_calendar/lists/calendars/entries/work/rename", .tunnel(502))
+        server.on("POST /connections/ics_calendar/lists/calendars/entries/work/remove", .tunnel(524))
+        let tokens = MemoryTokens()
+        try tokens.save("t")
+
+        for (source, label) in [(UnreadableTokens() as any TokenSource, "Keychain"), (tokens, "tunnel")] {
+            let connections = BackendConnections(address: address, tokens: source, session: server.session)
+            for change in changes {
+                do {
+                    _ = try await connections.change("ics_calendar", list: "calendars", change)
+                    XCTFail("\(label) \(change): no error")
+                } catch {
+                    XCTAssertEqual(error as? ConnectionsError, .outOfReach, "\(label) \(change)")
+                }
+            }
+        }
+        XCTAssertEqual(server.requests.count, 3, "an unreadable Keychain sends nothing")
+    }
+
     func testOnlyTheTunnelsStatusesCountAndMarcelAgentsOwn503IsItself() {
         func answer(_ status: Int, _ type: String) -> URLResponse {
             HTTPURLResponse(url: address, statusCode: status, httpVersion: "HTTP/1.1",
