@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import CancellationToken, UsageLimits
 from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -360,19 +361,31 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
 def _stopped_or_took_too_long(
     store: ConversationStore, member_id: str
 ) -> Callable[[RunCancelled], Coroutine[Any, Any, None]]:
-    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), whose turn keeps
-    what was written so far, or by its time limit."""
+    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), or by its time limit
+    (MAR-226). Either keeps what was done and written so far."""
 
     async def cut_short(cancelled: RunCancelled) -> None:
+        hung = await keep_what_was_written(store, member_id, cancelled, hung=isinstance(cancelled, RunTimedOut))
         if isinstance(cancelled, RunTimedOut):
-            _took_too_long(cancelled)
-        await keep_what_was_written(store, member_id, cancelled)
+            raise TookTooLongError(_KEPT_AFTER_TOO_LONG + _broken_off(hung))
 
     return cut_short
 
 
+_KEPT_AFTER_TOO_LONG = 'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.'
+
+
+def _broken_off(steps: Sequence[ToolCallPart]) -> str:
+    """The steps that hung, named as not finished."""
+    if not steps:
+        return ''
+    names = list(dict.fromkeys(step.tool_name.replace('_', ' ') for step in steps))
+    these = 'This step' if len(names) == 1 else 'These steps'
+    return f' {these} did not finish, so it is not known whether they were done: {", ".join(names)}.'
+
+
 def _took_too_long(_: RunCancelled) -> None:
-    """What the app is told when a turn is ended for running out of time.
+    """What the app is told when a side chat's turn is ended for running out of time.
 
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
