@@ -2,13 +2,15 @@
 
 import asyncio
 import contextlib
+import io
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from typing import Any
 
 import pytest
 
 from marcel_kit import gate as the_gate
-from marcel_kit.gate import Gate, Home, HomeNotKnownError, look_up, not_public
+from marcel_kit.gate import Gate, Home, HomeNotKnownError, ask_outside, look_up, not_public
 
 pytestmark = pytest.mark.anyio
 
@@ -324,19 +326,54 @@ async def test_a_name_of_the_home_that_cannot_be_found_leaves_it_unknown() -> No
         await Home(['nowhere.test'], look_up=names).addresses()
 
 
+async def test_the_homes_address_is_asked_of_one_checker_and_a_little_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[str, float]] = []
+
+    def opened(url: str, timeout: float) -> io.BytesIO:
+        asked.append((url, timeout))
+        return io.BytesIO(b'8' * 1000)
+
+    monkeypatch.setattr(the_gate.urllib.request, 'urlopen', opened)
+
+    assert await ask_outside() == '8' * 100
+    assert asked == [('https://checkip.amazonaws.com', 15.0)]
+
+
+async def test_a_name_is_looked_up_itself_and_each_address_is_given_once() -> None:
+    assert await look_up('8.8.8.8') == ['8.8.8.8']
+
+
+@pytest.mark.parametrize(('setting', 'named'), [(' us.test, 5.6.7.8 ,', ['us.test', '5.6.7.8']), ('', []), (None, [])])
 def test_the_program_reads_the_familys_setting(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    setting: str | None, named: list[str], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setenv('MARCEL_KIT_HOME', ' us.test, 5.6.7.8 ,')
+    if setting is None:
+        monkeypatch.delenv('MARCEL_KIT_HOME', raising=False)
+    else:
+        monkeypatch.setenv('MARCEL_KIT_HOME', setting)
+    logs: list[dict[str, object]] = []
+    monkeypatch.setattr(the_gate.logging, 'basicConfig', lambda **how: logs.append(how))
     served: list[tuple[list[str], str, int]] = []
 
-    class Stops(Gate):
-        async def serve(self, host: str, port: int) -> asyncio.Server:
-            served.append((list(self.home.named), host, port))
+    class Standing:
+        async def __aenter__(self) -> 'Standing':
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            pass
+
+        async def serve_forever(self) -> None:
             raise KeyboardInterrupt
+
+    class Stops(Gate):
+        async def serve(self, host: str, port: int) -> Any:
+            served.append((list(self.home.named), host, port))
+            return Standing()
 
     monkeypatch.setattr(the_gate, 'Gate', Stops)
     with caplog.at_level(logging.INFO), pytest.raises(KeyboardInterrupt):
         the_gate.main()
 
-    assert served == [(['us.test', '5.6.7.8'], '0.0.0.0', 3128)]
+    assert served == [(named, '0.0.0.0', 3128)]
+    assert logs == [{'level': logging.INFO, 'format': '%(levelname)s %(name)s: %(message)s'}]
+    assert 'The gate stands at port 3128' in caplog.messages

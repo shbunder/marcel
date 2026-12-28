@@ -392,8 +392,8 @@ only when you ask for them.
    ```
 
 The gate also refuses your home's own public address, because your router answers there. It asks for that address at
-`https://checkip.amazonaws.com`, every hour, and opens nothing until it knows it. If your address never changes, write
-it in `settings.env` as `MARCEL_KIT_HOME`, and it asks nobody.
+`https://checkip.amazonaws.com`, every ten minutes while pages are opened, and opens nothing until it knows it. If your
+address never changes, write it in `settings.env` as `MARCEL_KIT_HOME`, and it asks nobody.
 
 Docker 28 or newer is needed, for networks the server itself has no address on.
 
