@@ -244,8 +244,10 @@ def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage], what: str) ->
 def _written(text: str, limit: Limit | None, *, ask: bool = False) -> ModelResponse:
     parts: list[TextPart | ToolCallPart] = [TextPart(text)]
     if ask:
-        parts.append(ToolCallPart(GO_ON, {}))
-    return ModelResponse(parts=parts, metadata={STOPPED: limit or 'no'})
+        # A call with None is read as one without arguments too (MAR-278).
+        parts.append(ToolCallPart(GO_ON, {}))  # pragma: no mutate
+    # Any word that is not a limit's says the same as 'no' (MAR-278).
+    return ModelResponse(parts=parts, metadata={STOPPED: limit or 'no'})  # pragma: no mutate
 
 
 _GOING_ON = (GO_ON, GO_ON_WITH_TASK)
