@@ -315,6 +315,8 @@ def _belonging_problems(name: str, meta: dict[str, Any], groups: dict[Any, dict[
 
 def _reader_problems(meta: dict[str, Any], hints: dict[str, Any]) -> list[str]:
     problems = [] if hints.get('destructiveHint') is False else ['only reads, so destructiveHint must be false']
+    # Sent only by a tool that declares it.
+    problems += rules.flag_problems(meta, 'marcel/ownSource') if 'marcel/ownSource' in meta else []
     if any(key in meta for key in QUESTION):
         problems.append('only reads, so it must not carry marcel/asks, marcel/button or marcel/mayStand')
     return problems
@@ -329,6 +331,8 @@ def _writer_problems(meta: dict[str, Any], arguments: set[str]) -> list[str]:
     problems += rules.flag_problems(meta, 'marcel/mayStand')
     if meta.get('marcel/startsLoaded') is True:
         problems.append('changes something, and only a reading tool may start loaded')
+    if 'marcel/ownSource' in meta:
+        problems.append(rules.WRITES_NO_OWN_SOURCE)
     return problems
 
 

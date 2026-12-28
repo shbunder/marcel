@@ -26,12 +26,17 @@ def is_outside(part: object) -> bool:
 def read_outside_this_turn(messages: Sequence[ModelMessage]) -> bool:
     """Whether this turn read content from outside the family. The turn starts at the member's last message, which a
     resumed turn carries too, so a question answered by the member does not end the rule."""
+    return any(is_outside(part) for message in this_turn(messages) for part in message.parts)
+
+
+def this_turn(messages: Sequence[ModelMessage]) -> list[ModelMessage]:
+    """The messages of the turn under way, in order, from the member's last message on."""
+    latest_first = []
     for message in reversed(messages):
-        if any(is_outside(part) for part in message.parts):
-            return True
+        latest_first.append(message)
         if starts_a_turn(message):
-            return False
-    return False
+            break
+    return latest_first[::-1]
 
 
 def starts_a_turn(message: ModelMessage) -> bool:

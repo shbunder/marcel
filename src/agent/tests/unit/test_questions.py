@@ -118,6 +118,20 @@ def test_marcels_own_tools_ask_in_marcels_own_words() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ('tool', 'says', 'button'),
+    [
+        ('phone_contacts', 'Look in your contacts?', 'Look'),
+        ('schedule_job', 'Make this job, which runs later on its own?', 'Make it'),
+    ],
+)
+def test_contacts_and_new_jobs_ask_in_plain_words_too(tool: str, says: str, button: str) -> None:
+    """MAR-322: both ask after outside content now."""
+    card = own_card(tool, {'what': 'x'})
+
+    assert (card['says'], card['button']) == ([{'words': says}], button)
+
+
 def test_a_tool_nobody_put_in_words_is_named_as_a_value() -> None:
     assert own_card('mail_search', {'words': 'invoice'}) == {
         'says': [{'words': 'Use '}, {'value': 'mail_search'}, {'words': ' now?'}],

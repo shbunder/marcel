@@ -79,10 +79,34 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
   `<` or `>`. The default is Marcel.
 - `--tone` is how their assistant speaks to them: `plain` (clear and to the point, the
   default), `warm` (kind and encouraging) or `playful` (light, with a touch of humour).
+- `--web off` keeps Marcel from using the web for that member (see [The web](#the-web)).
 - You don't need to restart marcel-agent.
 - `MARCEL_PUBLIC_URL` in `.env.local` must hold the address phones reach Marcel at, starting with
   `https://`, for example `https://marcel.example.org`, because the pairing link is built from it. If
   you add it while Marcel is running, run `docker compose up -d` before you add a member.
+
+## The web
+
+When the model is Claude at Anthropic, Marcel can search the web and read a page or PDF. Anthropic does the
+searching and fetches the pages: nothing on your home network is reached, and your server opens no page itself.
+Each use is a short call of its own to the conversation's model. That call sees the question Marcel asks, and none
+of the member's notes, files or conversation.
+
+- **On for everyone** unless you switch it off for a member, for example a child:
+
+  ```sh
+  docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change cas --web off
+  ```
+
+  `--web on` puts it back. It holds from their next message. `list` shows who has the web off.
+- **Asking first.** After one search or page, every further one in the same message asks the member first, and so does
+  writing a note. The same goes after Marcel has read a mail or anything else from outside.
+- **Links.** Marcel reads only a link the member typed themselves, or one a search found. For a link in a mail, the
+  member pastes it. A job reads only what a search found.
+- **Limits.** One message uses the web at most 5 times. One use makes at most 3 searches or reads one page, of which
+  about 25,000 tokens are read. Anthropic does not hold a PDF to that size.
+- **Cost.** $10 per 1,000 searches, and the text at the model's normal price. Both count in the limit of one message
+  and in the member's daily limit.
 
 ## Side chats and their model
 
@@ -129,7 +153,7 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members r
   their assistant's name and tone.
 - `relink` disconnects that member's phone immediately and prints a new pairing link, also as a
   QR code to scan. Use it when a phone is lost or replaced, or when a link expired before it was used.
-- `change` sets a member's role (`--role`), daily limit (`--daily-budget`), or takes the limit
+- `change` sets a member's role (`--role`), daily limit (`--daily-budget`), use of the web (`--web`), or takes the limit
   away (`--no-daily-limit`), and renames their assistant (`--assistant-name`) or changes its
   tone (`--tone`). Options you leave out keep their value. You cannot change the role of the only owner.
   A new name reaches the assistant with the member's next message, and the app shows it the
@@ -189,7 +213,7 @@ Contents:
 
 | File | What |
 |---|---|
-| `family.json` | Members, roles, daily limits, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (in the app's Settings, or `PATCH /assistant`) |
+| `family.json` | Members, roles, daily limits, who has the web off, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (in the app's Settings, or `PATCH /assistant`) |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite.split` | Every member's conversation and side chats as they were kept before 2026-12-15, in one database for all members, `conversations.sqlite`. At the first start after the update each member's part is moved into their own database (below), checked to be whole, and this file is renamed, so the move is done once. Not used after that, and not in the nightly backup. Delete it once the members' conversations are there in the app |
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
@@ -667,7 +691,7 @@ repository:
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
 The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
-marked `jobs`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+marked `jobs`, and what was looked up on the web on another, marked `web`. It prints the number of answers, the tokens by how they are billed, how often the prompt
 cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
@@ -680,7 +704,7 @@ Below that it counts the gaps between each member's messages over the whole log:
 conversation is read in again at full price. A cache that lives an hour would also cover the middle
 column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
 not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
-approval. Jobs are left out. The log does not tell side chats from the main
+approval. Jobs and looks on the web are left out. The log does not tell side chats from the main
 conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command

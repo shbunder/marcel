@@ -156,6 +156,8 @@ def meta(connector: Connector, tool: Declared) -> dict[str, Any]:
         'marcel/for': connector.for_,
         'marcel/startsLoaded': tool.starts_loaded,
     }
+    if tool.own_source:
+        added['marcel/ownSource'] = True
     if tool.kind == 'writes':
         added |= {'marcel/asks': tool.asks, 'marcel/button': tool.button, 'marcel/mayStand': tool.may_stand}
     return added

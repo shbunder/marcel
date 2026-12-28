@@ -76,6 +76,8 @@ MARCELS_OWN_QUESTIONS: Mapping[str, tuple[str, str]] = {
     'delete_memory': ('Take this out of your memory?', 'Take it out'),
     'phone_location': ('Look where this phone is?', 'Look'),
     'phone_calendar': ('Look in your calendar and reminders?', 'Look'),
+    'phone_contacts': ('Look in your contacts?', 'Look'),
+    'schedule_job': ('Make this job, which runs later on its own?', 'Make it'),
 }
 """Marcel's own words for the questions of its own tools, which ask only after a turn read a mail or a page (SAFE-1).
 Which tools ask is decided where they are asked about (agent.py), not here: one not in this list gets `_ANY`."""

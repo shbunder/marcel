@@ -113,6 +113,8 @@ class Member:
     pairing: Pairing | None = None
     # What this member calls their own assistant, and how it speaks to them (ADR-018).
     assistant: Assistant = Assistant()
+    # Whether Marcel may search the web and read pages for them (WEB-1).
+    web: bool = True
 
 
 class Family:
@@ -258,6 +260,14 @@ class FamilyFile:
             self._write(tuple(changed if other is member else other for other in members))
         return changed
 
+    def switch_web(self, member_id: str, *, on: bool) -> Member:
+        """Whether Marcel may search the web and read pages for this member (WEB-1). Holds from their next message."""
+        with self._changing() as members:
+            member = _named(members, member_id)
+            changed = replace(member, web=on)
+            self._write(tuple(changed if other is member else other for other in members))
+        return changed
+
     def change_assistant(
         self, member_id: str, *, name: str | None = None, tone: str | None = None, avatar: str | None = None
     ) -> Member:
@@ -372,6 +382,13 @@ def _amount(value: object) -> Decimal:
         raise ValueError(f'the daily limit {value!r} is not an amount') from None
 
 
+def _web(value: object) -> bool:
+    # Checked, not guessed: the word "false" would otherwise switch the web on.
+    if not isinstance(value, bool):
+        raise ValueError(f'web is {value!r}, and must be true or false')
+    return value
+
+
 def _pairing(waiting: Any) -> Pairing:
     try:
         return Pairing(waiting['code_sha256'], datetime.fromisoformat(waiting['expires']))
@@ -391,6 +408,7 @@ def _member_from_record(record: dict[str, Any]) -> Member:
         pairing=None if waiting is None else _pairing(waiting),
         # A family file from before assistants had names: each member's is Marcel, in a plain tone.
         assistant=_assistant_from(record.get('assistant') or {}),
+        web=_web(record.get('web', True)),
     )
 
 
@@ -410,6 +428,7 @@ def _record_from_member(member: Member) -> dict[str, Any]:
             'tone': member.assistant.tone,
             'avatar': member.assistant.avatar,
         },
+        'web': member.web,
     }
 
 

@@ -74,8 +74,22 @@ call the client a "connector". In the kit, a connector is what the member connec
 A read-only tool runs immediately. When a tool changes something, Marcel first asks the member, using the
 question and button text that you provide. A tool marked `open_world` reaches outside the family (a website,
 or mail from outside it). Once a turn has had a result or an error from such a tool, Marcel asks the member first
-for the rest of that turn before it writes memory, looks at the phone's location or calendar, or uses another
-`open_world` tool. A tool that changes something still asks with its own question and button.
+for the rest of that turn before it writes memory, reads the phone's data (location, calendar, contacts), makes a
+new job, searches or reads the web, or uses another `open_world` tool. In a job nobody can say yes, so there that
+step does not run. A tool that changes something still asks with its own question and button.
+
+A tool that reads only what is the member's own, such as their mail or calendar, can say so with
+`own_source=True`. Marcel then reads it without asking, also after outside content and in a job:
+
+```python
+@mail.tool(read_only=True, summary='I read the mail in your inbox', open_world=True, own_source=True)
+```
+
+- Keep `open_world=True` when others can write what is in it, as with mail or a shared calendar. What the tool
+  gives still counts as outside content for the steps after it.
+- Never declare it on a tool that opens an address or searches a place the AI picks: a web page, a web search,
+  a link in a mail. Such a request can carry private text out.
+- Only a read-only tool can have it. The kit refuses it on one that changes something.
 
 ```python
 from pathlib import Path

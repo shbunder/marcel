@@ -9,12 +9,24 @@ from typing import Any
 
 import pytest
 from httpx2 import Response
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
+from pydantic_ai.capabilities import Toolset
+from pydantic_ai.messages import (
+    INTERRUPTED_TOOL_RETURN_CONTENT,
+    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolKind,
+    ToolReturnPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent import sent_before
+from marcel_agent.agent import MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.sent_before import FINGERPRINTS
 from tests.support import app_driver
@@ -218,6 +230,18 @@ def test_the_same_yes_twice_sends_one_mail(marcel: AppDriver) -> None:
     assert again.text == first.text
 
 
+def test_the_same_no_twice_gets_the_reply_there_already_is(marcel: AppDriver) -> None:
+    """A no carries no message and is not kept as a yes is: only its run id tells that it was had before."""
+    no = _answer_body(marcel.ask_marcel_to_send_a_mail('ann'), {'approved': False})
+
+    first = _post(marcel, MAIN, no)
+    again = _post(marcel, MAIN, no)
+
+    assert events_in(first.text)[-1]['type'] == 'RUN_FINISHED'
+    assert (again.status_code, again.text) == (200, first.text)
+    assert marcel.outbox == []
+
+
 async def _breaks(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     """The model's service goes down after the mail went out."""
     raise RuntimeError('the model went away')
@@ -278,7 +302,11 @@ def test_a_yes_whose_turn_failed_after_the_mail_went_out_is_not_carried_out_agai
 
     assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
     assert len(marcel.outbox) == 1
-    assert MAY_HAVE_BEEN_DONE in failed.text
+    # Not "try again": the mail did go out.
+    assert events_in(failed.text)[-1]['message'] == (
+        "Something went wrong on Marcel's side, so this was not finished. "
+        'What you said yes to may have been done, and it will not be done again.'
+    )
     assert MAY_HAVE_BEEN_DONE in again.text
 
 
@@ -306,7 +334,10 @@ def test_a_yes_whose_turn_took_too_long_after_the_mail_went_out_is_not_carried_o
 
     assert events_in(stuck.text)[-1]['type'] == 'RUN_ERROR'
     assert len(marcel.outbox) == 1
-    assert MAY_HAVE_BEEN_DONE in stuck.text
+    # Said once: the sentence about the time says it already.
+    assert events_in(stuck.text)[-1]['message'] == (
+        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
+    )
     assert MAY_HAVE_BEEN_DONE in again.text
 
 
@@ -394,6 +425,74 @@ def test_a_question_typed_past_is_still_told_as_not_done_on_the_turn_after(marce
     assert not any(MAY_HAVE_BEEN_DONE in content or 'interrupted before' in content for content in told), told
 
 
+def test_a_yes_that_failed_is_still_told_as_maybe_done_on_the_turn_after(marcel: AppDriver) -> None:
+    """By then the library's own words stand in the conversation, and the yes is looked up again by the call's id."""
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    with marcel.agent.override(model=BROKEN):
+        _yes(marcel, question)
+    marcel.say('ann', 'Other')
+
+    marcel.say('ann', 'What is the weather')
+
+    told = _tool_returns_told(marcel)
+    assert any(MAY_HAVE_BEEN_DONE in content for content in told), told
+    assert not any(NOT_DONE in content or INTERRUPTED_TOOL_RETURN_CONTENT in content for content in told), told
+
+
+RESERVES_A_TABLE = ToolKind('marcel_tests', 'reserves_a_table')
+
+
+def test_the_model_is_sent_a_closing_return_that_belongs_to_the_open_call_and_is_marked_as_made_up(
+    settings: Settings,
+) -> None:
+    """All of the call it closes, not only the words: its tool, its kind and its moment. Marked as cut off, so it does
+    not pass for a success, and as made up, so it does not pass for what a tool sent."""
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain(requires_approval=True, tool_kind=RESERVES_A_TABLE)
+    def reserve_table() -> str:
+        """Reserve a table."""
+        return 'reserved'  # pragma: no cover
+
+    with start_marcel(settings, connections=[Toolset(tools)]) as marcel:
+        with marcel.agent.override(model=TestModel(call_tools=['reserve_table'])):
+            _post(marcel, MAIN, turn_body('Reserve a table'))
+        marcel.say('ann', 'Never mind')
+
+    sent = marcel.model.sent[-1][1]
+    [(response, call)] = [
+        (message, part)
+        for message in sent
+        if isinstance(message, ModelResponse)
+        for part in message.parts
+        if isinstance(part, ToolCallPart)
+    ]
+    [closing] = [part for message in sent for part in message.parts if isinstance(part, ToolReturnPart)]
+    assert (closing.tool_name, closing.tool_call_id) == ('reserve_table', call.tool_call_id)
+    assert closing.tool_kind == RESERVES_A_TABLE.id
+    assert closing.timestamp == response.timestamp
+    assert closing.outcome == 'interrupted'
+    assert closing.metadata == {SYNTHESIZED_TOOL_RETURN_METADATA_KEY: True}
+    assert NOT_DONE in str(closing.content)
+
+
+def test_what_a_tool_itself_said_is_not_reworded_even_in_the_words_of_the_library(settings: Settings) -> None:
+    """The tool ran and this is its result: telling the model it was not done would be untrue."""
+    tools = FunctionToolset[MemberDeps]()
+
+    @tools.tool_plain
+    def ask_the_boiler() -> str:
+        """Ask the boiler."""
+        return INTERRUPTED_TOOL_RETURN_CONTENT
+
+    with start_marcel(settings, connections=[Toolset(tools)]) as marcel:
+        with marcel.agent.override(model=TestModel(call_tools=['ask_the_boiler'])):
+            _post(marcel, MAIN, turn_body('How is the boiler?'))
+        marcel.say('ann', 'And now?')
+
+    assert _tool_returns_told(marcel) == [INTERRUPTED_TOOL_RETURN_CONTENT]
+
+
 def test_a_no_after_a_yes_whose_turn_failed_is_refused_and_says_it_may_have_been_done(marcel: AppDriver) -> None:
     question = marcel.ask_marcel_to_send_a_mail('ann')
     with marcel.agent.override(model=BROKEN):
@@ -445,6 +544,26 @@ def test_a_malformed_answer_is_not_kept_as_a_yes_and_a_yes_after_it_is_carried_o
     assert events_in(malformed.text)[-1]['type'] == 'RUN_ERROR'
     assert MAY_HAVE_BEEN_DONE not in malformed.text
     assert (yes.status_code, len(marcel.outbox)) == (200, 1)
+
+
+@pytest.mark.parametrize('malformed_first', [True, False])
+def test_a_yes_beside_a_malformed_answer_is_not_carried_out_and_can_be_said_again(
+    marcel: AppDriver, malformed_first: bool
+) -> None:
+    """The model library ends such a run before it does anything, so nothing may have been done."""
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    both = _yes_body(question)
+    other = {'interruptId': 'int-another-question', 'status': 'resolved', 'payload': {'approved': 'perhaps'}}
+    both['resume'].insert(0 if malformed_first else 1, other)
+
+    with marcel.agent.override(model=TestModel(call_tools=['send_mail'])):
+        refused = _post(marcel, MAIN, both)
+        assert marcel.outbox == []
+        again = _yes(marcel, question)
+
+    told = events_in(refused.text)[-1]
+    assert (told['type'], MAY_HAVE_BEEN_DONE in told['message']) == ('RUN_ERROR', False)
+    assert (again.status_code, len(marcel.outbox)) == (200, 1)
 
 
 def test_a_message_from_before_the_fingerprints_is_known_too(marcel: AppDriver, tmp_path: Path) -> None:

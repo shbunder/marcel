@@ -41,10 +41,18 @@ from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool, WrapperToolset
 from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
-from marcel_agent.agent import ASKS_AFTER_OUTSIDE, ASKS_BY_ITSELF, MARCELS_OWN_TOOLS, TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.agent import (
+    ASKS_AFTER_OUTSIDE,
+    ASKS_BY_ITSELF,
+    MARCELS_OWN_TOOLS,
+    OWN_SOURCE,
+    TAKEN_TOOL_NAMES,
+    MemberDeps,
+)
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
 from marcel_agent.files import write_whole
+from marcel_agent.outside import read_outside_this_turn
 from marcel_agent.proofs import ISSUER, Proofs
 from marcel_agent.questions import QUOTES, Card, declared_card, own_card, written
 
@@ -93,12 +101,14 @@ _BLANK = re.compile(r'\{([^{}]*)\}')
 @dataclass(frozen=True)
 class Declaration:
     """What marcel-agent believes about one tool: whether it only reads, who may have it, and
-    the question and button it asks with, if it declared both."""
+    the question and button it asks with, if it declared both. `own_source`: whether it reads only
+    the member's own source."""
 
     reads: bool
     audience: str = 'everyone'
     asks: str | None = None
     button: str | None = None
+    own_source: bool = False
 
     def offered_to(self, role: Role) -> bool:
         return role in _OFFERED_TO[self.audience]
@@ -130,12 +140,20 @@ def _declared_now(tool: mcp_types.Tool) -> Declaration:
     return _declaration(read_only, tool.meta or {})
 
 
+def _no_own_source(tool: mcp_types.Tool) -> bool:
+    """Whether the service, as it lists the tool now, says that it reaches outside and not only to the member's own."""
+    reaches_outside = tool.annotations is not None and tool.annotations.open_world_hint is True
+    return reaches_outside and not _declared_now(tool).own_source
+
+
 def _declaration(read_only: bool, meta: dict[str, Any]) -> Declaration:
+    reads = read_only and _a_whole_reader(meta)
     return Declaration(
-        reads=read_only and _a_whole_reader(meta),
+        reads=reads,
         audience=_audience(meta.get('marcel/for')),
         asks=_text(meta.get('marcel/asks')),
         button=_text(meta.get('marcel/button')),
+        own_source=reads and meta.get('marcel/ownSource') is True,
     )
 
 
@@ -219,9 +237,10 @@ class _ConnectionService(MCPToolset[MemberDeps]):
 
     async def get_tools(self, ctx: RunContext[MemberDeps]) -> dict[str, ToolsetTool[MemberDeps]]:
         """Only the tools this member may have. The others are not offered, so not even found. Those that call_tool
-        asks about are marked so, for the rule on outside content to leave the asking to them (SAFE-1)."""
+        asks about are marked so, for the rule on outside content to leave the asking to them (SAFE-1), and so are
+        those that read only the member's own source, which that rule does not ask about (MAR-322)."""
         return {
-            name: tool if declared(tool.tool_def).reads else _asks_by_itself(tool)
+            name: _marked(tool, declared(tool.tool_def))
             for name, tool in (await super().get_tools(ctx)).items()
             if declared(tool.tool_def).offered_to(ctx.deps.role)
         }
@@ -232,8 +251,6 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         """The tool's answer. A call that goes wrong once it may have reached the service leaves the turn going:
         the AI is told that nobody knows whether it was done. Marcel never sends it again by itself."""
         self._ask_first(name, tool_args, ctx, declared(tool.tool_def))
-        if not self.client.is_connected():
-            raise ToolFailed(call_not_sent(self._who))
         caller = self._caller()
         refusals = caller.refusals
         try:
@@ -270,8 +287,10 @@ class _ConnectionService(MCPToolset[MemberDeps]):
             raise ApprovalRequired(metadata={**approval, 'card': card})
 
 
-def _asks_by_itself(tool: ToolsetTool[MemberDeps]) -> ToolsetTool[MemberDeps]:
-    marked = {**(tool.tool_def.metadata or {}), ASKS_BY_ITSELF: True}
+def _marked(tool: ToolsetTool[MemberDeps], declaration: Declaration) -> ToolsetTool[MemberDeps]:
+    """The tool with what the rule on outside content must know of it."""
+    marks = {ASKS_BY_ITSELF: not declaration.reads, OWN_SOURCE: declaration.own_source}
+    marked = {**(tool.tool_def.metadata or {}), **marks}
     return dataclasses.replace(tool, tool_def=dataclasses.replace(tool.tool_def, metadata=marked))
 
 
@@ -346,7 +365,8 @@ def _services_card(
         # A tool the service no longer has; asked about like any it never put in words.
         return own_card(name, arguments)
     if declaration.reads:
-        return own_card(name, arguments) if after_outside else None
+        # A read of the member's own source is never asked about (MAR-322); any other read only after outside content.
+        return own_card(name, arguments) if after_outside and not declaration.own_source else None
     return declaration.card(arguments) or own_card(name, arguments)
 
 
@@ -474,8 +494,15 @@ class _Group(_ConnectionService):
     """One group of the service, at the group's own address, built from the copy without connecting.
     The service is opened at the first call."""
 
+    _listed = False
+    """Whether it has given its list in this turn. A connection that is gone after that broke later, at a call
+    or at a next list; one that never gave a list is a service that does not answer."""
+
     def __init__(self, url: str, *, service: str, **settings: Any) -> None:
         super().__init__(url, who=f'{service} service', **settings)
+        # The list is not kept by the library, so each call is judged by what the service says at that moment
+        # (MAR-296). The library only looks whether this is true, so no test can tell False from None. MAR-325.
+        self.cache_tools = False  # pragma: no mutate
         self._url = url
         self._service = service
 
@@ -487,9 +514,13 @@ class _Group(_ConnectionService):
         try:
             # Opened on its own, so the time for the list does not cut short a service that opens slowly.
             await self._ensure_session()
-            # The MCP library needs the list once per session, to check an answer, and would ask for it after
-            # the call, without our limit. Asked for here, a service that hangs on it has not done anything yet.
+            if self._listed and not self.client.is_connected():
+                raise ToolFailed(call_not_sent(self._who))
+            # Asked for before every call. The MCP library needs the list too, to check an answer, and would
+            # ask for it after the call, without our limit. Asked for here, a service that hangs on it has not
+            # done anything yet.
             listed = await self.list_tools()
+            self._listed = True
         except Exception as error:
             if not _by_the_service(error):
                 raise
@@ -500,7 +531,16 @@ class _Group(_ConnectionService):
         if current is None:
             raise ToolFailed(tool_gone(self._service, name))
         self._ask_first(name, tool_args, ctx, _declared_now(current))
+        self._ask_after_outside(current, tool_args, ctx)
         return await super().call_tool(name, tool_args, ctx, tool)
+
+    def _ask_after_outside(
+        self, current: mcp_types.Tool, tool_args: dict[str, Any], ctx: RunContext[MemberDeps]
+    ) -> None:
+        """The rule on outside content went by the copy, which may still call a tool the member's own source when the
+        service no longer does (MAR-322). Asked here then, as that rule asks."""
+        if _no_own_source(current) and not ctx.tool_call_approved and read_outside_this_turn(ctx.messages):
+            raise ApprovalRequired(metadata={UNDECLARED: _every_argument(current.name, tool_args)})
 
 
 def tool_gone(service: str, name: str) -> str:

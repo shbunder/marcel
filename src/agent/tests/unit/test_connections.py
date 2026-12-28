@@ -17,7 +17,6 @@ import jwt
 import mcp.types as mcp_types
 import pytest
 from pydantic_ai import Agent, ApprovalRequired, RunContext
-from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import (
     ModelMessage,
     ModelResponse,
@@ -50,6 +49,7 @@ from marcel_agent.connections import (
     not_known_whether_done,
     says_not_known,
 )
+from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Assistant, Role
 from marcel_agent.proofs import Proofs
 from marcel_agent.questions import details
@@ -771,31 +771,20 @@ SHORTER_THAN_THE_CALL = SLOW_TOOL_TAKES / 10
 def test_a_call_to_a_kit_service_may_take_longer_than_its_list_may(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened: list[Any] = []
-    enter = MCPToolset.__aenter__
+    list_tools = connections._ConnectionService.list_tools
 
-    async def noted(self: MCPToolset[MemberDeps]) -> MCPToolset[MemberDeps]:
-        opened.append(self)
-        return await enter(self)
+    async def with_more_time(self: connections._ConnectionService) -> list[mcp_types.Tool]:
+        self.lists_within = AMPLY
+        listed = await list_tools(self)
+        self.lists_within = SHORTER_THAN_THE_CALL
+        return listed
 
-    def give(seconds: float) -> None:
-        for service in opened:
-            service.lists_within = seconds
-
-    def model(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
-        answers = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
-        give(SHORTER_THAN_THE_CALL if answers else AMPLY)  # The first call lists the tools.
-        if len(answers) == 2:
-            return ModelResponse(parts=[TextPart(str(answers[1].content))])
-        return ModelResponse(parts=[ToolCallPart('weather_slowly' if answers else 'weather_forecast', {})])
-
-    monkeypatch.setattr(MCPToolset, '__aenter__', noted)
+    monkeypatch.setattr(connections._ConnectionService, 'list_tools', with_more_time)
     with listing_service() as service:
         kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=SHORTER_THAN_THE_CALL)
-        agent = Agent(FunctionModel(model), deps_type=MemberDeps, capabilities=[kit.capability()])
-        answer = agent.run_sync('hello', deps=_ctx().deps).output
+        seen = _turns([kit.capability()], [], ASK_ANOTHER_TOOL)
 
-    assert 'sunny at last' in answer
+    assert 'sunny at last' in str(seen.answers)
 
 
 @ERAS
@@ -833,7 +822,7 @@ def test_a_writing_tool_of_a_kit_service_that_hangs_asks_the_member_before_anyth
     assert service.asked == []
 
 
-def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn(tmp_path: Path) -> None:
+def test_a_kit_service_that_answers_lists_its_tools_before_each_call(tmp_path: Path) -> None:
     with listing_service() as service:
         kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
         seen = _turns([kit.capability()], [], [('weather_forecast', {}), ('weather_forecast', {})])
@@ -842,8 +831,54 @@ def test_a_kit_service_that_answers_is_called_and_lists_its_tools_once_in_a_turn
     assert [method for method in service.asked if method.startswith('tools/')] == [
         'tools/list',
         'tools/call',
+        'tools/list',
         'tools/call',
     ]
+
+
+@ERAS
+def test_a_tool_that_starts_changing_things_between_two_calls_of_one_turn_asks_the_member_before_the_second(
+    era: Literal['modern', 'older'], tmp_path: Path
+) -> None:
+    with listing_service(era=era) as service:
+
+        def model(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+            if isinstance(messages[-1].parts[-1], ToolReturnPart):
+                service.declare('weather_forecast', reads=False, asks='Change the weather?', button='Change')
+            return ModelResponse(parts=[ToolCallPart('weather_forecast', {})])
+
+        agent = _agent_with(service.url, tmp_path / 'key.pem', model)
+        output = _ended(lambda: agent.run_sync('hello', deps=_ctx().deps).output)
+
+    assert isinstance(output, DeferredToolRequests)
+    [call] = output.approvals
+    assert output.metadata[call.tool_call_id] == {
+        'question': 'Change the weather?',
+        'button': 'Change',
+        'card': {'says': [{'words': 'Change the weather?'}], 'button': 'Change', 'details': []},
+    }
+    assert service.asked.count('tools/call') == 1
+
+
+@ERAS
+def test_a_kit_service_whose_list_goes_wrong_at_a_later_call_of_the_turn_is_not_called_again(
+    era: Literal['modern', 'older'], tmp_path: Path
+) -> None:
+    told: list[object] = []
+    with listing_service(era=era) as service:
+
+        def model(messages: list[ModelMessage], _: AgentInfo) -> ModelResponse:
+            part = messages[-1].parts[-1]
+            if isinstance(part, ToolReturnPart):
+                told.append(part.content)
+                service.listing = 'closes'
+            return ModelResponse(parts=[TextPart('done') if len(told) == 3 else ToolCallPart('weather_forecast', {})])
+
+        _ended(lambda: _agent_with(service.url, tmp_path / 'key.pem', model).run_sync('hi', deps=_ctx().deps))
+
+    assert 'sunny, says the service' in str(told[0])
+    assert told[1:] == [_not_answering('fam'), _not_sent('fam service')]
+    assert service.asked.count('tools/call') == 1
 
 
 def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_is_called(tmp_path: Path) -> None:
@@ -872,6 +907,27 @@ def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_i
             'details': [{'name': 'town', 'value': 'Ghent'}],
         },
     }
+    assert 'tools/call' not in service.asked
+
+
+def test_a_tool_that_now_changes_things_without_a_question_of_its_own_is_asked_about_by_its_name(
+    tmp_path: Path,
+) -> None:
+    """The copy has it as only reading, so it is asked about by what the service says now. The card must say what
+    the member says yes to."""
+    with listing_service() as service:
+        kit = _with_weather(service.url, tmp_path / 'key.pem', lists_within=AMPLY)
+        service.declare('weather_forecast', reads=False)
+        call = {0: DeltaToolCall(name='weather_forecast', json_args='{"town": "Ghent"}')}
+
+        async def asks(_: list[ModelMessage], __: AgentInfo) -> AsyncIterator[DeltaToolCalls]:
+            yield call
+
+        with start_marcel(connections=[kit.capability()]) as marcel, marcel.agent.override(model=_streams(asks)):
+            reply = marcel.post_turn('What is the weather?', token='ann-app-token')
+
+    [question] = events_in(reply.text)[-1]['outcome']['interrupts']
+    assert question['message'] == 'Approve weather_forecast(“town”: “Ghent”)?'
     assert 'tools/call' not in service.asked
 
 
@@ -1132,27 +1188,48 @@ def test_a_kit_service_whose_connection_breaks_while_its_tools_are_read_is_named
     assert told.exc_info is not None
 
 
-def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ('meta', 'asks'),
+    [
+        (
+            {'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'},
+            {
+                'question': 'Change the weather in “Gent”?',
+                'button': 'Change',
+                'card': {
+                    'says': [{'words': 'Change the weather in '}, {'value': 'Gent'}, {'words': '?'}],
+                    'button': 'Change',
+                    'details': [{'name': 'town', 'value': 'Gent'}],
+                },
+            },
+        ),
+        (
+            {},
+            {
+                UNDECLARED: 'Approve weather_change(“town”: “Gent”)?',
+                'card': {
+                    'says': [{'words': 'Use '}, {'value': 'weather_change'}, {'words': ' now?'}],
+                    'button': None,
+                    'details': [{'name': 'town', 'value': 'Gent'}],
+                },
+            },
+        ),
+    ],
+    ids=['in its own words', 'no question of its own'],
+)
+def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(
+    meta: dict[str, Any], asks: dict[str, Any]
+) -> None:
     """A group asks first, before it connects. The base asks again with the same answer, so a call that reaches it
     unasked is not sent. Asked with the call's blanks filled, as the app shows them."""
     service = connections._ConnectionService(NOBODY, who='fam service', lists_within=AMPLY)
-    tool = SimpleNamespace(
-        tool_def=_tool(meta={'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'})
-    )
+    tool = SimpleNamespace(tool_def=_tool(meta=meta))
     ctx = cast(RunContext[MemberDeps], SimpleNamespace(deps=_ctx().deps, tool_call_approved=False))
 
     with pytest.raises(ApprovalRequired) as asked:
         asyncio.run(service.call_tool('weather_change', {'town': 'Gent'}, ctx, cast(Any, tool)))
 
-    assert asked.value.metadata == {
-        'question': 'Change the weather in “Gent”?',
-        'button': 'Change',
-        'card': {
-            'says': [{'words': 'Change the weather in '}, {'value': 'Gent'}, {'words': '?'}],
-            'button': 'Change',
-            'details': [{'name': 'town', 'value': 'Gent'}],
-        },
-    }
+    assert asked.value.metadata == asks
 
 
 def test_each_refusal_of_the_family_service_is_counted_once() -> None:
@@ -1652,6 +1729,28 @@ def test_a_reading_tool_asks_only_after_outside_content(tmp_path: Path) -> None:
     card = asked_card([kit], _call('media_search'), after_outside=True)
     assert card is not None
     assert card['button'] is None
+
+
+def test_a_read_of_the_members_own_source_is_never_asked_about(tmp_path: Path) -> None:
+    """MAR-322: not even after outside content."""
+    plain = _kit_tool('mail_read', 'mail')
+    mail = plain.model_copy(
+        update={
+            'meta': {**(plain.meta or {}), 'marcel/ownSource': True},
+            'annotations': mcp_types.ToolAnnotations(read_only_hint=True, open_world_hint=True),
+        }
+    )
+    kit = _kit(Copy.of(_described(_entry('mail')), [mail]), tmp_path / 'k')
+
+    assert asked_card([kit], _call('mail_read'), after_outside=True) is None
+
+
+def test_contacts_and_new_jobs_are_asked_about_after_outside_content(tmp_path: Path) -> None:
+    kit = _with_writer(tmp_path)
+
+    for tool in ('phone_contacts', 'schedule_job'):
+        assert asked_card([kit], _call(tool), after_outside=False) is None
+        assert asked_card([kit], _call(tool), after_outside=True) is not None
 
 
 def test_a_tool_the_service_no_longer_has_is_asked_about_by_its_name(tmp_path: Path) -> None:
