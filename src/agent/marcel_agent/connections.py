@@ -1013,7 +1013,7 @@ class OfferConnections(AbstractCapability[MemberDeps]):
             }
             return ToolReturn(_offered_line(found), metadata=card)
 
-        return FunctionToolset([Tool(offer_connection, name=OFFER_CONNECTION)])
+        return FunctionToolset([Tool(offer_connection)])
 
 
 def _offered_line(offered: _Offered) -> str:
