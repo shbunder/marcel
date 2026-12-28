@@ -100,7 +100,7 @@ final class ConversationHistoryTests: XCTestCase {
         let json = """
         {"messages": [
             {"id": "s", "role": "system", "content": "secret"},
-            {"id": "a", "role": "user", "content": [{"type": "text", "text": "a picture"}]},
+            {"id": "a", "role": "user", "content": [{"type": "audio", "source": {"type": "data", "value": ""}}]},
             {"id": "r", "role": "reasoning", "content": "hmm"},
             {"id": "b", "role": "assistant", "content": "Nice."}
         ], "times": {}}

@@ -434,7 +434,8 @@ private final class PagingServer: ConversationServer, @unchecked Sendable {
     func follow() -> AsyncThrowingStream<TurnUpdate, Error> { AsyncThrowingStream { $0.finish() } }
     func seen(_ runId: String) async {}
 
-    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         if let saysWhenSent { say(saysWhenSent) }
         return AsyncThrowingStream { $0.finish() }
     }

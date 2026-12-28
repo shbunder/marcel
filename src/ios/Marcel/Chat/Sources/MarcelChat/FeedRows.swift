@@ -6,10 +6,12 @@ import SwiftUI
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
+    /// Gives the bytes of a photo of the member's message: its own, or fetched from the backend (MAR-242).
+    var bytes: (Attachment) async -> Data? = { $0.data }
 
     var body: some View {
         switch message.author {
-        case .member: UserBubble(text: message.text, look: look)
+        case .member: UserBubble(text: message.text, look: look, attachments: message.attachments, bytes: bytes)
         case .marcel:
             MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
                         stopped: message.stopped, isArriving: message.isArriving)
@@ -22,21 +24,37 @@ struct FeedRow: View {
 struct UserBubble: View {
     var text: String
     var look: MemberLook
+    /// The photos and files sent with it, above its words (MAR-242).
+    var attachments: [Attachment] = []
+    var bytes: (Attachment) async -> Data? = { $0.data }
 
     @State private var sharing = false
 
     var body: some View {
         HStack {
             Spacer(minLength: 64)
-            // The menu sits on the bubble, not the whole row, so its preview is the bubble in its own shape.
-            ChatBubble(text, look: look)
-                .contentShape(.contextMenuPreview, ChatBubbleShape())
-                .modifier(MessageMenu(text: text, sharing: $sharing))
+            VStack(alignment: .trailing, spacing: 6) {
+                if !attachments.isEmpty { SentAttachments(attachments: attachments, bytes: bytes) }
+                // The menu sits on the bubble, not the whole row, so its preview is the bubble in its own shape.
+                if !text.isEmpty || attachments.isEmpty {
+                    ChatBubble(text, look: look)
+                        .contentShape(.contextMenuPreview, ChatBubbleShape())
+                        .modifier(MessageMenu(text: text, sharing: $sharing))
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You said: \(text)")
+        .accessibilityLabel(Self.said(text, attachments))
         .modifier(MessageActions(text: text, share: { sharing = true }))
+    }
+
+    /// What VoiceOver reads: "You said: What does this say?, with Photo and Scan".
+    static func said(_ text: String, _ attachments: [Attachment]) -> String {
+        guard !attachments.isEmpty else { return "You said: \(text)" }
+        let titles = attachments.map(\.title)
+        let with = titles.count == 1 ? titles[0] : titles.dropLast().joined(separator: ", ") + " and " + titles.last!
+        return text.isEmpty ? "You sent \(with)" : "You said: \(text), with \(with)"
     }
 }
 
@@ -161,7 +179,7 @@ struct UnsentRow: View {
     var body: some View {
         let line = FailureLine(message)
         VStack(alignment: .leading, spacing: 8) {
-            UserBubble(text: message.text, look: look)
+            UserBubble(text: message.text, look: look, attachments: message.attachments ?? [])
             Text(line.sentence)
                 .font(.body)
                 .foregroundStyle(Neutral.text(scheme).color)

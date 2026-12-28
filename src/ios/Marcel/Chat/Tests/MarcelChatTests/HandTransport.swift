@@ -7,6 +7,7 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var texts: [String] = []
+    private var files: [[Attachment]] = []
     private var tries: [(id: String, earlier: [String])] = []
     private var turn: AsyncThrowingStream<TurnUpdate, Error>.Continuation?
     private var reply = Reply()
@@ -21,6 +22,13 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     /// Every text sent, in order.
     var sent: [String] { lock.withLock { texts } }
+    /// The photos and files each message was sent with, in order (MAR-242).
+    var sentAttachments: [[Attachment]] { lock.withLock { files } }
+    /// The bytes `attachment(at:)` gives, by address; one not here is refused.
+    var stored: [String: Data] = [:]
+    /// The addresses asked for.
+    private var fetched: [String] = []
+    var fetchedAddresses: [String] { lock.withLock { fetched } }
     /// The id each was sent under, and the ids of the tries before it.
     var sentAs: [(id: String, earlier: [String])] { lock.withLock { tries } }
     /// How often the conversation was loaded.
@@ -130,7 +138,17 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         return furtherBack.intersection(ids)
     }
 
-    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    func attachment(at address: String) async throws -> Data {
+        let data = lock.withLock {
+            fetched.append(address)
+            return stored[address]
+        }
+        guard let data else { throw TransportError.refused(404) }
+        return data
+    }
+
+    func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
         continuation.onTermination = { [weak self] ending in
             guard case .cancelled = ending, let self else { return }
@@ -138,6 +156,7 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         }
         lock.withLock {
             texts.append(text)
+            files.append(attachments)
             tries.append((id, earlier))
             turn = continuation
             turns += 1

@@ -21,9 +21,12 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var jobLines: [String]
     /// The member stopped this reply while it was being written: it is only what was written by then (MAR-259).
     public var stopped: Bool
+    /// The photos and files the member sent with it (MAR-242). Empty for Marcel's messages.
+    public var attachments: [Attachment]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], stopped: Bool = false) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], stopped: Bool = false,
+                attachments: [Attachment] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -32,9 +35,11 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.work = work
         self.jobLines = jobLines
         self.stopped = stopped
+        self.attachments = attachments
     }
 
-    /// A copy kept on the phone before replies could be stopped has no `stopped`: none of its replies was.
+    /// A copy kept on the phone before replies could be stopped has no `stopped`: none of its replies was. One kept before
+    /// photos and files could be sent has no `attachments`.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -45,6 +50,7 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         work = try values.decodeIfPresent(Work.self, forKey: .work)
         jobLines = try values.decode([String].self, forKey: .jobLines)
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+        attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     }
 
     /// The small grey line under a reply the member stopped.

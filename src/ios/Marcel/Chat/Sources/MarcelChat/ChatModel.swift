@@ -47,6 +47,12 @@ public final class ChatModel {
     @ObservationIgnored private var disconnected = false
     /// What is in the text field.
     public var draft = ""
+    /// The photos and files in the message box, to go with the next message (MAR-242).
+    public private(set) var attachments: [Attachment] = []
+    /// Why the last photo or file could not be added, in plain words; nil once the box changes again.
+    public private(set) var attachmentProblem: String?
+    /// The bytes of photos fetched from the backend, by address, so scrolling back does not fetch them again.
+    @ObservationIgnored private let fetched = NSCache<NSString, NSData>()
     public private(set) var status: Status = .here
     /// The backend no longer knows this phone. The app goes back to the welcome screen.
     public private(set) var signedOut = false
@@ -130,7 +136,7 @@ public final class ChatModel {
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    public var canSend: Bool { !answering && !text.isEmpty }
+    public var canSend: Bool { !answering && (!text.isEmpty || !attachments.isEmpty) }
 
     /// Whether Stop stands in place of Send: while a reply is arriving (MAR-259).
     public var canStop: Bool { answering }
@@ -169,9 +175,48 @@ public final class ChatModel {
     @discardableResult
     public func send() -> Task<Void, Never>? {
         guard canSend else { return nil }
-        let text = text
+        let (text, attachments) = (text, attachments)
         draft = ""
-        return start(text)
+        self.attachments = []
+        attachmentProblem = nil
+        return start(text, attachments: attachments)
+    }
+
+    // MARK: Photos and files
+
+    /// Puts a photo or file in the message box, to go with the next message (MAR-242). One the backend would refuse (a
+    /// kind it does not take, too large, one too many) is not added: `attachmentProblem` says why, in its words.
+    public func add(_ attachment: Attachment) {
+        if attachments.count >= Attachment.most {
+            attachmentProblem = Attachment.tooMany
+        } else if let refusal = attachment.refusal {
+            attachmentProblem = refusal
+        } else {
+            attachments.append(attachment)
+            attachmentProblem = nil
+        }
+    }
+
+    /// Says why a photo or file could not be added, such as one that could not be read.
+    public func couldNotAdd(_ why: String) {
+        attachmentProblem = why
+    }
+
+    /// Takes a photo or file out of the message box: the cross on its thumbnail.
+    public func remove(_ id: String) {
+        attachments.removeAll { $0.id == id }
+        attachmentProblem = nil
+    }
+
+    /// The bytes of a photo or file of a message, to show it: its own while it is on this phone, else fetched from the
+    /// backend by its address, once. Nil when it cannot be had now.
+    public func bytes(of attachment: Attachment) async -> Data? {
+        if let data = attachment.data { return data }
+        guard let address = attachment.address, !disconnected else { return nil }
+        if let kept = fetched.object(forKey: address as NSString) { return kept as Data }
+        guard let data = try? await transport.attachment(at: address) else { return nil }
+        fetched.setObject(data as NSData, forKey: address as NSString)
+        return data
     }
 
     /// Asks the backend to stop the reply that is arriving (MAR-259). The reply then ends as stopped, with what was
@@ -189,7 +234,7 @@ public final class ChatModel {
     public func tryAgain(_ id: String) -> Task<Void, Never>? {
         guard !answering, let message = unsent.first(where: { $0.id == id }), message.canTryAgain else { return nil }
         unsent.removeAll { $0.id == id }
-        return start(message.text, earlier: message.ids)
+        return start(message.text, attachments: message.attachments ?? [], earlier: message.ids)
     }
 
     /// Forgets an unsent message.
@@ -205,6 +250,8 @@ public final class ChatModel {
         disconnected = true
         listening?.cancel()
         nextTry?.cancel()
+        attachments = []
+        fetched.removeAllObjects()
         store.save([])
         transport.forget()
     }
@@ -216,9 +263,10 @@ public final class ChatModel {
 
     /// `earlier`: the ids this text was sent under before. Each try has its own: the backend takes an id it knows for
     /// a message to answer again.
-    private func start(_ text: String, earlier: [String]? = nil) -> Task<Void, Never> {
-        let message = UnsentMessage(text: text, reason: sentence(TransportError.unreachable), earlier: earlier)
-        messages.append(ChatMessage(id: message.id, author: .member, text: text, time: now()))
+    private func start(_ text: String, attachments: [Attachment] = [], earlier: [String]? = nil) -> Task<Void, Never> {
+        let message = UnsentMessage(text: text, reason: sentence(TransportError.unreachable), earlier: earlier,
+                                    attachments: attachments)
+        messages.append(ChatMessage(id: message.id, author: .member, text: text, time: now(), attachments: attachments))
         sending.append(message)
         save()
         answering = true
@@ -278,7 +326,9 @@ public final class ChatModel {
         backendHasIt = false
         leaving = false
         do {
-            for try await update in transport.send(message.text, id: message.id, earlier: message.earlier ?? []) {
+            let turn = transport.send(message.text, attachments: message.attachments ?? [], id: message.id,
+                                      earlier: message.earlier ?? [])
+            for try await update in turn {
                 switch update {
                 case .reconnecting:
                     backendHasIt = false
@@ -317,6 +367,9 @@ public final class ChatModel {
             noLongerListening(status: unsent.isEmpty ? .here : .problem)
             // Loaded after this turn, or on return when the app is in the background.
             missedALoad = true
+        } catch TransportError.notTaken(let why) {
+            // A photo or file the backend does not take: sending it again cannot help (MAR-242).
+            keep(message.id, reply: replyId, reason: why, code: UnsentMessage.notTaken, status: .problem)
         } catch TransportError.alreadyArrived {
             // The conversation, loaded after this, shows it where it was said, with its answer.
             settled(message.id)
@@ -472,12 +525,14 @@ public final class ChatModel {
     }
 
     /// Puts a message being answered in the conversation, unless it is there.
-    private func showAsked(_ message: UnsentMessage) { showAsked(message.id, message.text) }
+    private func showAsked(_ message: UnsentMessage) {
+        showAsked(message.id, message.text, attachments: message.attachments ?? [])
+    }
 
-    private func showAsked(_ id: String, _ text: String) {
+    private func showAsked(_ id: String, _ text: String, attachments: [Attachment] = []) {
         guard !messages.contains(where: { $0.id == id }) else { return }
         // With a time: without one, the day line of its answer would come between the two.
-        messages.append(ChatMessage(id: id, author: .member, text: text, time: now()))
+        messages.append(ChatMessage(id: id, author: .member, text: text, time: now(), attachments: attachments))
     }
 
     /// When the backend is still busy with an earlier message: show that turn until it is over.
@@ -488,7 +543,9 @@ public final class ChatModel {
             for try await case .reply(let reply) in transport.follow() {
                 asked = asked ?? recognise(reply.runId)
                 // Sent from another phone: the turn says itself what it answers (MAR-103).
-                if asked == nil, let question = reply.asked { showAsked(question.id, question.text) }
+                if asked == nil, let question = reply.asked {
+                    showAsked(question.id, question.text, attachments: question.attachments)
+                }
                 show(reply, as: id, started: now())
             }
             shown(current)

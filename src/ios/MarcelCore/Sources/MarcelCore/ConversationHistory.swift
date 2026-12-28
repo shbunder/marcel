@@ -176,7 +176,8 @@ public enum ConversationHistory {
             switch message.role {
             case "user":
                 endReply()
-                rows.append(ChatMessage(id: message.id, author: .member, text: message.content ?? "", time: time))
+                rows.append(ChatMessage(id: message.id, author: .member, text: message.content ?? "", time: time,
+                                        attachments: message.attachments))
                 asked = time
             case "assistant":
                 if reply == nil { reply = ReplySoFar(id: message.id, time: time, asked: asked) }
@@ -274,8 +275,10 @@ private struct SoFar: Decodable {
 
         var id: String
         var role: String
-        /// Text only. A message whose content is something else (a picture) shows without text.
+        /// The words. Of a member's message with photos or files (MAR-242), its words parts joined.
         var content: String?
+        /// The photos and files of a member's message, by their addresses (MAR-242).
+        var attachments: [Attachment] = []
         var toolCalls: [Call]?
         var toolCallId: String?
         var activityType: String?
@@ -285,6 +288,29 @@ private struct SoFar: Decodable {
         var stopped: Bool
 
         struct Note: Decodable { var text: String? }
+
+        /// One part of a member's message: words, or a photo or file (MAR-242).
+        struct Part: Decodable {
+            struct Source: Decodable {
+                var type: String
+                var value: String
+                var mimeType: String?
+            }
+
+            var type: String
+            var text: String?
+            var source: Source?
+
+            func attachment(id: String) -> Attachment? {
+                guard type == "image" || type == "document", let source else { return nil }
+                let mediaType = source.mimeType ?? (type == "image" ? "image/jpeg" : "application/pdf")
+                switch source.type {
+                case "url": return Attachment(id: id, mediaType: mediaType, address: source.value)
+                case "data": return Attachment(id: id, mediaType: mediaType, data: Data(base64Encoded: source.value))
+                default: return nil
+                }
+            }
+        }
 
         enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType, stopped }
 
@@ -298,6 +324,11 @@ private struct SoFar: Decodable {
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
             stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+            if content == nil, let parts = try? values.decodeIfPresent([Part].self, forKey: .content) {
+                let messageId = id
+                content = parts.compactMap(\.text).joined(separator: " ")
+                attachments = parts.enumerated().compactMap { at, part in part.attachment(id: "\(messageId).\(at)") }
+            }
         }
     }
 

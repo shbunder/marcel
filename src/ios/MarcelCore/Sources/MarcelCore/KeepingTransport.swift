@@ -150,8 +150,9 @@ public actor KeepingTransport: ChatTransport {
 
     // MARK: A turn
 
-    public nonisolated func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
-        let turn = server.send(text, id: id, earlier: earlier)
+    public nonisolated func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
+        let turn = server.send(text, attachments: attachments, id: id, earlier: earlier)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -174,6 +175,7 @@ public actor KeepingTransport: ChatTransport {
 
     public nonisolated func follow() -> AsyncThrowingStream<TurnUpdate, Error> { server.follow() }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
+    public func attachment(at address: String) async throws -> Data { try await server.attachment(at: address) }
     public func seen(_ runId: String) async { await server.seen(runId) }
     public func stopTurn() async { await server.stopTurn() }
 }

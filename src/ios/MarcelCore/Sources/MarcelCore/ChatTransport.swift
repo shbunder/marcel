@@ -27,7 +27,11 @@ public protocol ChatTransport: Sendable {
     /// `alreadyArrived` and sends nothing, unless that one still waits for the phone's answer: then only that answer is
     /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
     /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
-    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
+    /// `attachments`: the photos and files that go with it, with their bytes (MAR-242).
+    func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error>
+    /// The bytes of a photo or file the backend keeps, by the address the conversation gave it (MAR-242).
+    func attachment(at address: String) async throws -> Data
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
@@ -44,6 +48,12 @@ public protocol ChatTransport: Sendable {
 }
 
 extension ChatTransport {
+    /// Sends words alone.
+    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+        send(text, attachments: [], id: id, earlier: earlier)
+    }
+
+    public func attachment(at address: String) async throws -> Data { throw TransportError.refused(404) }
     public func held() -> Conversation? { nil }
     public func forget() {}
     public func stopTurn() async {}
@@ -70,6 +80,9 @@ public enum TransportError: Error, LocalizedError, Equatable {
     case alreadyArrived
     /// The backend answered with a status the app does not expect.
     case refused(Int)
+    /// The backend did not take the message, and said why in its own words: a photo or file too large, or of a kind it
+    /// does not take (MAR-242).
+    case notTaken(String)
 
     /// What went wrong, naming the member's assistant where it is the one that did not answer. The home server stays
     /// "Marcel".
@@ -82,6 +95,7 @@ public enum TransportError: Error, LocalizedError, Equatable {
         case .notDelivered: "This message did not reach \(name)."
         case .alreadyArrived: "This message had already reached \(name)."
         case .refused(let status): "Marcel's server could not take this (error \(status))."
+        case .notTaken(let why): why
         }
     }
 
@@ -122,7 +136,8 @@ public struct CannedTransport: ChatTransport {
 
     public func seen(_ runId: String) async {}
 
-    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    public func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         let pieces = Self.pieces(of: reply(text))
         let thinking = thinking, between = between
         return AsyncThrowingStream { continuation in
