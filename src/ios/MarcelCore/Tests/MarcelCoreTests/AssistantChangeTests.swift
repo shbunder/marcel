@@ -111,4 +111,37 @@ final class AssistantChangeTests: XCTestCase {
         let refused = await error()
         XCTAssertEqual(refused, .unexpected(200))
     }
+
+    // MARK: The introduction (MAR-6)
+
+    func testTheIntroductionIsAskedForWithNoBody() async throws {
+        server.on("POST /home/assistant/introduction", .status(201, #"{"id": "1.0", "role": "assistant"}"#))
+
+        try await client.introduce()
+
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual(request.headers["Authorization"], "Bearer app-token")
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertTrue(request.body?.isEmpty ?? true)
+    }
+
+    func testAnIntroductionWrittenBeforeIsNoError() async throws {
+        server.on("POST /home/assistant/introduction", .status(204))
+        try await client.introduce()
+    }
+
+    func testAnIntroductionThatCannotBeHadSaysWhy() async {
+        for (answer, expected) in [(StubServer.Answer.status(401), AssistantError.signedOut),
+                                   (.status(404, #"{"detail": "Not Found"}"#), .unexpected(404)),
+                                   (.offline, .outOfReach)] {
+            server = StubServer()
+            server.on("POST /home/assistant/introduction", answer)
+            do {
+                try await client.introduce()
+                XCTFail("\(expected) expected")
+            } catch {
+                XCTAssertEqual(error as? AssistantError, expected)
+            }
+        }
+    }
 }

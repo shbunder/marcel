@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class PhoneModelTests: XCTestCase {
     private let link = "https://marcel.example.org/pair#code"
-    private let frog = "frog-00k8-0jeq"
+    private let frog = "frog"
     private var service: PhoneService!
     private var transport: HandTransport!
     private var client: HandAssistant!
@@ -26,12 +26,16 @@ final class PhoneModelTests: XCTestCase {
         sideUnsent = MemorySideUnsentStores()
     }
 
+    private var server: HandServer!
+
     private func phone(answering assistant: Assistant? = .marcel, creates: Bool = false) -> PhoneModel {
         service = PhoneService(assistant: assistant)
         let pairing = Pairing(service: service, tokens: tokens, backends: backends)
+        server = HandServer()
         return PhoneModel(pairing: pairing, unsent: unsent, creates: creates,
                           transport: { [transport] _ in transport! }, connections: { [connections] _ in connections! },
-                          assistant: { [client] _ in client! }, sideUnsent: sideUnsent)
+                          assistant: { [client] _ in client! }, sideUnsent: sideUnsent,
+                          disconnecting: { [server] _ in server! })
     }
 
     // MARK: A side chat's kept messages belong to that side chat (ADR-025)
@@ -59,10 +63,10 @@ final class PhoneModelTests: XCTestCase {
         XCTAssertEqual(sideUnsent.store(for: "side-a").load(), [])
     }
 
-    func testBeforePairingThereIsNoMemberAndTheAvatarIsThePinkGiraffe() {
+    func testBeforePairingThereIsNoMemberAndTheAvatarIsTheStandIn() {
         let phone = phone()
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertFalse(phone.signedOut)
     }
 
@@ -232,10 +236,75 @@ final class PhoneModelTests: XCTestCase {
         phone.forget()
 
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertEqual(unsent.load(), [])
         XCTAssertNil(try tokens.token())
         XCTAssertNil(self.phone().member, "nor after a restart")
+    }
+
+    // MARK: Disconnect tells the home server (MAR-261)
+
+    func testDisconnectingTellsTheServerWithTheTokenThePhoneHad() async throws {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        try await phone.pair(link)
+        let token = try XCTUnwrap(try tokens.token())
+        unsent.save([UnsentMessage(text: "Hi", reason: "lost")])
+
+        await phone.disconnect()
+
+        XCTAssertEqual(server.told, [token])
+        XCTAssertNil(phone.member)
+        XCTAssertEqual(unsent.load(), [])
+        XCTAssertNil(try tokens.token())
+        XCTAssertFalse(phone.serverNotTold, "nothing to say on screen")
+    }
+
+    func testWithTheServerOutOfReachThePhoneDisconnectsAnywayAndSaysSo() async throws {
+        let phone = phone()
+        try await phone.pair(link)
+        server.reachable = false
+
+        await phone.disconnect()
+
+        XCTAssertEqual(server.told.count, 1)
+        XCTAssertNil(phone.member)
+        XCTAssertNil(try tokens.token())
+        XCTAssertNil(self.phone().member, "nor after a restart")
+        XCTAssertTrue(phone.serverNotTold)
+
+        try await phone.pair(link)
+        XCTAssertFalse(phone.serverNotTold, "a new pairing is not the one the server was not told of")
+    }
+
+    func testThePhoneIsForgottenBeforeTheServerAnswers() async throws {
+        let phone = phone()
+        try await phone.pair(link)
+        server.waits = true
+
+        let disconnecting = Task { await phone.disconnect() }
+        for _ in 0..<2000 where server.told.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNil(phone.member)
+        XCTAssertNil(try tokens.token())
+        server.reachable = false
+        server.waits = false
+        await disconnecting.value
+        XCTAssertTrue(phone.serverNotTold)
+    }
+
+    func testAPhonePairedAgainBeforeTheServerAnswersSaysNothingOfTheOldOne() async throws {
+        let phone = phone()
+        try await phone.pair(link)
+        server.reachable = false
+        server.waits = true
+
+        let disconnecting = Task { await phone.disconnect() }
+        for _ in 0..<2000 where server.told.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        try await phone.pair(link)
+        server.waits = false
+        await disconnecting.value
+
+        XCTAssertNotNil(phone.member)
+        XCTAssertFalse(phone.serverNotTold)
     }
 
     // MARK: A kept message belongs to one member (MAR-98)
@@ -286,7 +355,7 @@ final class PhoneModelTests: XCTestCase {
 
     // MARK: An answer that arrives after disconnecting (MAR-117)
 
-    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck-00k8-0jeq")
+    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck")
 
     /// Disconnects the phone and pairs it with the next member, whose assistant is Pip.
     private func handOver(_ phone: PhoneModel) async {
@@ -456,4 +525,29 @@ private final class PhoneBackends: PairedBackendStore, @unchecked Sendable {
     func load() -> PairedBackend? { kept }
     func save(_ backend: PairedBackend) throws { kept = backend }
     func clear() { kept = nil }
+}
+
+/// The home server as Disconnect tells it (MAR-261): the tokens it was told of, reachable or not.
+private final class HandServer: DisconnectTelling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var heard: [String] = []
+    private var isReachable = true
+    private var isWaiting = false
+
+    var told: [String] { lock.withLock { heard } }
+    var reachable: Bool {
+        get { lock.withLock { isReachable } }
+        set { lock.withLock { isReachable = newValue } }
+    }
+    /// While true, the answer does not come.
+    var waits: Bool {
+        get { lock.withLock { isWaiting } }
+        set { lock.withLock { isWaiting = newValue } }
+    }
+
+    func disconnect(token: String) async -> Bool {
+        lock.withLock { heard.append(token) }
+        while waits { try? await Task.sleep(for: .milliseconds(1)) }
+        return reachable
+    }
 }

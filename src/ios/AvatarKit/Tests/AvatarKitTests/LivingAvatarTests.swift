@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class LivingAvatarTests: XCTestCase {
-    private let duck = AvatarLook(code: "duck-0000-0jeq")!
+    private let duck = AvatarLook(code: "duck")!
     private let start: TimeInterval = 1_200
 
     func testAStateChangeShowsOnTheNextBeat() {

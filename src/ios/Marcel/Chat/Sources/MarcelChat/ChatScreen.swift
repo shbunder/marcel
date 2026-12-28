@@ -1,13 +1,15 @@
 import AvatarKit
 import MarcelCore
+import MarcelWidget
 import PixelKit
 import SwiftUI
 
 /// The conversation (ADR-015): the avatar centred at the top as the one button, the messages, and the composer.
 /// A plain background, no lines, one accent colour (the member's). Older messages run up under the avatar.
 ///
-/// Under the composer, the bar holds the places (ADR-025): the conversation, and the side chats. The side chats list
-/// stands where the messages are; a side chat opens as a sheet over this screen, with the avatar still above it.
+/// Under the composer, the bar holds the places (ADR-025, ADR-027): the conversation, and the side chats. The side
+/// chats, and a side chat opened from them, come as a sheet over the conversation, which stays as it is underneath; the
+/// avatar stays visible above the sheet. Pulling up past the end of the messages opens the same sheet.
 public struct ChatScreen: View {
     @Bindable var model: ChatModel
     /// This phone's pairing, for the sheet behind the avatar.
@@ -16,13 +18,16 @@ public struct ChatScreen: View {
     var connections: ConnectionsModel?
     /// The member's own assistant, for Settings behind the avatar.
     var yours: YourMarcelModel
+    /// Where "Ask Marcel" (Siri, Shortcuts, the Action button) leaves what was said, for the message box (MAR-235).
+    var inbox: AskInbox
     /// The member's side chats. Nil: no bar, and no side chats (previews).
     var sides: SideChatsModel?
     var disconnect: () -> Void
 
-    /// The full screens behind the sheet.
-    private enum Place: String, Identifiable {
+    /// The full screens behind the sheet, and the sign-in a connection card opens (MAR-8).
+    private enum Place: Hashable, Identifiable {
         case connections, settings
+        case connect(ConnectionRoute)
         var id: Self { self }
     }
 
@@ -32,106 +37,97 @@ public struct ChatScreen: View {
     @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
-    /// The room the avatar above and the bar below take, for the two pages (see `ChatPages`).
-    @State private var pageInsets = EdgeInsets()
-    /// Where the avatar's button ends, and the bar starts, on the screen, and how tall the screen is (SIDE-1b).
+    /// Whether the side chats sheet is up, and the side chat open in it, if one is.
+    @State private var showsSides = false
+    @State private var sidePath: [SideChat] = []
+    /// Where the avatar ends on the screen, and how tall the screen is: the side chats sheet stands under the avatar.
     @State private var avatarEnd: CGFloat = 0
-    @State private var barStart: CGFloat = 0
-    @State private var pageHeight: CGFloat = 0
-    /// Which place the bar shows: the conversation, or the side chats list.
-    @State private var section: ChatSection = .conversation
-    /// The side chat open as a sheet over the screen.
-    @State private var openSide: SideChat?
-    /// The keyboard has the composer: the bar goes away while it does.
-    @State private var typing = false
+    @State private var screenHeight: CGFloat = 0
+    @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
-    @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, showsSheet: Bool = false, sides: SideChatsModel? = nil,
-                disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, inbox: AskInbox = .shared, showsSheet: Bool = false,
+                sides: SideChatsModel? = nil, disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.inbox = inbox
         self.sides = sides
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
 
     public var body: some View {
-        // The two places are pages (ChatPages): the conversation is kept as it was left when the member comes back to
-        // it, and the page not shown is out of VoiceOver's reach (SIDE-1b).
-        ChatPages(section: section, insets: pageInsets,
-                  conversation: AnyView(ConversationView(model: model, onPullUp: sides == nil ? nil : { section = .sides },
-                                                         composing: section == .conversation, onTyping: { typing = $0 },
-                                                         openNote: sides == nil ? nil : { reference in
-                                                             // Opens the side chat only while the backend still has it (SIDE-1b).
-                                                             Task { if let chat = await sides?.sideChat(withId: reference.id) { openSide = chat } }
-                                                         })),
-                  sides: AnyView(Group {
-                      if let sides {
-                          // Between the avatar and the bar, as measured on the screen (SIDE-1b).
-                          SideChatsList(sides: sides) { openSide = $0 }
-                              .padding(.top, avatarEnd)
-                              .padding(.bottom, max(0, pageHeight - barStart))
-                      }
-                  }))
-            // The room the avatar and the bar take, as SwiftUI counts it: the pages are UIKit and cannot see it (SIDE-1b).
-            .onGeometryChange(for: EdgeInsets.self, of: { $0.safeAreaInsets }) { pageInsets = $0 }
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { pageHeight = $0 }
-            // The pages fill the screen, as the conversation did before: the avatar and the bar lie over their ends.
-            .ignoresSafeArea()
-        .safeAreaInset(edge: .top, spacing: 0) {
-            ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
-                // Under the avatar, over the messages: they blur as they scroll up behind it.
-                .background(alignment: .top) { BlurBand(statusBar: statusBar) }
-                .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { avatarEnd = $0 }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Gone while the keyboard is up: the keyboard has the room (ADR-025).
-            if let sides, !typing {
-                SectionBar(section: $section)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minY }) { barStart = $0 }
+        screen
+            .sheet(isPresented: $showsSheet, onDismiss: {
+                place = opens
+                opens = nil
+            }) { phoneSheet }
+            .sheet(isPresented: $showsSides, onDismiss: { sidePath = [] }) { sidesSheet }
+            .fullScreenCover(item: $place) { open in fullScreen(open) }
+            .onOpenURL(perform: openedFromWidget)
+            .onChange(of: inbox.asked, initial: true) { askedMarcel() }
+    }
+
+    /// The conversation with the avatar above it and the bar under it.
+    private var screen: some View {
+        let pullUp: (() -> Void)? = sides == nil ? nil : { openSides() }
+        let note: ((SideChatReference) -> Void)? = sides == nil ? nil : { openNote($0) }
+        return ConversationView(model: model, typing: $typing, connections: connections,
+                                connect: { place = .connect($0) }, onPullUp: pullUp, openNote: note)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
+                    // Under the avatar, over the messages: they blur as they scroll up behind it.
+                    .background(alignment: .top) { BlurBand(statusBar: statusBar) }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { avatarEnd = $0 }
             }
-        }
-        // The list is always up to date when it shows: loaded again each time the member opens it.
-        .onChange(of: section) { _, now in
-            if now == .sides, let sides { Task { await sides.reload() } }
-        }
-        .animation(.easeOut(duration: 0.2), value: typing)
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
-        .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
-        .sheet(isPresented: $showsSheet, onDismiss: {
-            place = opens
-            opens = nil
-        }) {
-            PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
-                opens = .connections
-                showsSheet = false
-            }, openSettings: {
-                opens = .settings
-                showsSheet = false
-            }, close: { showsSheet = false }) {
-                showsSheet = false
-                disconnect()
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Gone while the keyboard is up: the keyboard has the room (ADR-025).
+                if sides != nil, !typing {
+                    SectionBar(section: section)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
-            .memberAvatar(avatar)
-        }
-        .sheet(item: $openSide, onDismiss: {
-            // Back on the list: it shows the side chat as it now is (its title may have come).
-            if let sides { Task { await sides.reload() } }
-        }) { side in
-            if let sides {
-                SideChatSheet(chat: side, model: sides.chat(side), sides: sides) { openSide = nil }
-                    .presentationDetents([.fraction(0.85)])
-                    .presentationDragIndicator(.hidden)
-                    .memberAvatar(avatar)
+            .animation(.easeOut(duration: 0.2), value: typing)
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
+            // The whole screen's height, the status bar and the home indicator too: the sheet is measured from its bottom.
+            .background {
+                Color.clear.ignoresSafeArea()
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
             }
+    }
+
+    private var phoneSheet: some View {
+        PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
+            opens = .connections
+            showsSheet = false
+        }, openSettings: {
+            opens = .settings
+            showsSheet = false
+        }, close: { showsSheet = false }) {
+            showsSheet = false
+            disconnect()
         }
-        .fullScreenCover(item: $place) { open in
+        .memberAvatar(avatar)
+        .onOpenURL(perform: openedFromWidget)
+    }
+
+    @ViewBuilder private var sidesSheet: some View {
+        if let sides {
+            SideChatsSheet(sides: sides, path: $sidePath) { showsSides = false }
+                .presentationDetents([.height(sidesHeight)])
+                .presentationDragIndicator(.hidden)
+                .memberAvatar(avatar)
+                .onOpenURL(perform: openedFromWidget)
+        }
+    }
+
+    private func fullScreen(_ open: Place) -> some View {
+        Group {
             switch open {
             case .connections:
                 if let connections {
@@ -139,8 +135,52 @@ public struct ChatScreen: View {
                 }
             case .settings:
                 SettingsScreen(model: yours) { place = nil }
+            case .connect(let route):
+                // The same screens as Connections, opened at the offered connection's sign-in.
+                if let connections {
+                    ConnectionsScreen(model: connections, path: [route]) { place = nil }.memberAvatar(avatar)
+                }
             }
         }
+        .onOpenURL(perform: openedFromWidget)
+    }
+
+    /// The place the bar shows: the side chats while their sheet is up. Choosing one opens or closes the sheet.
+    private var section: Binding<ChatSection> {
+        Binding(get: { showsSides ? .sides : .conversation }, set: { now in
+            if now == .sides { openSides() } else { showsSides = false }
+        })
+    }
+
+    private var sidesHeight: CGFloat { SideChatsSheet.height(screen: screenHeight, avatarEnd: avatarEnd) }
+
+    private func openSides() {
+        typing = false
+        showsSides = true
+    }
+
+    /// A note from a side chat opens that side chat, over the list, only while the backend still has it (SIDE-1b).
+    private func openNote(_ reference: SideChatReference) {
+        Task {
+            guard let chat = await sides?.sideChat(withId: reference.id) else { return }
+            sidePath = [chat]
+            openSides()
+        }
+    }
+
+    /// "Ask Marcel" opened the app: the conversation comes to the front with what was said in the message box, the
+    /// keyboard up so it can be changed before it is sent.
+    private func askedMarcel() {
+        guard inbox.deliver(to: model) else { return }
+        (showsSheet, place, opens, showsSides) = (false, nil, nil, false)
+        typing = true
+    }
+
+    /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
+    /// the link to the screen in front, so the sheets and the full screens listen too.
+    private func openedFromWidget(_ url: URL) {
+        guard url == AskWidget.url else { return }
+        (showsSheet, place, opens, showsSides) = (false, nil, nil, false)
     }
 }
 
@@ -172,7 +212,24 @@ struct ChatAvatarButton: View {
     }
 }
 
-/// "answering", "out of reach", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
+/// Out of reach, in plain words above the composer (MAR-208): readable text, not a small grey word, so a conversation
+/// shown from the phone's copy does not look like lost history.
+struct OutOfReachLine: View {
+    var text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Neutral.text(scheme).color)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FeedMetrics.inset)
+            .padding(.vertical, PixelMetrics.steps(2))
+    }
+}
+
+/// "answering", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
 struct StatusWord: View {
     var text: String
     @Environment(\.colorScheme) private var scheme

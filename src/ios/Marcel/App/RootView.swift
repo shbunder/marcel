@@ -3,6 +3,7 @@ import MarcelCore
 import MarcelWelcome
 import PixelKit
 import SwiftUI
+import UIKit
 
 /// The welcome screen until the phone is paired, then "Create your Marcel" for a member who has no avatar yet, then the
 /// conversation. No tab bar. While paired, the Face ID lock
@@ -26,7 +27,8 @@ struct RootView: View {
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
                                                 assistant: start.assistant, sideChats: start.sideChats,
-                                                sideTransport: start.sideTransport, sideUnsent: start.sideUnsent))
+                                                sideTransport: start.sideTransport, sideUnsent: start.sideUnsent,
+                                                disconnecting: start.disconnecting))
     }
 
     var body: some View {
@@ -50,11 +52,11 @@ struct RootView: View {
             } else {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
                            yours: member.yours, showsSheet: start.showsSheet, sides: member.sides,
-                           disconnect: phone.forget)
+                           disconnect: { Task { await phone.disconnect() } })
                     .task { await begin(member) }
             }
         } else {
-            WelcomeView(pair: pair)
+            WelcomeView(note: phone.serverNotTold ? WelcomeView.serverNotTold : nil, pair: pair)
                 .task {
                     guard let link = start.pairingLink else { return }
                     try? await pair(link)
@@ -66,12 +68,18 @@ struct RootView: View {
         let chat = member.chat
         // Something announced while the app is open (a job's note) shows at once.
         notifications?.arrived = { Task { await chat.reload() } }
-        if let push = start.push { await notifications?.start(push(member.backend)) }
         await chat.reload()
-        guard let first = start.firstMessage, !saidFirst else { return }
-        saidFirst = true
-        chat.draft = first
-        chat.send()
+        if let first = start.firstMessage, !saidFirst {
+            saidFirst = true
+            chat.draft = first
+            chat.send()
+        }
+        // iOS's question about notifications comes after the first message Marcel answers, and holds nothing up
+        // (MAR-208).
+        if let push = start.push, let notifications {
+            notifications.use(push(member.backend), standIn: start.pushAddress)
+            chat.ask(notifications)
+        }
     }
 
     private func pair(_ text: String) async throws {

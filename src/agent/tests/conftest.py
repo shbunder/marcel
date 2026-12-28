@@ -6,6 +6,8 @@ os.environ.setdefault('PYDANTIC_AI_NO_BANNER', '1')
 os.environ.setdefault('PYDANTIC_AI_NO_VERSION_CHECK', '1')
 # marcel-agent refuses to start without a key (SETTINGS-1). This one is never sent: no test reaches a real model.
 os.environ.setdefault('ANTHROPIC_API_KEY', 'not-a-real-key')
+# The family's connection service has a name, which marcel-agent refuses to start without.
+os.environ.setdefault('MARCEL_CONNECTIONS_SERVICE', 'family')
 
 import pytest
 from hypothesis import settings
@@ -30,3 +32,10 @@ def marcel() -> Generator[AppDriver]:
     """A running Marcel with a small family and a scripted model. See tests/support/app_driver.py."""
     with start_marcel() as driver:
         yield driver
+
+
+@pytest.fixture(autouse=True)
+def _proofs_of_this_test_only(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`make prove` writes what it passed for the whole computer (factory/prove.py). A test writes it in a
+    throwaway folder of its own, never in the record the real `make deploy-prod` reads."""
+    monkeypatch.setenv('MARCEL_PROOFS', str(tmp_path_factory.mktemp('proofs') / 'proofs.json'))

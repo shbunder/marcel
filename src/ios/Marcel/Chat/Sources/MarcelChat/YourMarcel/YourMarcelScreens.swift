@@ -97,13 +97,14 @@ struct CreateStepButtons: View {
 // MARK: Settings
 
 /// Settings, a full screen opened from the sheet behind the avatar: your Marcel's avatar, name and tone, each behind a
-/// row.
+/// row, and how to put your Marcel on the Home Screen.
 public struct SettingsScreen: View {
     @Bindable var model: YourMarcelModel
     /// Back to the conversation.
     var close: () -> Void
 
     @State private var path: [YourMarcelModel.Part] = []
+    @State private var showsHowTo = false
     @Environment(\.colorScheme) private var scheme
 
     public init(model: YourMarcelModel, close: @escaping () -> Void) {
@@ -114,16 +115,19 @@ public struct SettingsScreen: View {
     public var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                SettingsContent(assistant: model.assistant, back: close) { part in
+                SettingsContent(assistant: model.assistant, back: close, open: { part in
                     model.startOver()
                     path.append(part)
-                }
+                }, howTo: { showsHowTo = true })
                 .padding(ConnectionMetrics.inset)
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: YourMarcelModel.Part.self) { part in
                 SettingsPartScreen(part: part, model: model) { path = [] }
+            }
+            .navigationDestination(isPresented: $showsHowTo) {
+                WidgetHowToScreen(assistant: model.assistant) { showsHowTo = false }
             }
         }
         .memberAvatar(model.assistant.look)
@@ -135,6 +139,8 @@ struct SettingsContent: View {
     var assistant: Assistant
     var back: () -> Void
     var open: (YourMarcelModel.Part) -> Void
+    /// Opens how to add the Home Screen widget.
+    var howTo: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -143,6 +149,12 @@ struct SettingsContent: View {
                 GroupLabel(text: "Your Marcel")
                 RowCard(items: SettingsRow.rows(assistant)) { row in
                     SettingsRowView(row: row, avatar: assistant.look) { open(row.part) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                GroupLabel(text: "On this phone")
+                RowCard(items: [WidgetHowTo.row(assistant)]) { row in
+                    SheetRowView(row: row, tap: howTo)
                 }
             }
         }
@@ -279,7 +291,7 @@ struct PartButtons: View {
     }
 }
 
-/// The avatar chosen now, alive; what to keep in the next shuffle; and three others to take instead.
+/// The avatar chosen now, alive, and three others to take instead.
 struct AvatarChoice: View {
     var model: YourMarcelModel
     @State private var taps = 0
@@ -302,10 +314,6 @@ struct AvatarChoice: View {
                 .foregroundStyle(Neutral.quiet(scheme).color)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { keeps }.fixedSize()
-                VStack(spacing: 8) { keeps }
-            }
             VStack(spacing: 8) {
                 GroupLabel(text: "Or one of these")
                 HStack(spacing: 10) {
@@ -323,37 +331,6 @@ struct AvatarChoice: View {
             .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder private var keeps: some View {
-        KeepButton(title: "Keep this animal", isOn: model.kept == .animal) { model.keep(.animal) }
-        KeepButton(title: "Keep these colours", isOn: model.kept == .colours) { model.keep(.colours) }
-    }
-}
-
-/// A switch in the form of a pill: dark with a tick when on.
-struct KeepButton: View {
-    var title: String
-    var isOn: Bool
-    var toggle: () -> Void
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                if isOn { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
-                Text(title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline)
-            .foregroundStyle((isOn ? Neutral.background(scheme) : Neutral.text(scheme)).color)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .frame(minHeight: PixelMetrics.minTapTarget)
-            .background((isOn ? Neutral.text(scheme) : ConnectionColors.surface(scheme)).color, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

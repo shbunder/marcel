@@ -26,13 +26,12 @@ Role = Literal['owner', 'parent', 'member']
 Tone = Literal['plain', 'warm', 'playful']
 
 _LONGEST_ASSISTANT_NAME = 30
-# The app's code for an avatar: the animal, its temperament and its colours. Which animals there are
-# is the app's to know, so a new one needs no new server.
-_AVATAR = re.compile(r'[a-z]{1,20}-[0-9a-z]{4}-[0-9a-z]{4}')
+# The app's code for an avatar: the animal's name. Which animals there are is the app's to know, so a new
+# one needs no new server. The groups after it are of codes from before the ready-made animals: a family
+# file can still hold one, and the app shows its stand-in for it.
+_AVATAR = re.compile(r'[a-z]{1,20}(-[0-9a-z]{4}-[0-9a-z]{4})?')
 # Control characters, and the two Unicode characters that end a line or a paragraph.
 _NOT_IN_A_NAME = frozenset({'Cc', 'Zl', 'Zp'})
-
-_MANAGING_ROLES: frozenset[Role] = frozenset({'owner', 'parent'})
 
 # How long after a member is added their phone can still pair.
 _PAIRING_LASTS = timedelta(hours=24)
@@ -90,7 +89,7 @@ class Assistant:
         object.__setattr__(self, 'name', _assistant_name(self.name))
         _tone(self.tone)
         if self.avatar is not None and not _AVATAR.fullmatch(self.avatar):
-            raise ValueError('an avatar is a code like giraffe-00k8-0jeq')
+            raise ValueError('an avatar is a code like giraffe')
 
     def changed(self, *, name: str | None = None, tone: str | None = None, avatar: str | None = None) -> 'Assistant':
         """This assistant with what is given changed. What is not given stays as it was."""
@@ -102,24 +101,32 @@ class Assistant:
 
 
 @dataclass(frozen=True)
+class Phone:
+    """One of a member's paired phones or iPads, each with its own app token (MAR-306)."""
+
+    # What the owner names it by in `members list` and `members relink <id> --phone <number>`: 1, 2, ...
+    id: str
+    # SHA-256 of the token this phone's app sends. It also tells this phone apart from the member's others.
+    token_sha256: str
+    # When it paired. None for a phone that paired before phones were kept one by one.
+    paired: datetime | None = None
+
+
+@dataclass(frozen=True)
 class Member:
     id: str
     name: str
     role: Role
-    # SHA-256 of the token this member's app sends. Empty until their phone has paired.
-    token_sha256: str
-    # This member's own token for the connections gateway.
-    connections_token: str
+    # Every phone of theirs that is paired, each with its own token. Empty until their first phone has paired.
+    phones: tuple[Phone, ...] = ()
     # What this member may spend per day, in US dollars. None means no limit.
     daily_budget_usd: Decimal | None = None
     # Waiting for this member's phone. None once it has paired.
     pairing: Pairing | None = None
     # What this member calls their own assistant, and how it speaks to them (ADR-018).
     assistant: Assistant = Assistant()
-
-    @property
-    def can_manage_family(self) -> bool:
-        return self.role in _MANAGING_ROLES
+    # Whether Marcel may search the web and read pages for them (WEB-1).
+    web: bool = True
 
 
 class Family:
@@ -144,10 +151,16 @@ class Family:
 
     def authenticate(self, token: str) -> Member | None:
         """The member this app token belongs to, or None."""
+        found = self.phone(token)
+        return None if found is None else found[0]
+
+    def phone(self, token: str) -> tuple[Member, Phone] | None:
+        """The member this app token belongs to and which of their phones sends it, or None."""
         digest = hash_token(token)
         for member in self.members:
-            if hmac.compare_digest(member.token_sha256, digest):
-                return member
+            for phone in member.phones:
+                if hmac.compare_digest(phone.token_sha256, digest):
+                    return member, phone
         return None
 
 
@@ -170,20 +183,29 @@ class FamilyFile:
         """The member this app token belongs to, or None."""
         return Family(self.members()).authenticate(token)
 
+    def phones_of(self, member_id: str) -> frozenset[str]:
+        """The token hashes of the member's paired phones now: none for a member who is gone."""
+        return frozenset(
+            phone.token_sha256 for member in self.members() if member.id == member_id for phone in member.phones
+        )
+
     def add(
         self,
         *,
         name: str,
-        connections_token: str,
         role: Role | None = None,
         daily_budget_usd: Decimal | None = None,
         member_id: str | None = None,
         assistant: Assistant = Assistant(),
+        same_person: bool = False,
     ) -> str:
         """Add a member and return the code that pairs their phone. The code is shown this once.
 
         The first member of a family is its owner; after that a new member is a plain member
         unless a role is given.
+
+        Someone who was removed left their conversation, memory and jobs in the folder of their id. So an
+        id with a folder is refused, unless `same_person` says that it is they who come back (MAR-202).
         """
         name = name.strip()
         if not name:
@@ -194,12 +216,11 @@ class FamilyFile:
         with self._changing() as members:
             if any(member.id == new_id for member in members):
                 raise ValueError(f'there is already a member with the id {new_id!r}; choose another id')
+            self._check_what_is_left(new_id, same_person)
             member = Member(
                 id=new_id,
                 name=name,
                 role=role or ('member' if members else 'owner'),
-                token_sha256='',
-                connections_token=connections_token,
                 daily_budget_usd=daily_budget_usd,
                 pairing=waiting,
                 assistant=assistant,
@@ -210,7 +231,8 @@ class FamilyFile:
     def pair(self, code: str) -> tuple[Member, str] | None:
         """Trade a pairing code for the member it was made for and a new app token, shown this once.
 
-        None for a code that was never given out, was used before, or is too old.
+        The phone is added to the member's others, which stay paired (MAR-306). None for a code that was never
+        given out, was used before, or is too old.
         """
         digest, now = hash_token(code), self._clock()
         with self._changing() as members:
@@ -218,22 +240,54 @@ class FamilyFile:
                 waiting = member.pairing
                 if waiting and hmac.compare_digest(waiting.code_sha256, digest) and now <= waiting.expires:
                     app_token = secrets.token_urlsafe()
-                    paired = replace(member, token_sha256=hash_token(app_token), pairing=None)
+                    phone = Phone(_next_phone_id(member.phones), hash_token(app_token), now)
+                    paired = replace(member, phones=(*member.phones, phone), pairing=None)
                     self._write(tuple(paired if other is member else other for other in members))
                     return paired, app_token
         return None
 
-    def relink(self, member_id: str) -> str:
-        """Cut this member's phone off and return a new code to pair their next one.
+    def relink(self, member_id: str, *, phone: str | None = None) -> str:
+        """Cut this member's phones off and return a new code to pair their next one.
 
+        Every phone of theirs, unless `phone` names one: then only that one, and the others stay paired.
         For a phone that was lost or replaced, and for a pairing link that ran out unused.
         """
         code = secrets.token_urlsafe()
         waiting = Pairing(hash_token(code), self._clock() + _PAIRING_LASTS)
         with self._changing() as members:
             member = _named(members, member_id)
-            unpaired = replace(member, token_sha256='', pairing=waiting)
+            kept = () if phone is None else tuple(other for other in member.phones if other.id != phone)
+            if phone is not None and len(kept) == len(member.phones):
+                raise ValueError(f'{member.name} has no paired phone {phone!r}; members list shows their phones')
+            unpaired = replace(member, phones=kept, pairing=waiting)
             self._write(tuple(unpaired if other is member else other for other in members))
+        return code
+
+    def disconnect(self, token_sha256: str) -> bool:
+        """The phone with this token hash disconnects itself: it is let in no longer (MAR-261).
+
+        The member's other phones stay paired, and a pairing code waiting for them stays good. False when no phone
+        has this token.
+        """
+        with self._changing() as members:
+            for member in members:
+                kept = tuple(phone for phone in member.phones if phone.token_sha256 != token_sha256)
+                if len(kept) < len(member.phones):
+                    left = replace(member, phones=kept)
+                    self._write(tuple(left if other is member else other for other in members))
+                    return True
+        return False
+
+    def another_phone(self, member_id: str) -> str:
+        """Return a code that pairs one more phone of this member. Their phones that are paired stay so (MAR-306).
+
+        A code given out before for this member and not used stops working.
+        """
+        code = secrets.token_urlsafe()
+        waiting = Pairing(hash_token(code), self._clock() + _PAIRING_LASTS)
+        with self._changing() as members:
+            member = _named(members, member_id)
+            self._write(tuple(replace(member, pairing=waiting) if other is member else other for other in members))
         return code
 
     def change(
@@ -262,6 +316,14 @@ class FamilyFile:
             self._write(tuple(changed if other is member else other for other in members))
         return changed
 
+    def switch_web(self, member_id: str, *, on: bool) -> Member:
+        """Whether Marcel may search the web and read pages for this member (WEB-1). Holds from their next message."""
+        with self._changing() as members:
+            member = _named(members, member_id)
+            changed = replace(member, web=on)
+            self._write(tuple(changed if other is member else other for other in members))
+        return changed
+
     def change_assistant(
         self, member_id: str, *, name: str | None = None, tone: str | None = None, avatar: str | None = None
     ) -> Member:
@@ -275,13 +337,28 @@ class FamilyFile:
     def remove(self, member_id: str) -> Member:
         """Take this member out of the family. Their phone is let in no longer.
 
-        Their conversation and memory are kept elsewhere and are not touched.
+        Their conversation and memory are kept elsewhere and are not touched: `add` gives them back
+        only to the same person.
         """
         with self._changing() as members:
             member = _named(members, member_id)
             _keep_an_owner(member, None, members)
             self._write(tuple(other for other in members if other is not member))
         return member
+
+    def _check_what_is_left(self, new_id: str, same_person: bool) -> None:
+        # The folder `files.MEMBERS` names; this module is in the same layer as that one and cannot import it.
+        left = (self._path.parent / 'members' / new_id).exists()
+        if left and not same_person:
+            raise ValueError(
+                f'the conversation and files of an earlier member with the id {new_id!r} are still on the server; '
+                'add --same-person if this is that person coming back, or choose another id with --id'
+            )
+        if same_person and not left:
+            raise ValueError(
+                f'nothing of an earlier member with the id {new_id!r} is on the server; '
+                'give the id they had with --id, or leave out --same-person'
+            )
 
     @contextmanager
     def _changing(self) -> Generator[tuple[Member, ...]]:
@@ -300,8 +377,7 @@ class FamilyFile:
         # Written beside the real file and then swapped in, so a crash never leaves half a family.
         fresh = self._path.with_name(f'{self._path.name}.new')
         fresh.unlink(missing_ok=True)
-        # Closed to everyone but its owner from the moment it exists: it holds every member's
-        # connections token.
+        # Closed to everyone but its owner from the moment it exists: it holds every member's app token hash.
         with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as file:
             json.dump([_record_from_member(member) for member in members], file)
             # On the disk before the swap, so a power cut cannot leave an empty file in its place.
@@ -328,6 +404,11 @@ def _named(members: Iterable[Member], member_id: str) -> Member:
         if member.id == member_id:
             return member
     raise ValueError(f'there is no member with the id {member_id!r}')
+
+
+def _next_phone_id(phones: Iterable[Phone]) -> str:
+    """One more than the highest number among the member's phones, so no two of theirs share one."""
+    return str(max((int(phone.id) for phone in phones), default=0) + 1)
 
 
 def _id_from(name: str) -> str:
@@ -362,11 +443,49 @@ def _amount(value: object) -> Decimal:
         raise ValueError(f'the daily limit {value!r} is not an amount') from None
 
 
+def _web(value: object) -> bool:
+    # Checked, not guessed: the word "false" would otherwise switch the web on.
+    if not isinstance(value, bool):
+        raise ValueError(f'web is {value!r}, and must be true or false')
+    return value
+
+
 def _pairing(waiting: Any) -> Pairing:
     try:
         return Pairing(waiting['code_sha256'], datetime.fromisoformat(waiting['expires']))
     except (KeyError, TypeError, ValueError):
         raise ValueError('its pairing cannot be read') from None
+
+
+def _phones(record: dict[str, Any]) -> tuple[Phone, ...]:
+    listed = record.get('phones')
+    if listed is None:
+        # A family file from before phones were kept one by one: the one token there is is the member's first phone.
+        token = record.get('token_sha256') or ''
+        return (Phone('1', token),) if token else ()
+    try:
+        return tuple(
+            Phone(
+                str(_phone_number(phone['id'])),
+                str(phone['token_sha256']),
+                None if phone.get('paired') is None else datetime.fromisoformat(phone['paired']),
+            )
+            for phone in listed
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ValueError('its phones cannot be read') from None
+
+
+def _phone_number(value: object) -> int:
+    # Digits only: the owner names a phone by its number in the command, and the next one counts on from it.
+    if not isinstance(value, str) or not value.isdigit():
+        raise ValueError('a phone is named by its number')
+    return int(value)
+
+
+def _record_from_phone(phone: Phone) -> dict[str, Any]:
+    paired = None if phone.paired is None else phone.paired.isoformat()
+    return {'id': phone.id, 'token_sha256': phone.token_sha256, 'paired': paired}
 
 
 def _member_from_record(record: dict[str, Any]) -> Member:
@@ -376,12 +495,12 @@ def _member_from_record(record: dict[str, Any]) -> Member:
         id=_required(record, 'id'),
         name=_required(record, 'name'),
         role=_role(_required(record, 'role')),
-        token_sha256=record.get('token_sha256') or '',
-        connections_token=_required(record, 'connections_token'),
+        phones=_phones(record),
         daily_budget_usd=None if budget is None else _amount(budget),
         pairing=None if waiting is None else _pairing(waiting),
         # A family file from before assistants had names: each member's is Marcel, in a plain tone.
         assistant=_assistant_from(record.get('assistant') or {}),
+        web=_web(record.get('web', True)),
     )
 
 
@@ -391,8 +510,9 @@ def _record_from_member(member: Member) -> dict[str, Any]:
         'id': member.id,
         'name': member.name,
         'role': member.role,
-        'token_sha256': member.token_sha256,
-        'connections_token': member.connections_token,
+        # Still written, as the first phone's: an older version, which reads only this, keeps that phone paired.
+        'token_sha256': member.phones[0].token_sha256 if member.phones else '',
+        'phones': [_record_from_phone(phone) for phone in member.phones],
         'daily_budget_usd': None if budget is None else str(budget),
         'pairing': None
         if waiting is None
@@ -402,6 +522,7 @@ def _record_from_member(member: Member) -> dict[str, Any]:
             'tone': member.assistant.tone,
             'avatar': member.assistant.avatar,
         },
+        'web': member.web,
     }
 
 

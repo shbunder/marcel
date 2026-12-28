@@ -51,7 +51,12 @@ enum VoiceOverTree {
         windows.append(window)
         host.view.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        return elements(in: host.view)
+    }
 
+    /// The accessibility elements under `root`, a view already on screen.
+    static func elements(in root: UIView) -> [Element] {
+        switchOn()
         var found: [Element] = []
         func walk(_ object: NSObject, depth: Int) {
             guard depth < 40 else { return }
@@ -66,13 +71,13 @@ enum VoiceOverTree {
                 view.subviews.forEach { walk($0, depth: depth + 1) }
             }
         }
-        walk(host.view, depth: 0)
+        walk(root, depth: 0)
         return found
     }
 
     /// Outside an app, UIKit builds no accessibility tree unless accessibility is switched on for the process (what
     /// VoiceOver or AXe do in a real run).
-    private static func switchOn() {
+    static func switchOn() {
         guard !switchedOn else { return }
         switchedOn = true
         let handle = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)

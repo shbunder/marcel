@@ -1,7 +1,7 @@
 import Foundation
 
 /// A side chat of the member, as the list shows it: a short conversation on the side, kept until it is deleted (ADR-017).
-public struct SideChat: Equatable, Identifiable, Sendable {
+public struct SideChat: Hashable, Identifiable, Sendable {
     public let id: String
     /// The first words of its first message. Nil until one is sent.
     public var title: String?

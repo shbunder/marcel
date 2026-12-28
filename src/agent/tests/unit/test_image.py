@@ -15,13 +15,10 @@ import pytest
 
 import factory.image as factory_image
 from factory.image import BUILT, COMMIT, Images, main, run_docker
+from tests.unit.test_land import git
 
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / 'docker-compose.yml').exists())
 START = datetime(2026, 12, 18, 9, 5, 7, tzinfo=UTC)
-
-
-def git(folder: Path, *words: str) -> str:
-    return subprocess.run(['git', *words], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
 
 
 @pytest.fixture(autouse=True)
@@ -238,7 +235,7 @@ def test_a_commit_that_is_not_on_main_gets_no_image(marcel: Marcel) -> None:
     marcel.commit()
     mine = marcel.commit(push=False)
 
-    with pytest.raises(SystemExit, match=rf'^{mine} is not on main\. Only what landed gets an image\.$'):
+    with pytest.raises(SystemExit, match=rf'^{mine} is not on main\. Only what is on main gets an image\.$'):
         marcel.build(mine)
     with pytest.raises(SystemExit, match=r'^git rev-parse --verify .*nope.* failed: fatal: '):
         marcel.build('nope')
@@ -483,48 +480,82 @@ def _program(folder: Path, name: str, script: str) -> None:
     (folder / name).chmod(0o755)
 
 
+MALLOC_NOISE = re.compile(r'^\S+\(\d+\) MallocStackLogging: .*\n?', re.MULTILINE)
+"""What macOS's allocator may add to any process's stderr when the machine is busy (MAR-342)."""
+
+NOISE_LINE = "python(99190) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.\n"
+
+
+def _docker_said(err: str) -> str:
+    """stderr without the allocator's line: only that known line is passed over, any other still shows."""
+    return MALLOC_NOISE.sub('', err)
+
+
+@pytest.mark.parametrize(
+    ('err', 'said'),
+    [
+        ('progress\n', 'progress\n'),
+        (NOISE_LINE + 'progress\n', 'progress\n'),
+        ('progress\n' + NOISE_LINE, 'progress\n'),
+        (NOISE_LINE, ''),
+        ('progress\nsomething else\n', 'progress\nsomething else\n'),
+        ('MallocStackLogging: no process named\nprogress\n', 'MallocStackLogging: no process named\nprogress\n'),
+    ],
+)
+def test_only_the_allocators_line_is_passed_over(err: str, said: str) -> None:
+    assert _docker_said(err) == said
+
+
+@pytest.mark.parametrize('noise', ['', 'before', 'after'])
 def test_the_real_one_gives_what_docker_prints_and_stops_when_it_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], noise: str
 ) -> None:
     # The stand-in tells the name it was called by too. A planted bug that calls DOCKER finds this same file on a
     # Mac, so a second stand-in named DOCKER sits beside the first: only the name sent tells them apart (MAR-172).
-    script = 'echo "asked: $(basename "$0") $*"; echo progress >&2; [ "$1" != fail ]'
+    # It may print macOS's allocator line before or after its own, as a busy Mac does (MAR-342).
+    extra = f'printf \'%s\' "{NOISE_LINE.rstrip()}" >&2; echo >&2'
+    progress = 'echo progress >&2'
+    said = {'': progress, 'before': f'{extra}; {progress}', 'after': f'{progress}; {extra}'}[noise]
+    script = f'echo "asked: $(basename "$0") $*"; {said}; [ "$1" != fail ]'
     _program(tmp_path / 'bin', 'docker', script)
     _program(tmp_path / 'bin', 'DOCKER', script)
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
 
     assert run_docker(['images', 'one']) == 'asked: docker images one\n'
-    assert capfd.readouterr().err == 'progress\n'
+    assert _docker_said(capfd.readouterr().err) == 'progress\n'
     with pytest.raises(subprocess.CalledProcessError):
         run_docker(['fail'])
 
 
-@pytest.mark.parametrize(('landed', 'image', 'code'), [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1)])
-def test_make_land_lands_and_then_makes_the_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, landed: int, image: int, code: int
-) -> None:
-    """The Makefile itself, with a stand-in for uv. A failure of either shows, and a branch that did not land
-    does not keep the others from getting their image."""
+@pytest.mark.parametrize('landed', [0, 1])
+def test_make_land_runs_the_landing_and_no_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, landed: int) -> None:
+    """The Makefile itself, with a stand-in for uv. The landing puts branches on next; the image comes with promote
+    (main only), so make land builds none. A failure shows in the exit code."""
     ran = tmp_path / 'ran'
-    _program(
-        tmp_path / 'bin',
-        'uv',
-        f'echo "$*" >> {ran}\ncase "$*" in *.land*) exit {landed};; *.image*) exit {image};; esac\nexit 9',
-    )
+    _program(tmp_path / 'bin', 'uv', f'echo "$*" >> {ran}\ncase "$*" in *.land*) exit {landed};; esac\nexit 9')
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
     (tmp_path / 'src/agent').mkdir(parents=True)
     make = ['make', '-f', str(REPO / 'Makefile')]
 
     done = subprocess.run([*make, 'land', 'BRANCHES=story/a story/b'], capture_output=True, cwd=tmp_path)
 
-    assert (done.returncode != 0) == (code != 0)
-    assert ran.read_text().splitlines() == [
-        'run python -m factory.land story/a story/b',
-        'run python -m factory.image --after-landing',
-    ]
-    ran.unlink()
+    assert (done.returncode != 0) == (landed != 0)
+    assert ran.read_text().splitlines() == ['run python -m factory.land story/a story/b']
+
+
+def test_make_promote_takes_the_proven_commit_or_the_one_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = tmp_path / 'ran'
+    _program(tmp_path / 'bin', 'uv', f'echo "$*" >> {ran}\nexit 0')
+    monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
+    (tmp_path / 'src/agent').mkdir(parents=True)
+    make = ['make', '-f', str(REPO / 'Makefile')]
+
+    subprocess.run([*make, 'promote'], capture_output=True, cwd=tmp_path, check=True)
+    subprocess.run([*make, 'promote', 'COMMIT=1a2b3c4d'], capture_output=True, cwd=tmp_path, check=True)
+
+    assert ran.read_text().splitlines() == ['run python -m factory.promote', 'run python -m factory.promote 1a2b3c4d']
     subprocess.run([*make, 'image', 'COMMIT=1a2b3c4d'], capture_output=True, cwd=tmp_path)
-    assert ran.read_text() == 'run python -m factory.image 1a2b3c4d\n'
+    assert ran.read_text().splitlines()[-1] == 'run python -m factory.image 1a2b3c4d'
 
 
 def test_the_dockerfile_hands_the_commit_to_marcel_agent_and_the_guide_says_where_to_see_it() -> None:

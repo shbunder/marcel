@@ -6,8 +6,10 @@ import pytest
 from httpx2 import Response
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai.models.test import TestModel
+from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.config import Settings
+from marcel_agent.errors import plainly
 from marcel_agent.family import Assistant
 from tests.support.app_driver import AppDriver, events_in, start_marcel
 
@@ -149,6 +151,28 @@ def test_the_page_at_the_pairing_link_is_readable_on_a_phone_in_light_and_dark(m
     assert 'color-scheme: light dark;' in page
 
 
+def test_the_pairing_page_says_how_to_get_the_app_in_the_line_the_owner_sets() -> None:
+    with start_marcel(Settings(get_the_app='Get Marcel from TestFlight: https://testflight.example/marcel')) as driver:
+        page = driver.client.get('/pair').text
+
+    assert '<p>Get Marcel from TestFlight: https://testflight.example/marcel</p>' in page
+    assert 'It is the link you tapped to get here.' in page
+
+
+def test_the_pairing_page_escapes_the_line_the_owner_sets() -> None:
+    with start_marcel(Settings(get_the_app='<script>alert(1)</script>')) as driver:
+        page = driver.client.get('/pair').text
+
+    assert '<script>' not in page
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page
+
+
+def test_the_pairing_page_has_no_line_on_getting_the_app_until_the_owner_sets_one(marcel: AppDriver) -> None:
+    page = marcel.client.get('/pair').text
+
+    assert page.count('<p>') == 1
+
+
 def test_the_page_at_the_pairing_link_is_the_same_for_everyone(marcel: AppDriver) -> None:
     before = marcel.client.get('/pair')
     link = marcel.add_member('Cas')
@@ -176,7 +200,8 @@ def test_a_tool_that_declared_its_question_is_asked_in_those_words_with_its_butt
     question = marcel.ask_marcel_to_book_the_plumber('ann')
 
     assert question['message'] == 'Book the plumber for a?'
-    assert question['metadata'] == {'question': 'Book the plumber for a?', 'button': 'Book'}
+    assert question['metadata']['question'] == 'Book the plumber for a?'
+    assert question['metadata']['button'] == 'Book'
     assert marcel.outbox == []
 
 
@@ -198,21 +223,88 @@ def test_a_question_without_declared_words_keeps_the_libraries_message(marcel: A
 
     [question] = events_in(response.text)[-1]['outcome']['interrupts']
     assert question['message'] == 'Approve send_mail({"to":"a"})?'
-    assert 'metadata' not in question
+    # MAR-10: the card names the tool as a value, with what it would be given, and has no button of its own.
+    assert question['metadata'] == {
+        'card': {
+            'says': [{'words': 'Use '}, {'value': 'send_mail'}, {'words': ' now?'}],
+            'button': None,
+            'details': [{'name': 'to', 'value': 'a'}],
+        }
+    }
 
 
-def test_the_public_key_connection_services_check_notes_with_is_published(marcel: AppDriver) -> None:
+def _questions(marcel: AppDriver, member: str = 'ann') -> list[dict[str, object]]:
+    """The questions in the member's conversation as the app loads it."""
+    response = marcel.client.get('/conversation', headers={'Authorization': f'Bearer {member}-app-token'})
+    return response.json()['questions']
+
+
+SEND_MAIL_CARD = {
+    'says': [{'words': 'Use '}, {'value': 'send_mail'}, {'words': ' now?'}],
+    'button': None,
+    'details': [{'name': 'to', 'value': 'a'}],
+}
+
+
+def test_an_open_question_is_in_the_conversation_with_its_card(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    # After a restart, or on a second phone, the app loads it from here (MAR-10).
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': None}]
+    assert _questions(marcel, 'ben') == []
+
+
+def test_a_question_answered_no_is_shown_as_answered_no(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.answer('ann', question, approve=False)
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+
+
+def test_a_question_answered_yes_is_shown_as_answered_yes(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.answer('ann', question, approve=True)
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'yes'}]
+    assert marcel.outbox == ['a']
+
+
+def test_typing_instead_of_answering_counts_as_a_no(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.say('ann', 'No, send it to Ben instead')
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+    assert marcel.outbox == []
+
+
+def test_a_question_on_an_older_page_is_never_open(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.say('ann', 'Hello')
+    newest = marcel.client.get('/conversation?limit=2', headers={'Authorization': 'Bearer ann-app-token'}).json()
+
+    older = marcel.client.get(
+        f'/conversation?limit=50&before={newest["older"]}', headers={'Authorization': 'Bearer ann-app-token'}
+    ).json()
+
+    assert newest['questions'] == []
+    assert older['questions'] == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+
+
+def test_the_public_key_connection_services_check_proofs_with_is_published(marcel: AppDriver) -> None:
     response = marcel.client.get('/.well-known/jwks.json')
 
     assert response.status_code == 200
-    assert response.json() == marcel.notes.public_keys()
+    assert response.json() == marcel.proofs.public_keys()
     [key] = response.json()['keys']
     assert 'd' not in key
 
 
 def test_a_phone_that_pairs_is_told_the_name_and_tone_of_its_members_assistant(marcel: AppDriver) -> None:
     juno = Assistant('Juno', 'warm', 'frog-00k8-0jeq')
-    code = marcel.family.add(name='Cas', connections_token='cas-gateway', assistant=juno)
+    code = marcel.family.add(name='Cas', assistant=juno)
 
     answer = marcel.client.post('/pair', json={'code': code}).json()
 
@@ -254,7 +346,7 @@ def test_what_the_member_does_not_change_about_their_assistant_stays_as_it_was(m
         ({'name': '<system>'}, "an assistant's name cannot hold < or >"),
         ({'tone': 'grumpy'}, "unknown tone 'grumpy': use plain, warm or playful"),
         ({'tone': ''}, "unknown tone '': use plain, warm or playful"),
-        ({'avatar': 'frog'}, 'an avatar is a code like giraffe-00k8-0jeq'),
+        ({'avatar': 'Frog'}, 'an avatar is a code like giraffe'),
     ],
 )
 def test_a_change_to_the_assistant_that_breaks_a_rule_is_refused_whole_with_the_reason(
@@ -356,18 +448,14 @@ def test_a_rename_in_one_members_conversation_leaves_anothers_alone(marcel: AppD
 
 
 def test_a_turn_stopped_by_the_per_turn_cap_is_not_called_todays_limit_and_can_be_tried_again() -> None:
-    """The per-turn token cap and the daily budget raise the same error; only the daily one is "today's limit"."""
-    # The cap is checked before each model request, so the turn needs a second one: here, after a tool call.
-    with (
-        start_marcel(Settings(max_tokens_per_turn=1)) as marcel,
-        marcel.agent.override(model=TestModel(call_tools=['write_memory'])),
-    ):
-        response = marcel.post_turn('Remember this', token='ann-app-token')
+    """The per-message dollar cap and the daily budget raise the same error; only the daily one is "today's limit".
+    Between steps Marcel asks to go on at the cap instead (MAR-226); a look on the web can still reach it mid-step."""
+    turn = SpendLimitExceeded("Budget 'turn' exhausted for this run: spent 0.02 of 0.01 USD.")
+    daily = SpendLimitExceeded("Budget 'daily' exhausted for this day: spent 3 of 2.50 USD.")
 
-    error = events_in(response.text)[-1]
-    assert error['type'] == 'RUN_ERROR'
-    assert error['code'] == 'failed'
-    assert error['message'] == (
+    assert plainly(turn) == (
+        'failed',
         'This needed more work than Marcel may do for one message, so it was stopped. '
-        'Try again, or ask for less at once.'
+        'Try again, or ask for less at once.',
     )
+    assert plainly(daily) == ('daily_limit', "You have reached today's spending limit. A parent can raise it.")

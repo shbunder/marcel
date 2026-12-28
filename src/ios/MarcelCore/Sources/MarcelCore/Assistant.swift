@@ -7,7 +7,7 @@ public struct Assistant: Codable, Equatable, Sendable {
     public var name: String
     /// `plain`, `warm` or `playful`.
     public var tone: String
-    /// The short code of the avatar the member picked (`giraffe-00k8-0jeq`); nil until they pick one.
+    /// The short code of the avatar the member picked (`giraffe`); nil until they pick one.
     public var avatar: String?
 
     public init(name: String, tone: String = "plain", avatar: String? = nil) {

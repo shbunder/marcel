@@ -8,6 +8,8 @@ import SwiftUI
 @Observable
 public final class PhoneModel {
     public private(set) var member: MemberModel?
+    /// The phone disconnected, but the home server could not be told (MAR-261): it may still let the old token in.
+    public private(set) var serverNotTold = false
 
     @ObservationIgnored private let pairing: Pairing
     @ObservationIgnored private let unsent: any UnsentStore
@@ -17,6 +19,7 @@ public final class PhoneModel {
     @ObservationIgnored private let assistant: (PairedBackend) -> any AssistantClient
     @ObservationIgnored private let sideChats: (PairedBackend) -> any SideChatsClient
     @ObservationIgnored private let sideTransport: (PairedBackend, String) -> any ChatTransport
+    @ObservationIgnored private let disconnecting: (PairedBackend) -> any DisconnectTelling
 
     /// The last three make what talks to the backend this phone is paired with. `creates` starts with "Create your
     /// Marcel" on a phone that is already paired, for a screenshot.
@@ -28,7 +31,10 @@ public final class PhoneModel {
                 assistant: @escaping (PairedBackend) -> any AssistantClient,
                 sideChats: @escaping (PairedBackend) -> any SideChatsClient = { _ in MemorySideChats() },
                 sideTransport: @escaping (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() },
-                sideUnsent: any SideUnsentStores = MemorySideUnsentStores()) {
+                sideUnsent: any SideUnsentStores = MemorySideUnsentStores(),
+                disconnecting: @escaping (PairedBackend) -> any DisconnectTelling = {
+                    BackendDisconnect(address: $0.address)
+                }) {
         self.pairing = pairing
         self.unsent = unsent
         self.sideUnsent = sideUnsent
@@ -37,11 +43,12 @@ public final class PhoneModel {
         self.assistant = assistant
         self.sideChats = sideChats
         self.sideTransport = sideTransport
+        self.disconnecting = disconnecting
         member = pairing.backend.map { member(for: $0, creates: creates) }
     }
 
     /// The avatar every screen shows, with its colours.
-    public var avatar: AvatarLook { member?.chat.assistant.look ?? .pinkGiraffe }
+    public var avatar: AvatarLook { member?.chat.assistant.look ?? .standIn }
 
     /// The backend no longer knows this phone.
     public var signedOut: Bool { member?.signedOut ?? false }
@@ -52,13 +59,27 @@ public final class PhoneModel {
         // Whatever is still kept was written to the Marcel this phone belonged to before.
         unsent.save([])
         sideUnsent.forgetAll()
+        serverNotTold = false
         member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
     }
 
-    /// "Disconnect this phone", or the backend no longer knows it: the token, the address and the unsent messages go.
+    /// "Disconnect this phone": the phone forgets itself at once, as `forget` does, then tells the home server, which lets
+    /// its token in no longer and forgets its push address (MAR-261). With the server out of reach the phone is
+    /// disconnected all the same, and `serverNotTold` says so.
+    public func disconnect() async {
+        let tell = pairing.leave(telling: disconnecting)
+        forget()
+        serverNotTold = false
+        let told = await tell()
+        // Paired again meanwhile: that pairing is not the one the server was not told of.
+        if !told, member == nil { serverNotTold = true }
+    }
+
+    /// "Disconnect this phone", or the backend no longer knows it: the token, the address, the unsent
+    /// messages and the copy of the conversation go.
     public func forget() {
         // First, so that a message still being sent is not kept for whoever pairs next.
-        member?.chat.forgetUnsent()
+        member?.chat.forgetEverything()
         member?.sides.forget()
         sideUnsent.forgetAll()
         pairing.forget()

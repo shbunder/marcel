@@ -2,17 +2,21 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// The messages of one conversation and its composer. The main conversation (`ChatScreen`) and a side chat (`SideChatSheet`)
-/// show it the same way; what is around it differs. Pulling up past the end of the messages calls `onPullUp` (BAR-1).
+/// The messages of one conversation and its message box. The main conversation (`ChatScreen`) and a side chat
+/// (`SideChatSheet`) show it the same way; what is around it differs. Pulling up past the end of the messages calls
+/// `onPullUp` (BAR-1).
 struct ConversationView: View {
     @Bindable var model: ChatModel
-    /// Pulled up past the end, with nothing still loading or arriving.
+    /// Whether the message box has the keyboard. The screen around it moves it too ("Ask Marcel"), and hides the bar.
+    var typing: FocusState<Bool>.Binding
+    /// The member's connections, for the cards of connections Marcel offered (MAR-8). Nil: the app has none.
+    var connections: ConnectionsModel?
+    /// Opens the app's own sign-in for an offered connection.
+    var connect: (ConnectionRoute) -> Void = { _ in }
+    /// Whether the plus adds a photo or file (MAR-242). Not in a side chat, whose backend takes words only.
+    var attaches = true
+    /// Pulled up past the end, with nothing still loading or arriving. Nil: a pull does nothing.
     var onPullUp: (() -> Void)?
-    /// Whether the message box is there. Not while the screen shows another place: a box that is only hidden stays
-    /// in the accessibility tree, and a field of its own would be found first.
-    var composing = true
-    /// Whether the composer's field has the keyboard.
-    var onTyping: (Bool) -> Void = { _ in }
     /// In a side chat: sending an answer to the conversation (SIDE-1b). Nil in the main conversation.
     var answers: SideAnswers?
     /// In the main conversation: opens the side chat a note came from (SIDE-1b).
@@ -21,21 +25,20 @@ struct ConversationView: View {
     /// Whether new words are scrolled to: not while the member reads further up.
     @State private var following = Following()
     @State private var hold = FeedHold()
-    /// The work lines the member has opened, by message. Kept here, not in the rows: the list drops a row that scrolls
-    /// far away, and a line opened before is still open when the member scrolls back (SIDE-1b).
-    @State private var openWork: Set<String> = []
     /// The room above a conversation shorter than the screen.
     @State private var emptySpace: CGFloat = 0
     /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
     @State private var grown: Growth?
     @State private var earlierAnchor: Growth?
+    /// The picker the plus asked for (MAR-242).
+    @State private var picking: AttachmentSource?
     /// How far past the end the member has pulled, as of the last change.
     @State private var pulled: CGFloat = 0
     /// Whether the pull under way began while older messages or a reply were coming in (BAR-1).
     @State private var pullStartedBusy = false
-    @FocusState private var typing: Bool
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// The bottom of the feed, to scroll to as a reply grows.
     private static let end = "chat.end"
@@ -43,16 +46,28 @@ struct ConversationView: View {
     var body: some View {
         feed
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if composing {
-                    // Never disabled for typing; only the send button waits for the reply to finish.
-                    ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                      focused: $typing, sendEnabled: model.canSend, look: look) {
-                        if model.send() != nil { following.sent() }
-                    }
+                VStack(spacing: 0) {
+                    // Above the composer, not in the list: a row that comes and goes is not asked of the list (MAR-115).
+                    if let line = model.outOfReachLine { OutOfReachLine(text: line) }
+                    composer
                 }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
-            .onChange(of: typing) { _, now in onTyping(now) }
+    }
+
+    /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259). The plus adds a photo or
+    /// file, which waits above the field with a cross until it is sent (MAR-242).
+    private var composer: some View {
+        ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
+                          focused: typing, sendEnabled: model.canSend, look: look,
+                          stop: model.canStop ? { model.stop() } : nil,
+                          plus: attaches ? AnyView(PlusMenu(look: look) { picking = $0 }) : nil,
+                          hasAttachments: !model.attachments.isEmpty) {
+            if model.send() != nil { following.sent() }
+        } accessory: {
+            AttachmentTray(attachments: model.attachments, problem: model.attachmentProblem) { model.remove($0) }
+        }
+        .modifier(AttachmentPickers(source: $picking, model: model))
     }
 
     /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
@@ -73,8 +88,12 @@ struct ConversationView: View {
                         case .day(let text, _): DayLineView(text: text)
                         case .message(let message):
                             FeedRow(message: message, look: look, answers: answers, openNote: openNote,
-                                    workOpen: openWork.contains(message.id),
-                                    toggleWork: { if !openWork.insert(message.id).inserted { openWork.remove(message.id) } })
+                                    bytes: { await model.bytes(of: $0) },
+                                    assistant: model.assistantName,
+                                    answering: model.answeringQuestion, canAnswer: model.canAnswer,
+                                    answer: { question, yes in
+                                        if model.answer(question, yes: yes) != nil { following.sent() }
+                                    }, connections: connections, connect: connect)
                         }
                     }
                     ForEach(model.unsent) { message in
@@ -105,11 +124,11 @@ struct ConversationView: View {
             .scrollDismissesKeyboard(.interactively)
             // A short conversation cannot scroll, so the keyboard would stay: a downward drag puts it away (BAR-1).
             .simultaneousGesture(DragGesture().onEnded { drag in
-                if typing, KeyboardDrag.closes(drag.translation) { typing = false }
+                if typing.wrappedValue, KeyboardDrag.closes(drag.translation) { typing.wrappedValue = false }
             })
             // A tap on the plain text of a message, or beside it, puts the keyboard away too (BAR-1). A button or a link
             // takes its own tap first, so it does what it did.
-            .onTapGesture { if typing { typing = false } }
+            .onTapGesture { if typing.wrappedValue { typing.wrappedValue = false } }
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
                 if abs(new.covered - old.covered) >= 1 {
@@ -118,8 +137,9 @@ struct ConversationView: View {
                 } else {
                     following.moved(from: old, to: new)
                 }
-                // A row turned out taller than the list thought, or the word came: still at the end.
-                if !new.isTheEnd, emptySpace == 0, following.isFollowingNow {
+                // A row turned out taller or shorter than the list thought, or the word came: still at the end. Shorter
+                // leaves iOS 27 past the end, with nothing to bring it back (MAR-211).
+                if !new.isTheEnd || new.isPastTheEnd, emptySpace == 0, following.isFollowingNow {
                     hold.stay(at: new.top + new.below - FeedMetrics.inset)
                 }
             }
@@ -147,7 +167,7 @@ struct ConversationView: View {
                 if Following.isByTheMember(phase) { earlierAnchor = nil }
                 if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
                 // A pull that begins while older messages or a reply come in does not count, even if they are done by
-                // the time it is let go.
+                // the time it is let go (BAR-1).
                 if old != .interacting, phase == .interacting { pullStartedBusy = model.isBusy }
                 // Let go of the list pulled past its end: the side chats open, unless something is still going on.
                 if old == .interacting, phase != .interacting,
@@ -160,6 +180,11 @@ struct ConversationView: View {
             .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
             .onChange(of: model.unsent.count) { showNews(proxy) }
             .onChange(of: emptySpace > 0) { showNews(proxy) }
+            // A member at the end stays there as every row takes its new height (MAR-180).
+            .onChange(of: textSize) {
+                following.textSizeChanged()
+                showNews(proxy)
+            }
         }
     }
 
@@ -261,3 +286,4 @@ enum FeedMetrics {
     /// (ADR-015: about 84 points).
     static let avatar: CGFloat = 96
 }
+

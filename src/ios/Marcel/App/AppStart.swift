@@ -1,5 +1,6 @@
 import Foundation
 import MarcelCore
+import WidgetKit
 
 /// What the app starts with: how it pairs, what answers in the conversation, and where unsent messages are kept.
 /// The development switches below are compiled out of release builds.
@@ -18,6 +19,8 @@ struct AppStart {
     var unsent: any UnsentStore
     /// The unsent messages of each side chat, kept on the phone (ADR-025).
     var sideUnsent: any SideUnsentStores = MemorySideUnsentStores()
+    /// Tells the backend this phone was paired with that it disconnected (MAR-261).
+    var disconnecting: (PairedBackend) -> any DisconnectTelling = { BackendDisconnect(address: $0.address) }
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
     var locks = true
     /// A message the app sends by itself once the conversation has loaded.
@@ -30,13 +33,21 @@ struct AppStart {
     var creates = false
     /// Where this phone's push address goes (PUSH-1). Nil where no real backend is: the demo.
     var push: ((PairedBackend) -> BackendPush)?
+    /// A push address given instead of the one Apple gives, for a simulator, which gets none from Apple. Set only by a
+    /// development switch.
+    var pushAddress: Data?
 
     /// A normal launch: pairing and the conversation go to the real backend.
     static var normal: AppStart {
-        let pairing = Pairing(service: BackendPairingService())
+        // The widget reads the assistant's name and avatar from the App Group; it draws again when they change.
+        let widget = UserDefaultsWidgetShelf(changed: { WidgetCenter.shared.reloadAllTimelines() })
+        let pairing = Pairing(service: BackendPairingService(), widget: widget)
+        pairing.shareWithWidget()
         return AppStart(
             pairing: pairing,
-            transport: { pairing.transport(for: $0, phone: ThePhone()) },
+            transport: {
+                KeepingTransport(pairing.transport(for: $0, phone: ThePhone()), copy: ConversationCopyFile(paired: $0))
+            },
             connections: { pairing.connections(for: $0) },
             assistant: { pairing.assistant(for: $0) },
             sideChats: { pairing.sideChats(for: $0) },
@@ -70,6 +81,9 @@ extension AppStart {
     static let createArgument = "-MarcelCreate"
     /// `-MarcelNoLock`: no Face ID or passcode, for a simulator nobody can type a passcode into.
     static let noLockArgument = "-MarcelNoLock"
+    /// `-MarcelPushAddress <hex>`: give the backend this push address once notifications are allowed, instead of
+    /// Apple's, which a simulator does not get. To try a member's several phones against the stand-in backend (MAR-306).
+    static let pushAddressArgument = "-MarcelPushAddress"
 
     /// Read from the launch arguments only, never from a stored setting, and compiled out of release builds: a normal
     /// launch cannot turn any of this on.
@@ -84,7 +98,21 @@ extension AppStart {
         start.showsSheet = arguments.contains(sheetArgument)
         start.creates = arguments.contains(createArgument)
         if arguments.contains(noLockArgument) { start.locks = false }
+        start.pushAddress = value(after: pushAddressArgument).flatMap(hexBytes)
         return start
+    }
+
+    /// The bytes a push address in hex stands for, as iOS gives them; nil for text that is not an even number of hex digits.
+    static func hexBytes(_ hex: String) -> Data? {
+        guard !hex.isEmpty, hex.count.isMultiple(of: 2) else { return nil }
+        var bytes = Data()
+        var rest = Substring(hex)
+        while !rest.isEmpty {
+            guard let byte = UInt8(rest.prefix(2), radix: 16) else { return nil }
+            bytes.append(byte)
+            rest = rest.dropFirst(2)
+        }
+        return bytes
     }
 
     /// For development and screenshots: already paired, not locked, a short conversation with one tool step, and one
@@ -105,9 +133,15 @@ extension AppStart {
             assistant: { _ in DemoAssistant() },
             sideChats: { _ in MemorySideChats() },
             unsent: MemoryUnsentStore(),
+            disconnecting: { _ in NobodyToTell() },
             locks: false,
             firstMessage: "What can you do?")
     }
+}
+
+/// The demo has no backend to tell that it disconnected.
+private struct NobodyToTell: DisconnectTelling {
+    func disconnect(token: String) async -> Bool { true }
 }
 
 /// The demo's connections: the kit's example service as it answers, kept in memory. Signing in to the vault works
@@ -132,6 +166,14 @@ private actor DemoConnections: ConnectionsClient {
                  {"name": "password", "label": "App password",
                   "help": "Not your own password: an app password made for Marcel",
                   "link": "https://vault.example/app-passwords", "secret": true, "per": "member"}]}},
+              {"id": "ics_calendar", "name": "Calendars", "description": "Calendars you subscribe to with a link",
+               "icon": "calendar", "state": "on",
+               "reads": [{"tool": "ics_calendar_events", "summary": "I read the calendars you subscribe to"}],
+               "signIn": {"kind": "none"},
+               "lists": [{"id": "calendars", "label": "Calendars", "help": "Calendars you subscribe to with a link",
+                 "value": {"label": "Link", "help": "The .ics or webcal address of the calendar", "secret": false},
+                 "entries": [{"id": "work", "name": "Work", "value": "https://calendar.example/work.ics"},
+                             {"id": "club", "name": "Club", "value": "webcal://club.example/matches.ics"}]}]},
               {"id": "admin", "name": "Admin", "description": "Looking after this service: what it holds",
                "icon": "gearshape", "state": "owner-only", "signIn": {"kind": "none"}}
             ]}
@@ -149,6 +191,29 @@ private actor DemoConnections: ConnectionsClient {
         try change(id, to: .off)
     }
 
+    /// A list change as the kit makes it: kept in memory, on while a list has an entry.
+    func change(_ id: String, list listID: String, _ change: EntryChange) async throws -> Connection {
+        guard let at = list.firstIndex(where: { $0.id == id }),
+              let l = list[at].lists.firstIndex(where: { $0.id == listID }) else {
+            throw ConnectionsError.error("No such list.")
+        }
+        var entries = list[at].lists[l].entries
+        switch change {
+        case .add(let name, let value):
+            guard !entries.contains(where: { $0.name == name }) else {
+                throw ConnectionsError.error("\(list[at].lists[l].label) already has an entry named '\(name)'")
+            }
+            entries.append(.init(id: UUID().uuidString.prefix(12).lowercased(), name: name, value: value))
+        case .rename(let entry, let name):
+            entries = entries.map { $0.id == entry ? .init(id: $0.id, name: name, value: $0.value) : $0 }
+        case .remove(let entry):
+            entries.removeAll { $0.id == entry }
+        }
+        list[at].lists[l].entries = entries
+        list[at].state = list[at].lists.contains { !$0.entries.isEmpty } ? .on : .off
+        return list[at]
+    }
+
     private func change(_ id: String, to state: Connection.State) throws -> Connection {
         guard let at = list.firstIndex(where: { $0.id == id }) else { throw ConnectionsError.error("No such connection.") }
         list[at].state = state
@@ -164,6 +229,8 @@ private actor DemoAssistant: AssistantClient {
         now = Assistant(name: change.name ?? now.name, tone: change.tone ?? now.tone, avatar: change.avatar ?? now.avatar)
         return now
     }
+
+    func introduce() async throws {}
 }
 
 private struct DemoTokens: TokenStore {

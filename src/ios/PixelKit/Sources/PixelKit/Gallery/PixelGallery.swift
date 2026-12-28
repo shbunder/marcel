@@ -81,7 +81,7 @@ struct FlowRow: Layout {
     }
 }
 
-/// A stand-in for AvatarKit's sprite in previews and the gallery: a small pixel giraffe head.
+/// A stand-in for AvatarKit's picture in previews and the gallery: a small pixel head.
 struct PixelAvatarPlaceholder: View {
     @Environment(\.colorScheme) private var scheme
 

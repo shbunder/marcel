@@ -1,7 +1,5 @@
 """The owner's command for adding a family member."""
 
-import getpass
-import inspect
 import io
 import logging
 import os
@@ -23,22 +21,10 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def asked(answers: list[str]):
-    """Stands in for the hidden prompt, and remembers what was asked."""
-
-    def ask(question: str) -> str:
-        answers.append(question)
-        return 'the-gateway-token'
-
-    return ask
-
-
 def test_the_command_adds_the_member_and_shows_a_link_that_pairs_their_phone(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    questions: list[str] = []
-
-    main(['add', 'Cas'], ask=asked(questions))
+    main(['add', 'Cas'])
 
     shown = capsys.readouterr().out.splitlines()
     assert shown[0] == 'Added Cas as the owner.'
@@ -52,19 +38,22 @@ def test_the_command_adds_the_member_and_shows_a_link_that_pairs_their_phone(
     assert sorted(kept.name for kept in data_dir.iterdir()) == ['family.json', 'family.json.lock']
     paired = FamilyFile(data_dir / 'family.json').pair(link.partition('#')[2])
     assert paired is not None
-    assert (paired[0].name, paired[0].role, paired[0].connections_token) == ('Cas', 'owner', 'the-gateway-token')
-    assert questions == ['Connections token for Cas (what you type stays hidden): ']
+    assert (paired[0].name, paired[0].role) == ('Cas', 'owner')
 
 
-def test_what_the_owner_types_for_the_connections_token_is_not_shown() -> None:
-    # The command is always run without `ask` outside the tests, so this is what it uses.
-    assert inspect.signature(main).parameters['ask'].default is getpass.getpass
+def test_a_second_member_with_the_same_id_is_refused(data_dir: Path) -> None:
+    main(['add', 'cas'])
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['add', 'Cas'])
+
+    assert str(stopped.value) == "Not added: there is already a member with the id 'cas'; choose another id"
 
 
 def test_the_command_takes_a_role_a_daily_limit_and_an_id(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
-    main(['add', 'Dee de Vos', '--role', 'parent', '--daily-budget', '3.50', '--id', 'dee'], ask=asked([]))
+    main(['add', 'Dee de Vos', '--role', 'parent', '--daily-budget', '3.50', '--id', 'dee'])
 
     assert 'Added Dee de Vos as a parent.' in capsys.readouterr().out
     [_, dee] = FamilyFile(data_dir / 'family.json').members()
@@ -74,9 +63,9 @@ def test_the_command_takes_a_role_a_daily_limit_and_an_id(data_dir: Path, capsys
 def test_the_second_member_is_a_plain_member_unless_told_otherwise(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
-    main(['add', 'Ben'], ask=asked([]))
+    main(['add', 'Ben'])
 
     assert 'Added Ben as a member.' in capsys.readouterr().out
 
@@ -87,7 +76,7 @@ def test_without_the_backends_public_address_no_link_can_be_made_and_nobody_is_a
     monkeypatch.delenv('MARCEL_PUBLIC_URL')
 
     with pytest.raises(SystemExit) as stopped:
-        main(['add', 'Cas'], ask=asked([]))
+        main(['add', 'Cas'])
 
     assert str(stopped.value) == (
         'Set MARCEL_PUBLIC_URL to the address phones reach Marcel at, for example https://marcel.example.org'
@@ -99,20 +88,12 @@ def test_without_the_backends_public_address_no_link_can_be_made_and_nobody_is_a
 def test_a_member_who_cannot_be_added_is_explained_in_one_line(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     with pytest.raises(SystemExit) as stopped:
-        main(['add', 'cas'], ask=asked([]))
+        main(['add', 'cas'])
 
     assert str(stopped.value) == "Not added: there is already a member with the id 'cas'; choose another id"
-
-
-def test_a_member_needs_a_connections_token(data_dir: Path) -> None:
-    with pytest.raises(SystemExit) as stopped:
-        main(['add', 'Cas'], ask=lambda _: '  ')
-
-    assert str(stopped.value) == 'Not added: a member needs a connections token'
-    assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
 @pytest.mark.parametrize('address', ['https://marcel.example.org', 'https://marcel.example.org/'])
@@ -123,16 +104,16 @@ def test_the_link_is_the_backends_address_with_the_code_kept_out_of_what_servers
 
 @pytest.mark.parametrize('role', ['owner', 'parent', 'member'])
 def test_every_role_can_be_asked_for(data_dir: Path, role: str) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
-    main(['add', 'Second', '--role', role], ask=asked([]))
+    main(['add', 'Second', '--role', role])
 
     assert FamilyFile(data_dir / 'family.json').members()[1].role == role
 
 
 def test_a_role_that_does_not_exist_is_refused(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        main(['add', 'Cas', '--role', 'admin'], ask=asked([]))
+        main(['add', 'Cas', '--role', 'admin'])
 
     assert "invalid choice: 'admin'" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
@@ -142,17 +123,17 @@ def test_a_daily_limit_that_is_not_an_amount_is_refused_before_anyone_is_added(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit):
-        main(['add', 'Cas', '--daily-budget', 'plenty'], ask=asked([]))
+        main(['add', 'Cas', '--daily-budget', 'plenty'])
 
     assert "'plenty' is not an amount" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
-def test_the_command_does_five_things_and_no_others(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_does_six_things_and_no_others(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        main(['rename', 'Cas'], ask=asked([]))
+        main(['rename', 'Cas'])
 
-    assert "cannot 'rename': use add, list, change, relink or remove" in capsys.readouterr().err
+    assert "cannot 'rename': use add, list, change, another-phone, relink or remove" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
@@ -161,14 +142,14 @@ def test_a_daily_limit_must_be_an_ordinary_amount_of_zero_or_more(
     data_dir: Path, capsys: pytest.CaptureFixture[str], amount: str
 ) -> None:
     with pytest.raises(SystemExit):
-        main(['add', 'Cas', f'--daily-budget={amount}'], ask=asked([]))
+        main(['add', 'Cas', f'--daily-budget={amount}'])
 
     assert f"'{amount}' is not an amount" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
 def test_a_daily_limit_of_nothing_at_all_is_allowed(data_dir: Path) -> None:
-    main(['add', 'Cas', '--daily-budget', '0'], ask=asked([]))
+    main(['add', 'Cas', '--daily-budget', '0'])
 
     assert str(FamilyFile(data_dir / 'family.json').members()[0].daily_budget_usd) == '0'
 
@@ -180,7 +161,7 @@ def test_an_address_that_would_not_make_a_working_link_is_refused(
     monkeypatch.setenv('MARCEL_PUBLIC_URL', address)
 
     with pytest.raises(SystemExit) as stopped:
-        main(['add', 'Cas'], ask=asked([]))
+        main(['add', 'Cas'])
 
     assert str(stopped.value) == (
         'Set MARCEL_PUBLIC_URL to the address phones reach Marcel at, for example https://marcel.example.org'
@@ -193,14 +174,14 @@ def test_an_address_on_this_machine_is_fine_for_trying_things_out(
 ) -> None:
     monkeypatch.setenv('MARCEL_PUBLIC_URL', 'http://127.0.0.1:7420')
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert '  http://127.0.0.1:7420/pair#' in capsys.readouterr().out
 
 
 def test_a_member_with_no_name_is_refused_in_one_line(data_dir: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
-        main(['add', ' ', '--id', 'nameless'], ask=asked([]))
+        main(['add', ' ', '--id', 'nameless'])
 
     assert str(stopped.value) == 'Not added: a member needs a name'
 
@@ -212,7 +193,7 @@ def _link_shown(capsys: pytest.CaptureFixture[str]) -> str:
 
 def test_a_new_link_for_a_lost_phone(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     family = FamilyFile(data_dir / 'family.json')
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
     lost = family.pair(_link_shown(capsys))
     assert lost is not None
 
@@ -228,9 +209,88 @@ def test_a_new_link_for_a_lost_phone(data_dir: Path, capsys: pytest.CaptureFixtu
     assert family.pair(shown[2].partition('#')[2]) is not None
 
 
+def test_a_link_for_one_more_phone_leaves_the_members_phone_on(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    family = FamilyFile(data_dir / 'family.json')
+    main(['add', 'Cas'])
+    phone = family.pair(_link_shown(capsys))
+    assert phone is not None
+
+    main(['another-phone', 'cas'])
+
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0] == 'One more phone for Cas; what is paired stays so (phone 1 paired).'
+    assert shown[1] == 'Pairing link for that phone. It works once, and for 24 hours:'
+    assert shown[2].startswith('  https://marcel.example.org/pair#')
+    assert len(shown) == 4
+    ipad = family.pair(shown[2].partition('#')[2])
+    assert ipad is not None
+    assert family.authenticate(phone[1]) is not None
+    assert family.authenticate(ipad[1]) is not None
+
+    main(['list'])
+    assert capsys.readouterr().out == 'cas: Cas, owner, no daily limit, phones 1, 2 paired, assistant Marcel (plain)\n'
+
+
+def test_the_lost_phone_alone_is_cut_off_when_it_is_named(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    family = FamilyFile(data_dir / 'family.json')
+    main(['add', 'Cas'])
+    phone = family.pair(_link_shown(capsys))
+    main(['another-phone', 'cas'])
+    lost = family.pair(_link_shown(capsys))
+    assert phone is not None and lost is not None
+
+    main(['relink', 'cas', '--phone', '2'])
+
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0] == "Cas's phone 2 is cut off; phone 1 paired."
+    assert shown[1] == 'Pairing link for their next phone. It works once, and for 24 hours:'
+    assert family.authenticate(lost[1]) is None
+    assert family.authenticate(phone[1]) is not None
+
+    main(['list'])
+    assert 'phone 1 paired, waiting for one more' in capsys.readouterr().out
+
+
+def test_every_phone_of_the_member_is_cut_off_when_none_is_named(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    family = FamilyFile(data_dir / 'family.json')
+    main(['add', 'Cas'])
+    phones = [family.pair(_link_shown(capsys))]
+    main(['another-phone', 'cas'])
+    phones.append(family.pair(_link_shown(capsys)))
+
+    main(['relink', 'cas'])
+
+    assert capsys.readouterr().out.splitlines()[0] == "Cas's phones are cut off."
+    assert [family.authenticate(found[1]) for found in phones if found is not None] == [None, None]
+
+
+def test_a_phone_the_member_does_not_have_is_not_cut_off(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Cas'])
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['relink', 'cas', '--phone', '3'])
+
+    assert str(stopped.value) == "No new link: Cas has no paired phone '3'; members list shows their phones"
+
+
+@pytest.mark.parametrize('action', ['add', 'another-phone', 'change', 'remove'])
+def test_a_phone_is_named_only_to_cut_it_off(data_dir: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
+    main(['add', 'Cas'])
+
+    with pytest.raises(SystemExit):
+        main([action, 'cas', '--phone', '1', '--web', 'off'])
+
+    assert '--phone names the one phone relink cuts off; it goes with relink only' in capsys.readouterr().err
+
+
 def test_removing_a_member(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann'], ask=asked([]))
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Ann'])
+    main(['add', 'Cas'])
     capsys.readouterr()
 
     main(['remove', 'cas'])
@@ -242,17 +302,40 @@ def test_removing_a_member(data_dir: Path, capsys: pytest.CaptureFixture[str]) -
     assert [member.id for member in FamilyFile(data_dir / 'family.json').members()] == ['ann']
 
 
+def test_someone_who_left_nothing_on_the_server_cannot_come_back(data_dir: Path) -> None:
+    main(['add', 'Ann'])
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['add', 'Ben', '--same-person'])
+
+    assert str(stopped.value) == (
+        "Not added: nothing of an earlier member with the id 'ben' is on the server; "
+        'give the id they had with --id, or leave out --same-person'
+    )
+    assert [member.id for member in FamilyFile(data_dir / 'family.json').members()] == ['ann']
+
+
+def test_someone_who_is_still_in_the_family_is_not_added_as_coming_back(data_dir: Path) -> None:
+    main(['add', 'Ann'])
+    (data_dir / 'members/ann').mkdir(parents=True)
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['add', 'Ann', '--same-person'])
+
+    assert str(stopped.value) == "Not added: there is already a member with the id 'ann'; choose another id"
+
+
 def test_listing_the_family(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     family = FamilyFile(data_dir / 'family.json')
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
     family.pair(_link_shown(capsys))
-    main(['add', 'Dee de Vos', '--role', 'parent', '--daily-budget', '3.50', '--id', 'dee'], ask=asked([]))
+    main(['add', 'Dee de Vos', '--role', 'parent', '--daily-budget', '3.50', '--id', 'dee'])
     capsys.readouterr()
 
     main(['list'])
 
     assert capsys.readouterr().out.splitlines() == [
-        'ann: Ann, owner, no daily limit, phone paired, assistant Marcel (plain)',
+        'ann: Ann, owner, no daily limit, phone 1 paired, assistant Marcel (plain)',
         'dee: Dee de Vos, parent, $3.50 a day, waiting for their phone, assistant Marcel (plain)',
     ]
 
@@ -267,11 +350,12 @@ def test_an_empty_family_is_listed_as_such(data_dir: Path, capsys: pytest.Captur
     ('action', 'refusal'),
     [
         ('relink', "No new link: there is no member with the id 'nobody'"),
+        ('another-phone', "No new link: there is no member with the id 'nobody'"),
         ('remove', "Not removed: there is no member with the id 'nobody'"),
     ],
 )
 def test_someone_who_is_not_in_the_family_is_explained_in_one_line(data_dir: Path, action: str, refusal: str) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
     with pytest.raises(SystemExit) as stopped:
         main([action, 'nobody'])
@@ -280,7 +364,7 @@ def test_someone_who_is_not_in_the_family_is_explained_in_one_line(data_dir: Pat
 
 
 def test_the_only_owner_is_not_removed(data_dir: Path) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
     with pytest.raises(SystemExit) as stopped:
         main(['remove', 'ann'])
@@ -288,10 +372,10 @@ def test_the_only_owner_is_not_removed(data_dir: Path) -> None:
     assert str(stopped.value) == 'Not removed: Ann is the only owner, and a family needs one'
 
 
-@pytest.mark.parametrize('action', ['add', 'change', 'relink', 'remove'])
+@pytest.mark.parametrize('action', ['add', 'change', 'another-phone', 'relink', 'remove'])
 def test_the_command_must_be_told_who(data_dir: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
     with pytest.raises(SystemExit):
-        main([action], ask=asked([]))
+        main([action])
 
     assert f'say who: {action} <name or id>' in capsys.readouterr().err
 
@@ -299,8 +383,8 @@ def test_the_command_must_be_told_who(data_dir: Path, capsys: pytest.CaptureFixt
 def test_listing_and_removing_need_no_public_address(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    main(['add', 'Ann'], ask=asked([]))
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Ann'])
+    main(['add', 'Cas'])
     monkeypatch.delenv('MARCEL_PUBLIC_URL')
 
     main(['remove', 'cas'])
@@ -313,7 +397,7 @@ def test_a_new_link_needs_the_public_address_and_cuts_nobody_off_without_it(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     family = FamilyFile(data_dir / 'family.json')
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
     paired = family.pair(_link_shown(capsys))
     assert paired is not None
     monkeypatch.delenv('MARCEL_PUBLIC_URL')
@@ -326,8 +410,8 @@ def test_a_new_link_needs_the_public_address_and_cuts_nobody_off_without_it(
 
 
 def test_changing_a_members_role_and_limit(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann'], ask=asked([]))
-    main(['add', 'Ben', '--daily-budget', '2'], ask=asked([]))
+    main(['add', 'Ann'])
+    main(['add', 'Ben', '--daily-budget', '2'])
     capsys.readouterr()
 
     main(['change', 'ben', '--role', 'parent', '--daily-budget', '4.50'])
@@ -338,7 +422,7 @@ def test_changing_a_members_role_and_limit(data_dir: Path, capsys: pytest.Captur
 
 
 def test_taking_a_limit_away(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann', '--daily-budget', '2'], ask=asked([]))
+    main(['add', 'Ann', '--daily-budget', '2'])
     capsys.readouterr()
 
     main(['change', 'ann', '--no-daily-limit'])
@@ -347,18 +431,18 @@ def test_taking_a_limit_away(data_dir: Path, capsys: pytest.CaptureFixture[str])
 
 
 def test_a_change_must_say_what_changes(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
     with pytest.raises(SystemExit):
         main(['change', 'ann'])
 
     assert capsys.readouterr().err.endswith(
-        ': error: say what changes: --role, --daily-budget, --no-daily-limit, --assistant-name or --tone\n'
+        ': error: say what changes: --role, --daily-budget, --no-daily-limit, --web, --assistant-name or --tone\n'
     )
 
 
 def test_a_limit_and_no_limit_at_once_is_refused(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
     with pytest.raises(SystemExit):
         main(['change', 'ann', '--daily-budget', '2', '--no-daily-limit'])
@@ -368,7 +452,7 @@ def test_a_limit_and_no_limit_at_once_is_refused(data_dir: Path, capsys: pytest.
 
 
 def test_a_change_that_cannot_be_made_is_explained_in_one_line(data_dir: Path) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
     with pytest.raises(SystemExit) as stopped:
         main(['change', 'ann', '--role', 'member'])
@@ -377,7 +461,7 @@ def test_a_change_that_cannot_be_made_is_explained_in_one_line(data_dir: Path) -
 
 
 def test_changing_needs_no_public_address(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
     monkeypatch.delenv('MARCEL_PUBLIC_URL')
 
     main(['change', 'ann', '--daily-budget', '1'])
@@ -388,7 +472,7 @@ def test_changing_needs_no_public_address(data_dir: Path, monkeypatch: pytest.Mo
 def test_the_command_takes_the_name_and_tone_of_the_members_assistant(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    main(['add', 'Ann', '--assistant-name', 'Juno', '--tone', 'warm'], ask=asked([]))
+    main(['add', 'Ann', '--assistant-name', 'Juno', '--tone', 'warm'])
     capsys.readouterr()
 
     main(['list'])
@@ -399,7 +483,7 @@ def test_the_command_takes_the_name_and_tone_of_the_members_assistant(
 
 
 def test_renaming_a_members_assistant(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(['add', 'Ann', '--daily-budget', '2'], ask=asked([]))
+    main(['add', 'Ann', '--daily-budget', '2'])
     capsys.readouterr()
 
     main(['change', 'ann', '--assistant-name', 'Juno'])
@@ -413,14 +497,14 @@ def test_renaming_a_members_assistant(data_dir: Path, capsys: pytest.CaptureFixt
 
 @pytest.mark.parametrize('tone', ['plain', 'warm', 'playful'])
 def test_every_tone_can_be_asked_for(data_dir: Path, tone: str) -> None:
-    main(['add', 'Ann', '--tone', tone], ask=asked([]))
+    main(['add', 'Ann', '--tone', tone])
 
     assert FamilyFile(data_dir / 'family.json').members()[0].assistant.tone == tone
 
 
 def test_a_tone_that_does_not_exist_is_refused(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
-        main(['add', 'Ann', '--tone', 'grumpy'], ask=asked([]))
+        main(['add', 'Ann', '--tone', 'grumpy'])
 
     assert "invalid choice: 'grumpy'" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
@@ -428,8 +512,8 @@ def test_a_tone_that_does_not_exist_is_refused(data_dir: Path, capsys: pytest.Ca
 
 def test_an_assistants_name_that_breaks_the_rules_is_explained_in_one_line(data_dir: Path) -> None:
     with pytest.raises(SystemExit) as not_added:
-        main(['add', 'Ann', '--assistant-name', 'x' * 31], ask=asked([]))
-    main(['add', 'Ann'], ask=asked([]))
+        main(['add', 'Ann', '--assistant-name', 'x' * 31])
+    main(['add', 'Ann'])
     with pytest.raises(SystemExit) as not_changed:
         main(['change', 'ann', '--assistant-name', ' '])
 
@@ -438,7 +522,7 @@ def test_an_assistants_name_that_breaks_the_rules_is_explained_in_one_line(data_
 
 
 def test_an_empty_assistants_name_counts_as_a_change_to_refuse_not_as_no_change(data_dir: Path) -> None:
-    main(['add', 'Ann'], ask=asked([]))
+    main(['add', 'Ann'])
 
     with pytest.raises(SystemExit) as stopped:
         main(['change', 'ann', '--assistant-name', ''])
@@ -519,10 +603,10 @@ def _run(action: str, monkeypatch: pytest.MonkeyPatch) -> None:
     if action == 'relink':
         with monkeypatch.context() as out_of_sight:
             out_of_sight.setattr(sys, 'stdout', io.StringIO())
-            main(['add', 'Cas'], ask=asked([]))
+            main(['add', 'Cas'])
         main(['relink', 'cas'])
     else:
-        main(['add', 'Cas'], ask=asked([]))
+        main(['add', 'Cas'])
 
 
 DARK = (230, 20)
@@ -553,7 +637,7 @@ def test_the_link_goes_to_the_terminal_and_nowhere_else(
     caplog.set_level(logging.NOTSET)
     _in_a_terminal(monkeypatch, Terminal())
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert caplog.records == []
     assert capsys.readouterr() == ('', '')
@@ -563,7 +647,7 @@ def test_the_code_has_the_empty_border_a_camera_needs_and_leaves_the_terminals_c
     data_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     terminal = _in_a_terminal(monkeypatch, Terminal())
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     code = terminal.lines()[3:-1]
     assert all(line.startswith('\x1b[38;5;16;48;5;231m') and line.endswith('\x1b[0m') for line in code)
@@ -606,7 +690,7 @@ def test_a_code_wider_than_the_terminal_is_left_out(
 ) -> None:
     terminal = _in_a_terminal(monkeypatch, Terminal(), columns)
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert _can_be_scanned(terminal) is fits
     assert _only_the_link(terminal.lines()) is not fits
@@ -616,7 +700,7 @@ def test_a_link_too_long_for_any_code_is_still_printed(data_dir: Path, monkeypat
     monkeypatch.setenv('MARCEL_PUBLIC_URL', f'https://marcel.example.org/{"a" * 3000}')
     terminal = _in_a_terminal(monkeypatch, Terminal(), columns=10_000)
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert _only_the_link(terminal.lines())
 
@@ -628,7 +712,7 @@ def test_a_terminal_that_cannot_show_the_characters_gets_only_the_link(
 ) -> None:
     terminal = _in_a_terminal(monkeypatch, Terminal(encoding))
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert _only_the_link(terminal.lines())
 
@@ -637,7 +721,7 @@ def test_a_terminal_without_colours_gets_only_the_link(data_dir: Path, monkeypat
     terminal = _in_a_terminal(monkeypatch, Terminal())
     monkeypatch.setenv('TERM', 'dumb')
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert _only_the_link(terminal.lines())
 
@@ -646,6 +730,43 @@ def test_a_terminal_that_does_not_say_what_it_is_gets_the_code(data_dir: Path, m
     terminal = _in_a_terminal(monkeypatch, Terminal())
     monkeypatch.delenv('TERM')
 
-    main(['add', 'Cas'], ask=asked([]))
+    main(['add', 'Cas'])
 
     assert _can_be_scanned(terminal)
+
+
+@pytest.mark.parametrize('action', ['add', 'change'])
+def test_the_web_is_on_or_off_and_any_other_word_is_refused_and_changes_nothing(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], action: str
+) -> None:
+    main(['add', 'Ann'])
+    before = (data_dir / 'family.json').read_bytes()
+
+    with pytest.raises(SystemExit) as refused:
+        main([action, 'ann' if action == 'change' else 'Cas', '--web', 'of'])
+
+    assert refused.value.code == 2
+    said = capsys.readouterr().err
+    assert "argument --web: invalid choice: 'of'" in said
+    assert (data_dir / 'family.json').read_bytes() == before
+
+
+def test_the_web_can_be_switched_off_for_a_member_and_on_again(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['add', 'Ann'])
+    main(['add', 'Cas', '--web', 'off'])
+    main(['add', 'Dee', '--web', 'on'])
+    assert [member.web for member in FamilyFile(data_dir / 'family.json').members()] == [True, False, True]
+
+    capsys.readouterr()
+    main(['list'])
+    assert 'cas: Cas, member, no daily limit, web off, waiting for their phone' in capsys.readouterr().out
+
+    # Another change leaves it as it was.
+    main(['change', 'cas', '--tone', 'warm'])
+    assert capsys.readouterr().out == 'Cas is now a member, no daily limit, web off, assistant Marcel (warm).\n'
+    main(['change', 'cas', '--web', 'on'])
+    assert capsys.readouterr().out == 'Cas is now a member, no daily limit, assistant Marcel (warm).\n'
+    main(['change', 'ann', '--web', 'off'])
+    assert [member.web for member in FamilyFile(data_dir / 'family.json').members()] == [False, True, True]

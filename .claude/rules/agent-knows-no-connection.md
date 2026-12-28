@@ -6,7 +6,7 @@ paths:
 
 **Never** import a service library (Google, Microsoft, Slack, mail, calendar) anywhere in `marcel_agent/`.
 **Never** name a service in the agent's instructions or special-case one in code.
-**Never** let `marcel_agent/agent.py` import the gateway module, the web endpoint, or the web framework.
+**Never** let `marcel_agent/agent.py` import the family's connection service module, the web endpoint, or the web framework.
 **Never** read or write files outside Marcel's own data folder, or start a program on the home
 server, from Marcel. Anything outside is a connection's job.
 

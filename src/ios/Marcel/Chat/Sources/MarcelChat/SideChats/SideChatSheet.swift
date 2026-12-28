@@ -2,13 +2,14 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// One side chat, as a sheet over the conversation (ADR-025). Its own back button to the list stands on the sheet,
-/// beside the side chat's name; the avatar stays visible above the sheet.
+/// One side chat, in the side chats sheet over the conversation (ADR-025). Its own back button to the list stands at
+/// its top, beside the side chat's name; the avatar stays visible above the sheet.
 struct SideChatSheet: View {
     var chat: SideChat
     var model: ChatModel
     var sides: SideChatsModel
     var back: () -> Void
+    @FocusState private var typing: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -43,7 +44,7 @@ struct SideChatSheet: View {
             .padding(.horizontal, PixelMetrics.steps(2))
             .padding(.top, PixelMetrics.steps(2))
 
-            ConversationView(model: model, answers: SideAnswers(state: { sides.sendStates[$0.id] }, send: { row in
+            ConversationView(model: model, typing: $typing, attaches: false, answers: SideAnswers(state: { sides.sendStates[$0.id] }, send: { row in
                 Task { await sides.sendAnswer(row, from: chat) }
             }))
         }

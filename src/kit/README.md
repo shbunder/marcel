@@ -73,7 +73,13 @@ service = serve('our-family', media, kit=1)
 - Other words for a changing tool: `may_stand` (may "yes, and do not ask again" be offered),
   `destructive` (True unless said otherwise, the careful side, as in MCP) and `idempotent`.
   `open_world` (whether it reaches outside the family) and `title` fit both kinds;
-  `starts_loaded` only a read-only one.
+  `own_source` and `starts_loaded` only a read-only one.
+- `own_source=True` says that a tool reads only what is the member's own: their mail, calendar or notes.
+  Once a turn has read text from outside, Marcel asks before any other `open_world` read, because a web
+  address or a search can carry private text out. A tool with `own_source=True` is read without asking,
+  also in a job. Its answers still count as text from outside, so keep `open_world=True` for mail and
+  shared calendars. Never declare it on a tool that opens an address or searches a place the AI picks,
+  such as a web page, a web search or a link in a mail. Left out, Marcel asks.
 - The AI reads the docstring, and the member sees the `summary`.
 - Every answer is checked against the return type (a `TypedDict` or a pydantic model) before it is sent.
   If it doesn't match, the caller gets an error that says where, without the value itself. For a tool
@@ -94,6 +100,7 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | `ask` | at most 200 characters; `{blanks}` name the tool's own arguments; `[optional parts]` in pairs, not nested |
 | `button` | at most 3 words and 24 characters; not a negation ("No", "Cancel", "Don't ...") |
 | Starts loaded | at most one reading tool in the whole service |
+| Own source | only a reading tool |
 
 ## Running a service
 
@@ -237,6 +244,8 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 - **Stopped working.** A tool raises `SignInRefused('the password was refused')` when the outside
   refuses the values. The kit marks the member's sign-in as stopped, with the time and that
   reason, and answers as above. Until the member signs in again, the connector's tools do not run.
+  The mark is set only while the sign-in is still the one the call was given: a member who signed in
+  again while the call was going keeps the new sign-in on, and the call's answer says so.
 
 ### The client
 
@@ -370,6 +379,20 @@ changed. The owner needs to set it back, or everyone signs in again. Nothing was
 connection screens answer 500 `{"error": "The service cannot read its kept sign-ins: the
 service's key changed. The owner needs to set it back, or everyone signs in again."}`. The
 server's log (logger `marcel_kit`, level error) holds the file's full path.
+
+**One unreadable file** (an empty one, after a power cut, say) leaves out only its member: the other
+members' tasks still run, and the server's log names the file's full path, never its content.
+
+### Backing them up
+
+`python -m marcel_kit.backup <copies> --stamp-in <backups> --name <name> [--keep 14]`, run where the
+service's settings are, first checks that `MARCEL_KIT_SECRET_KEY` opens every file under `sign-ins/`. If
+it cannot open one, the command copies nothing, says how many it could not open (on standard error), and
+exits with 1. Otherwise it copies the data folder and the key into `<copies>/<day>/data` and
+`<copies>/<day>/key` (mode 700 and 600). The copy is made beside it and takes the day's place only
+when whole, and only the newest `--keep` days stay. Last, it touches `<backups>/<name>.last-backup`,
+the stamp marcel-agent watches (OPS-8). A run that fails touches no stamp. How to run it on the home
+server: [A nightly backup](../../docs/make-your-family-service.md#a-nightly-backup).
 
 ### The connection screens
 
@@ -537,6 +560,7 @@ outside; it goes when they switch it off.
 - Also standard: `icons` in serverInfo, the PNG of the address's connector, as a `data:` address, so
   there is nothing more to fetch. `/mcp` sends that of the `main` connector, or without one, of the first.
 - In the tool's `_meta`: `marcel/summary`, `marcel/group`, `marcel/for`, `marcel/startsLoaded`,
+  for a reading tool declared so `marcel/ownSource` (true; otherwise it is not sent),
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
   `{"kit": 1, "groups": [{"id", "description", "for", "main", "optIn"}]}`. Each connector address

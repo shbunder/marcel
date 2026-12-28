@@ -29,8 +29,7 @@ final class YourMarcelSnapshotTests: XCTestCase {
     /// Creating, with the same four avatars every time.
     private func create() -> CreateMarcel {
         let model = YourMarcelModel(assistant: .marcel, client: client) { _ in }
-        model.shows(AvatarLook(code: "frog-00k8-0jeq")!,
-                    others: ["duck-0000-0001", "bat-0000-0002", "narwhal-0000-0005"].map { AvatarLook(code: $0)! })
+        model.shows(AvatarLook(code: "frog")!, others: ["duck", "bat", "narwhal"].map { AvatarLook(code: $0)! })
         return CreateMarcel(model: model)
     }
 
@@ -43,7 +42,6 @@ final class YourMarcelSnapshotTests: XCTestCase {
 
     func testTheAvatarStep() {
         let create = create()
-        create.model.keep(.animal)
         check(create, "CreateAvatar", variants: [.light, .dark, .largestText])
     }
 
@@ -65,8 +63,15 @@ final class YourMarcelSnapshotTests: XCTestCase {
     }
 
     func testSettings() {
-        let juno = Assistant(name: "Juno", tone: "warm", avatar: "axolotl-0000-0004")
+        let juno = Assistant(name: "Juno", tone: "warm", avatar: "axolotl")
         Snapshot.assert(Screen(avatar: juno.look) { SettingsContent(assistant: juno, back: {}, open: { _ in }) },
                         named: "Settings", variants: [.light, .dark, .largestText], padding: 0)
+    }
+
+    /// How to add the Home Screen widget, behind its row in Settings (APP-WIDGET).
+    func testTheWidgetHowTo() {
+        let juno = Assistant(name: "Juno", tone: "warm", avatar: "frog")
+        Snapshot.assert(Screen(avatar: juno.look) { WidgetHowToContent(assistant: juno, back: {}) },
+                        named: "WidgetHowTo", variants: [.light, .dark, .largestText], padding: 0)
     }
 }

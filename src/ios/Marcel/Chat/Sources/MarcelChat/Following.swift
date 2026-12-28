@@ -32,6 +32,9 @@ struct Following: Equatable {
         /// Only the space under the last message may be below the screen.
         var isTheEnd: Bool { below <= FeedMetrics.inset + 1 }
 
+        /// More than the whole conversation is above the bottom of the screen: a gap that belongs to nothing.
+        var isPastTheEnd: Bool { below < -1 }
+
         /// Whether only the place changed, not the length of the conversation or the room for it.
         func isScrolled(from old: Place) -> Bool {
             abs(length - old.length) < 1 && abs(shown - old.shown) < 1
@@ -55,6 +58,9 @@ struct Following: Equatable {
     private var missedSome = false
     /// How far down the bottom was when last there.
     private var bottom: CGFloat?
+    /// The text size changed while at the end (MAR-180): until the member moves the conversation, only they stop it
+    /// following. Every row takes its new height in several passes, and the list even jumps to its top on the way.
+    private var resized = false
 
     /// The conversation moved or grew. Growing puts its end below the screen, and SwiftUI may shift it a little as it
     /// does: only the member going up stops following, with a finger, the status bar or VoiceOver. Up is above where the
@@ -63,7 +69,7 @@ struct Following: Equatable {
         if new.isTheEnd {
             follows = true
             bottom = new.top + new.below
-        } else if let bottom, new.top < min(old.top, bottom - FeedMetrics.inset - 1),
+        } else if let bottom, !resized || isMoving, new.top < min(old.top, bottom - FeedMetrics.inset - 1),
                   isMoving || new.isScrolled(from: old)
                       || new.isScrolledUpAsItGrew(from: old) {
             follows = false
@@ -82,6 +88,7 @@ struct Following: Equatable {
     /// The member started or stopped scrolling. Whether to go to what arrived meanwhile.
     mutating func scrolling(_ isMoving: Bool) -> Bool {
         self.isMoving = isMoving
+        if isMoving { resized = false }
         guard !isMoving else { return false }
         defer { missedSome = false }
         return missedSome && follows
@@ -89,4 +96,11 @@ struct Following: Equatable {
 
     /// The member sent a message: show it, wherever they were.
     mutating func sent() { self = Following() }
+
+    /// The text size changed (MAR-180). Every row gets a new height, and iOS keeps the list's offset, not its end: a
+    /// member who was at the end stays there until they move the conversation themselves. A member reading further up
+    /// stays where they are.
+    mutating func textSizeChanged() {
+        if follows { resized = true }
+    }
 }

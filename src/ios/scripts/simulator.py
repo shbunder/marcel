@@ -1,8 +1,9 @@
-"""Print the UDID of the simulator Marcel is built, run and tested on, creating it first if it does not exist.
+"""Print the UDID of the simulator Marcel is built, run and tested on.
 
-It is an iPhone called "Marcel Dev" on the newest iOS runtime the SDK can target. A simulator of its own, so
-building and testing here never touches another project's simulator. Set MARCEL_SIMULATOR to use one with another
-name, so that two sessions can use the app at the same time.
+Without MARCEL_SIMULATOR it is an iPhone called "Marcel Dev", created first if it does not exist, on the newest iOS
+runtime the SDK can target. A simulator of its own, so building and testing here never touches another project's
+simulator. With MARCEL_SIMULATOR set, it is the simulator of that name, which must already exist; a name that does not
+exist is refused, and nothing is created.
 
 Usage: python3 simulator.py <sdk version, e.g. 27.2>
 """
@@ -13,7 +14,7 @@ import re
 import subprocess
 import sys
 
-NAME = os.environ.get("MARCEL_SIMULATOR") or "Marcel Dev"
+DEFAULT_NAME = "Marcel Dev"
 PREFERRED = "iPhone 17"
 
 
@@ -38,13 +39,17 @@ def device_type(runtime: dict) -> str:
 
 
 def main() -> None:
+    chosen = os.environ.get("MARCEL_SIMULATOR", "")
+    name = chosen or DEFAULT_NAME
     sdk = tuple(int(part) for part in sys.argv[1].split("."))
     devices = json.loads(simctl("list", "devices", "available", "-j"))["devices"]
     for listed in devices.values():
         for device in listed:
-            if device["name"] == NAME:
+            if device["name"] == name:
                 print(device["udid"])
                 return
+    if chosen:
+        sys.exit(f'There is no simulator called "{chosen}". Create it in Xcode, or name one that exists.')
     runtimes = [
         runtime
         for runtime in json.loads(simctl("list", "runtimes", "available", "-j"))["runtimes"]
@@ -53,7 +58,7 @@ def main() -> None:
     if not runtimes:
         sys.exit("No iOS 18 or later simulator runtime. Add one in Xcode > Settings > Components.")
     newest = max(runtimes, key=lambda runtime: version(runtime["identifier"]))
-    print(simctl("create", NAME, device_type(newest), newest["identifier"]).strip())
+    print(simctl("create", name, device_type(newest), newest["identifier"]).strip())
 
 
 if __name__ == "__main__":

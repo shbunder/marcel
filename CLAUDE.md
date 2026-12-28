@@ -49,8 +49,12 @@ Run from the repo root.
 | `make check` | Fast gates of marcel-agent and the kit |
 | `make check-agent` | marcel-agent only, about a minute: lint, types, tests with coverage, CRAP score, layering rules |
 | `make check-all` | Everything, including mutation testing and the tests as another provider |
-| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on main. Bugs are planted only in the files they changed; the full run is at night |
-| `make image COMMIT=1a2b3c4d` | Builds marcel-agent's image from a commit on main (without: the newest). `make land` does it by itself on the home server |
+| `make land BRANCHES="story/a story/b"` | Checks finished branches together, everything their changes need, and puts what passed on `next` (not main). A branch already on `next` is skipped. Started by Kairos: `KAIROS_BRANCHES` instead, fetched from GitHub first |
+| `make prove` | Plants bugs in the product files that differ between main and `next`; names each one no test noticed, with its file and tickets. A pass records the commit of `next` |
+| `make promote [COMMIT=1a2b3c4d]` | Moves main to the commit `make prove` passed, forward only, and to no other. Builds the live Marcel's image from main |
+| `make image COMMIT=1a2b3c4d` | Builds marcel-agent's image from a commit on main (without: the newest). `make promote` does it on the home server |
+| `make deploy-dev` | Puts the newest `next` on the test Marcel, or the version before back when it does not start. A step of the flow |
+| `make deploy-prod`, `make rollback` | The owner's only, by hand: puts a proven commit of main on the family's live Marcel, or goes back one. Never run them |
 | `make test-marcel-start` | Starts the test Marcel beside the live one; `-update` and `-stop` too |
 | `make fmt` | Format and auto-fix |
 | `cd src/agent && uv run pytest tests/unit/test_family.py -q` | One test file |
@@ -79,5 +83,7 @@ Run from the repo root.
   day throws away the prompt cache and can make Claude reject the stored conversation.
   What is a member's own (their assistant's name and tone) goes in its own block after it
   (`AnnounceAssistant`), never into it.
+- A change after which an older version cannot read the data folder needs a line in `src/agent/data-changes.md`,
+  in the same branch: going back over it is then the owner's decision.
 - The model library releases every few days and renames things. Versions are pinned. Check the
   installed code or the current docs before using an API from memory.

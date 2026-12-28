@@ -31,12 +31,17 @@ public struct LivingAvatarView: View {
         _player = State(initialValue: LivingAvatarPlayer(look: look, state: state, dozes: dozes, at: Self.now))
     }
 
+    /// Whether the timeline ticks. Off screen, in the background or with Reduce Motion, nothing redraws.
+    static func animates(onScreen: Bool, reduceMotion: Bool, scenePhase: ScenePhase) -> Bool {
+        onScreen && !reduceMotion && scenePhase == .active
+    }
+
     public var body: some View {
         let zoom = AvatarSize.zoom(box: box, frameWidth: PixelCanvas.size, frameHeight: PixelCanvas.size,
                                    displayScale: displayScale)
         let side = CGFloat(PixelCanvas.size * zoom) / displayScale
         TimelineView(.animation(minimumInterval: 1.0 / 30,
-                                paused: !AvatarView.animates(onScreen: onScreen, reduceMotion: reduceMotion,
+                                paused: !LivingAvatarView.animates(onScreen: onScreen, reduceMotion: reduceMotion,
                                                              scenePhase: scenePhase))) { _ in
             Image(decorative: reduceMotion ? player.still(state, in: scheme) : player.image(at: Self.now, in: scheme),
                   scale: displayScale)

@@ -241,6 +241,24 @@ final class LargeTextTests: XCTestCase {
         }
     }
 
+    /// Waits until the scroll view has stopped moving: its offset stays the same for half a second. A fixed pause was
+    /// too short on a busy Mac, so the reason was measured before its scroll had landed (MAR-186). Stops after three
+    /// seconds at most, so a screen that never scrolls still fails.
+    private func untilScrollEnds(_ scroll: UIScrollView) async {
+        let started = Date()
+        var last = scroll.contentOffset.y
+        var stillSince = started
+        while Date().timeIntervalSince(started) < 3 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            if scroll.contentOffset.y != last {
+                last = scroll.contentOffset.y
+                stillSince = Date()
+            } else if Date().timeIntervalSince(stillSince) >= 0.5 {
+                return
+            }
+        }
+    }
+
     /// Where the screen reports its parts, in window points: "field", "reason" and "buttons" (MAR-106).
     private final class Layout {
         var boxes: [String: CGRect] = [:]
@@ -267,7 +285,7 @@ final class LargeTextTests: XCTestCase {
             for (label, screen) in screens {
                 layout.boxes = [:]
                 let scroll = try XCTUnwrap(scrollView(of: screen, height: keyboardUp), "\(label) \(size): no scroll view")
-                try await Task.sleep(nanoseconds: 300_000_000)
+                await untilScrollEnds(scroll)
                 let host = try XCTUnwrap(self.window)
                 let shown = scroll.convert(scroll.bounds, to: host)
                 let buttons = try XCTUnwrap(layout.boxes["buttons"], "\(label) \(size): the buttons were not reported")

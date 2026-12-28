@@ -44,6 +44,12 @@ final class ChatLookSnapshotTests: XCTestCase {
         }.padding(16)), named: "ChatStatusOverText", padding: 0)
     }
 
+    /// MAR-208: out of reach, in plain words above the composer, readable at every text size.
+    func testOutOfReachInPlainWords() {
+        Snapshot.assert(Ground(content: OutOfReachLine(text: "Can't reach Marcel at home. Your messages are safe. Trying again.")),
+                        named: "ChatOutOfReach", variants: Snapshot.Variant.allCases, padding: 0)
+    }
+
     func testTheSheetBehindTheAvatar() {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!,
                                   pairedAt: Date(timeIntervalSince1970: 1_797_066_000))

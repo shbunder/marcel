@@ -2,7 +2,7 @@
 
 Everything here goes through AXe (`brew install cameroncooke/axe/axe`), which reads the screen the way VoiceOver
 does and taps and types like a finger, and through `xcrun simctl`. It needs a simulator of its own, named in
-MARCEL_SIMULATOR (made on first use) or given by its id in SIM; never "Marcel Dev", the one `make run` uses, which may
+MARCEL_SIMULATOR (an existing one, by name) or given by its id in SIM; never "Marcel Dev", the one `make run` uses, which may
 be paired with the live Marcel. See docs/testing-the-app.md.
 
     python3 src/ios/scripts/hands.py launch [--fresh] [-- <app arguments>]   build, install and start the app

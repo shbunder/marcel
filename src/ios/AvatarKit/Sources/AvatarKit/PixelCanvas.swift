@@ -39,6 +39,8 @@ struct PixelPart: Sendable {
     var group = Group.body
     var tag: Tag?
     var side = Side.left
+    /// Hair: an eye may run over it (owner, 2026-12-21). Set by a recipe's "hair": true.
+    var hair = false
     /// Small pieces stay flat: shade on them reads as noise.
     private let isLarge: Bool
     var hasShade: Bool { shaded && isLarge }

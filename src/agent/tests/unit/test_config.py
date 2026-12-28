@@ -1,29 +1,33 @@
-import json
 import re
+from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
-from marcel_agent.config import ConnectionService, Settings
+from marcel_agent.config import ConnectionService, NoSpendingAllowedError, Settings
 
 
 @pytest.fixture(autouse=True)
 def _the_default_model(monkeypatch: pytest.MonkeyPatch) -> None:
     """These tests are about Marcel's defaults: not the model a test run or the shell names."""
     monkeypatch.delenv('MARCEL_MODEL', raising=False)
+    monkeypatch.delenv('MARCEL_CONNECTIONS_SERVICE', raising=False)
 
 
-def test_defaults_point_at_claude_and_the_local_gateway() -> None:
+def test_defaults_point_at_claude_and_the_local_service() -> None:
     settings = Settings()
 
     assert settings.model == 'anthropic:claude-opus-5-5'
     assert settings.fallback_model == 'anthropic:claude-opus-4-8'
     assert settings.data_dir == Path('data')
     assert settings.connections_url == 'http://localhost:7430/mcp'
-    # Empty: the service at that address is a gateway, which takes each member's own token.
+    # Empty until the family names its service: connection_service() refuses that.
     assert settings.connections_service == ''
     assert settings.compaction_token_threshold == 150_000
-    assert settings.max_tokens_per_turn == 400_000
+    assert settings.max_usd_per_turn == Decimal('5')
+    assert settings.job_model == 'anthropic:claude-sonnet-5-5'
+    assert settings.max_usd_per_job == Decimal('0.50')
     assert settings.backup_dir == Path('backups')
     assert settings.backups_to_keep == 14
     assert settings.public_url == ''
@@ -63,6 +67,21 @@ def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds
         Settings()
 
 
+@pytest.mark.parametrize('amount', ['0', '-1'])
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+def test_a_message_and_a_job_must_be_allowed_to_cost_something(
+    monkeypatch: pytest.MonkeyPatch, setting: str, amount: str
+) -> None:
+    monkeypatch.setenv(setting, amount)
+
+    with pytest.raises(NoSpendingAllowedError) as refused:
+        Settings()
+
+    assert str(refused.value) == (
+        f'{setting} is {amount}, but it must be more than 0 dollars: change it in .env.local and start Marcel again.'
+    )
+
+
 def test_the_fallback_model_follows_the_main_models_provider_unless_told(monkeypatch: pytest.MonkeyPatch) -> None:
     # MODEL-1: a family on another provider needs no Anthropic key for the fallback either.
     assert Settings().fallback_model == 'anthropic:claude-opus-4-8'
@@ -97,142 +116,67 @@ def test_side_chats_use_the_main_model_unless_told_otherwise(monkeypatch: pytest
     assert Settings().model == 'anthropic:claude-opus-5-5'
 
 
-# More than one connection service (KIT-8).
-
-HARRY = '{"url": "http://harry:7430/mcp", "service": "harry"}'
-
-
-def test_without_marcel_connections_the_one_service_is_the_one_in_the_two_old_settings(
+def test_jobs_use_claude_sonnet_for_a_family_on_claude_and_else_the_main_model_unless_told(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert Settings().connection_services() == (ConnectionService('http://localhost:7430/mcp', ''),)
+    assert Settings(model='anthropic:claude-opus-4-8').job_model == 'anthropic:claude-sonnet-5-5'
+    # A family on another provider needs no Anthropic key for its jobs either (MODEL-1).
+    assert Settings(model='openai:gpt-5').job_model == 'openai:gpt-5'
+    # Docker passes a setting that was left out as an empty value.
+    monkeypatch.setenv('MARCEL_JOB_MODEL', '')
+    assert Settings().job_model == 'anthropic:claude-sonnet-5-5'
+
+    monkeypatch.setenv('MARCEL_JOB_MODEL', 'anthropic:claude-haiku-5-5')
+    monkeypatch.setenv('MARCEL_MAX_USD_PER_JOB', '0.25')
+    assert Settings().job_model == 'anthropic:claude-haiku-5-5'
+    assert Settings().max_usd_per_job == Decimal('0.25')
+    assert Settings().model == 'anthropic:claude-opus-5-5'
+
+
+# The one connection service: its address and its name.
+
+ONE_SERVICE = (
+    'MARCEL_CONNECTIONS is no longer read: Marcel uses one connection service, named by MARCEL_CONNECTIONS_URL and '
+    'MARCEL_CONNECTIONS_SERVICE. Remove MARCEL_CONNECTIONS from .env.local and start again.'
+)
+
+
+def test_the_one_connection_service_is_the_address_and_the_name_in_the_two_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://kit:7430/mcp')
     monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'our-family')
     # Docker passes a setting that was left out as an empty value.
     monkeypatch.setenv('MARCEL_CONNECTIONS', '')
 
-    assert Settings().connection_services() == (ConnectionService('http://kit:7430/mcp', 'our-family'),)
+    assert Settings().connection_service() == ConnectionService('http://kit:7430/mcp', 'our-family')
 
 
-def test_marcel_connections_adds_services_after_the_one_in_the_two_old_settings(
+def test_marcel_connections_stops_the_start_with_one_sentence_saying_what_to_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://old-harry:7430/mcp')
-    monkeypatch.setenv(
-        'MARCEL_CONNECTIONS', f'[{HARRY}, {{"url": "https://films.example.org/mcp", "service": "films"}}]'
-    )
-
-    assert Settings().connection_services() == (
-        ConnectionService('http://old-harry:7430/mcp', ''),
-        ConnectionService('http://harry:7430/mcp', 'harry'),
-        ConnectionService('https://films.example.org/mcp', 'films'),
-    )
-
-
-@pytest.mark.parametrize(
-    'entry', ['{"url": "http://old-harry:7430/mcp"}', '{"url": "http://old-harry:7430/mcp", "service": ""}']
-)
-def test_an_entry_without_a_service_name_is_reached_with_each_members_token(
-    monkeypatch: pytest.MonkeyPatch, entry: str
-) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://harry:7430/mcp')
-    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'harry')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', f'[{entry}]')
-
-    assert Settings().connection_services() == (
-        ConnectionService('http://harry:7430/mcp', 'harry'),
-        ConnectionService('http://old-harry:7430/mcp', ''),
-    )
-
-
-SHAPE = (
-    'MARCEL_CONNECTIONS must be a JSON list of connection services, each written as '
-    '{"url": "<its MCP address>", "service": "<its name>"}, with the name left out for a service '
-    "reached with each member's own connections token."
-)
-
-
-@pytest.mark.parametrize(
-    'listed',
-    [
-        'harry',
-        '{"url": "http://harry:7430/mcp"}',
-        '[{"url": "http://harry:7430/mcp"',
-        '["http://harry:7430/mcp"]',
-        '[{"service": "harry"}]',
-        '[{"url": 7}]',
-        '[{"url": "http://harry:7430/mcp", "service": null}]',
-        '[{"url": "http://harry:7430/mcp", "service": "harry", "token": "secret"}]',
-        '[{"url": "http://harry:7430/mcp", "name": "harry"}]',
-    ],
-)
-def test_marcel_connections_that_is_not_a_list_of_services_stops_the_start_with_one_sentence(
-    monkeypatch: pytest.MonkeyPatch, listed: str
-) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS', listed)
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://kit:7430/mcp')
+    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'our-family')
+    monkeypatch.setenv('MARCEL_CONNECTIONS', '[{"url": "http://harry:7430/mcp", "service": "harry"}]')
 
     with pytest.raises(ValueError) as refused:
-        Settings().connection_services()
+        Settings().connection_service()
 
-    assert str(refused.value) == SHAPE
+    assert str(refused.value) == ONE_SERVICE
 
 
-@pytest.mark.parametrize('url', ['harry:7430/mcp', 'ftp://harry/mcp', 'http:///mcp', '', 'http//harry/mcp'])
-def test_a_listed_service_whose_address_is_not_a_web_address_stops_the_start(
-    monkeypatch: pytest.MonkeyPatch, url: str
-) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': url, 'service': 'harry'}]))
+@pytest.mark.parametrize('name', ['', '   '])
+def test_a_service_without_a_name_stops_the_start_with_one_sentence(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://kit:7430/mcp')
+    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', name)
 
     with pytest.raises(ValueError) as refused:
-        Settings().connection_services()
+        Settings().connection_service()
 
     assert str(refused.value) == (
-        f'MARCEL_CONNECTIONS lists {url!r}, which is not a web address starting with http:// or https://.'
+        "MARCEL_CONNECTIONS_SERVICE is empty. Name the family's connection service as it was built "
+        "(serve('<name>', ...)) in MARCEL_CONNECTIONS_SERVICE."
     )
-
-
-@pytest.mark.parametrize('again', ['http://harry:7430/mcp', 'http://harry:7430/mcp/'])
-def test_a_service_listed_twice_stops_the_start(monkeypatch: pytest.MonkeyPatch, again: str) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://harry:7430/mcp')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', json.dumps([{'url': again, 'service': 'harry'}]))
-
-    with pytest.raises(ValueError) as refused:
-        Settings().connection_services()
-
-    assert str(refused.value) == 'The connection service at http://harry:7430/mcp is listed twice. List it once.'
-
-
-def test_two_kit_services_with_the_same_name_stop_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://harry:7430/mcp')
-    monkeypatch.setenv('MARCEL_CONNECTIONS_SERVICE', 'harry')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', '[{"url": "http://other:7430/mcp", "service": "harry"}]')
-
-    with pytest.raises(ValueError) as refused:
-        Settings().connection_services()
-
-    assert str(refused.value) == (
-        "Two connection services are named 'harry'. Each service built with the connection kit needs a name of its own."
-    )
-
-
-def test_two_services_without_a_name_stop_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'http://old-harry:7430/mcp')
-    monkeypatch.setenv('MARCEL_CONNECTIONS', f'[{HARRY}, {{"url": "http://second-gateway:7430/mcp"}}]')
-
-    with pytest.raises(ValueError) as refused:
-        Settings().connection_services()
-
-    assert str(refused.value) == (
-        "Marcel can use one connection service without a name (reached with each member's own connections "
-        'token), and both http://old-harry:7430/mcp and http://second-gateway:7430/mcp have none.'
-    )
-
-
-def test_the_two_old_settings_are_taken_as_they_always_were(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An existing .env behaves exactly as before: the old address is not checked like a listed one."""
-    monkeypatch.setenv('MARCEL_CONNECTIONS_URL', 'harry:7430/mcp')
-
-    assert Settings().connection_services() == (ConnectionService('harry:7430/mcp', ''),)
 
 
 def _repo() -> Path:
@@ -250,7 +194,7 @@ INTERNAL = {
     'backups_to_keep',
     'push_topic',
     'compaction_token_threshold',
-    'max_tokens_per_turn',
+    'max_usd_per_turn',
 }
 OWNERS_SETTINGS = {f'MARCEL_{name.upper()}' for name in Settings.model_fields if name not in INTERNAL}
 
@@ -295,10 +239,19 @@ def test_marcel_agent_starts_from_the_committed_values_alone(monkeypatch: pytest
     assert settings.timezone == 'Europe/Brussels'
     assert settings.side_chat_model == settings.model == 'anthropic:claude-opus-5-5'
     assert settings.fallback_model == 'anthropic:claude-opus-4-8'
+    assert settings.job_model == 'anthropic:claude-sonnet-5-5'
+    assert settings.max_usd_per_job == Decimal('0.50')
     assert settings.max_seconds_per_turn == 900
-    assert settings.connection_services() == (ConnectionService('http://host.docker.internal:7430/mcp', ''),)
+    assert settings.connection_service() == ConnectionService('http://host.docker.internal:7440/mcp', 'harry')
     # The image puts the data and the backups in its own folders; the committed file leaves them there.
     assert settings.data_dir == Path('data')
+
+
+def test_the_guide_names_the_connection_services_port_that_the_committed_env_has() -> None:
+    guide = (REPO / 'docs/running-on-a-home-server.md').read_text()
+    port = urlsplit(_committed_env()['MARCEL_CONNECTIONS_URL']).port
+
+    assert re.findall(r'The default is port (\d+) on the server', guide) == [str(port)]
 
 
 def test_marcel_agent_reads_the_committed_env_and_then_the_local_one() -> None:

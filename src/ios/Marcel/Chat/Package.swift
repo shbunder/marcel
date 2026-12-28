@@ -12,6 +12,7 @@ let package = Package(
         .package(path: "../../MarcelCore"),
         .package(path: "../../PixelKit"),
         .package(path: "../../AvatarKit"),
+        .package(path: "../Widget"),
     ],
     targets: [
         .target(
@@ -20,6 +21,7 @@ let package = Package(
                 .product(name: "MarcelCore", package: "MarcelCore"),
                 .product(name: "PixelKit", package: "PixelKit"),
                 .product(name: "AvatarKit", package: "AvatarKit"),
+                .product(name: "MarcelWidget", package: "Widget"),
             ]
         ),
         .testTarget(name: "MarcelChatTests", dependencies: ["MarcelChat"], exclude: ["__Snapshots__"]),
