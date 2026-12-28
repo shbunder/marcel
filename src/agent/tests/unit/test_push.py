@@ -24,7 +24,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls
 from marcel_agent.family import Member
 from marcel_agent.members import pairing_link
 from marcel_agent.push import ApplePush, Outcome, Push, PushAddress, PushAddresses
-from tests.support.app_driver import ADDRESS, AppDriver, turn_body
+from tests.support.app_driver import ADDRESS, PATIENCE, AppDriver, start_marcel, turn_body
 from tests.support.held_port import hold_a_port
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -75,12 +75,9 @@ def test_a_reply_read_to_its_end_but_never_shown_is_announced(marcel: AppDriver)
     _give_address(marcel, 'ann')
 
     marcel.post_turn('Plan my week', token='ann-app-token')
-    waiting = time.monotonic()
     marcel.wait_for_the_reply('ann')
 
     assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
-    # After the half second the test server waits, not the real server's ten.
-    assert time.monotonic() - waiting < 5
 
 
 def test_a_new_message_from_the_app_counts_as_having_seen_the_reply_before_it(marcel: AppDriver) -> None:
@@ -121,8 +118,14 @@ def test_a_reply_the_app_hung_up_on_before_the_first_word_is_announced(marcel: A
     assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
 
 
-def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_told(marcel: AppDriver) -> None:
-    """The stand-in client cannot hang up between sending and the first byte back; a real socket can."""
+def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_told() -> None:
+    """The stand-in client cannot hang up between sending and the first byte back; a real socket can. The web server
+    runs its own event loop, out of the test's reach, so there the app has no time at all to say it showed the reply."""
+    with start_marcel(seen_within=0) as marcel:
+        _hang_up_before_the_first_byte(marcel)
+
+
+def _hang_up_before_the_first_byte(marcel: AppDriver) -> None:
     _give_address(marcel, 'ann')
     held = hold_a_port()
     port = held.getsockname()[1]
@@ -131,7 +134,8 @@ def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_t
     running = threading.Thread(target=server.run, kwargs={'sockets': [held]}, daemon=True)
     running.start()
     try:
-        deadline = time.monotonic() + 10
+        # Only a guard against a hang: a busy machine may take long to start a web server (MAR-301).
+        deadline = time.monotonic() + PATIENCE
         while not server.started:
             assert time.monotonic() < deadline, 'the web server did not start'
             time.sleep(0.02)

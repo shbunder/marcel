@@ -236,7 +236,9 @@ def test_a_turn_that_ends_while_the_conversation_is_read_is_not_taken_for_one_th
         entries = await read(conversation_id, limit=limit, scope=scope)
         marcel.model.release()
         turn = marcel.server.state.turns.latest('ann')
-        await turn.ended()
+        # To the reply's end, which saves it; not to the announcement its end may set off, which waits for the app.
+        async for _ in turn.follow():
+            pass
         return entries
 
     monkeypatch.setattr(store, 'load_entries', read_just_before_the_end)
