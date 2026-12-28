@@ -450,6 +450,11 @@ def members_folder() -> Path:
     return folder
 
 
+CUT_OFF_SHOWN_WITHIN = 0.0
+"""Seconds an open app has to show the line of a turn a restart cut off, before the phone is told. A test of that wait
+replaces this."""
+
+
 @contextmanager
 def start_marcel(
     settings: Settings | None = None,
@@ -519,7 +524,7 @@ def start_marcel(
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
             get_the_app=settings.get_the_app,
-            cut_off_shown_within=0,
+            cut_off_shown_within=CUT_OFF_SHOWN_WITHIN,
             # A test looks itself, with `look_at_the_cut_offs`.
             look_at_cut_offs_every=None,
         ),

@@ -365,6 +365,7 @@ def test_a_writing_kit_tool_without_both_its_question_and_button_has_no_question
 
     assert declaration.reads is False
     assert declaration.approval({'title': 'Up'}) is None
+    assert declaration.card({'title': 'Up'}) is None
 
 
 # Who may have it.
@@ -1726,9 +1727,11 @@ def test_a_reading_tool_asks_only_after_outside_content(tmp_path: Path) -> None:
     kit = _with_writer(tmp_path)
 
     assert asked_card([kit], _call('media_search'), after_outside=False) is None
-    card = asked_card([kit], _call('media_search'), after_outside=True)
-    assert card is not None
-    assert card['button'] is None
+    assert asked_card([kit], _call('media_search', words='up'), after_outside=True) == {
+        'says': [{'words': 'Use '}, {'value': 'media_search'}, {'words': ' now?'}],
+        'button': None,
+        'details': [{'name': 'words', 'value': 'up'}],
+    }
 
 
 def test_a_read_of_the_members_own_source_is_never_asked_about(tmp_path: Path) -> None:
@@ -1756,8 +1759,11 @@ def test_contacts_and_new_jobs_are_asked_about_after_outside_content(tmp_path: P
 def test_a_tool_the_service_no_longer_has_is_asked_about_by_its_name(tmp_path: Path) -> None:
     card = asked_card([_with_writer(tmp_path)], _call('gone_tool', x=1), after_outside=False)
 
-    assert card is not None
-    assert card['details'] == [{'name': 'x', 'value': '1'}]
+    assert card == {
+        'says': [{'words': 'Use '}, {'value': 'gone_tool'}, {'words': ' now?'}],
+        'button': None,
+        'details': [{'name': 'x', 'value': '1'}],
+    }
 
 
 def test_marcels_own_tools_ask_only_those_that_ask_after_outside_content(tmp_path: Path) -> None:

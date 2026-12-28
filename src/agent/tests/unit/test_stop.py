@@ -7,9 +7,14 @@ Marcel wrote so far is kept, marked as stopped, and the model is asked for nothi
 import time
 from collections.abc import AsyncIterator
 
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
+import pytest
+from pydantic_ai import Conversation
+from pydantic_ai.conversation_store import ConversationConflict, InMemoryConversationStore
+from pydantic_ai.exceptions import RunCancelled
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
+from marcel_agent.stopped import keep_what_was_written
 from tests.support.app_driver import AppDriver, events_in, reply_text, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -168,3 +173,30 @@ def test_marcel_asks_with_a_card_after_a_stopped_reply(marcel: AppDriver) -> Non
 
     assert reply_text(answered.text) == 'Sent.'
     assert marcel.outbox == ['a']
+
+
+class _WatchedStore(InMemoryConversationStore):
+    """Keeps what each load gave."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.given: list[Conversation | None] = []
+
+    async def load(
+        self, conversation_id: str, *, limit: int | None = None, scope: str | None = None
+    ) -> Conversation | None:
+        self.given.append(await super().load(conversation_id, limit=limit, scope=scope))
+        return self.given[-1]
+
+
+@pytest.mark.anyio
+async def test_what_a_stopped_turn_wrote_is_never_added_to_a_conversation_of_somebody_else() -> None:
+    store = _WatchedStore()
+    bens = Conversation(conversation_id='ann', messages=[ModelRequest.user_text_prompt('Of Ben')])
+    await store.save(bens, scope='ben')
+
+    with pytest.raises(ConversationConflict):
+        await keep_what_was_written(store, 'ann', RunCancelled('stopped'))
+
+    # Not even read.
+    assert store.given == [None]

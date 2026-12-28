@@ -13,11 +13,12 @@ draws (`metadata.card`, questions.py): the connection's words with each value th
 
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import NativeToolReturnPart, ToolCallPart
-from pydantic_ai.tools import DeferredToolApprovalResult, DeferredToolRequests, ToolApproved
+from pydantic_ai.tools import DeferredToolApprovalResult, ToolApproved
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
@@ -116,11 +117,12 @@ class _PlainEventStream(AGUIEventStream):
         """How the turn ended, with each question in the words its tool declared, if it did, and the card the app
         draws for it (MAR-10)."""
         outcome = super()._build_outcome()
-        output = self._result.output if self._result is not None else None
-        if not isinstance(outcome, RunFinishedInterruptOutcome) or not isinstance(output, DeferredToolRequests):
+        if not isinstance(outcome, RunFinishedInterruptOutcome):
             return outcome
-        calls: dict[str, ToolCallPart] = {call.tool_call_id: call for call in output.approvals}
-        interrupts = [_asked(interrupt, calls.get(interrupt.tool_call_id or '')) for interrupt in outcome.interrupts]
+        # The library makes that outcome only from a result with calls that ask, so there is one.
+        result: Any = self._result
+        calls: dict[str | None, ToolCallPart] = {call.tool_call_id: call for call in result.output.approvals}
+        interrupts = [_asked(interrupt, calls.get(interrupt.tool_call_id)) for interrupt in outcome.interrupts]
         return outcome.model_copy(update={'interrupts': interrupts})
 
     async def after_stream(self) -> AsyncIterator[BaseEvent]:

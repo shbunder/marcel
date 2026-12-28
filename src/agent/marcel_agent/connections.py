@@ -279,13 +279,13 @@ class _ConnectionService(MCPToolset[MemberDeps]):
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
         if not declaration.reads and not ctx.tool_call_approved:
             # With the card the app draws (MAR-10): the question with each value the AI chose kept apart.
-            card = declaration.card(tool_args)
+            # There is one exactly when there is a declared question: both need the same blanks filled.
             approval = declaration.approval(tool_args)
-            if approval is None or card is None:
+            if approval is None:
                 raise ApprovalRequired(
                     metadata={UNDECLARED: _every_argument(name, tool_args), 'card': own_card(name, tool_args)}
                 )
-            raise ApprovalRequired(metadata={**approval, 'card': card})
+            raise ApprovalRequired(metadata={**approval, 'card': declaration.card(tool_args)})
 
 
 def _marked(tool: ToolsetTool[MemberDeps], declaration: Declaration) -> ToolsetTool[MemberDeps]:

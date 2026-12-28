@@ -5,13 +5,25 @@ from html.parser import HTMLParser
 
 import pytest
 from httpx2 import Response
-from pydantic_ai.messages import ModelMessagesTypeAdapter
+from pydantic_ai import Conversation
+from pydantic_ai.messages import (
+    ModelMessagesTypeAdapter,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.test import TestModel
 
 from marcel_agent.config import Settings
 from marcel_agent.family import Assistant
-from tests.support.app_driver import AppDriver, events_in, start_marcel
+from marcel_agent.outside import OUTSIDE_CONTENT
+from marcel_agent.sent_before import FINGERPRINTS
+from tests.support.app_driver import AppDriver, events_in, start_marcel, turn_body
 from tests.support.cached_steps import cached_steps
+
+ANN = {'Authorization': 'Bearer ann-app-token'}
 
 
 def test_the_token_must_be_sent_as_a_bearer_token(marcel: AppDriver) -> None:
@@ -171,6 +183,7 @@ def test_the_pairing_page_has_no_line_on_getting_the_app_until_the_owner_sets_on
     page = marcel.client.get('/pair').text
 
     assert page.count('<p>') == 1
+    assert '<p>It is the link you tapped to get here.</p>\n</main>' in page
 
 
 def test_the_page_at_the_pairing_link_is_the_same_for_everyone(marcel: AppDriver) -> None:
@@ -291,6 +304,63 @@ def test_a_question_on_an_older_page_is_never_open(marcel: AppDriver) -> None:
 
     assert newest['questions'] == []
     assert older['questions'] == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+
+
+def test_an_older_page_that_ends_with_a_question_nobody_answered_shows_a_no(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.say('ann', 'Hello')
+    # Three stored messages: what was typed instead, what Marcel remembers, and the reply.
+    newest = marcel.client.get('/conversation?limit=3', headers=ANN).json()
+
+    older = marcel.client.get(f'/conversation?before={newest["older"]}', headers=ANN).json()
+
+    assert [message['role'] for message in newest['messages']] == ['user', 'assistant']
+    assert older['questions'] == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+
+
+def test_a_yes_being_carried_out_is_shown_as_a_yes(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    body = turn_body('')
+    body['messages'] = []
+    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': {'approved': True}}]
+    marcel.model.hold()
+    with marcel.client.stream('POST', '/agent', json=body, headers=ANN) as reply:
+        next(piece for piece in reply.iter_text() if 'TEXT_MESSAGE_CONTENT' in piece)
+
+        # On another phone, while Marcel still writes what came of it.
+        shown = marcel.client.get('/conversation', headers=ANN).json()
+        marcel.let_marcel_finish()
+
+    assert shown['running'] is True
+    assert shown['questions'] == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'yes'}]
+
+
+def test_a_question_stays_open_when_what_was_answered_cannot_be_read(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    begun = marcel.conversations.members_dir / 'ann' / FINGERPRINTS
+    begun.unlink()
+    begun.mkdir()
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': None}]
+
+
+@pytest.mark.parametrize('outside', [True, False])
+def test_a_tool_of_marcels_own_is_a_question_only_after_outside_content(marcel: AppDriver, outside: bool) -> None:
+    page = ToolReturnPart('fetch', 'A page', tool_call_id='c1', metadata={OUTSIDE_CONTENT: outside})
+    kept = Conversation(
+        conversation_id='ann',
+        messages=[
+            ModelRequest(parts=[UserPromptPart('Read this')]),
+            ModelResponse(parts=[ToolCallPart('fetch', {}, tool_call_id='c1')]),
+            ModelRequest(parts=[page]),
+            ModelResponse(parts=[ToolCallPart('write_memory', {'content': 'Tulips'}, tool_call_id='c2')]),
+        ],
+    )
+    asyncio.run(marcel.conversations.of('ann').save(kept, scope='ann'))
+
+    says = [question['says'] for question in _questions(marcel)]
+
+    assert says == ([[{'words': 'Keep this in your memory?'}]] if outside else [])
 
 
 def test_the_public_key_connection_services_check_proofs_with_is_published(marcel: AppDriver) -> None:

@@ -365,19 +365,24 @@ def _stopped_or_took_too_long(
 
     async def cut_short(cancelled: RunCancelled) -> None:
         if isinstance(cancelled, RunTimedOut):
-            _took_too_long(cancelled)
+            raise _out_of_time()
         await keep_what_was_written(store, member_id, cancelled)
 
     return cut_short
 
 
 def _took_too_long(_: RunCancelled) -> None:
-    """What the app is told when a turn is ended for running out of time.
+    """What ends a turn of a side chat that was cut short: only its time limit does that.
 
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TookTooLongError(
+    raise _out_of_time()
+
+
+def _out_of_time() -> TookTooLongError:
+    """What the app is told when a turn is ended for running out of time."""
+    return TookTooLongError(
         'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
     )
 
@@ -618,9 +623,13 @@ class _Questions:
     services: Sequence[KitService]
     sent_before: SentBefore
 
-    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool, newest: bool) -> list[Card]:
-        """The cards of the questions among these stored messages. On an older page nothing is still open: the member
-        said something after it."""
+    def on_an_older_page(self, member: Member, entries: Sequence[ConversationEntry]) -> list[Card]:
+        """The cards of the questions on a page that is not the newest. Nothing there is still open, or being carried
+        out: the member said something after it."""
+        return [{**card, 'answer': card.get('answer') or 'no'} for card in self.among(member, entries)]
+
+    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool = False) -> list[Card]:
+        """The cards of the questions among these stored messages. `running`: a turn runs now."""
 
         def said_yes(question: str) -> bool:
             try:
@@ -629,14 +638,13 @@ class _Questions:
                 # Shown as open; a yes is refused there all the same.
                 return False
 
-        cards = asked_in(
+        return asked_in(
             [entry.message for entry in entries],
             card_of=lambda call, after_outside: asked_card(self.services, call, after_outside),
             said_yes=said_yes,
             not_known=says_not_known,
             running=running,
         )
-        return cards if newest else [{**card, 'answer': card.get('answer') or 'no'} for card in cards]
 
 
 @dataclass(frozen=True)
@@ -691,7 +699,7 @@ async def _newest_so_far(
     )
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
-    asked = pages.questions.among(member, entries, running=running, newest=True)
+    asked = pages.questions.among(member, entries, running=running)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
     return {
         **so_far,
@@ -709,7 +717,7 @@ async def _earlier_so_far(
     page, older = await conversations_page(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
-    asked = questions.among(member, page, running=False, newest=False)
+    asked = questions.on_an_older_page(member, page)
     return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member), 'questions': asked}
 
 
