@@ -130,6 +130,13 @@ def test_a_change_since_brings_them_too(marcel: AppDriver) -> None:
     assert said['content'][1]['source']['type'] == 'url'
 
 
+def test_the_inbox_is_closed_to_everyone_but_the_service_user(marcel: AppDriver) -> None:
+    send(marcel, text('The fridge'), photo())
+
+    [kept] = inbox(marcel)
+    assert kept.parent.stat().st_mode & 0o777 == 0o700
+
+
 def test_the_same_photo_twice_is_kept_once(marcel: AppDriver) -> None:
     send(marcel, text('Once'), photo())
     send(marcel, text('Twice'), photo())

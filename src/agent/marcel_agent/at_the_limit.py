@@ -178,7 +178,7 @@ def _written(text: str, limit: Limit | None, *, ask: bool = False) -> ModelRespo
     parts: list[TextPart | ToolCallPart] = [TextPart(text)]
     if ask:
         parts.append(ToolCallPart(GO_ON))
-    return ModelResponse(parts=parts, metadata={STOPPED: limit} if limit else None)
+    return ModelResponse(parts=parts, metadata={STOPPED: limit})
 
 
 def how_far(turn: Sequence[ModelMessage]) -> str:
