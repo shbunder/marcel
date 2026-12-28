@@ -35,7 +35,7 @@ from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations
-from marcel_agent.family import FamilyFile, Member, hash_token
+from marcel_agent.family import FamilyFile, Member, Phone, hash_token
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.proofs import Proofs
@@ -44,8 +44,8 @@ from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
 
 FAMILY = (
-    Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), None),
-    Member('ben', 'Ben', 'member', hash_token('ben-app-token'), Decimal('2.50')),
+    Member('ann', 'Ann', 'owner', (Phone('1', hash_token('ann-app-token')),), None),
+    Member('ben', 'Ben', 'member', (Phone('1', hash_token('ben-app-token')),), Decimal('2.50')),
 )
 
 

@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from marcel_agent.config import Settings
-from marcel_agent.turns import Turn, Turns
+from marcel_agent.turns import Turn, Turns, Unheard
 from tests.support.app_driver import (
     PATIENCE,
     AppDriver,
@@ -425,10 +425,10 @@ def test_a_turn_the_app_says_it_showed_is_not_announced_even_when_said_before_th
             await go_on.wait()
             yield 'last'
 
-        async def told() -> None:
+        async def told(shown_on: frozenset[str]) -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=told)
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=Unheard(told))
         assert await anext(turn.follow()) == 'first'
         if said:
             turn.seen()
@@ -480,10 +480,10 @@ def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
             # What the server's shutdown does to a turn that is still running.
             raise asyncio.CancelledError
 
-        async def told() -> None:
+        async def told(shown_on: frozenset[str]) -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=told)
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=Unheard(told))
         await _past_the_wait_for_the_apps_word(turn, 60)
         await asyncio.wait_for(turn.ended(), PATIENCE)
 
@@ -506,9 +506,9 @@ def test_waiting_for_the_running_turns_ends_when_each_is_kept_and_not_before() -
             yield 'c'
 
         turns = Turns()
-        turns.start('ann', quick(), media_type=None, run_id='1', message_ids=frozenset())
+        turns.start('ann', quick(), media_type=None, run_id='1')
         await asyncio.sleep(0)
-        held = turns.start('ben', slow(), media_type=None, run_id='2', message_ids=frozenset())
+        held = turns.start('ben', slow(), media_type=None, run_id='2')
         waiting = asyncio.create_task(turns.all_recorded())
         await nothing_else_moves()
         assert not waiting.done()

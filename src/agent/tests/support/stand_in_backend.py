@@ -22,6 +22,15 @@ Marcel does. It answers as always once the phone has. "Find Anna" asks the phone
 late" does too, then hands the member a message to Anna's first number, "I am late", to send themselves (MAR-231).
 What the phone answers is added to the file `phone-said` in its folder, one line each.
 
+It has no key from Apple, so it sends no notification. Each one it would send is added to the file `pushed` in its
+folder instead, one line of JSON each: the phone's push address, its title and its text (MAR-306). To see it arrive on
+a simulator, hand it to `xcrun simctl push`.
+
+A second phone or simulator pairs as Tess too, with the owner's own command on its folder (MAR-306):
+
+    MARCEL_DATA_DIR=<its folder> MARCEL_PUBLIC_URL=http://127.0.0.1:7466 \\
+      uv run python -m marcel_agent.members another-phone tess
+
 With --made-up-family it also has a connection that asks first (MAR-10): the kit's made-up family, started as its own
 program and reached the way a real family's service is. "Mail Ann about <subject>" loads its mail and has it send Ann a
 mail, which it asks the member's yes for. Each mail the connection sent is added to the file `sent` in its folder.
@@ -57,6 +66,7 @@ from marcel_agent.job_runs import JobNotePart
 from marcel_agent.main import assemble
 from marcel_agent.members import pairing_link
 from marcel_agent.proofs import Proofs
+from marcel_agent.push import Outcome, PushAddress
 from marcel_agent.summaries import writes_its_own
 from tests.evals.made_up_family import NAME as MADE_UP_FAMILY
 from tests.evals.made_up_family import made_up_family
@@ -74,6 +84,9 @@ PHONE_SAID = 'phone-said'
 
 ASKS_THE_PHONE = {'my calendar': 'phone_calendar', 'where I am': 'phone_location'}
 """Words in a message that make the model ask the phone something before it answers, and what it then asks."""
+
+PUSHED = 'pushed'
+"""The file each notification the backend would send through Apple is added to, one line of JSON each."""
 
 MAIL = re.compile(r'^Mail (\w+) about (.+)$', re.DOTALL)
 """A message that has the made-up family's mail send someone a mail, after the member's yes (MAR-10)."""
@@ -201,6 +214,19 @@ def _hand_off(messages: list[ModelMessage], answers: list[ToolReturnPart]) -> di
     return {'kind': 'message', 'to': numbers[0]['number'], 'text': found[3]}
 
 
+class Recorded:
+    """Apple's push service as the stand-in has it: what would be sent is written down, and always taken."""
+
+    def __init__(self, folder: Path) -> None:
+        self._file = folder / PUSHED
+
+    async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
+        with self._file.open('a') as pushed:
+            pushed.write(json.dumps({'address': to.address, 'sandbox': to.sandbox, 'title': title, 'body': body}))
+            pushed.write('\n')
+        return Outcome.SENT
+
+
 def start(folder: Path, *, port: int, connection: str | None = None) -> tuple[FastAPI, str]:
     """The backend, with its data in `folder`, and the link that pairs the app with it as Tess. `connection`: the
     address of the made-up family's service, which it then has as the family's connection service."""
@@ -224,6 +250,8 @@ def start(folder: Path, *, port: int, connection: str | None = None) -> tuple[Fa
         () if connection is None else (KitService(connection, service=MADE_UP_FAMILY, proofs=Proofs.in_folder(folder)),)
     )
     backend = assemble(settings, services=services)
+    if backend.push is not None:
+        backend.push.sender = Recorded(folder)
     model = HeldBack(folder)
     backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)

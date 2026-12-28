@@ -358,6 +358,7 @@ the code that reads them is left out of release builds (`Marcel/App/AppStart.swi
 | `-MarcelShowSheet` | Opens the sheet behind the avatar at once |
 | `-MarcelCreate` | Starts with "Create your Marcel". Meant with `-MarcelDemo`: on a real backend it changes the member's own |
 | `-MarcelNoLock` | No Face ID or passcode, for a simulator nobody can type into |
+| `-MarcelPushAddress <hex>` | Gives the backend this push address once notifications are allowed, instead of Apple's, which a simulator does not get. With the stand-in backend, which writes down each notification in its folder, it shows which of a member's phones would be told (MAR-306) |
 
 To try the app against marcel-agent on the laptop: add a member with `MARCEL_PUBLIC_URL=http://127.0.0.1:7420`
 (see `docs/getting-started.md`), start it, then

@@ -129,11 +129,11 @@ def test_a_daily_limit_that_is_not_an_amount_is_refused_before_anyone_is_added(
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
-def test_the_command_does_five_things_and_no_others(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_command_does_six_things_and_no_others(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         main(['rename', 'Cas'])
 
-    assert "cannot 'rename': use add, list, change, relink or remove" in capsys.readouterr().err
+    assert "cannot 'rename': use add, list, change, another-phone, relink or remove" in capsys.readouterr().err
     assert FamilyFile(data_dir / 'family.json').members() == ()
 
 
@@ -209,6 +209,85 @@ def test_a_new_link_for_a_lost_phone(data_dir: Path, capsys: pytest.CaptureFixtu
     assert family.pair(shown[2].partition('#')[2]) is not None
 
 
+def test_a_link_for_one_more_phone_leaves_the_members_phone_on(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    family = FamilyFile(data_dir / 'family.json')
+    main(['add', 'Cas'])
+    phone = family.pair(_link_shown(capsys))
+    assert phone is not None
+
+    main(['another-phone', 'cas'])
+
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0] == 'One more phone for Cas; what is paired stays so (phone 1 paired).'
+    assert shown[1] == 'Pairing link for that phone. It works once, and for 24 hours:'
+    assert shown[2].startswith('  https://marcel.example.org/pair#')
+    assert len(shown) == 4
+    ipad = family.pair(shown[2].partition('#')[2])
+    assert ipad is not None
+    assert family.authenticate(phone[1]) is not None
+    assert family.authenticate(ipad[1]) is not None
+
+    main(['list'])
+    assert capsys.readouterr().out == 'cas: Cas, owner, no daily limit, phones 1, 2 paired, assistant Marcel (plain)\n'
+
+
+def test_the_lost_phone_alone_is_cut_off_when_it_is_named(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    family = FamilyFile(data_dir / 'family.json')
+    main(['add', 'Cas'])
+    phone = family.pair(_link_shown(capsys))
+    main(['another-phone', 'cas'])
+    lost = family.pair(_link_shown(capsys))
+    assert phone is not None and lost is not None
+
+    main(['relink', 'cas', '--phone', '2'])
+
+    shown = capsys.readouterr().out.splitlines()
+    assert shown[0] == "Cas's phone 2 is cut off; phone 1 paired."
+    assert shown[1] == 'Pairing link for their next phone. It works once, and for 24 hours:'
+    assert family.authenticate(lost[1]) is None
+    assert family.authenticate(phone[1]) is not None
+
+    main(['list'])
+    assert 'phone 1 paired, waiting for one more' in capsys.readouterr().out
+
+
+def test_every_phone_of_the_member_is_cut_off_when_none_is_named(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    family = FamilyFile(data_dir / 'family.json')
+    main(['add', 'Cas'])
+    phones = [family.pair(_link_shown(capsys))]
+    main(['another-phone', 'cas'])
+    phones.append(family.pair(_link_shown(capsys)))
+
+    main(['relink', 'cas'])
+
+    assert capsys.readouterr().out.splitlines()[0] == "Cas's phones are cut off."
+    assert [family.authenticate(found[1]) for found in phones if found is not None] == [None, None]
+
+
+def test_a_phone_the_member_does_not_have_is_not_cut_off(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(['add', 'Cas'])
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['relink', 'cas', '--phone', '3'])
+
+    assert str(stopped.value) == "No new link: Cas has no paired phone '3'; members list shows their phones"
+
+
+@pytest.mark.parametrize('action', ['add', 'another-phone', 'change', 'remove'])
+def test_a_phone_is_named_only_to_cut_it_off(data_dir: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
+    main(['add', 'Cas'])
+
+    with pytest.raises(SystemExit):
+        main([action, 'cas', '--phone', '1', '--web', 'off'])
+
+    assert '--phone names the one phone relink cuts off; it goes with relink only' in capsys.readouterr().err
+
+
 def test_removing_a_member(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     main(['add', 'Ann'])
     main(['add', 'Cas'])
@@ -256,7 +335,7 @@ def test_listing_the_family(data_dir: Path, capsys: pytest.CaptureFixture[str]) 
     main(['list'])
 
     assert capsys.readouterr().out.splitlines() == [
-        'ann: Ann, owner, no daily limit, phone paired, assistant Marcel (plain)',
+        'ann: Ann, owner, no daily limit, phone 1 paired, assistant Marcel (plain)',
         'dee: Dee de Vos, parent, $3.50 a day, waiting for their phone, assistant Marcel (plain)',
     ]
 
@@ -271,6 +350,7 @@ def test_an_empty_family_is_listed_as_such(data_dir: Path, capsys: pytest.Captur
     ('action', 'refusal'),
     [
         ('relink', "No new link: there is no member with the id 'nobody'"),
+        ('another-phone', "No new link: there is no member with the id 'nobody'"),
         ('remove', "Not removed: there is no member with the id 'nobody'"),
     ],
 )
@@ -292,7 +372,7 @@ def test_the_only_owner_is_not_removed(data_dir: Path) -> None:
     assert str(stopped.value) == 'Not removed: Ann is the only owner, and a family needs one'
 
 
-@pytest.mark.parametrize('action', ['add', 'change', 'relink', 'remove'])
+@pytest.mark.parametrize('action', ['add', 'change', 'another-phone', 'relink', 'remove'])
 def test_the_command_must_be_told_who(data_dir: Path, capsys: pytest.CaptureFixture[str], action: str) -> None:
     with pytest.raises(SystemExit):
         main([action])

@@ -145,16 +145,21 @@ If `MARCEL_MODEL` is not a Claude model and `MARCEL_JOB_MODEL` is empty, jobs us
 
 ```sh
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members list
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members another-phone ben
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben --phone 2
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --role parent --daily-budget 4.50
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --assistant-name Juno --tone warm
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members remove ben
 ```
 
-- `list` shows every member: id, name, role, daily limit, whether their phone is paired, and
+- `list` shows every member: id, name, role, daily limit, the numbers of their paired phones, and
   their assistant's name and tone.
-- `relink` disconnects that member's phone immediately and prints a new pairing link, also as a
-  QR code to scan. Use it when a phone is lost or replaced, or when a link expired before it was used.
+- A member can use Marcel on several phones or iPads at the same time. `another-phone` prints a pairing link
+  for one more; the phones already paired stay so. Each phone gets the next number: 1, 2, 3.
+- `relink` disconnects every phone of that member immediately and prints a new pairing link, also as a
+  QR code to scan. Use it when a phone is lost or replaced, or when a link expired before it was used. With
+  `--phone 2` only that phone is disconnected and their other phones stay paired; `list` shows the numbers.
 - `change` sets a member's role (`--role`), daily limit (`--daily-budget`), use of the web (`--web`), or takes the limit
   away (`--no-daily-limit`), and renames their assistant (`--assistant-name`) or changes its
   tone (`--tone`). Options you leave out keep their value. You cannot change the role of the only owner.
@@ -736,8 +741,9 @@ seconds after the reply ends, marcel-agent sends the notification. This also cov
 its signal or was switched off during the reply. App versions from before 16 December 2026 do not
 confirm replies, so marcel-agent sends a notification for every reply to those.
 
-Each phone sends its push address when the app starts, and marcel-agent stores it in `push.json`. After
-`members relink`, the old phone gets no more notifications.
+Each phone sends its push address when the app starts, and marcel-agent stores it in `push.json`. A member
+with several phones gets the notification on each phone that did not show the reply. After `members relink`,
+the phones cut off get no more notifications.
 
 Notifications need a paid Apple developer membership and a key that you create once:
 
