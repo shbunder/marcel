@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Coroutine, Generator, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,8 +33,9 @@ DOCKERFILE = REPO / 'src/agent/Dockerfile'
 ANN = {'Authorization': f'Bearer {ANN_TOKEN}'}
 BEN = {'Authorization': 'Bearer ben-app-token'}
 
-WAIT_SECONDS = 5.0
-"""Longest a test waits for the server to tell a phone something. The server looks once a second."""
+WAIT_SECONDS = PATIENCE
+"""Longest a test waits for the server to tell a phone something: only a guard against a hang, as a busy machine may
+take long though the server looks once a second (MAR-301)."""
 
 
 class Phone:
@@ -332,14 +333,13 @@ def test_a_quiet_connection_is_kept_alive_with_a_comment(marcel: AppDriver) -> N
         assert phone.kept_alive >= 2, phone.events
 
 
-def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long(
-    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long(marcel: AppDriver) -> None:
     live = Live(marcel.conversations, marcel.family, tick=0, keep_alive=15)
-    clock = SimpleNamespace(now=100.0, time=lambda: clock.now)
+    clock = SimpleNamespace(now=100.0)
 
     async def heard() -> list[str]:
-        monkeypatch.setattr(asyncio, 'get_running_loop', lambda: clock)
+        # Only this loop's clock is the test's: the server's loop and the guard keep their own (MAR-301).
+        asyncio.get_running_loop().time = lambda: clock.now
         told = live.stream(FAMILY[0], ANN_TOKEN)
         first = await anext(told)
         clock.now += 15
@@ -347,10 +347,32 @@ def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long
         live.close()
         return [first, second, *[more async for more in told]]
 
-    assert asyncio.run(asyncio.wait_for(heard(), WAIT_SECONDS)) == [
+    assert _on_a_loop_of_its_own(heard) == [
         'event: changed\ndata: {"number": 0}\n\n',
         ': keep-alive\n\n',
     ]
+
+
+def _on_a_loop_of_its_own(run: Callable[[], Coroutine[Any, Any, list[str]]]) -> list[str]:
+    """What `run` gives, run on an event loop of its own in a thread of its own. The guard waits here, on the real
+    clock, whatever that loop's clock says or however it hangs: a run that never ends fails after the patience."""
+    given: list[list[str]] = []
+    failed: list[BaseException] = []
+
+    def on_its_own() -> None:
+        try:
+            given.append(asyncio.run(run()))
+        except BaseException as error:  # handed to the test's own thread
+            failed.append(error)
+
+    # A daemon, so that one that hangs keeps no test process from ending.
+    thread = threading.Thread(target=on_its_own, daemon=True)
+    thread.start()
+    thread.join(PATIENCE)
+    assert not thread.is_alive(), f'the run did not end within {PATIENCE} seconds'
+    if failed:
+        raise failed[0]
+    return given[0]
 
 
 def test_a_token_that_is_now_another_members_ends_the_connection(marcel: AppDriver) -> None:
