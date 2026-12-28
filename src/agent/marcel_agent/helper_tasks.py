@@ -371,16 +371,23 @@ def _told(outcome: str, new: Sequence[ModelMessage], *, on_the_way: bool = True)
     """What the AI is told of a task: how it ended, what the helper said on the way if that is asked, and the
     addresses its steps were at, read from their results by code."""
     said = [line for line in _lines(new) if line != outcome] if on_the_way else []
-    seen = dict.fromkeys(
-        part.content['address']
-        for message in new
-        if isinstance(message, ModelRequest)
-        for part in message.parts
-        if isinstance(part, ToolReturnPart) and isinstance(part.content, dict) and 'address' in part.content
-    )
+    seen = _addresses(new)
     found = ['What was found so far:', *said] if said else []
     where = ['', 'Addresses:', *(f'- {address}' for address in seen)] if seen else []
     return '\n'.join([outcome, *found, *where])
+
+
+def _addresses(messages: Sequence[ModelMessage]) -> list[str]:
+    """The addresses the steps were at, each once, in order."""
+    results = (
+        part.content
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart)
+    )
+    seen = [str(result['address']) for result in results if isinstance(result, dict) and 'address' in result]
+    return list(dict.fromkeys(seen))
 
 
 def _lines(messages: Sequence[ModelMessage]) -> list[str]:

@@ -355,12 +355,15 @@ def asked_card(services: Sequence['KitService'], call: ToolCallPart, after_outsi
         return own_card(name, arguments)
     if name == GO_ON_WITH_TASK:
         return tasks_question(services, arguments)['card']
-    if any(name == group.helper.tool for service in services for group in service.helpers()):
-        # A goal for a helper goes outside, so it is asked about like another look on the web (SAFE-1).
-        return own_card(name, arguments) if after_outside else None
-    if name in ASKS_AFTER_OUTSIDE or name in MARCELS_OWN_TOOLS:
-        return own_card(name, arguments) if after_outside and name in ASKS_AFTER_OUTSIDE else None
+    # A goal for a helper goes outside, so it is asked about like another look on the web (SAFE-1).
+    after_only = name in ASKS_AFTER_OUTSIDE or _for_a_helper(services, name)
+    if after_only or name in MARCELS_OWN_TOOLS:
+        return own_card(name, arguments) if after_only and after_outside else None
     return _services_card(services, name, arguments, after_outside=after_outside)
+
+
+def _for_a_helper(services: Sequence['KitService'], name: str) -> bool:
+    return any(name == group.helper.tool for service in services for group in service.helpers())
 
 
 def tasks_question(services: Sequence['KitService'], arguments: dict[str, Any]) -> dict[str, Any]:
