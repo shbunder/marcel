@@ -55,7 +55,7 @@ public actor KeepingTransport: ChatTransport {
         var page = try await server.conversation()
         var before = copy
         if let known = copy?.latest, known != page.latest {
-            before = copy?.without(try await server.changes(after: known))
+            before = try await withoutChanges(after: known)
         }
         guard !forgotten else { throw CancellationError() }
         // A message that waits for the phone's answer is one the phone still has to send: it is kept there (MAR-98).
@@ -80,6 +80,19 @@ public actor KeepingTransport: ChatTransport {
         page.older = Self.cursor(in: now, at: start)
         fill()
         return page
+    }
+
+    /// The copy without what left the conversation since `known`. When that cannot be asked, the copy is dropped and
+    /// filled again from the newest page, so what did arrive is shown meanwhile (MAR-298). Not when the phone is
+    /// signed out or the load was let go of: then the load fails as it is.
+    private func withoutChanges(after known: ConversationMark) async throws -> ConversationCopy? {
+        do {
+            return copy?.without(try await server.changes(after: known))
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+                || (error as? TransportError) == .signedOut { throw error }
+            return nil
+        }
     }
 
     public func earlier(before cursor: String) async throws -> Conversation {
