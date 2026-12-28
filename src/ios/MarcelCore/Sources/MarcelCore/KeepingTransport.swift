@@ -173,6 +173,23 @@ public actor KeepingTransport: ChatTransport {
     }
 
     public nonisolated func follow() -> AsyncThrowingStream<TurnUpdate, Error> { server.follow() }
+
+    /// The answer goes to the backend as it is. Once its turn is over, the copy takes in what it added.
+    public nonisolated func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        let answered = server.answer(question, yes: yes)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await update in answered { continuation.yield(update) }
+                    if !Task.isCancelled { await catchUp() }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
     public func seen(_ runId: String) async { await server.seen(runId) }
     public func stopTurn() async { await server.stopTurn() }

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import CancellationToken, UsageLimits
-from pydantic_ai.conversation_store import ConversationRecord, ConversationStore
+from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -29,6 +29,8 @@ from marcel_agent.connections import (
     Relayed,
     a_connection_id,
     a_list_and_entry,
+    asked_card,
+    says_not_known,
 )
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
@@ -42,6 +44,7 @@ from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.live import Live
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
+from marcel_agent.questions import Card, asked_in
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.stopped import keep_what_was_written
@@ -87,6 +90,8 @@ class _Latest(TypedDict):
 class _ConversationSoFar(history.SoFar):
     # The member's own assistant as it is now, which the app shows wherever it speaks of it.
     assistant: _AssistantShown
+    # The cards of Marcel's questions among these messages, each with what was answered (MAR-10).
+    questions: list[Card]
     # Where the next older part begins (its `before`), or None when this is the very first message (MAR-107).
     older: str | None
     # The newest page says it (MAR-161); the older pages leave it out.
@@ -210,7 +215,7 @@ def create_app(
     app.state.tasks = tasks
     app.state.live = live
     app.state.cut_off = cut_off
-    app.include_router(_conversation(answering, family, conversations, main_turns, cut_off))
+    app.include_router(_conversation(answering, family, conversations, main_turns, cut_off, services))
     app.include_router(_stopping(family, main_turns))
     app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations, cut_off)
@@ -603,10 +608,46 @@ class _PushAddressGiven(BaseModel):
     sandbox: bool
 
 
+@dataclass(frozen=True)
+class _Questions:
+    """Marcel's questions in a member's conversation, as the app draws them (MAR-10)."""
+
+    services: Sequence[KitService]
+    sent_before: SentBefore
+
+    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool, newest: bool) -> list[Card]:
+        """The cards of the questions among these stored messages. On an older page nothing is still open: the member
+        said something after it."""
+
+        def said_yes(question: str) -> bool:
+            try:
+                return self.sent_before.begun(member.id, member.id, {question})
+            except CannotKeepError:
+                # Shown as open; a yes is refused there all the same.
+                return False
+
+        cards = asked_in(
+            [entry.message for entry in entries],
+            card_of=lambda call, after_outside: asked_card(self.services, call, after_outside),
+            said_yes=said_yes,
+            not_known=says_not_known,
+            running=running,
+        )
+        return cards if newest else [{**card, 'answer': card.get('answer') or 'no'} for card in cards]
+
+
+@dataclass(frozen=True)
+class _Pages:
+    """Where the pages of a member's conversation come from, and the questions on them."""
+
+    conversations: MemberConversations
+    questions: _Questions
+
+
 async def _so_far(
     answering: Answering,
-    conversations: MemberConversations,
     cut_off: CutOffTurns,
+    pages: _Pages,
     member: Member,
     *,
     limit: int,
@@ -615,23 +656,24 @@ async def _so_far(
     """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107).
     The newest ends with the lines about turns that were cut off, and counts as shown to the member (BE-7)."""
     if before is not None:
-        return await _earlier_so_far(conversations, member, limit=limit, before=before)
+        return await _earlier_so_far(pages.conversations, pages.questions, member, limit=limit, before=before)
     # Before the conversation, as with a job's note: a line that moves into it meanwhile is then never in neither.
     waiting = cut_off.waiting(member.id)
-    so_far = await _newest_so_far(answering, conversations, cut_off.turns, member, limit=limit)
+    so_far = await _newest_so_far(answering, pages, cut_off.turns, member, limit=limit)
     cut_off.shown(member.id, waiting_too=True)
     return {**so_far, **history.with_waiting_cut_offs(so_far, waiting)}
 
 
 async def _newest_so_far(
     answering: Answering,
-    conversations: MemberConversations,
+    pages: _Pages,
     turns: Turns,
     member: Member,
     *,
     limit: int,
 ) -> _ConversationSoFar:
     """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
+    conversations = pages.conversations
     # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
     # both, never in neither (JOB-2b).
     waiting = _waiting(answering.jobs, member)
@@ -646,18 +688,26 @@ async def _newest_so_far(
     )
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
+    asked = pages.questions.among(member, entries, running=running, newest=True)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
-    return {**so_far, 'older': older, 'assistant': _assistant(member), 'latest': _latest_shown(latest)}
+    return {
+        **so_far,
+        'older': older,
+        'assistant': _assistant(member),
+        'questions': asked,
+        'latest': _latest_shown(latest),
+    }
 
 
 async def _earlier_so_far(
-    conversations: MemberConversations, member: Member, *, limit: int, before: str
+    conversations: MemberConversations, questions: _Questions, member: Member, *, limit: int, before: str
 ) -> _ConversationSoFar:
     """The page of messages just before `before`, as `GET /conversation` gives the newest one (MAR-107)."""
     page, older = await conversations_page(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
-    return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member)}
+    asked = questions.among(member, page, running=False, newest=False)
+    return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member), 'questions': asked}
 
 
 def _latest_shown(change: Change | None) -> _Latest:
@@ -726,9 +776,11 @@ def _conversation(
     conversations: MemberConversations,
     turns: Turns,
     cut_off: CutOffTurns,
+    services: Sequence[KitService],
 ) -> APIRouter:
     door = APIRouter()
     sent_before = SentBefore(conversations)
+    pages = _Pages(conversations, _Questions(services, sent_before))
 
     def member_for(credentials: HTTPAuthorizationCredentials | None) -> Member:
         return _member_for(family, credentials)
@@ -821,7 +873,7 @@ def _conversation(
             since = await _changes_since(conversations, member, after=after, after_entry=after_entry)
             cut_off.shown(member.id, waiting_too=False)
             return since
-        return await _so_far(answering, conversations, cut_off, member, limit=limit, before=before)
+        return await _so_far(answering, cut_off, pages, member, limit=limit, before=before)
 
     return door
 

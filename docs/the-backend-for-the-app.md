@@ -48,8 +48,31 @@ One continuous conversation per member, kept on the server. The phone is shown a
 - `running`: `true` while Marcel is still answering. The app then follows the reply with `GET /agent`;
 - `assistant`: the member's assistant as it is now (`name`, `tone`, `avatar`);
 - `older`: where the next older part begins, or `null` when this is the very first message;
+- `questions`: the card of each question Marcel asked among these messages (see "Marcel asks first" below), with
+  its `id` and `answer`: `null` while it is open, `"yes"`, `"no"` (also when the member typed something else instead)
+  or `"not_known"` (a yes whose result nobody knows). On an older page nothing is open;
 - `latest`: the number of the newest change to the conversation and the entry it put in (`{"number": 0,
   "entry": null}` when there has been no change yet).
+
+### Marcel asks first
+
+A turn that needs the member's yes ends with AG-UI's interrupt (`RUN_FINISHED` with `outcome.type` `"interrupt"`).
+Each interrupt's `message` is the question as one sentence; its `metadata.card` is what the app draws (MAR-10):
+
+```json
+{"says": [{"words": "Send "}, {"value": "Dinner"}, {"words": " to "}, {"value": "ann@example.com"}, {"words": "?"}],
+ "button": "Send",
+ "details": [{"name": "to", "value": "ann@example.com"}, {"name": "subject", "value": "Dinner"},
+             {"name": "text", "value": "Hi Ann,\n\nFriday?"}]}
+```
+
+`says` is the connection's own words, with each value the AI chose apart from them, on one line and cut at 200
+characters, so the app can draw it as a value and a cleverly worded one cannot pass for the question. `details` holds
+every value whole (lines kept, cut at 4000 characters). `button` is the connection's word for the yes button, or
+`null`. A question no connection put in words (Marcel's own tools after a mail or a page, SAFE-1) gets Marcel's own
+words. The app answers with `POST /agent` without messages and with `"resume": [{"interruptId": "<id>", "status":
+"resolved", "payload": {"approved": true}}]`. A yes is carried out once: the same yes again gets that turn again,
+replayed, and an answer to a question answered otherwise before is refused (`409`, or an error event).
 
 The changes are numbered in order. An app keeps the number of the last change it has shown, and asks with
 `after` (and `after_entry`, the entry that number put in its copy) for what came after it. That answer is:
