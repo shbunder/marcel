@@ -192,19 +192,23 @@ def test_a_connection_that_drops_leaves_nothing_behind_on_the_server(marcel: App
     assert marcel.server.state.live.open_count == 0
 
 
-def test_the_server_stops_without_waiting_for_open_phones() -> None:
-    """A real server, started the way the image starts it, with a phone still connected: its stop returns on its own.
+def test_the_server_stops_without_waiting_for_open_phones(tmp_path: Path) -> None:
+    """A real server, started the way the image starts it, with a phone still connected: its stop ends the phone's
+    connection itself, before uvicorn's graceful wait (`--timeout-graceful-shutdown`) runs out and cancels it.
 
     In-process, a test's own shutdown would cancel the phone's connection and prove nothing. So this runs uvicorn as
-    its own program with the image's `CMD`, and sends it the stop signal (SIGTERM) as the server manager does.
+    its own program with the image's `CMD`, and sends it the stop signal (SIGTERM) as the server manager does. What
+    decides is what came first, as uvicorn's log tells it, not a number of seconds: a busy machine is slower, but it
+    does not change the order (MAR-333).
     """
     folder = Path(family_file(FAMILY)).parent
     held = hold_a_port()
     held.listen()
     command = [sys.executable, '-m', 'uvicorn', *_the_image_arguments(), '--fd', str(held.fileno())]
     env = {**os.environ, 'MARCEL_DATA_DIR': str(folder), 'MARCEL_MODEL': 'test'}
+    log = tmp_path / 'server.log'
     server = subprocess.Popen(
-        command, env=env, pass_fds=[held.fileno()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        command, env=env, pass_fds=[held.fileno()], stdout=subprocess.DEVNULL, stderr=log.open('wb')
     )
     try:
         address = address_of(held)
@@ -224,13 +228,71 @@ def test_the_server_stops_without_waiting_for_open_phones() -> None:
             server.send_signal(signal.SIGTERM)
 
             # uvicorn ends by sending the signal to itself again once it has stopped, so that is its exit.
-            assert server.wait(timeout=WAIT_SECONDS * 4) in (0, -signal.SIGTERM)
+            assert server.wait(timeout=PATIENCE) in (0, -signal.SIGTERM)
             assert ended.wait(WAIT_SECONDS), 'the phone was left open after the server stopped'
+        said = log.read_text()
+        assert 'Shutting down' in said, said
+        # uvicorn writes this when its graceful wait ran out and it had to cancel the phone's connection itself.
+        assert 'timeout graceful shutdown exceeded' not in said, said
     finally:
         held.close()
         if server.poll() is None:
             server.kill()
             server.wait()
+
+
+def test_a_stop_signal_closes_the_connections_once_the_running_turns_are_kept() -> None:
+    """On the signal, before uvicorn waits for connections, and handled by uvicorn as before (MAR-333)."""
+    handled: list[int] = []
+
+    def uvicorns(sig: int, _: object) -> None:
+        handled.append(sig)
+
+    async def run() -> None:
+        live = Live(SimpleNamespace(), SimpleNamespace())  # type: ignore[arg-type]
+        waiting = asyncio.Event()
+        turns_kept = asyncio.Event()
+
+        async def after() -> None:
+            waiting.set()
+            await turns_kept.wait()
+
+        with live.closed_at_the_stop_signal(after=after):
+            signal.raise_signal(signal.SIGTERM)
+            await asyncio.wait_for(waiting.wait(), WAIT_SECONDS)
+            assert handled == [signal.SIGTERM]
+            assert not live._closing.is_set(), 'closed while a turn was still running'
+
+            turns_kept.set()
+            await asyncio.wait_for(live._closing.wait(), WAIT_SECONDS)
+            signal.raise_signal(signal.SIGTERM)
+            await asyncio.sleep(0)
+        assert handled == [signal.SIGTERM, signal.SIGTERM]
+        assert signal.getsignal(signal.SIGTERM) is uvicorns
+
+    before = signal.signal(signal.SIGTERM, uvicorns)
+    try:
+        asyncio.run(run())
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_off_the_main_thread_no_signal_is_listened_to() -> None:
+    """Signals reach only the main thread, so a server in another thread, as in a test, keeps its handlers."""
+    before = signal.getsignal(signal.SIGTERM)
+    seen: list[object] = []
+
+    async def run() -> None:
+        async def after() -> None:
+            pass
+
+        with Live(SimpleNamespace(), SimpleNamespace()).closed_at_the_stop_signal(after=after):  # type: ignore[arg-type]
+            seen.append(signal.getsignal(signal.SIGTERM))
+
+    thread = threading.Thread(target=asyncio.run, args=(run(),))
+    thread.start()
+    thread.join(WAIT_SECONDS)
+    assert seen == [before]
 
 
 def _the_image_arguments() -> list[str]:

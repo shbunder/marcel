@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from marcel_agent.config import Settings
-from marcel_agent.turns import Turn
+from marcel_agent.turns import Turn, Turns
 from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -466,3 +466,36 @@ def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
 
     asyncio.run(scenario())
     assert unheard == []
+
+
+def test_waiting_for_the_running_turns_ends_when_each_is_kept_and_not_before() -> None:
+    """What the server's stop waits for before it closes the phones' connections (MAR-333)."""
+
+    async def run() -> None:
+        go_on = asyncio.Event()
+
+        async def slow() -> AsyncIterator[str]:
+            yield 'a'
+            await go_on.wait()
+            yield 'b'
+
+        async def quick() -> AsyncIterator[str]:
+            yield 'c'
+
+        turns = Turns()
+        turns.start('ann', quick(), media_type=None, run_id='1', message_ids=frozenset())
+        await asyncio.sleep(0)
+        held = turns.start('ben', slow(), media_type=None, run_id='2', message_ids=frozenset())
+        waiting = asyncio.create_task(turns.all_recorded())
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+
+        go_on.set()
+        await asyncio.wait_for(waiting, 5)
+        assert not held.running
+
+    asyncio.run(run())
+
+
+def test_with_no_turn_running_there_is_nothing_to_wait_for() -> None:
+    asyncio.run(asyncio.wait_for(Turns().all_recorded(), 5))

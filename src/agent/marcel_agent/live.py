@@ -8,18 +8,28 @@ every start. So a phone that is away has nothing kept for it, and there is no se
 The change log is read once a second for each open phone, so a change made by any route is told at once, not only
 those that pass through a turn. A connection ends when its phone's token is taken back, when the phone hangs up,
 or when the server stops. It keeps no state of its own beyond the count of open connections.
+
+The server stops on a signal (SIGTERM from the server manager, SIGINT from a terminal). uvicorn then waits for open
+connections up to its graceful timeout before the app hears of the stop, so the connections are ended on the signal
+itself (MAR-333). Not before the turns running then have ended: they get the same time to end and be kept as before.
 """
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
-from contextlib import suppress
+import signal
+import threading
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
+from contextlib import contextmanager, suppress
+from types import FrameType
 
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
 
 TICK_SECONDS = 1.0
 """How often the change log is read for each open phone."""
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+"""The signals the server stops on, as uvicorn handles them."""
 
 KEEP_ALIVE_SECONDS = 15.0
 """How long a quiet connection waits before a comment goes down it, so that nothing on the way gives it up."""
@@ -42,6 +52,8 @@ class Live:
         self._keep_alive = keep_alive
         self._closing = asyncio.Event()
         self._open = 0
+        # Kept, because asyncio itself does not hold on to a running task.
+        self._closing_after: asyncio.Task[None] | None = None
 
     @property
     def open_count(self) -> int:
@@ -51,6 +63,42 @@ class Live:
     def close(self) -> None:
         """The server stops: every open connection ends now, and none is waited for."""
         self._closing.set()
+
+    @contextmanager
+    def closed_at_the_stop_signal(self, after: Callable[[], Awaitable[None]]) -> Generator[None]:
+        """Meanwhile, a stop signal closes every connection once `after` is done, and is then handled as before.
+
+        Signals can be heard only on the main thread; elsewhere, as in a test's own server, nothing changes."""
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        loop = asyncio.get_running_loop()
+        before = {int(sig): signal.getsignal(sig) for sig in STOP_SIGNALS}
+
+        def heard(sig: int, frame: FrameType | None) -> None:
+            loop.call_soon_threadsafe(self._close_after, after)
+            handler = before[sig]
+            if callable(handler):
+                handler(sig, frame)
+
+        for sig in STOP_SIGNALS:
+            signal.signal(sig, heard)
+        try:
+            yield
+        finally:
+            for sig, handler in before.items():
+                if signal.getsignal(sig) is heard:
+                    signal.signal(sig, handler)
+
+    def _close_after(self, after: Callable[[], Awaitable[None]]) -> None:
+        if self._closing_after is None:
+            self._closing_after = asyncio.create_task(self._close_when_done(after))
+
+    async def _close_when_done(self, after: Callable[[], Awaitable[None]]) -> None:
+        try:
+            await after()
+        finally:
+            self.close()
 
     async def stream(self, member: Member, app_token: str) -> AsyncIterator[str]:
         """What a member's phone is sent, until its token is taken back, the server stops, or the phone hangs up."""

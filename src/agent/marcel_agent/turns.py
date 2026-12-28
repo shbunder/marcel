@@ -109,9 +109,13 @@ class Turn:
 
     async def ended(self) -> None:
         """Wait for the turn to end, and for what its end set off."""
-        await asyncio.wait({self._recording})
+        await self.recorded()
         if self._telling is not None:
             await self._telling
+
+    async def recorded(self) -> None:
+        """Wait for the turn to end, and so to be kept, but not for what its end sets off."""
+        await asyncio.wait({self._recording})
 
     async def follow(self) -> AsyncGenerator[Piece]:
         """The whole reply from its first piece, waiting for whatever is still to come."""
@@ -188,6 +192,10 @@ class Turns:
         turn = self.latest(member_id)
         if turn is not None and turn.run_id == run_id:
             turn.seen()
+
+    async def all_recorded(self) -> None:
+        """Wait until every turn running now has ended, and so is kept (MAR-333)."""
+        await asyncio.gather(*(turn.recorded() for turn in list(self._latest.values()) if turn.running))
 
     async def stop(self, member_id: str) -> None:
         """End this member's running turn early, and wait until it is over (MAR-259). Without one, nothing happens."""
