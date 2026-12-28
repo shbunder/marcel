@@ -147,6 +147,22 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         return stream
     }
 
+    private var answered: [(question: String, yes: Bool)] = []
+    /// Every answer to a question, in order (MAR-10).
+    var answers: [(question: String, yes: Bool)] { lock.withLock { answered } }
+
+    func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
+        lock.withLock {
+            answered.append((question, yes))
+            turn = continuation
+            turns += 1
+            reply = Reply()
+            reply.apply(.runStarted(runId: "r\(turns)"))
+        }
+        return stream
+    }
+
     func follow() -> AsyncThrowingStream<TurnUpdate, Error> {
         if followingIsByHand {
             let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
@@ -211,9 +227,13 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         lock.withLock { turn }?.finish()
     }
 
-    /// The turn waits for the member's say-so.
-    func askApproval() {
-        apply(.runFinished(interrupts: ["Approve send_mail?"]))
+    /// The card the turn asks with by default.
+    static let mailCard = Approval(id: "int-send_mail", sentence: [.words("Send "), .value("Dinner"), .words("?")],
+                                   button: "Send", details: [.init(name: "text", value: "Friday?")])
+
+    /// The turn waits for the member's yes.
+    func askApproval(_ card: Approval = HandTransport.mailCard) {
+        apply(.runFinished(interrupts: [card]))
         lock.withLock { turn }?.finish()
     }
 

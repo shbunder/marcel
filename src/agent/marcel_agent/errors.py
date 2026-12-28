@@ -7,23 +7,30 @@ A question for the member is the model library's AG-UI interrupt. Its `message` 
 standard place for the words the member is shown, so a tool's own question (see
 connections.py) goes there. The button has no standard place; it travels in the interrupt's
 `metadata`, beside a copy of the question, so the app can tell a declared question from an
-"Approve tool(arguments)?" of the library or of connections.py.
+"Approve tool(arguments)?" of the library or of connections.py. Every question also carries the card the app
+draws (`metadata.card`, questions.py): the connection's words with each value the AI chose kept apart.
 """
 
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent
+from ag_ui.core import BaseEvent, RunAgentInput
 from pydantic_ai.exceptions import UserError
-from pydantic_ai.messages import NativeToolReturnPart
-from pydantic_ai.tools import DeferredToolApprovalResult, ToolApproved
+from pydantic_ai.messages import NativeToolReturnPart, ToolCallPart
+from pydantic_ai.tools import DeferredToolApprovalResult, DeferredToolRequests, ToolApproved
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
-from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome, resume_entry_to_approval
+from pydantic_ai.ui.ag_ui._interrupt import (
+    Interrupt,
+    RunFinishedInterruptOutcome,
+    RunFinishedSuccessOutcome,
+    resume_entry_to_approval,
+)
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.agent import spent_its_own_limit
+from marcel_agent.questions import own_card
 
 _log = logging.getLogger(__name__)
 
@@ -107,30 +114,31 @@ class _PlainEventStream(AGUIEventStream):
         async for event in super().handle_builtin_tool_return(part):
             yield event
 
-    async def after_stream(self) -> AsyncIterator[BaseEvent]:
-        async for event in super().after_stream():
-            yield _in_declared_words(event)
-
-
-def _in_declared_words(event: BaseEvent) -> BaseEvent:
-    """The last event of a turn, with each question in the words its tool declared, if it did."""
-    if not isinstance(event, RunFinishedEvent) or not isinstance(event.outcome, RunFinishedInterruptOutcome):
-        return event
-    interrupts = [_asked(interrupt) for interrupt in event.outcome.interrupts]
-    return event.model_copy(update={'outcome': event.outcome.model_copy(update={'interrupts': interrupts})})
+    def _build_outcome(self) -> RunFinishedInterruptOutcome | RunFinishedSuccessOutcome | None:
+        """How the turn ended, with each question in the words its tool declared, if it did, and the card the app
+        draws for it (MAR-10)."""
+        outcome = super()._build_outcome()
+        output = self._result.output if self._result is not None else None
+        if not isinstance(outcome, RunFinishedInterruptOutcome) or not isinstance(output, DeferredToolRequests):
+            return outcome
+        calls: dict[str, ToolCallPart] = {call.tool_call_id: call for call in output.approvals}
+        interrupts = [_asked(interrupt, calls.get(interrupt.tool_call_id or '')) for interrupt in outcome.interrupts]
+        return outcome.model_copy(update={'interrupts': interrupts})
 
 
 UNDECLARED = 'undeclared'
 """Where connections.py puts the question of a call that has none in its tool's own words. The app gets it as the
-message alone, with no metadata, as it gets the library's own question."""
+message, with no button, as it gets the library's own question."""
 
 
-def _asked(interrupt: Interrupt) -> Interrupt:
-    asked = interrupt.metadata or {}
-    if UNDECLARED in asked:
-        return interrupt.model_copy(update={'message': asked[UNDECLARED], 'metadata': None})
-    question = asked.get('question')
-    return interrupt if question is None else interrupt.model_copy(update={'message': question})
+def _asked(interrupt: Interrupt, call: ToolCallPart | None) -> Interrupt:
+    """The question in the words its tool declared, if it did, with the card the app draws. One asked without a card,
+    as the library asks about Marcel's own tools after a mail or a page (SAFE-1), gets one in Marcel's own words."""
+    asked = dict(interrupt.metadata or {})
+    message = asked.pop(UNDECLARED, None) or asked.get('question') or interrupt.message
+    if 'card' not in asked and call is not None:
+        asked['card'] = own_card(call.tool_name, call.args_as_dict())
+    return interrupt.model_copy(update={'message': message, 'metadata': asked or None})
 
 
 class PlainAdapter(AGUIAdapter):

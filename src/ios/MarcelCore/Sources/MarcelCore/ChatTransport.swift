@@ -28,6 +28,11 @@ public protocol ChatTransport: Sendable {
     /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
     /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
     func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
+    /// Sends the member's yes or no to the question by this id (MAR-10), and follows the turn that carries it out, or
+    /// in which Marcel answers on a no. The backend carries out a yes once, however often it is sent: the same yes again
+    /// gets the turn it started, which throws `notDelivered` here, and an answer to a question answered otherwise before
+    /// throws `busy` or ends the turn as failed. The conversation, loaded after it, shows what was answered.
+    func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
@@ -41,6 +46,11 @@ public protocol ChatTransport: Sendable {
 }
 
 extension ChatTransport {
+    /// A transport without questions has nothing to answer.
+    public func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
     public func held() -> Conversation? { nil }
     public func forget() {}
 }

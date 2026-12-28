@@ -278,6 +278,9 @@ def test_a_yes_that_was_cut_off_is_told_at_once_and_added_once_no_question_is_op
         assert (told(restarted), stored(restarted)) == ([CUT_OFF], [])
         [line] = lines(restarted)
         assert LINE_AFTER_A_YES.fullmatch(line)
+        # The card says so too, and offers no yes again (MAR-10).
+        [card] = loaded(restarted)['questions']
+        assert (card['id'], card['answer']) == (question, 'not_known')
 
         restarted.say('ann', 'Never mind')
         restarted.look_at_the_cut_offs()

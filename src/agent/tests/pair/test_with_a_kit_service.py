@@ -520,7 +520,22 @@ def test_a_tool_that_writes_asks_in_its_declared_words_with_its_button(marcel: M
     assert outcome['type'] == 'interrupt', outcome
     [question] = outcome['interrupts']
     assert question['message'] == 'Request “Up” as a “series” for the family?'
-    assert question['metadata'] == {'question': 'Request “Up” as a “series” for the family?', 'button': 'Request'}
+    assert question['metadata'] == {
+        'question': 'Request “Up” as a “series” for the family?',
+        'button': 'Request',
+        # MAR-10: the card the app draws, the connection's words and the values apart.
+        'card': {
+            'says': [
+                {'words': 'Request '},
+                {'value': 'Up'},
+                {'words': ' as a '},
+                {'value': 'series'},
+                {'words': ' for the family?'},
+            ],
+            'button': 'Request',
+            'details': [{'name': 'title', 'value': 'Up'}, {'name': 'kind', 'value': 'series'}],
+        },
+    }
 
 
 def test_an_optional_part_of_the_question_is_left_out_when_the_call_does_not_fill_it(marcel: Marcel) -> None:

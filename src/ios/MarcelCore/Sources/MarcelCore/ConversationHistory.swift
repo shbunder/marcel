@@ -159,14 +159,15 @@ public enum ConversationHistory {
     /// `"older"` of `GET /conversation`: where the older messages begin, or null.
     private struct Older: Decodable { var older: String? }
 
-    /// The rows; `assistant` is the name in the sentence that stands in for an approval.
+    /// The rows, each of Marcel's with the cards of what it asked in it (MAR-10). `assistant` is kept for the callers.
     public static func messages(from data: Data, assistant: String = Assistant.marcel.name) throws -> [ChatMessage] {
         let soFar = try JSONDecoder().decode(SoFar.self, from: data)
+        let cards = questions(from: data)
         var rows: [ChatMessage] = []
         var reply: ReplySoFar?
         var asked: Date?
         func endReply() {
-            if let done = reply?.row(assistant: assistant) { rows.append(done) }
+            if let done = reply?.row() { rows.append(done) }
             reply = nil
         }
         for message in soFar.messages {
@@ -177,8 +178,10 @@ public enum ConversationHistory {
                 rows.append(ChatMessage(id: message.id, author: .member, text: message.content ?? "", time: time))
                 asked = time
             case "assistant":
+                // What Marcel says after a question it asked stands under the card, as a reply of its own.
+                if reply?.approvals.isEmpty == false { endReply() }
                 if reply == nil { reply = ReplySoFar(id: message.id, time: time, asked: asked) }
-                reply?.add(message, at: time)
+                reply?.add(message, at: time, cards: cards)
             case "tool":
                 reply?.answered(message.toolCallId, at: time)
             case "activity" where message.activityType == "job_change":
@@ -198,6 +201,14 @@ public enum ConversationHistory {
         return rows
     }
 
+    /// The cards of the questions in a page, by their id. A card that cannot be read is left out.
+    static func questions(from data: Data) -> [String: Approval] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let questions = object["questions"] as? [[String: Any]] else { return [:] }
+        let cards = questions.compactMap { Approval(json: $0) }
+        return Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The backend's times: ISO 8601, with or without fractions of a second.
     static func date(_ text: String) -> Date? {
         (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
@@ -213,6 +224,8 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
+    /// What Marcel asked the member's yes for in this reply (MAR-10).
+    var approvals: [Approval] = []
     /// The tool calls nobody answered yet, by call id, with the tool's name.
     var waiting: [String: String] = [:]
     var last: Date?
@@ -223,11 +236,13 @@ private struct ReplySoFar {
         self.asked = asked
     }
 
-    mutating func add(_ message: SoFar.Message, at time: Date?) {
+    mutating func add(_ message: SoFar.Message, at time: Date?, cards: [String: Approval]) {
         if let text = message.content, !text.isEmpty { paragraphs.append(text) }
         for call in message.toolCalls ?? [] {
             steps.append(call.function.name)
             waiting[call.id] = call.function.name
+            // The backend's question id for a call: the model library's.
+            if let card = cards["int-" + call.id] { approvals.append(card) }
         }
         last = time ?? last
     }
@@ -237,18 +252,17 @@ private struct ReplySoFar {
         last = time ?? last
     }
 
-    func row(assistant: String) -> ChatMessage {
-        // A tool call nobody answered waits for the member's say-so, or else for the phone (MAR-120). An open
-        // approval is what the member must answer, so its sentence alone shows (MAR-121 review).
+    func row() -> ChatMessage {
+        // A phone tool nobody answered, that is not a question on a card, waits for the phone (MAR-120).
         var shown = paragraphs
-        if waiting.values.contains(where: { !PhoneAnswer.tools.contains($0) }) {
-            shown.append(Reply.approvalsComeLater(assistant: assistant))
-        } else if waiting.values.contains(where: PhoneAnswer.tools.contains) {
+        let asked = Set(approvals.map(\.id))
+        if waiting.contains(where: { PhoneAnswer.tools.contains($0.value) && !asked.contains("int-" + $0.key) }),
+           approvals.allSatisfy({ !$0.isOpen }) {
             shown.append(Reply.waitingForThePhone)
         }
-        let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
+        let work = steps.isEmpty ? nil : Work(steps: steps, started: self.asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines)
+                           jobLines: jobLines, approvals: approvals)
     }
 }
 

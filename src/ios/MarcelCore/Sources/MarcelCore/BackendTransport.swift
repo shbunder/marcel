@@ -99,6 +99,15 @@ public struct BackendTransport: ConversationServer {
         }
     }
 
+    public func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        stream { yield in
+            // AG-UI's resume, as the backend's model library reads it. No message: the question's id stands for it.
+            let resume: [String: Any] = ["interruptId": question, "status": "resolved", "payload": ["approved": yes]]
+            let reply = try await post([], runId: UUID().uuidString, after: Reply(), yield, resume: [resume])
+            try await answerThePhonesQuestions(in: reply, yield)
+        }
+    }
+
     /// Gives the message by one of these ids when it waits for the phone's answer, and nil when the backend has none by
     /// them. Throws when it has one that does not wait, or is still answering one that may be it. Tries as often as for
     /// a broken turn. Asked first, because the backend takes a message it holds for one to answer again, and cuts
@@ -177,18 +186,21 @@ public struct BackendTransport: ConversationServer {
         }
     }
 
-    /// Posts one turn and follows it to its end, going on from `earlier`. Gives the reply as it ended.
-    private func post(_ messages: [[String: Any]], runId: String, after earlier: Reply, _ yield: Yield)
-        async throws -> Reply {
+    /// Posts one turn and follows it to its end, going on from `earlier`. Gives the reply as it ended. `resume`: the
+    /// member's answers to questions, which the turn carries out.
+    private func post(_ messages: [[String: Any]], runId: String, after earlier: Reply, _ yield: Yield,
+                      resume: [[String: Any]] = []) async throws -> Reply {
         var request = try request("agent", method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
+        var body: [String: Any] = [
             "threadId": Self.thread,
             "runId": runId,
             "messages": messages,
             "tools": [Any](),
             "context": [Any](),
-        ])
+        ]
+        if !resume.isEmpty { body["resume"] = resume }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
             let (bytes, response) = try await session.bytes(for: request)
             switch Self.status(response) {

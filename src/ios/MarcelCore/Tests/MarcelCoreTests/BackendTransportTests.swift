@@ -242,6 +242,61 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(last?.outcome, .needsApproval)
     }
 
+    // MARK: Answering a question (MAR-10)
+
+    func testAYesGoesToTheBackendAsTheProtocolsResumeWithNoMessage() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        let last = replies(try await updates(transport.answer("int-call_mail_1", yes: true))).last
+
+        XCTAssertEqual(last?.outcome, .finished)
+        let body = try XCTUnwrap(server.requests.first?.json)
+        XCTAssertEqual((body["messages"] as? [Any])?.count, 0)
+        let resume = try XCTUnwrap(body["resume"] as? [[String: Any]])
+        XCTAssertEqual(resume.count, 1)
+        XCTAssertEqual(resume.first?["interruptId"] as? String, "int-call_mail_1")
+        XCTAssertEqual(resume.first?["status"] as? String, "resolved")
+        XCTAssertEqual((resume.first?["payload"] as? [String: Any])?["approved"] as? Bool, true)
+        XCTAssertNotNil(body["runId"] as? String)
+    }
+
+    func testANoSaysSo() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.answer("int-call_mail_1", yes: false))
+
+        let resume = try XCTUnwrap(server.requests.first?.json?["resume"] as? [[String: Any]])
+        XCTAssertEqual((resume.first?["payload"] as? [String: Any])?["approved"] as? Bool, false)
+    }
+
+    func testAMessageCarriesNoResume() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.send("Hello"))
+
+        XCTAssertNil(server.requests.first?.json?["resume"])
+    }
+
+    /// The backend refuses a second yes, and an answer to a question answered before (MAR-200).
+    func testAnAnswerTheBackendHadBeforeIsBusy() async throws {
+        server.on("POST /agent", .status(409))
+
+        let error = await failure(of: transport.answer("int-call_mail_1", yes: true))
+
+        XCTAssertEqual(error as? TransportError, .busy)
+        XCTAssertEqual(server.requests.count, 1, "never sent again by itself")
+    }
+
+    func testAnAnswerWhoseConnectionBrokeIsFollowedAgainNotSentAgain() async throws {
+        answerTurns(with: "plain-reply.sse", breaks: true)
+        answerCatchUp(with: "plain-reply.sse")
+
+        let last = replies(try await updates(transport.answer("int-call_mail_1", yes: true))).last
+
+        XCTAssertEqual(last?.outcome, .finished)
+        XCTAssertEqual(server.requests.filter { $0.method == "POST" }.count, 1)
+    }
+
     // MARK: Refusals
 
     // MARK: Questions for the phone (LOC-1)

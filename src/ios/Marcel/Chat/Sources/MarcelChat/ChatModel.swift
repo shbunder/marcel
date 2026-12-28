@@ -134,6 +134,12 @@ public final class ChatModel {
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
 
+    /// The question whose answer is on its way (MAR-10): its card's buttons wait, so a second tap sends nothing.
+    public private(set) var answeringQuestion: String?
+
+    /// Whether a card's Yes and No work now: not while a reply is arriving.
+    public var canAnswer: Bool { !answering }
+
     /// What the small word under the avatar says. Nothing while Marcel is simply here, and nothing out of reach: the
     /// sentence says it then (`outOfReachLine`), once (MAR-208).
     public var statusWord: String? {
@@ -218,6 +224,93 @@ public final class ChatModel {
         }
         listening = task
         return task
+    }
+
+    // MARK: Answering a question
+
+    /// Sends the member's yes or no to the question on a card (MAR-10). The task it returns ends when the turn is over,
+    /// after which the conversation is loaded again, so the card shows what the backend says was answered. Nil, and
+    /// nothing sent, while a reply is arriving, an answer is on its way, or the question is not open.
+    @discardableResult
+    public func answer(_ question: String, yes: Bool) -> Task<Void, Never>? {
+        guard !answering, let row = messages.first(where: { $0.approvals.contains { $0.id == question && $0.isOpen } })
+        else { return nil }
+        answeringQuestion = question
+        answering = true
+        current = nil
+        status = .answering
+        statusIsOfALoad = false
+        turnsStarted += 1
+        let task = Task {
+            await carryOut(question, yes: yes, under: row.id)
+            answeringQuestion = nil
+            // What the backend did with it, whatever was heard of it here.
+            missedALoad = true
+            await loadWhatWasMissed()
+        }
+        listening = task
+        return task
+    }
+
+    private func carryOut(_ question: String, yes: Bool, under row: String) async {
+        let started = now()
+        let replyId = UUID().uuidString
+        backendHasIt = false
+        leaving = false
+        do {
+            for try await update in transport.answer(question, yes: yes) {
+                switch update {
+                case .reconnecting:
+                    backendHasIt = false
+                    status = .outOfReach
+                case .askingThePhone:
+                    backendHasIt = false
+                case .reply(let reply):
+                    // The backend took the answer: the card shows it, with no buttons.
+                    if current == nil { mark(question, in: row, yes ? .yes : .no) }
+                    backendHasIt = true
+                    status = .answering
+                    show(reply, as: replyId, started: started)
+                    if leaving { listening?.cancel() }
+                }
+            }
+            if Task.isCancelled, current?.outcome == nil { return noLongerListening() }
+            shown(current)
+            if case .failed(let why, _) = current?.outcome {
+                say(why, in: replyId, started: started)
+                status = .problem
+            } else {
+                status = .here
+                if current != nil { answered() }
+            }
+        } catch _ where Task.isCancelled {
+            return noLongerListening()
+        } catch TransportError.signedOut {
+            signedOut = true
+        } catch {
+            // Answered before, perhaps on another phone, or by an earlier try: the load after this shows it.
+            status = (error as? TransportError) == .unreachable ? .outOfReach : .problem
+            if status == .outOfReach { tryAgainLater() }
+        }
+        answering = false
+        current = nil
+    }
+
+    /// The card of this question in this row, as answered.
+    private func mark(_ question: String, in row: String, _ answer: Approval.Answer) {
+        guard let at = messages.firstIndex(where: { $0.id == row }),
+              let card = messages[at].approvals.firstIndex(where: { $0.id == question }) else { return }
+        messages[at].approvals[card].answer = answer
+    }
+
+    /// The backend's sentence for a turn that failed, in the reply's place.
+    private func say(_ sentence: String, in row: String, started: Date) {
+        if let at = messages.firstIndex(where: { $0.id == row }) {
+            let text = messages[at].text
+            messages[at].text = text.isEmpty ? sentence : text + "\n\n" + sentence
+        } else {
+            messages.append(ChatMessage(id: row, author: .marcel, text: sentence, time: started))
+        }
     }
 
     // MARK: Going away
@@ -344,8 +437,8 @@ public final class ChatModel {
         let over = reply.outcome != nil
         let work = reply.steps.isEmpty
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
-        let row = ChatMessage(id: id, author: .marcel, text: reply.shownText(assistant: assistantName),
-                              isArriving: !over, time: started, work: work, jobLines: reply.jobLines)
+        let row = ChatMessage(id: id, author: .marcel, text: reply.shownText, isArriving: !over, time: started,
+                              work: work, jobLines: reply.jobLines, approvals: reply.approvals)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 
