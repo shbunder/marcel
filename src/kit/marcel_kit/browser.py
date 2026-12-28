@@ -541,7 +541,6 @@ def browser(browsers: Browsers | None = None, *, for_: str = 'adults') -> Connec
         'browser',
         'A browser for public web pages, without signing in',
         for_=for_,
-        name='Browser',
         png=Path(__file__).with_name('browser.png'),
         icon='globe',
         helper=Helper(tool='browse', description=WHAT_FOR, how=HOW, ends='browser_close'),

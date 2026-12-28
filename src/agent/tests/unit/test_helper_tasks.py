@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import mcp.types as mt
 import pytest
 from httpx2 import Response
-from pydantic_ai import ApprovalRequired, RunContext
+from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
@@ -81,7 +81,10 @@ class Garden(KitService):
         self.copy = Copy.of(described(), TOOLS)
         self.did: list[str] = []
         self.silent: str | None = None
-        self.ending = self.most_ending = self.ends_after = 0
+        self.ending = self.most_ending = 0
+        self.may_end = asyncio.Event()
+        """Ending a task takes until this is set."""
+        self.may_end.set()
         self.takes = 0.0
         """Seconds each look takes, on the loop's clock, or that pass while a step hangs."""
         self.on_look: Callable[[], Awaitable[None]] = _nothing
@@ -129,8 +132,7 @@ class Garden(KitService):
     async def end_task(self, group: Any, member: MemberDeps) -> None:
         self.ending += 1
         self.most_ending = max(self.ending, self.most_ending)
-        for _ in range(self.ends_after):
-            await asyncio.sleep(0)
+        await self.may_end.wait()
         self.ending -= 1
         self.did.append(f'{member.member_id} stopped')
 
@@ -403,6 +405,19 @@ def test_a_task_that_goes_on_after_midnight_has_the_same_amount(monkeypatch: pyt
         assert here.spending.kept_for[amount] == timedelta(days=2)
 
 
+def test_a_step_that_was_at_no_address_names_none() -> None:
+    with digging(marcel=[DIG, 'Done'], helper=[look('shed'), look('tree'), 'Nothing']) as here:
+
+        async def refused() -> None:
+            here.garden.on_look = _nothing
+            raise ToolFailed('This address is not opened.')
+
+        here.garden.on_look = refused
+        finished(here.say())
+
+        assert here.told() == ['Nothing\n\nAddresses:\n- https://garden.test/tree']
+
+
 def test_the_daily_limit_is_looked_at_before_every_step_and_stops_the_task() -> None:
     with digging(marcel=[DIG], helper=[look('shed'), look('tree')]) as here:
         here.garden.on_look = lambda: here.spending.spend('daily')
@@ -544,7 +559,13 @@ def test_a_new_task_waits_until_the_one_before_is_ended() -> None:
     settings = Settings(max_usd_per_task=TINY)
     with digging(marcel=[DIG, DIG, 'Again'], helper=[look('shed'), 'Hm'], settings=settings) as here:
         asked(here.say())
-        here.garden.ends_after = 5
+        here.garden.may_end.clear()
+
+        async def a_moment_later() -> None:
+            asyncio.get_running_loop().call_soon(here.garden.may_end.set)
+
+        # So the task before is still being ended when the new one is about to begin.
+        here.garden.on_load = a_moment_later
         # The task before is ended in the background, as the new message is answered.
         assert finished(here.say('Something else')) == 'Again'
 
@@ -878,6 +899,21 @@ def test_a_member_with_the_web_off_has_no_helper_that_goes_outside() -> None:
 
         outside, at_home = here.script.marcel_offered
         assert ('dig' in outside, 'dig' in at_home) == (False, True)
+
+
+def test_what_a_task_waits_for_can_still_be_answered_by_a_member_whose_web_was_switched_off() -> None:
+    with digging(marcel=[DIG, 'Found', 'Hello', DIG, 'Sent'], helper=['Yes', SEND, 'It is sent']) as here:
+        finished(here.say(member='ben'))
+        here.marcel.family.switch_web('ben', on=False)
+        finished(here.say(member='ben'))
+        # There was a task, but nothing was ever asked, so there is nothing to answer.
+        assert GO_ON_WITH_TASK not in here.script.marcel_offered[-1]
+
+        here.marcel.family.switch_web('ben', on=True)
+        question = asked(here.say(member='ben'))
+        here.marcel.family.switch_web('ben', on=False)
+        assert finished(here.answer(question, yes=True, member='ben')) == 'Sent'
+        assert 'sent a letter to garden.test' in here.garden.did
 
 
 def test_a_step_the_service_no_longer_has_is_asked_about_with_every_value() -> None:
