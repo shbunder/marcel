@@ -479,7 +479,7 @@ def _phones(record: dict[str, Any]) -> tuple[Phone, ...]:
 def _phone_number(value: object) -> int:
     # Digits only: the owner names a phone by its number in the command, and the next one counts on from it.
     if not isinstance(value, str) or not value.isdigit():
-        raise ValueError('a phone is named by its number')
+        raise ValueError
     return int(value)
 
 
