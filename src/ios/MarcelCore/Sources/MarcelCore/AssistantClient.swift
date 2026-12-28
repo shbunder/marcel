@@ -48,7 +48,7 @@ public enum AssistantError: Error, Equatable, Sendable {
 public struct BackendAssistant: AssistantClient {
     public let address: URL
     private let tokens: any TokenSource
-    private let session: URLSession
+    let session: URLSession
 
     static let wait: TimeInterval = 15
 
@@ -88,7 +88,10 @@ public struct BackendAssistant: AssistantClient {
     }
 
     private func send(_ method: String, to path: String, body: Data? = nil) async throws -> (Data, Int) {
-        guard let token = try? tokens.token() else { throw AssistantError.signedOut }
+        let token: String?
+        // A Keychain that cannot be read just now: as out of reach, tried again later (MAR-205).
+        do { token = try tokens.appToken() } catch { throw AssistantError.outOfReach }
+        guard let token else { throw AssistantError.signedOut }
         var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.wait)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -102,6 +105,7 @@ public struct BackendAssistant: AssistantClient {
         } catch let error as URLError where error.code != .cancelled {
             throw AssistantError.outOfReach
         }
+        if HomeServer.outOfReach(response) { throw AssistantError.outOfReach }
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 }

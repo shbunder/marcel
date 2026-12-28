@@ -905,6 +905,12 @@ def _provider(model: str) -> type[Provider[Any]]:
     return infer_provider_class(model.partition(':')[0])
 
 
+def family_clock(timezone: str) -> Callable[[], datetime]:
+    """The time now where the family lives, with its zone."""
+    zone = ZoneInfo(timezone)
+    return lambda: datetime.now(zone)
+
+
 def build_agent(
     settings: Settings,
     *,
@@ -929,6 +935,8 @@ def build_agent(
         ],
         # Asked for by name: an empty store in memory counts as nothing.
         store=InMemorySpendStore() if kept.spending is None else kept.spending,
+        # The day of the daily budget is the family's own: it starts over at their midnight, not at UTC's (MAR-205).
+        clock=family_clock(settings.timezone),
     )
     # At a limit, the step under way is finished and kept, and the member is asked whether to go on (MAR-226).
     at_the_limit = StopAtTheLimit(

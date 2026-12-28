@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
@@ -27,6 +27,7 @@ from marcel_agent.agent import (
     assistant_block,
     build_agent,
     daily_budget,
+    family_clock,
     member_id,
     spent_its_own_limit,
 )
@@ -171,6 +172,16 @@ def test_the_daily_budget_is_counted_per_member_and_the_turn_budget_per_turn() -
     assert (daily.name, daily.window, daily.usd, daily.scope) == ('daily', 'day', daily_budget, member_id)
     # How many dollars, a message's or a job's, is tested above by what stops.
     assert (turn.name, turn.window, turn.tokens, turn.scope) == ('turn', 'run', None, None)
+
+
+def test_the_daily_budget_starts_over_at_the_familys_midnight() -> None:
+    """MAR-205: the day a budget counts is the family's, so the limit and the app's "Try again" agree."""
+    agent = build_agent(Settings(timezone='Pacific/Kiritimati'), memory_store=InMemoryMemoryStore(), toolsets=[])
+
+    now = _capability(agent, SpendLimits).clock()
+
+    assert now.utcoffset() == ZoneInfo('Pacific/Kiritimati').utcoffset(now.replace(tzinfo=None))
+    assert family_clock('UTC')().utcoffset() == timedelta(0)
 
 
 def test_old_history_is_summarised_at_the_configured_size() -> None:
