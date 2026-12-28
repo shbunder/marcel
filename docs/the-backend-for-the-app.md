@@ -9,7 +9,8 @@ The code is the authority: `src/agent/marcel_agent/api.py` and the tests in `src
 
 Every address below except the four under "Without a token" needs the member's app token. A missing or
 unknown token gets `401`, before anything of the request's body is read. An app token is
-given once, by pairing, and is kept only as a hash on the server.
+given once, by pairing, and is kept only as a hash on the server. Each phone or iPad of a member pairs on its own
+and has its own token; they are all signed in at the same time, and all reach the same conversation.
 
 marcel-agent answers each member from their own conversation, memory and files. The token decides
 whose data is read: a request cannot name another member. The token is sent as `Authorization: Bearer <token>`.
@@ -38,7 +39,7 @@ One continuous conversation per member, kept on the server. The phone is shown a
 | `GET /conversation/changes` | A stream of server-sent events that stays open while the app is open. Sends `changed` with `{"number": <the newest change>}` at once, and again each time that number moves. Nothing else is sent: the app then asks `GET /conversation?after=` for what it has not shown. Ends when the app's token is taken back or the server stops |
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
-| `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
+| `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on this phone. The member's other phones that did not say so are told. `204` |
 | `POST /agent/stop` | Stops the member's running turn, and answers `204` once it is over. What Marcel wrote so far is kept, marked as stopped, and the model is asked for nothing more. When no turn runs, nothing happens. Only the member's own turn |
 
 `GET /conversation` answers with:
@@ -172,8 +173,9 @@ checked first; the service gets a new signed proof for that member, never the ap
 
 ## Push
 
-`PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives the member's phone address for
-Apple's push service. `204`. The address is kept with the phone it came from.
+`PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives this phone's address for
+Apple's push service. `204`. The address is kept with the phone it came from, by its token: each phone of a member
+has its own, and a reply is announced on each phone that did not show it.
 
 ## Errors
 

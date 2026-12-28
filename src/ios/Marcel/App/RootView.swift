@@ -74,7 +74,7 @@ struct RootView: View {
         // iOS's question about notifications comes after the first message Marcel answers, and holds nothing up
         // (MAR-208).
         if let push = start.push, let notifications {
-            notifications.use(push(member.backend))
+            notifications.use(push(member.backend), standIn: start.pushAddress)
             chat.ask(notifications)
         }
     }

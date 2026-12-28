@@ -25,6 +25,9 @@ struct AppStart {
     var creates = false
     /// Where this phone's push address goes (PUSH-1). Nil where no real backend is: the demo.
     var push: ((PairedBackend) -> BackendPush)?
+    /// A push address given instead of the one Apple gives, for a simulator, which gets none from Apple. Set only by a
+    /// development switch.
+    var pushAddress: Data?
 
     /// A normal launch: pairing and the conversation go to the real backend.
     static var normal: AppStart {
@@ -67,6 +70,9 @@ extension AppStart {
     static let createArgument = "-MarcelCreate"
     /// `-MarcelNoLock`: no Face ID or passcode, for a simulator nobody can type a passcode into.
     static let noLockArgument = "-MarcelNoLock"
+    /// `-MarcelPushAddress <hex>`: give the backend this push address once notifications are allowed, instead of
+    /// Apple's, which a simulator does not get. To try a member's several phones against the stand-in backend (MAR-306).
+    static let pushAddressArgument = "-MarcelPushAddress"
 
     /// Read from the launch arguments only, never from a stored setting, and compiled out of release builds: a normal
     /// launch cannot turn any of this on.
@@ -81,7 +87,21 @@ extension AppStart {
         start.showsSheet = arguments.contains(sheetArgument)
         start.creates = arguments.contains(createArgument)
         if arguments.contains(noLockArgument) { start.locks = false }
+        start.pushAddress = value(after: pushAddressArgument).flatMap(hexBytes)
         return start
+    }
+
+    /// The bytes a push address in hex stands for, as iOS gives them; nil for text that is not an even number of hex digits.
+    static func hexBytes(_ hex: String) -> Data? {
+        guard !hex.isEmpty, hex.count.isMultiple(of: 2) else { return nil }
+        var bytes = Data()
+        var rest = Substring(hex)
+        while !rest.isEmpty {
+            guard let byte = UInt8(rest.prefix(2), radix: 16) else { return nil }
+            bytes.append(byte)
+            rest = rest.dropFirst(2)
+        }
+        return bytes
     }
 
     /// For development and screenshots: already paired, not locked, a short conversation with one tool step, and one

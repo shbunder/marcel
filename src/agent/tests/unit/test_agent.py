@@ -468,7 +468,7 @@ async def test_the_names_kept_for_marcels_own_tools_are_exactly_the_tools_it_is_
 
 def test_a_members_turn_knows_who_they_are_and_whether_anyone_watches() -> None:
     robin = Assistant(name='Robin', tone='warm')
-    ben = Member('ben', 'Ben', 'member', 'hash', Decimal('2.50'), assistant=robin)
+    ben = Member('ben', 'Ben', 'member', (), Decimal('2.50'), assistant=robin)
 
     assert MemberDeps.of(ben) == MemberDeps(
         member_id='ben',
