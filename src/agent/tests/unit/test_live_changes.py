@@ -109,8 +109,6 @@ def _silence(phone: Phone, seconds: float) -> None:
 @pytest.fixture
 def marcel() -> Iterator[AppDriver]:
     with start_marcel() as driver:
-        # A connection stays open for longer than the five seconds every other request is given.
-        driver.patience.seconds = 60
         yield driver
 
 

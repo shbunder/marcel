@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
@@ -149,11 +150,19 @@ class Clock:
         self.now += timedelta(**how_long)
 
 
+PATIENCE = 120
+"""How many seconds a request, or a wait for a turn's end, may take before the test fails instead of hanging.
+
+Only a guard against a mistake that keeps a reply going for ever, never what a test decides on: a very busy
+machine can take many seconds over a request that a quiet one answers at once (MAR-196). Five seconds was
+too few: with the agent's tests running side by side on a loaded machine, ordinary requests ran out of it."""
+
+
 @dataclass
 class Patience:
-    """How long a request may stay unanswered before it fails, see `impatient`. A test can change it."""
+    """How long a request may stay unanswered before it fails, see `impatient`."""
 
-    seconds: float = 5
+    seconds: float = PATIENCE
 
 
 @dataclass
@@ -180,6 +189,14 @@ class AppDriver:
     def pushed(self) -> list[tuple[PushAddress, str, str]]:
         return self.apple.sent
 
+    def settle(self) -> None:
+        """Wait until everything the server is doing now is done, or waits for something that has not happened.
+        Counted in turns of its event loop, not in seconds, so a busy machine changes how long, not the result.
+        What waits on the loop's clock is not due by this: `let_the_server_wait` makes it so."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(nothing_else_moves)
+
     def run_due_jobs(self) -> None:
         """What the server does every minute: run the jobs whose time has come, and wait for them."""
         portal = self.client.portal
@@ -196,7 +213,7 @@ class AppDriver:
         """What the server does every minute: tell what could not be told yet of turns a restart cut off."""
         portal = self.client.portal
         assert portal is not None
-        portal.call(_within_five_seconds, self.server.state.cut_off.look)
+        portal.call(_within, self.server.state.cut_off.look, self.patience.seconds)
 
     def apple_forgets(self, address: str) -> None:
         """Apple no longer knows this phone's address, as when the app was deleted."""
@@ -326,11 +343,11 @@ class AppDriver:
         self.wait_for(self.server.state.turns.latest(member))
 
     def wait_for(self, turn: Turn) -> None:
-        """Wait until this turn has ended and what its end set off is done. At most five seconds: a turn that
-        would never end fails the test rather than hold it up."""
+        """Wait until this turn has ended and what its end set off is done. A turn that would never end fails the
+        test after the patience (`PATIENCE`) rather than hold it up."""
         portal = self.client.portal
         assert portal is not None
-        portal.call(_within_five_seconds, turn.ended)
+        portal.call(_within, turn.ended, self.patience.seconds)
 
     def catch_up(self, member: str, *, token: str | None = None) -> str:
         """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete, and says it
@@ -373,8 +390,22 @@ def _move_the_loops_clock(seconds: float) -> None:
     loop.time = lambda: so_far() + seconds
 
 
-async def _within_five_seconds(wait: Callable[[], Awaitable[None]]) -> None:
-    await asyncio.wait_for(wait(), 5)
+async def _within(wait: Callable[[], Awaitable[None]], seconds: float) -> None:
+    await asyncio.wait_for(wait(), seconds)
+
+
+async def nothing_else_moves() -> None:
+    """Returns once everything else in the server waits for the caller, however slow the machine is (TEST-1).
+
+    Counted in turns of the event loop, not in seconds. A busy machine makes each one longer, not more of them.
+    Only work in a worker thread (the conversation store's) takes a number of turns that depends on the
+    machine, so while there is any the count starts again.
+    """
+    threads = anyio.to_thread.current_default_thread_limiter()
+    quiet_turns = 0
+    while quiet_turns < 1000:
+        await asyncio.sleep(0)
+        quiet_turns = 0 if threads.borrowed_tokens else quiet_turns + 1
 
 
 def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
@@ -517,7 +548,7 @@ type _App = Callable[
 
 
 def impatient(app: FastAPI, patience: Patience | None = None) -> _App:
-    """The app, except that a request still unanswered when its patience is over (five seconds) fails.
+    """The app, except that a request still unanswered when its patience is over (`PATIENCE`) fails.
 
     A mistake in the code that keeps a turn going shows up as a reply that never ends. Without
     this, such a mistake would hang the test run instead of failing a test.

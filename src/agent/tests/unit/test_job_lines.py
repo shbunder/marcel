@@ -160,8 +160,6 @@ def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> 
     # speed decides nothing.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         kept = marcel.jobs.add('ann', 'Check the parcel.', datetime(2026, 12, 16, 9, 30), 'once')
         change = schedule() if first == 'add' else ('cancel_job', {'job_id': kept.id})
 
