@@ -276,6 +276,10 @@ public struct ChatComposerField<Accessory: View>: View {
     public var stop: (() -> Void)?
     /// Above the field, on the strip: what goes with the next message.
     public var accessory: Accessory
+    /// Left of the field: the plus that adds a photo or a file (MAR-242). Nil: nothing there.
+    public var plus: AnyView?
+    /// Something goes with the next message (a photo, a file), so it can be sent without words.
+    public var hasAttachments: Bool
     /// The member's own colours. When set, the composer is quiet (ADR-015): the plain background, no lines, the
     /// field a shade of the background, and the send button in the member's button colour with dark text.
     public var look: MemberLook?
@@ -284,9 +288,11 @@ public struct ChatComposerField<Accessory: View>: View {
 
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
-                look: MemberLook? = nil, stop: (() -> Void)? = nil, send: @escaping () -> Void,
-                @ViewBuilder accessory: () -> Accessory) {
+                look: MemberLook? = nil, stop: (() -> Void)? = nil, plus: AnyView? = nil, hasAttachments: Bool = false,
+                send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
         self.look = look
+        self.plus = plus
+        self.hasAttachments = hasAttachments
         self.stop = stop
         self.sendLabel = sendLabel
         self.sendEnabled = sendEnabled
@@ -299,7 +305,7 @@ public struct ChatComposerField<Accessory: View>: View {
         self.accessory = accessory()
     }
 
-    var canSend: Bool { sendEnabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { sendEnabled && (hasAttachments || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
 
     public var body: some View {
         let palette = ChatPalette(scheme)
@@ -333,6 +339,7 @@ public struct ChatComposerField<Accessory: View>: View {
 
     private func bar(_ palette: ChatPalette) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if let plus { plus }
             field(palette)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

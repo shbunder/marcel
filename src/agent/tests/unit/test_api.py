@@ -1,6 +1,5 @@
 import asyncio
 from dataclasses import replace
-from decimal import Decimal
 from html.parser import HTMLParser
 
 import pytest
@@ -15,13 +14,14 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.test import TestModel
+from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.config import Settings
+from marcel_agent.errors import plainly
 from marcel_agent.family import Assistant
 from marcel_agent.outside import OUTSIDE_CONTENT
 from marcel_agent.sent_before import FINGERPRINTS
 from tests.support.app_driver import AppDriver, events_in, start_marcel, turn_body
-from tests.support.cached_steps import cached_steps
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 
@@ -518,18 +518,14 @@ def test_a_rename_in_one_members_conversation_leaves_anothers_alone(marcel: AppD
 
 
 def test_a_turn_stopped_by_the_per_turn_cap_is_not_called_todays_limit_and_can_be_tried_again() -> None:
-    """The per-message dollar cap and the daily budget raise the same error; only the daily one is "today's limit"."""
-    # The cap is checked before each model request, so the message needs a second one: here, after a tool call.
-    with (
-        start_marcel(Settings(max_usd_per_turn=Decimal('0.000001'))) as marcel,
-        marcel.agent.override(model=cached_steps(1)),
-    ):
-        response = marcel.post_turn('Remember this', token='ann-app-token')
+    """The per-message dollar cap and the daily budget raise the same error; only the daily one is "today's limit".
+    Between steps Marcel asks to go on at the cap instead (MAR-226); a look on the web can still reach it mid-step."""
+    turn = SpendLimitExceeded("Budget 'turn' exhausted for this run: spent 0.02 of 0.01 USD.")
+    daily = SpendLimitExceeded("Budget 'daily' exhausted for this day: spent 3 of 2.50 USD.")
 
-    error = events_in(response.text)[-1]
-    assert error['type'] == 'RUN_ERROR'
-    assert error['code'] == 'failed'
-    assert error['message'] == (
+    assert plainly(turn) == (
+        'failed',
         'This needed more work than Marcel may do for one message, so it was stopped. '
-        'Try again, or ask for less at once.'
+        'Try again, or ask for less at once.',
     )
+    assert plainly(daily) == ('daily_limit', "You have reached today's spending limit. A parent can raise it.")

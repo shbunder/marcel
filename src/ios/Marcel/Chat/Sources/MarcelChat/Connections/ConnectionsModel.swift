@@ -132,6 +132,9 @@ public final class ConnectionsModel {
             (second, trailing) = (connection.description, .chevron)
         case .stopped:
             (second, trailing) = (ConnectionPage.stoppedOn(connection, calendar), .signIn)
+        case .on where connection.signIn.kind == .none && !connection.lists.isEmpty:
+            let names = connection.lists.flatMap(\.entries).map(\.name)
+            (second, trailing) = (ConnectionPage.joined(names), .chevron)
         case .on where connection.signIn.kind == .none:
             (second, trailing) = ("No sign-in needed", .chevron)
         case .waitingForOwner:
@@ -156,6 +159,23 @@ public final class ConnectionsModel {
     /// A fresh form for signing in to this connection, with empty fields.
     public func form(_ id: String) -> SignInForm? {
         connection(id).map { SignInForm(connection: $0, model: self) }
+    }
+
+    /// One of a connection's lists, as its screen shows it.
+    public func listPage(_ id: String, list: String) -> EntryListPage? {
+        entryList(id, list).map(EntryListPage.init)
+    }
+
+    /// A fresh screen for adding an entry to a list (`entry` nil), or for renaming or removing one.
+    public func editor(_ id: String, list: String, entry: String? = nil) -> EntryEditor? {
+        guard let found = entryList(id, list) else { return nil }
+        let chosen = entry.flatMap { e in found.entries.first { $0.id == e } }
+        if entry != nil, chosen == nil { return nil }
+        return EntryEditor(connectionID: id, list: found, entry: chosen, model: self)
+    }
+
+    private func entryList(_ id: String, _ list: String) -> Connection.EntryList? {
+        connection(id)?.lists.first { $0.id == list }
     }
 
     /// Switches a connection off, and forgets what was learned from it when asked. True when it went through; the

@@ -15,11 +15,12 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import CancellationToken, UsageLimits
 from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
-from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from marcel_agent import history, pairing_page
+from marcel_agent import attachments, history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
@@ -38,6 +39,7 @@ from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
 from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
 from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
 from marcel_agent.family import FamilyFile, Member, hash_token
+from marcel_agent.files import folder_of
 from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
@@ -52,9 +54,13 @@ from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
 
-LARGEST_BODY = 4 * 1024 * 1024
-"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
-model window holds: a million tokens, about four million letters. A longer message could not be answered."""
+LARGEST_WORDS = 4 * 1024 * 1024
+"""The most bytes the words of one request may bring (MAR-203). The app sets no limit to a message, so this is what the
+largest model window holds: a million tokens, about four million letters. A longer message could not be answered."""
+
+LARGEST_BODY = 40 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203): the words, and the photos and files a message may carry (MAR-242),
+which come written as text, a third larger than they are. Together about 37 MB."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -223,6 +229,7 @@ def create_app(
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
     app.include_router(_connection_screens(family, services[0] if services else None))
+    app.include_router(_inbox(family, conversations))
     return app
 
 
@@ -360,29 +367,36 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
 def _stopped_or_took_too_long(
     store: ConversationStore, member_id: str
 ) -> Callable[[RunCancelled], Coroutine[Any, Any, None]]:
-    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), whose turn keeps
-    what was written so far, or by its time limit."""
+    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), or by its time limit
+    (MAR-226). Either keeps what was done and written so far."""
 
     async def cut_short(cancelled: RunCancelled) -> None:
+        hung = await keep_what_was_written(store, member_id, cancelled, hung=isinstance(cancelled, RunTimedOut))
         if isinstance(cancelled, RunTimedOut):
-            raise _out_of_time()
-        await keep_what_was_written(store, member_id, cancelled)
+            raise TookTooLongError(_KEPT_AFTER_TOO_LONG + _broken_off(hung))
 
     return cut_short
 
 
+_KEPT_AFTER_TOO_LONG = 'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.'
+
+
+def _broken_off(steps: Sequence[ToolCallPart]) -> str:
+    """The steps that hung, named as not finished."""
+    if not steps:
+        return ''
+    names = list(dict.fromkeys(step.tool_name.replace('_', ' ') for step in steps))
+    these = 'This step' if len(names) == 1 else 'These steps'
+    return f' {these} did not finish, so it is not known whether they were done: {", ".join(names)}.'
+
+
 def _took_too_long(_: RunCancelled) -> None:
-    """What ends a turn of a side chat that was cut short: only its time limit does that.
+    """What the app is told when a side chat's turn is ended for running out of time.
 
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise _out_of_time()
-
-
-def _out_of_time() -> TookTooLongError:
-    """What the app is told when a turn is ended for running out of time."""
-    return TookTooLongError(
+    raise TookTooLongError(
         'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
     )
 
@@ -600,6 +614,37 @@ class _Conversation:
         except CannotKeepError:
             self.cut_off.ended(self.member_id, run_id, side_chat=self.side_chat)
             raise
+
+
+async def _take_in(request: Request, conversations: MemberConversations, member: Member) -> None:
+    """Checks the photos and files the member's message carries, and keeps them in their inbox/ (MAR-242). Raises the
+    refusal, said plainly, of one Marcel does not take: then nothing is kept and no turn begins."""
+    try:
+        taken = attachments.taken_from(await request.body())
+    except attachments.RefusedError as refused:
+        raise HTTPException(status_code=refused.status, detail=str(refused)) from None
+    await asyncio.to_thread(attachments.keep, folder_of(conversations.members_dir, member.id), taken)
+
+
+def _inbox(family: FamilyFile, conversations: MemberConversations) -> APIRouter:
+    """The photos and files the member sent with their messages, for the app to show them again (MAR-242)."""
+    door = APIRouter()
+
+    @door.get(attachments.ADDRESS + '{name}')
+    async def sent_file(name: str, credentials: _Credentials) -> Response:
+        """One photo or file of the member's own inbox, by the address `GET /conversation` gives it. Another member's
+        is not there: the same answer as for none at all."""
+        member = _member_for(family, credentials)
+        found = attachments.kept(folder_of(conversations.members_dir, member.id), name)
+        if found is None:
+            raise HTTPException(status_code=404, detail='There is no such photo or file.')
+        path, media_type = found
+        # Named by its checksum, so it never changes; kept by the phone, and by nobody between.
+        return FileResponse(
+            path, media_type=media_type, headers={'Cache-Control': 'private, max-age=31536000, immutable'}
+        )
+
+    return door
 
 
 def _new_messages(run: RunAgentInput) -> list[UserMessage]:
@@ -832,6 +877,7 @@ def _conversation(
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
+        await _take_in(request, conversations, member)
         store = conversations.for_the_model(member.id)
         # What the member's stop fires (MAR-259).
         stopping = CancellationToken()
@@ -1094,6 +1140,7 @@ def _side_chat_turns(
     async def run_side_chat(side_chat_id: str, request: Request, credentials: _Credentials) -> Response:
         """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
         member, record = await found(credentials, side_chat_id)
+        await _take_in(request, conversations, member)
         response = await PlainAdapter.dispatch_request(
             request,
             agent=answering.agent,

@@ -25,6 +25,7 @@ from pydantic_ai.exceptions import (
     ModelQuotaExceededError,
     ModelRequestRejectedError,
     OutputTokenLimitExceeded,
+    RunCancelled,
     ToolFailedError,
     ToolRetryError,
 )
@@ -62,6 +63,7 @@ from pydantic_ai_harness.spend_limits import (
 from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
+from marcel_agent.at_the_limit import GO_ON, StopAtTheLimit
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
@@ -509,7 +511,8 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     """JOB-1: tools to have something done later, on a schedule, and to list and cancel what was asked.
 
     A turn that fails is not kept, and the member is told so: its job changes are then taken back too, as
-    the line the app showed for each goes with the turn (JOB-3).
+    the line the app showed for each goes with the turn (JOB-3). A turn that was cut short, by the member, by its
+    time or by a stop of the server, keeps them: it is kept, or said to have perhaps done what it did (MAR-226).
 
     A job can be the whole family's (JOB-6): only an owner sees, adds or cancels those. The role is the
     server's, never what the model says."""
@@ -527,8 +530,10 @@ class KeepJobs(AbstractCapability[MemberDeps]):
     async def wrap_run(self, ctx: RunContext[MemberDeps], *, handler: WrapRunHandler) -> AgentRunResult[object]:
         try:
             return await handler()
-        except BaseException:
-            # Also when the turn ran out of time and was stopped.
+        except RunCancelled:
+            raise
+        except Exception:
+            # Not when the turn was cut short, by the member or by its time: it is kept, its job changes too (MAR-226).
             for undo in reversed(self._undo):
                 undo()
             raise
@@ -606,11 +611,12 @@ OFFER_CONNECTION = 'offer_connection'
 It comes with the family's connection service (connections.py), not with Marcel itself."""
 
 HIDDEN_WHEN_UNATTENDED = frozenset(
-    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', *(tool.name for tool in PHONE_TOOLS)}
+    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', GO_ON, *(tool.name for tool in PHONE_TOOLS)}
 )
 """Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
-it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and it cannot wait for the
-phone, which nobody is holding. Nor is it offered OFFER_CONNECTION, which hides itself (connections.py)."""
+it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; it does not ask to go on at its
+limit (MAR-226); and it cannot wait for the phone, which nobody is holding. Nor is it offered OFFER_CONNECTION,
+which hides itself (connections.py)."""
 
 
 @dataclass(kw_only=True)
@@ -776,6 +782,8 @@ MARCELS_OWN_TOOLS = frozenset(
         *(tool.name for tool in PHONE_TOOLS),
         # The model library's, for loading a group of a connection service.
         'load_capability',
+        # Whether to go on at a message's limit (MAR-226).
+        GO_ON,
     }
 )
 """The names of the tools Marcel has of its own. A connection service's tool by one of these names is
@@ -912,11 +920,16 @@ def build_agent(
         ],
         store=kept.spending or InMemorySpendStore(),
     )
+    # At a limit, the step under way is finished and kept, and the member is asked whether to go on (MAR-226).
+    at_the_limit = StopAtTheLimit(
+        limits=limits, daily='daily', turn=TURN_BUDGET, max_seconds=settings.max_seconds_per_turn
+    )
     the_hour = _announce_the_hour(timezone=settings.timezone)
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
         limits,
+        at_the_limit,
         *_summaries(settings),
         # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),

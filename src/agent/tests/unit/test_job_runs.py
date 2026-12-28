@@ -127,6 +127,7 @@ def test_a_job_run_cannot_change_notes_schedule_jobs_or_ask_the_phone(marcel: Ap
         'phone_calendar',
         'phone_contacts',
         'phone_hand_off',
+        'go_on',
     } == HIDDEN_WHEN_UNATTENDED
 
 
@@ -262,13 +263,15 @@ def test_a_job_that_reaches_its_dollar_limit_stops_and_says_so(caplog: pytest.Lo
     assert notes == [
         {
             'instruction': BINS,
-            'text': f'This job reached the most that one job may spend, so it stopped before it was done: {BINS}',
+            # How far it came, as Marcel says it at its limit (MAR-226), and what the job was.
+            'text': 'I stopped before I was done: this job reached the most that one job may spend. '
+            f'So far I have done 1 step for this (current time). The job was: {BINS}',
         }
     ]
     assert pushed == [JOB_UNSURE]
     # Stopped as planned: one line in the log, and no traceback.
     assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
-        ('A job was stopped at the most one job may spend', None)
+        ('A job was stopped at its limit', None)
     ]
     assert moved.at == datetime(2026, 12, 14, 9, 0)
 

@@ -26,6 +26,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 
+from marcel_agent.at_the_limit import ASKED, GO_ON
 from marcel_agent.outside import is_outside, starts_a_turn
 
 LONGEST_VALUE = 200
@@ -80,9 +81,11 @@ MARCELS_OWN_QUESTIONS: Mapping[str, tuple[str, str]] = {
     'phone_calendar': ('Look in your calendar and reminders?', 'Look'),
     'phone_contacts': ('Look in your contacts?', 'Look'),
     'schedule_job': ('Make this job, which runs later on its own?', 'Make it'),
+    GO_ON: (ASKED, ''),
 }
 """Marcel's own words for the questions of its own tools, which ask only after a turn read a mail or a page (SAFE-1).
-Which tools ask is decided where they are asked about (agent.py), not here: one not in this list gets `_ANY`."""
+Which tools ask is decided where they are asked about (agent.py), not here: one not in this list gets `_ANY`. An empty
+button: the app's own "Yes"."""
 
 
 def written(value: Any) -> str:
@@ -141,7 +144,7 @@ def own_card(tool: str, arguments: Mapping[str, Any]) -> Card:
     """The card of a question no connection put in words: Marcel's own for its own tools, else the tool's name."""
     own = MARCELS_OWN_QUESTIONS.get(tool)
     if own is not None:
-        return {'says': [{'words': own[0]}], 'button': own[1], 'details': details(arguments)}
+        return {'says': [{'words': own[0]}], 'button': own[1] or None, 'details': details(arguments)}
     return {
         'says': [{'words': 'Use '}, {'value': written(tool)}, {'words': ' now?'}],
         'button': None,
