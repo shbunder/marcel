@@ -120,8 +120,12 @@ JOB_MODEL = 'scripted-job'
 ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
 
-SEEN_WITHIN = 0.5
-"""A reply the test does not say was shown is announced after this many seconds, not the server's ten."""
+SEEN_WITHIN = 3600
+"""A reply the test does not say was shown is announced after this many seconds of the server's own clock.
+
+More than a test ever takes, so how slow the machine is between a reply's end and the app's word decides nothing
+(MAR-301). `AppDriver.wait_for` moves the server's clock on by it once the reply has ended and nothing else moves:
+everything the test says about the reply has been said by then."""
 
 
 class StandInApple:
@@ -184,6 +188,8 @@ class AppDriver:
     # The members' jobs (JOB-1), on the test's clock.
     jobs: Jobs
     patience: Patience
+    # How long the server waits for the app's word that a reply was shown (`SEEN_WITHIN`).
+    seen_within: float = SEEN_WITHIN
 
     @property
     def pushed(self) -> list[tuple[PushAddress, str, str]]:
@@ -334,7 +340,7 @@ class AppDriver:
         itself has taken then decides nothing. `clock` is something else: the date and time Marcel goes by."""
         portal = self.client.portal
         assert portal is not None
-        portal.call(_move_the_loops_clock, seconds)
+        portal.call(move_the_loops_clock, seconds)
 
     def wait_for_the_reply(self, member: str) -> None:
         """Wait, as a phone in a pocket does, until Marcel's latest reply has ended, without asking for it."""
@@ -343,11 +349,12 @@ class AppDriver:
         self.wait_for(self.server.state.turns.latest(member))
 
     def wait_for(self, turn: Turn) -> None:
-        """Wait until this turn has ended and what its end set off is done. A turn that would never end fails the
-        test after the patience (`PATIENCE`) rather than hold it up."""
+        """Wait until this turn has ended and what its end set off is done. A reply the test has not said was shown
+        is then announced (`SEEN_WITHIN`). A turn that would never end fails the test after the patience
+        (`PATIENCE`) rather than hold it up."""
         portal = self.client.portal
         assert portal is not None
-        portal.call(_within, turn.ended, self.patience.seconds)
+        portal.call(_until_told, turn, self.seen_within, self.patience.seconds)
 
     def catch_up(self, member: str, *, token: str | None = None) -> str:
         """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete, and says it
@@ -383,8 +390,9 @@ class AppDriver:
         return self.client.post(f'/side-chats/{side_chat}/to-conversation', json={'text': text}, headers=headers)
 
 
-def _move_the_loops_clock(seconds: float) -> None:
-    """Every timer of an event loop goes by the loop's `time`, so moving that on makes them due."""
+def move_the_loops_clock(seconds: float) -> None:
+    """Every timer of an event loop goes by the loop's `time`, so moving that on makes them due. Also for a test that
+    runs its own event loop."""
     loop = asyncio.get_running_loop()
     so_far = loop.time
     loop.time = lambda: so_far() + seconds
@@ -392,6 +400,19 @@ def _move_the_loops_clock(seconds: float) -> None:
 
 async def _within(wait: Callable[[], Awaitable[None]], seconds: float) -> None:
     await asyncio.wait_for(wait(), seconds)
+
+
+async def _until_told(turn: Turn, seen_within: float, patience: float) -> None:
+    """The turn's end, and what it set off. When its end then only waits for the app's word that it was shown,
+    the server's clock is moved past that wait, so a reply nobody said was shown is announced now (MAR-301)."""
+    ending = asyncio.ensure_future(turn.ended())
+    async with asyncio.timeout(patience):
+        async for _ in turn.follow():
+            pass
+    await nothing_else_moves()
+    if not ending.done():
+        move_the_loops_clock(seen_within)
+    await asyncio.wait_for(ending, patience)
 
 
 async def nothing_else_moves() -> None:
@@ -437,12 +458,14 @@ def start_marcel(
     run_jobs_every: float | None = None,
     window: int | None = None,
     connections: Sequence[AbstractCapability[MemberDeps]] = (),
+    seen_within: float = SEEN_WITHIN,
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
     given the proofs marcel-agent signs with. Left out, the family has none.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
-    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does."""
+    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does.
+    `seen_within`: seconds the server waits for the app's word that a reply was shown (`SEEN_WITHIN`)."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -491,7 +514,7 @@ def start_marcel(
             job_model=job_model,
             jobs=jobs,
             run_jobs_every=run_jobs_every,
-            seen_within=SEEN_WITHIN,
+            seen_within=seen_within,
             # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
@@ -525,6 +548,7 @@ def start_marcel(
             server=app,
             jobs=jobs,
             patience=patience,
+            seen_within=seen_within,
         )
 
 

@@ -697,10 +697,7 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
 # JOB-2: jobs that do not stop or vanish quietly.
 
 
-def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The app shows each reply. A minute to say so: no computer is too slow for that, and a reply not said
-    # to be shown would be announced, which this test does not expect.
-    monkeypatch.setattr('tests.support.app_driver.SEEN_WITHIN', 60)
+def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job() -> None:
     with start_marcel() as marcel:
         phone(marcel)
         question = marcel.ask_marcel_to_send_a_mail('ann')
@@ -1631,11 +1628,7 @@ def test_a_job_that_was_missed_or_cut_off_is_told_to_its_own_member_only(marcel:
 
 
 @pytest.mark.parametrize(('busy', 'free'), [('ann', 'ben'), ('ben', 'ann')])
-def test_a_note_waits_for_its_own_members_conversation_and_not_for_anothers(
-    busy: str, free: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A minute to say the question was shown: on a slow computer the phone would otherwise be told of that too.
-    monkeypatch.setattr('tests.support.app_driver.SEEN_WITHIN', 60)
+def test_a_note_waits_for_its_own_members_conversation_and_not_for_anothers(busy: str, free: str) -> None:
     with start_marcel() as marcel:
         both_phones(marcel)
         marcel.ask_marcel_to_send_a_mail(busy)

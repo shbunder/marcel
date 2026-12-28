@@ -3,7 +3,7 @@
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,14 @@ from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo
 
 from marcel_agent.family import FamilyFile
-from tests.support.app_driver import events_in, reply_text, turn_body
+from tests.support.app_driver import (
+    PATIENCE,
+    events_in,
+    move_the_loops_clock,
+    nothing_else_moves,
+    reply_text,
+    turn_body,
+)
 from tests.support.stand_in_backend import HELD, PHONE_SAID, PUSHED, HeldBack, main, start
 
 
@@ -224,14 +231,14 @@ def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None
                 assert not asked.done()
                 assert client.get('/conversation', headers=headers).json()['running'] is True
                 held.unlink() if pieces is None else held.write_text(pieces)
-            answer = asked.result(timeout=5)
+            answer = asked.result(timeout=PATIENCE)
     assert reply_text(answer.text) == 'Heard 1. Last: Hello'
 
 
 def _wait_until_running(client: TestClient, headers: dict[str, str]) -> None:
     """Waits until the backend shows the turn as running: the phone's request has reached the turn, however long
-    that took on a busy machine. Fails after ten seconds, when it never does."""
-    deadline = time.monotonic() + 10
+    that took on a busy machine. Fails after the patience (`PATIENCE`), when it never does."""
+    deadline = time.monotonic() + PATIENCE
     while not client.get('/conversation', headers=headers).json()['running']:
         assert time.monotonic() < deadline, 'the turn never showed as running'
         time.sleep(0.01)
@@ -247,10 +254,22 @@ async def test_the_file_says_how_many_pieces_of_an_answer_may_come(tmp_path: Pat
     for says, comes in (('', 0), ('0', 0), ('1', 1)):
         file.write_text(says)
         answer = HeldBack(tmp_path).reply([ModelRequest(parts=[UserPromptPart('Hello')])], info)
-        came = [await asyncio.wait_for(anext(answer), 5) for _ in range(comes)]
+        came = [await asyncio.wait_for(anext(answer), PATIENCE) for _ in range(comes)]
         assert came == ['Heard 1. '][:comes]
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(anext(answer), 0.2)
+        assert not await _comes_while_the_file_stays(answer), f'a piece came while the file said {says!r}'
+
+
+async def _comes_while_the_file_stays(answer: AsyncIterator[str]) -> bool:
+    """Whether the answer's next piece comes while the file stays as it is. The held answer looks at the file again
+    and again: the loop's clock is moved on past many of its looks, so how slow the machine is decides nothing."""
+    next_piece = asyncio.ensure_future(anext(answer))
+    for _ in range(20):
+        await nothing_else_moves()
+        move_the_loops_clock(1)
+    await nothing_else_moves()
+    came = next_piece.done()
+    next_piece.cancel()
+    return came
 
 
 def test_a_note_needs_the_folder_of_a_backend(capsys: pytest.CaptureFixture[str]) -> None:
