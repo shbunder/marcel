@@ -17,14 +17,18 @@ struct SideChatsSheet: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            SideChatsList(sides: sides, open: { path = [$0] }, close: close)
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: SideChat.self) { chat in
-                    SideChatSheet(chat: chat, model: sides.chat(chat), sides: sides) { path = [] }
-                        .toolbar(.hidden, for: .navigationBar)
-                }
+        // One or the other, not a navigation stack: pushing a side chat with its list in a navigation stack inside this
+        // sheet kept iOS laying it out for ever, and the app hung (SIDE-1b).
+        Group {
+            if let chat = path.last {
+                SideChatSheet(chat: chat, model: sides.chat(chat), sides: sides) { path = [] }
+                    .transition(.move(edge: .trailing))
+            } else {
+                SideChatsList(sides: sides, open: { path = [$0] }, close: close)
+                    .transition(.move(edge: .leading))
+            }
         }
+        .animation(.easeOut(duration: 0.25), value: path.last?.id)
         // The list is up to date when it shows: loaded again when the sheet opens, and when a side chat goes back to it
         // (its title may have come).
         .task { await sides.reload() }

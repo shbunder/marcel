@@ -40,7 +40,7 @@ public struct ChatScreen: View {
     /// Whether the side chats sheet is up, and the side chat open in it, if one is.
     @State private var showsSides = false
     @State private var sidePath: [SideChat] = []
-    /// Where the avatar ends on the screen, and how tall the screen is: the side chats sheet stands under the avatar.
+    /// Where the avatar ends on the screen, and where the screen ends: the side chats sheet stands under the avatar.
     @State private var avatarEnd: CGFloat = 0
     @State private var screenHeight: CGFloat = 0
     @FocusState private var typing: Bool
@@ -94,10 +94,9 @@ public struct ChatScreen: View {
             .animation(.easeOut(duration: 0.2), value: typing)
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
-            // The whole screen's height, the status bar and the home indicator too: the sheet is measured from its bottom.
-            .background {
-                Color.clear.ignoresSafeArea()
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { screenHeight = $0 }
+            // Where the screen ends, under the home indicator (and under a keyboard): the sheet stands up from there.
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY + $0.safeAreaInsets.bottom }) {
+                screenHeight = $0
             }
     }
 

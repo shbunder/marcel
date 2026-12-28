@@ -113,4 +113,35 @@ final class SideSheetTests: XCTestCase {
         XCTAssertEqual(SideChatsSheet.height(screen: 852, avatarEnd: 160), 692)
         XCTAssertEqual(SideChatsSheet.height(screen: 852, avatarEnd: 600), 426)
     }
+
+    /// Opening a side chat from the list shows it, with its own way back, and the screen keeps answering: in a
+    /// navigation stack inside the sheet, iOS laid the side chat out for ever and the app hung (SIDE-1b).
+    func testANewSideChatOpensOverTheListWithoutTheScreenFreezing() async throws {
+        let freezeGuard = FreezeGuard(name)
+        defer { freezeGuard.stop() }
+        let sides = SideChatsModel(client: NoSideChats()) { _ in
+            ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
+        }
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = UIHostingController(rootView: SheetHost(sides: sides))
+        window.makeKeyAndVisible()
+        await settle()
+
+        try await tap("New side chat")
+
+        XCTAssertNotNil(element("Back to side chats"), "the side chat did not open: \(labels())")
+        XCTAssertNotNil(element("Delete side chat"))
+        try await tap("Back to side chats")
+        XCTAssertNotNil(element("New side chat"), "not back on the list: \(labels())")
+    }
+}
+
+/// The side chats sheet's content with a place of its own, as the sheet holds it.
+private struct SheetHost: View {
+    var sides: SideChatsModel
+    @State private var path: [SideChat] = []
+
+    var body: some View {
+        SideChatsSheet(sides: sides, path: $path) {}
+    }
 }
