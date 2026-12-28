@@ -203,6 +203,8 @@ public actor KeepingTransport: ChatTransport {
             continuation.onTermination = { _ in task.cancel() }
         }
     }
+    /// The backend's live stream as it is: what it tells is loaded through `conversation`, which keeps it.
+    public nonisolated func liveChanges() -> AsyncThrowingStream<Int, Error>? { server.liveChanges() }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
     public func seen(_ runId: String) async { await server.seen(runId) }
     public func stopTurn() async { await server.stopTurn() }
