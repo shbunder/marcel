@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from tests.pair.test_with_a_kit_service import Marcel, Running, _ask, _marcel, _says_yes, marcels_key
@@ -39,9 +39,13 @@ def marcel(
 
 
 def results(messages: list[ModelMessage]) -> list[Any]:
+    """What the steps gave since the member's last message, or since the goal."""
+    asked = [
+        at for at, message in enumerate(messages) if any(isinstance(part, UserPromptPart) for part in message.parts)
+    ]
     return [
         part.content
-        for message in messages
+        for message in messages[max(asked, default=0) :]
         if isinstance(message, ModelRequest)
         for part in message.parts
         if isinstance(part, ToolReturnPart)
@@ -127,3 +131,20 @@ def test_a_form_is_sent_only_after_the_members_yes_to_exactly_what_it_holds(marc
     assert (details['site'], details['sends']) == ('shop.test', 'Name: Ben\nButton: Order')
     assert card['button'] == 'Send'
     assert reply == 'Thanks\n\nAddresses:\n- http://shop.test/order'
+
+
+@pytest.mark.parametrize('member', ['ann', 'ben'])
+def test_the_next_task_of_a_member_begins_with_nothing_of_the_one_before(marcel: Marcel, member: str) -> None:
+    """Marcel closes the browser when a task ends, in the member's own name: the shop knows nobody again."""
+
+    def helper(had: list[Any]) -> Call | str:
+        # The shop gives everybody a basket, and this page says what the visitor came with.
+        steps: list[Call] = [('browser_open', {'address': 'http://shop.test/basket'})] * 2
+        if len(had) < len(steps):
+            return steps[len(had)]
+        return ' then '.join(re.findall(r'You came with: ([\w=]*)', str(shown['outline']))[0] for shown in had)
+
+    for _ in range(2):
+        with marcel.agent.override(model=models(helper)):
+            reply = reply_text(_ask(marcel, member, 'Look in the basket'))
+        assert reply.splitlines()[0] == 'nothing then basket=full'

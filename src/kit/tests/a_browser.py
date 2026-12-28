@@ -16,6 +16,8 @@ HOME = '81.82.83.84'
 NAMES = {
     'shop.test': SHOP,
     'other.test': SHOP,
+    # A browser takes this name for a secure site.
+    'shop.localhost': SHOP,
     'router.test': '192.168.1.1',
     'us.test': HOME,
 }
@@ -44,7 +46,8 @@ def a_browser_server() -> Generator[str]:
 
 
 class Site:
-    """Every public address of these tests. `pages`: the HTML by path, or the address it leads on to (`-> …`)."""
+    """Every public address of these tests. `pages`: the HTML by path, or the address it leads on to (`-> …`).
+    `{cookie}` in a page is what the visitor came with."""
 
     def __init__(self, pages: Mapping[str, str]) -> None:
         self.pages = pages
@@ -54,6 +57,10 @@ class Site:
         """Each request's method, host and path."""
         self.cookies: list[str] = []
         self.dialled: list[str] = []
+        self.slow: dict[str, float] = {}
+        """Seconds before it answers, by path."""
+        self.over = asyncio.Event()
+        """The test is over, so nothing waits any longer."""
         self.port = 0
 
     async def answers(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -67,19 +74,23 @@ class Site:
             self.cookies.append(headers.get('cookie', ''))
             if method != 'GET':
                 self.sent.append((path, unquote_plus(body)))
-            writer.write(self._answer(urlsplit(path).path))
+            if seconds := self.slow.get(path):
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.over.wait(), seconds)
+            writer.write(self._answer(urlsplit(path).path, headers.get('cookie', 'nothing')))
             await writer.drain()
         writer.close()
 
-    def _answer(self, path: str) -> bytes:
-        page = self.pages.get(path, '<title>Nothing</title>Nothing here')
+    def _answer(self, path: str, cookie: str) -> bytes:
+        page = self.pages.get(path, '<title>Nothing</title>Nothing here').replace('{cookie}', cookie)
         kind = '200 OK'
         more = 'Set-Cookie: basket=full; Path=/'
         if page.startswith('-> '):
             kind, more, page = '302 Found', f'Location: {page[3:]}', ''
         body = page.encode()
+        what = 'javascript' if path.endswith('.js') else 'html'
         return (
-            f'HTTP/1.1 {kind}\r\nContent-Type: text/html; charset=utf-8\r\n{more}\r\n'
+            f'HTTP/1.1 {kind}\r\nContent-Type: text/{what}; charset=utf-8\r\n{more}\r\n'
             f'Content-Length: {len(body)}\r\nConnection: close\r\n\r\n'
         ).encode() + body
 
@@ -104,7 +115,10 @@ async def a_web(pages: Mapping[str, str]) -> AsyncGenerator[tuple[Site, str]]:
         site.port = served.sockets[0].getsockname()[1]
         gate = Gate(Home(ask=_its_own_address), look_up=_names, connect=site.dial)
         async with await gate.serve('127.0.0.1', 0) as listening:
-            yield site, f'http://127.0.0.1:{listening.sockets[0].getsockname()[1]}'
+            try:
+                yield site, f'http://127.0.0.1:{listening.sockets[0].getsockname()[1]}'
+            finally:
+                site.over.set()
 
 
 @contextlib.asynccontextmanager

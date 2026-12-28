@@ -40,7 +40,7 @@ _REACHED_WITHIN = 15.0
 _LARGEST_HEAD = 256 * 1024
 _PIECE = 64 * 1024
 _WEB_PORTS = (80, 443)
-_NAT64 = ipaddress.ip_network('64:ff9b::/96')
+_HOLD_AN_OLDER_ONE = (ipaddress.ip_network('64:ff9b::/96'), ipaddress.ip_network('::/96'))
 _ONLY_WEB = 'only web pages are, http and https on their usual ports'
 _FOR_THE_GATE = (b'connection', b'proxy-connection', b'keep-alive', b'proxy-authorization')
 """Headers meant for the gate itself, not for the site."""
@@ -73,7 +73,7 @@ def _written_as_ipv6(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
     """The older address an IPv6 address holds, if it is one of the forms made to hold one."""
     if ip.teredo is not None:
         return ip.teredo[1]
-    holds = ip in _NAT64 or (int(ip) >> 32 == 0 and int(ip) > 1)
+    holds = any(ip in network for network in _HOLD_AN_OLDER_ONE)
     return ip.ipv4_mapped or ip.sixtofour or (ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if holds else None)
 
 
@@ -216,7 +216,8 @@ def _wanted(head: bytes) -> tuple[str, int, bytes | None]:
 def _web_address(target: bytes, *, scheme: str, usual: int | None) -> tuple[str, int, SplitResult]:
     """The host and port of a web address. `usual`: the port when it names none."""
     try:
-        url = urlsplit(target.decode('ascii'))
+        # Python takes the name of an encoding in capitals too, so that bug changes nothing (MAR-278).
+        url = urlsplit(target.decode('ascii'))  # pragma: no mutate
         host, port = url.hostname, url.port or usual
     except ValueError:
         raise NotOpenedError(_ONLY_WEB) from None

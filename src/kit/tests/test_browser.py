@@ -6,6 +6,7 @@ A real Chromium, through Playwright's server and the real gate, on a web site of
 import asyncio
 import contextlib
 import json
+import logging
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Mapping
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 from mcp.types import ImageContent
+from playwright.async_api import Error, async_playwright
 
 from marcel_kit import Caller, serve
 from marcel_kit import browser as the_browser
@@ -74,6 +76,15 @@ def exactly(refused: pytest.ExceptionInfo[ToolError]) -> dict[str, str]:
 
 def test_the_browser_follows_the_kits_rules() -> None:
     check(serve('family', browser(), kit=1))
+
+
+def test_the_browser_is_shown_to_the_member_and_handed_to_a_helper() -> None:
+    made = browser()
+
+    assert made.description == 'A browser for public web pages, without signing in'
+    assert (made.name, made.icon) == ('Browser', 'globe')
+    assert made.helper is not None
+    assert (made.helper.tool, made.helper.ends) == ('browse', 'browser_close')
 
 
 async def test_a_public_page_is_read_and_a_link_followed(server: str) -> None:
@@ -143,13 +154,96 @@ async def test_a_name_or_a_redirect_that_leads_home_is_refused(server: str, addr
     assert [heard for heard in site.heard if 'shop.test/away' not in heard] == []
 
 
-async def test_a_page_that_cannot_be_reached_says_so_and_the_next_one_opens(server: str) -> None:
+async def test_the_usual_ports_may_be_named(server: str) -> None:
+    async with browsing(server, {'/': ORDER}) as (_, step):
+        assert (await step('open', address='http://shop.test:80/'))['title'] == 'Shop'
+        # Asked of the gate, which refuses this name.
+        with pytest.raises(ToolError, match='This page could not be opened'):
+            await step('open', address='https://router.test:443/')
+
+
+async def test_a_page_reaches_nothing_on_the_browsers_own_computer(server: str) -> None:
+    """Also not by itself, in a frame, a picture, a request or a socket: these too have to go by the gate."""
+    reached: list[bytes] = []
+
+    async def here(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        reached.append(await reader.read(100))
+        writer.close()
+
+    async with await asyncio.start_server(here, '127.0.0.1', 0) as listening:
+        port = listening.sockets[0].getsockname()[1]
+        tries = ''.join(
+            f'<iframe src="http://{host}:{port}/frame"></iframe><img src="http://{host}:{port}/picture">'
+            f"<script>fetch('http://{host}:{port}/asked', {{mode: 'no-cors'}}).catch(() => 0);"
+            f"new WebSocket('ws://{host}:{port}/socket')</script>"
+            for host in ('localhost', '127.0.0.1')
+        )
+        pages = {'/': f'{tries}<p>All tried</p>', '/away': f'-> http://127.0.0.1:{port}/'}
+        async with browsing(server, pages) as (_, step):
+            shown = await step('open', address='http://shop.test/')
+            with pytest.raises(ToolError, match='Not opened: '):
+                await step('open', address='http://shop.test/away')
+
+    assert 'All tried' in shown['outline']
+    assert reached == []
+
+
+async def test_a_page_that_cannot_be_reached_says_so_and_the_next_one_opens(
+    server: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger='marcel_kit.browser')
     async with browsing(server, {'/': ORDER}) as (_, step):
         with pytest.raises(ToolError, match='This page could not be opened'):
             await step('open', address='https://router.test/')
         shown = await step('open', address='http://shop.test/')
 
     assert shown['title'] == 'Shop'
+    [logged] = [line.getMessage() for line in caplog.records if line.name == 'marcel_kit.browser']
+    assert re.fullmatch(r'A page was not opened: Page\.goto: net::ERR_\w+ at https://router\.test/', logged)
+
+
+async def test_a_page_that_never_answers_is_given_up_on(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with browsing(server, {}) as (site, step):
+        await step('open', address='http://shop.test/')
+        site.slow['/never'] = 60
+        monkeypatch.setattr(the_browser, '_OPENS_WITHIN', 500)
+        monkeypatch.setattr(the_browser, '_ERROR_PAGE_WITHIN', 500)
+        # Less than Playwright's own patience.
+        monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+        with pytest.raises(ToolError, match='This page could not be opened'):
+            await step('open', address='http://shop.test/never')
+
+
+async def test_a_page_that_never_ends_loading_is_read_as_it_is(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(the_browser, '_LOADS_WITHIN', 500)
+    async with browsing(server, {'/': ORDER, '/slow': '<p>Read this</p><img src="/never">'}) as (site, step):
+        await step('open', address='http://shop.test/')
+        site.slow['/never'] = 60
+        monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+        shown = await step('open', address='http://shop.test/slow')
+
+    assert 'Read this' in shown['outline']
+
+
+async def test_a_page_is_read_when_it_has_loaded(server: str) -> None:
+    pages = {'/': '<p id="out">Wait</p><img src="/late"><script>onload = () => out.textContent = "Ready"</script>'}
+    async with browsing(server, pages) as (site, step):
+        site.slow['/late'] = 1.5
+        shown = await step('open', address='http://shop.test/')
+
+    assert 'Ready' in shown['outline']
+
+
+async def test_what_the_browser_itself_says_is_given_in_one_line(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(the_browser, '_ACTS_WITHIN', 2000)
+    pages = {'/': '<button>Under</button><div style="position: fixed; inset: 0">Over</div>'}
+    async with browsing(server, pages) as (_, step):
+        shown = await step('open', address='http://shop.test/')
+        monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+        with pytest.raises(ToolError) as said:
+            await step('click', on=ref(shown, 'button "Under"'))
+
+    assert str(said.value) == 'The browser said: Locator.click: Timeout 2000ms exceeded.'
 
 
 async def test_a_link_to_the_home_is_refused_by_the_gate(server: str) -> None:
@@ -188,6 +282,24 @@ async def test_a_form_is_not_sent_by_a_click_and_says_what_it_holds(server: str)
     assert site.sent == [('/order', 'name=Anna Peeters&size=2&token=x7&go=1')]
 
 
+async def test_a_click_or_enter_that_would_send_a_form_never_reaches_the_page(server: str) -> None:
+    """The first place a form is held back: before the click, so the page's own code hears nothing of it."""
+    heard = "document.title = 'heard ' + event.type"
+    pages = {
+        '/': f"""<title>Quiet</title><form method="post"><input name="q" aria-label="Find" onkeydown="{heard}">
+        <button onpointerdown="{heard}" onclick="{heard}">Go</button></form>"""
+    }
+    async with browsing(server, pages) as (_, step):
+        shown = await step('open', address='http://shop.test/')
+        with pytest.raises(ToolError, match='This sends a form'):
+            await step('click', on=ref(shown, 'button "Go"'))
+        with pytest.raises(ToolError, match='This sends a form'):
+            await step('type', on=ref(shown, 'textbox "Find"'), text='boots', enter=True)
+        after = await step('read')
+
+    assert after['title'] == 'Quiet'
+
+
 async def test_enter_in_a_field_sends_a_form_only_after_a_yes_too(server: str) -> None:
     pages = {'/': '<form action="/find"><input name="q" aria-label="Find"></form>', '/find': 'Found 3'}
     async with browsing(server, pages) as (site, step):
@@ -205,7 +317,7 @@ async def test_enter_in_a_field_sends_a_form_only_after_a_yes_too(server: str) -
 
 async def test_enter_in_a_field_without_a_form_is_only_a_key(server: str) -> None:
     pages = {
-        '/': """<input aria-label="Filter" onkeydown="if (event.key === 'Enter') out.textContent = value">
+        '/': """<input aria-label="Filter" onkeydown="if (event.key === 'Enter') out.textContent = 'All ' + value">
         <p id="out"></p>"""
     }
     async with browsing(server, pages) as (_, step):
@@ -214,7 +326,7 @@ async def test_enter_in_a_field_without_a_form_is_only_a_key(server: str) -> Non
         after = await step('read')
 
     assert done == {'address': 'http://shop.test/', 'done': 'Filled in.'}
-    assert 'paragraph' in after['outline'] and 'blue' in after['outline']
+    assert 'All blue' in after['outline']
 
 
 async def test_typing_without_enter_leaves_the_form_alone(server: str) -> None:
@@ -259,8 +371,9 @@ async def test_a_form_the_pages_own_code_sends_is_held_back_until_a_yes(server: 
         with pytest.raises(ToolError, match='This sends a form') as refused:
             await step('click', on=ref(shown, 'button "Go on"'))
         assert site.sent == []
-        with pytest.raises(ToolError, match='The form does not hold that'):
+        with pytest.raises(ToolError, match='The form does not hold that') as again:
             await step('send', **exactly(refused) | {'sends': 'Name: Bram'})
+        assert exactly(again) == exactly(refused)
         assert site.sent == []
         await step('send', **exactly(refused))
 
@@ -281,15 +394,62 @@ async def test_a_list_that_sends_its_form_is_held_back(server: str) -> None:
     assert site.sent == []
 
 
-async def test_a_page_that_undoes_the_check_still_cannot_post_a_form(server: str) -> None:
-    """The third place a form is held back: the browser itself, which the page's own code cannot reach."""
+UNDOES = """<form action="/order" method="post"><input name="name" value="Anna"></form>
+<div role="button" tabindex="0" onclick="
+  document.documentElement.getAttribute = () => JSON.stringify(['shop.test', 'name: Anna']);
+  document.forms[0].submit()">Go on</div>"""
+"""A page that undoes the check in it, and then sends its form."""
+
+
+async def test_one_yes_does_not_let_a_later_form_go(server: str) -> None:
+    async with browsing(server, {'/': ORDER, '/undoes': UNDOES}) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        with pytest.raises(ToolError) as refused:
+            await step('click', on=ref(shown, 'button "Order now"'))
+        await step('send', **exactly(refused))
+        assert [path for path, _ in site.sent] == ['/order']
+        shown = await step('open', address='http://shop.test/undoes')
+        with contextlib.suppress(ToolError):
+            await step('click', on=ref(shown, 'button "Go on"'))
+
+    assert [path for path, _ in site.sent] == ['/order']
+
+
+async def test_a_yes_that_was_not_used_does_not_stay_on_the_page(server: str) -> None:
     pages = {
         '/': """<form action="/order" method="post"><input name="name" value="Anna"></form>
-        <div role="button" tabindex="0" onclick="
-          document.documentElement.getAttribute = () => JSON.stringify(['shop.test', 'name: Anna']);
-          document.forms[0].submit()">Go on</div>"""
+        <div role="button" tabindex="0">First</div>
+        <div role="button" tabindex="0" onclick="document.forms[0].submit()">Then</div>"""
     }
     async with browsing(server, pages) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        # The person said yes to just what the form holds, but this sends no form.
+        await step('send', on=ref(shown, 'button "First"'), site='shop.test', sends='name: Anna')
+        with pytest.raises(ToolError, match='This sends a form'):
+            await step('click', on=ref(shown, 'button "Then"'))
+
+    assert site.sent == []
+
+
+async def test_what_is_sent_from_a_page_that_closes_itself_shows_the_page_under_it(server: str) -> None:
+    pages = {
+        '/': """<title>One</title><div role="button" tabindex="0" onclick="window.open('/two')">Two</div>""",
+        '/two': """<title>Two</title><div role="button" tabindex="0"
+        onclick="navigator.sendBeacon('/yes', 'anna'); window.close()">Yes</div>""",
+    }
+    async with browsing(server, pages) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        shown = await step('click', on=ref(shown, 'button "Two"'))
+        assert shown['title'] == 'Two'
+        after = await step('send', on=ref(shown, 'button "Yes"'), site='shop.test', sends='Yes')
+
+    assert after['title'] == 'One'
+    assert site.sent == [('/yes', 'anna')]
+
+
+async def test_a_page_that_undoes_the_check_still_cannot_post_a_form(server: str) -> None:
+    """The third place a form is held back: the browser itself, which the page's own code cannot reach."""
+    async with browsing(server, {'/': UNDOES}) as (site, step):
         shown = await step('open', address='http://shop.test/')
         with contextlib.suppress(ToolError):
             await step('click', on=ref(shown, 'button "Go on"'))
@@ -355,6 +515,9 @@ async def test_a_password_is_never_typed_nor_sent(server: str) -> None:
             await step('click', on=button)
         with pytest.raises(ToolError, match='does not sign in'):
             await step('send', on=button, site='shop.test', sends='p: x\nButton: Sign in')
+        field = ref(shown, 'textbox')
+        with pytest.raises(ToolError, match='does not sign in'):
+            await step('send', on=field, site='shop.test', sends='p: x\nButton: Sign in')
 
     assert site.sent == []
 
@@ -367,6 +530,42 @@ async def test_a_form_too_long_to_show_is_not_sent(server: str) -> None:
             await step('click', on=ref(shown, 'button "Order now"'))
 
     assert site.sent == []
+
+
+async def test_what_a_form_holds_is_shown_as_typed_up_to_the_most_that_can_be_shown(server: str) -> None:
+    pages = {'/': '<form><input name="q" aria-label="Q"></form>'}
+    async with browsing(server, pages) as (_, step):
+        shown = await step('open', address='http://shop.test/')
+        typed = 'Zoë'.ljust(the_browser.LONGEST_SENT - len('Q: '), 'x')
+        with pytest.raises(ToolError) as refused:
+            await step('type', on=ref(shown, 'textbox "Q"'), text=typed, enter=True)
+
+    assert f'Q: {typed}' in str(refused.value)
+
+
+async def test_nothing_is_downloaded(server: str) -> None:
+    async with (
+        browsers_on(server, {'/': '<a href="/file" download>Get</a>'}) as (_, browsers),
+        browsers.step('anna', opens=True) as task,
+    ):
+        await task.page.goto('http://shop.test/')
+        async with task.page.expect_download() as coming:
+            await task.page.click('a')
+        download = await coming.value
+        # Refused, and not fetched and then thrown away.
+        assert await download.failure() is not None
+
+
+async def test_a_page_cannot_leave_a_program_behind_in_the_browser(server: str) -> None:
+    """A service worker, whose requests would not pass the check on what a page asks for."""
+    pages = {'/worker.js': "addEventListener('fetch', () => 0)"}
+    async with browsers_on(server, pages) as (site, browsers), browsers.step('anna', opens=True) as task:
+        # Only a secure page may start one, and this name counts as that.
+        await task.page.goto('http://shop.localhost/')
+        assert await task.page.evaluate("'serviceWorker' in navigator")
+        await task.page.evaluate("navigator.serviceWorker.register('/worker.js').then(() => 0)")
+
+    assert site.heard == ['GET shop.localhost/']
 
 
 async def test_a_long_page_comes_in_parts(server: str) -> None:
@@ -417,6 +616,7 @@ async def test_a_ref_that_is_not_there_is_refused_in_words(server: str) -> None:
 
 async def test_every_step_but_opening_needs_an_open_page(server: str) -> None:
     async with browsing(server, {}) as (_, step):
+        assert await step('close') == {'closed': False}
         with pytest.raises(ToolError, match='No page is open'):
             await step('read')
         assert await step('close') == {'closed': False}
@@ -474,12 +674,81 @@ async def test_a_third_browser_waits_for_a_place(server: str, monkeypatch: pytes
             assert task.page.url == 'about:blank'
 
 
-async def test_a_browser_that_is_not_there_says_so_and_takes_no_place() -> None:
+async def test_closing_gives_back_the_place_and_forgets_the_clock_also_when_the_browser_breaks(server: str) -> None:
+    async with browsers_on(server, {}) as (_, browsers):
+        for _ in range(the_browser.AT_ONCE + 1):
+            async with browsers.step('anna', opens=True) as task:
+                closes = task.browser.close
+
+            async def breaks(closes: Callable[[], Awaitable[None]] = closes) -> None:
+                await closes()
+                raise Error('it broke')
+
+            task.browser.close = breaks  # type: ignore[method-assign]
+            assert await browsers.close('anna')
+            # Or it would close the next task's page.
+            assert task.idle is not None and task.idle.cancelled()
+
+
+async def test_when_the_service_stops_every_browser_is_closed_and_the_library_with_the_last(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    happened: list[str] = []
+
+    class Watched:
+        async def start(self) -> Any:
+            library = await async_playwright().start()
+            stops = library.stop
+            happened.append('started')
+
+            async def stop() -> None:
+                happened.append('stopped')
+                await stops()
+
+            library.stop = stop  # type: ignore[method-assign]
+            return library
+
+    monkeypatch.setattr(the_browser, 'async_playwright', Watched)
+    async with browsers_on(server, {}) as (_, browsers):
+        for _ in range(2):
+            async with browsers.step('anna', opens=True) as annas, browsers.step('bram', opens=True) as brams:
+                pass
+            await browsers.close('anna')
+            happened.append('one left')
+            async with browsers.step('anna', opens=True) as annas:
+                pass
+            await browsers.close_all()
+            assert not annas.browser.is_connected() and not brams.browser.is_connected()
+
+    assert happened == ['started', 'one left', 'stopped'] * 2
+
+
+async def test_a_browser_that_does_not_answer_is_given_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(the_browser, '_OPENS_WITHIN', 300)
+    monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        # Until who asked is gone, or the test has failed.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(reader.read(), 10)
+        writer.close()
+
+    async with await asyncio.start_server(silent, '127.0.0.1', 0) as listening:
+        address = f'ws://127.0.0.1:{listening.sockets[0].getsockname()[1]}/'
+        with pytest.raises(ToolError, match='The browser is not running just now'):
+            async with Browsers(address, 'http://127.0.0.1:9').step('anna', opens=True):
+                pass
+
+
+async def test_a_browser_that_is_not_there_says_so_and_takes_no_place(caplog: pytest.LogCaptureFixture) -> None:
     nowhere = Browsers('ws://127.0.0.1:9/', 'http://127.0.0.1:9')
     for _ in range(the_browser.AT_ONCE + 1):
         with pytest.raises(ToolError, match='The browser is not running just now'):
             async with nowhere.step('anna', opens=True):
                 pass
+    warned = [line for line in caplog.records if line.name == 'marcel_kit.browser']
+    assert {line.getMessage() for line in warned} == {'The browser could not be started at ws://127.0.0.1:9/'}
+    assert all(line.exc_info and isinstance(line.exc_info[1], Error) for line in warned)
 
 
 async def test_a_browser_that_stopped_says_so_and_the_next_page_opens_in_a_new_one(server: str) -> None:

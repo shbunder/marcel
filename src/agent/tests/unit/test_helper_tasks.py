@@ -9,9 +9,11 @@ import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import mcp.types as mt
 import pytest
@@ -83,12 +85,15 @@ class Garden(KitService):
         self.takes = 0.0
         """Seconds each look takes, on the loop's clock, or that pass while a step hangs."""
         self.on_look: Callable[[], Awaitable[None]] = _nothing
+        self.on_load: Callable[[], Awaitable[None]] = _nothing
+        """What happens just before a task begins."""
 
     async def refresh(self) -> bool:
         return True
 
     async def loaded(self, capability: object, ctx: RunContext[MemberDeps]) -> str | None:
         assert capability == 'fam/garden'
+        await self.on_load()
         return self.silent
 
     def steps_of(self, group: Any, member: MemberDeps) -> FunctionToolset[MemberDeps]:
@@ -144,6 +149,8 @@ class Script:
         self.helper_told: list[str] = []
         self.helper_offered: list[set[str]] = []
         self.marcel_offered: list[set[str]] = []
+        self.described: dict[str, str | None] = {}
+        """What Marcel's own model is told of its tools."""
 
     def model(self, name: str = PRICED_MODEL) -> FunctionModel:
         async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
@@ -156,6 +163,7 @@ class Script:
             else:
                 self.marcel_saw.append(list(messages))
                 self.marcel_offered.append(offered)
+                self.described = {tool.name: tool.description for tool in info.function_tools}
                 said = next(self._marcel)
             if isinstance(said, Exception):
                 raise said
@@ -190,6 +198,7 @@ class Spending:
 
     def __init__(self) -> None:
         self.added: dict[str, Decimal] = {}
+        self.kept_for: dict[str, timedelta | None] = {}
         self.store = InMemorySpendStore()
 
     def watch(self, store: InMemorySpendStore) -> None:
@@ -198,6 +207,7 @@ class Spending:
         async def add_many(entries: Sequence[SpendEntry]) -> Mapping[str, Spent]:
             for entry in entries:
                 self.added[entry.key] = self.added.get(entry.key, Decimal(0)) + entry.usd
+                self.kept_for[entry.key] = entry.ttl
             return await adds(entries)
 
         store.add_many = add_many  # type: ignore[method-assign]
@@ -209,18 +219,38 @@ class Spending:
         return sum((self.added[key] for key in self.names(budget)), Decimal(0))
 
     async def spend(self, budget: str) -> None:
-        """A lot more is spent, where this budget was last counted."""
-        await self.store.add_many([SpendEntry(key=self.names(budget)[-1], usd=Decimal(100), tokens=0)])
+        """A lot more is spent, where this budget was first counted: in a job, by the job itself."""
+        await self.store.add_many([SpendEntry(key=self.names(budget)[0], usd=Decimal(100), tokens=0)])
+
+
+class Watched(HelpWithTasks):
+    """Keeps what Marcel's AI is told of each stretch of a task, also where a limit ends the message at once."""
+
+    def __init__(self, *given: Any) -> None:
+        super().__init__(*given)
+        self.told: list[str] = []
+
+    async def _work(self, *given: Any, **more: Any) -> str:
+        told = await super()._work(*given, **more)
+        self.told.append(told)
+        return told
 
 
 class Setup:
-    def __init__(self, marcel: AppDriver, garden: Garden, script: Script, spending: Spending) -> None:
+    def __init__(self, marcel: AppDriver, garden: Garden, script: Script, spending: Spending, helps: Watched) -> None:
         self.marcel, self.garden, self.script, self.spending = marcel, garden, script, spending
+        self.helps = helps
 
     def say(self, text: str = 'Dig', member: str = 'ann') -> Response:
         response = self.marcel.post_turn(text, token=f'{member}-app-token')
         assert response.status_code == 200, response.text
         self.marcel.saw(member, response.text)
+        return response
+
+    def say_on_the_side(self, text: str = 'Dig') -> Response:
+        side = self.marcel.start_side_chat('ann')
+        response = self.marcel.post_side_turn(side, text, token='ann-app-token')
+        assert response.status_code == 200, response.text
         return response
 
     def answer(self, question: dict[str, Any], *, yes: bool, member: str = 'ann') -> Response:
@@ -263,16 +293,18 @@ def digging(*, marcel: Sequence[Reply], helper: Sequence[Reply], settings: Setti
     garden = Garden(Proofs(Path('unused')))
     script = Script(marcel=marcel, helper=helper)
     spending = Spending()
+    made: list[Watched] = []
 
     def helps(store: InMemorySpendStore) -> list[HelpWithTasks]:
         spending.watch(store)
-        return [HelpWithTasks([garden], settings, store)]
+        made.append(Watched([garden], settings, store))
+        return [*made]
 
     with (
         start_marcel(settings, kit=lambda _: garden, connections=helps) as driver,
         driver.agent.override(model=script.model()),
     ):
-        yield Setup(driver, garden, script, spending)
+        yield Setup(driver, garden, script, spending, made[0])
 
 
 def asked(response: Response) -> dict[str, Any]:
@@ -303,6 +335,7 @@ def test_a_goal_is_worked_on_by_a_helper_with_only_the_steps_and_its_answer_come
         assert 'family' not in here.script.helper_told[0]
         # Marcel sees one tool, and none of the steps. What is open is ended before the task and after it.
         assert here.script.marcel_offered[0] >= {'dig', GO_ON_WITH_TASK}
+        assert here.script.described['dig'] == 'Have someone dig for something.'
         assert not here.script.marcel_offered[0] & {'garden_look', 'garden_send', 'garden_stop'}
         assert here.garden.did == ['ann stopped', 'ann looked at shed', 'ann looked at tree', 'ann stopped']
 
@@ -323,6 +356,51 @@ def test_what_a_task_costs_counts_in_the_members_day_and_in_the_task_but_not_in_
         assert here.spending.on('task') > 0
         assert here.spending.on('turn') > 0
         assert here.spending.on('daily') == here.spending.on('task') + here.spending.on('turn')
+        # A run of its own, not a part of the message's.
+        runs = [{message.run_id for message in seen[-1]} for seen in (here.script.helper_saw, here.script.marcel_saw)]
+        assert runs[0].isdisjoint(runs[1])
+
+
+def test_the_helpers_model_reads_what_it_read_before_from_its_cache_and_takes_one_step_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked_of_the_model: list[object] = []
+
+    class Noted(helper_tasks.Agent):  # type: ignore[misc, type-arg]
+        def __init__(self, model: Any, **more: Any) -> None:
+            asked_of_the_model.append(more['model_settings'])
+            super().__init__(model, **more)
+
+    monkeypatch.setattr(helper_tasks, 'Agent', Noted)
+    with digging(marcel=[DIG, 'Found it'], helper=['Yes']) as here:
+        finished(here.say())
+
+    assert asked_of_the_model == [{'cache': True, 'parallel_tool_calls': False}]
+
+
+@pytest.mark.parametrize('zone', ['Pacific/Kiritimati', 'Pacific/Pago_Pago'])
+def test_a_task_counts_in_the_familys_own_day_and_knows_their_hour(zone: str) -> None:
+    """At any hour it is another day than UTC's in at least one of these two."""
+    with digging(marcel=[DIG, 'Found it'], helper=['Yes'], settings=Settings(timezone=zone)) as here:
+        before = datetime.now(ZoneInfo(zone))
+        finished(here.say())
+        days = {f'{moment:%Y-%m-%d}' for moment in (before, datetime.now(ZoneInfo(zone)))}
+
+        assert {name.rpartition('|')[2] for name in here.spending.names('daily')} <= days
+        assert zone in here.script.helper_told[0]
+
+
+def test_a_task_that_goes_on_after_midnight_has_the_same_amount(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [datetime(2026, 12, 28, 23, 55, tzinfo=UTC)]
+    monkeypatch.setattr(helper_tasks, 'family_clock', lambda _: lambda: now[0])
+    with digging(marcel=[DIG, 'Sent'], helper=[SEND, 'It is sent']) as here:
+        question = asked(here.say())
+        now[0] += timedelta(minutes=10)
+        finished(here.answer(question, yes=True))
+
+        [amount] = here.spending.names('task')
+        # Long enough for any task, and then forgotten.
+        assert here.spending.kept_for[amount] == timedelta(days=2)
 
 
 def test_the_daily_limit_is_looked_at_before_every_step_and_stops_the_task() -> None:
@@ -333,6 +411,9 @@ def test_the_daily_limit_is_looked_at_before_every_step_and_stops_the_task() -> 
 
         assert here.garden.did == ['ben stopped', 'ben looked at shed', 'ben stopped']
         assert reply_text(response.text).startswith("You have reached today's spending limit")
+        assert here.helps.told[0].startswith(
+            "The task stopped here: today's spending limit is reached.\nWhat was found so far:\nStep 1.\n"
+        )
         # The message stops at the same limit, and asks as ever.
         assert question['metadata']['card']['says'] == [{'words': ASKED}]
 
@@ -368,6 +449,21 @@ def test_at_its_dollars_a_task_asks_and_a_yes_goes_on_with_the_same_amount_again
         assert here.told(GO_ON_WITH_TASK)[-1] == 'Under the tree'
 
 
+def test_a_task_of_a_member_without_a_daily_limit_goes_on_three_times_and_then_says_what_it_found() -> None:
+    places = ['shed', 'tree', 'pond', 'wall']
+    helper = [look(at) for at in [*places, 'gate']]
+    with digging(marcel=[DIG, 'Done'], helper=helper, settings=Settings(max_usd_per_task=TINY)) as here:
+        question = asked(here.say())
+        for _ in range(2):
+            question = asked(here.answer(question, yes=True))
+        assert finished(here.answer(question, yes=True)) == 'Done'
+
+        assert here.garden.did[1:] == [*(f'ann looked at {at}' for at in places), 'ann stopped']
+        last = here.told(GO_ON_WITH_TASK)[-1]
+        assert last.startswith('I stopped here: I have gone on three times for this task,')
+        assert 'What was found so far:\nStep 4.' in last
+
+
 def test_at_its_time_a_task_asks_and_the_message_does_not_run_out_meanwhile() -> None:
     """A task may take 20 minutes, and the message that asks for it 15: its clock stands still meanwhile."""
     with digging(marcel=[DIG, 'Done'], helper=[look('shed'), look('tree'), look('pond'), 'No']) as here:
@@ -388,14 +484,46 @@ def test_a_step_that_hangs_is_broken_off_after_the_tasks_time() -> None:
     settings = Settings(max_seconds_per_task=600)
     with digging(marcel=[DIG, 'Sorry'], helper=[('garden_hang', {})], settings=settings) as here:
         here.garden.takes = 600 + helper_tasks.GRACE
-        # The request's own patience goes by the same clock.
-        here.marcel.patience.seconds = 3600
+        # The request's own patience goes by the same clock: a moment more, or a task that is not broken off would
+        # hang this test.
+        here.marcel.patience.seconds = here.garden.takes + 20
         assert finished(here.say()) == 'Sorry'
 
         [told] = here.told()
         assert told.startswith('The task took too long at one step and was broken off.')
         assert 'Step 1.' in told
         assert here.garden.did == ['ann stopped', 'hangs', 'ann stopped']
+
+
+def test_a_step_may_end_a_little_after_the_tasks_time_and_after_a_yes_the_time_starts_again() -> None:
+    settings = Settings(max_seconds_per_task=600)
+    helper = [look('shed'), look('tree'), ('garden_hang', {})]
+    with digging(marcel=[DIG, 'Sorry'], helper=helper, settings=settings) as here:
+        here.garden.takes = 600 + helper_tasks.GRACE / 2
+        # What was due by the clock happens while the step is still under way.
+        here.garden.on_look = lambda: asyncio.sleep(0)
+        here.marcel.patience.seconds = 3600
+        question = asked(here.say())
+        assert here.garden.did == ['ann stopped', 'ann looked at shed']
+
+        question = asked(here.answer(question, yes=True))
+        assert here.garden.did == ['ann stopped', 'ann looked at shed', 'ann looked at tree']
+
+        here.garden.takes = 600 + helper_tasks.GRACE
+        here.marcel.patience.seconds = here.garden.takes + 20
+        assert finished(here.answer(question, yes=True)) == 'Sorry'
+        [*_, told] = here.told(GO_ON_WITH_TASK)
+        assert told.startswith('The task took too long at one step and was broken off.')
+        # Only what is new since the yes.
+        assert 'Step 3.' in told and 'Step 1.' not in told
+
+
+def test_a_task_may_take_as_many_steps_as_its_amount_allows() -> None:
+    steps = 55
+    with digging(marcel=[DIG, 'Done'], helper=[*[look('shed')] * steps, 'Nothing']) as here:
+        assert finished(here.say()) == 'Done'
+
+        assert here.garden.did.count('ann looked at shed') == steps
 
 
 def test_a_no_ends_the_task_and_what_was_found_stays() -> None:
@@ -481,6 +609,7 @@ def test_of_two_steps_that_ask_at_once_one_is_asked_and_the_other_is_not_done() 
         finished(here.answer(question, yes=True))
 
         assert here.garden.did == ['ann stopped', 'sent one to a.test', 'ann stopped']
+        assert 'One question at a time: ask for this step again after the other.' in str(here.script.helper_saw[-1])
 
 
 def test_a_yes_to_sending_does_not_give_the_task_a_new_amount_but_a_yes_to_going_on_does() -> None:
@@ -499,6 +628,7 @@ def test_a_yes_to_sending_does_not_give_the_task_a_new_amount_but_a_yes_to_going
         one = here.spending.on('task')
         limit = asked(here.answer(question, yes=True))
 
+        assert 'I have done 3 steps for this (garden look, garden send).' in here.helps._tasks['ann'].words
         # Counted under the same name as before the question, so the limit is reached.
         assert limit['message'] == ASKED
         assert len(here.spending.names('task')) == 1
@@ -537,6 +667,44 @@ def test_one_task_at_a_time_for_a_member() -> None:
         assert second.startswith('Another task of this person is under way')
 
 
+def test_two_goals_at_once_are_done_one_after_the_other() -> None:
+    both: Reply = [('dig', {'goal': 'One'}), ('dig', {'goal': 'Two'})]
+    with digging(marcel=[both, 'Both'], helper=['First', 'Second']) as here:
+        assert finished(here.say()) == 'Both'
+
+        assert here.told() == ['First', 'Second']
+
+
+def test_a_yes_of_before_a_restart_finds_the_task_closed() -> None:
+    with digging(marcel=[DIG, 'It was closed'], helper=[SEND]) as here:
+        question = asked(here.say())
+        here.helps._tasks.clear()
+        assert finished(here.answer(question, yes=True)) == 'It was closed'
+
+        assert 'closed meanwhile' in here.told(GO_ON_WITH_TASK)[0]
+
+
+def test_a_late_yes_does_not_carry_out_what_a_newer_task_in_a_side_chat_waits_for() -> None:
+    other: Reply = ('garden_send', {'what': 'the other', 'site': 'b.test'})
+    with digging(marcel=[DIG, DIG, 'It was closed'], helper=[SEND, other]) as here:
+        question = asked(here.say())
+        here.passes(30 * 60 + 1)
+        newer = events_in(here.say_on_the_side().text)[-1]['outcome']['interrupts'][0]
+        assert newer['message'] == 'Send “the other” to “b.test”?'
+        assert finished(here.answer(question, yes=True)) == 'It was closed'
+
+        assert not any(step.startswith('sent') for step in here.garden.did)
+
+
+def test_marcel_cannot_ask_in_a_side_chat_what_a_task_of_the_conversation_waits_for() -> None:
+    call: Reply = (GO_ON_WITH_TASK, {'task': 'made up'})
+    with digging(marcel=[DIG, call, 'Oh'], helper=[SEND]) as here:
+        asked(here.say())
+        assert finished(here.say_on_the_side()) == 'Oh'
+
+        assert here.told(GO_ON_WITH_TASK) == ['No task waits for an answer. Only the server calls this.']
+
+
 def test_two_members_each_have_their_own_task() -> None:
     with digging(marcel=[DIG, DIG, 'Sent'], helper=[SEND, SEND, 'It is sent']) as here:
         ann = asked(here.say())
@@ -564,7 +732,7 @@ def test_a_service_that_does_not_answer_is_said_to_the_ai_and_the_next_task_can_
         assert here.told()[-1] == 'Found'
 
 
-def test_an_error_of_the_model_ends_the_task_with_what_was_found() -> None:
+def test_an_error_of_the_model_ends_the_task_with_what_was_found(caplog: pytest.LogCaptureFixture) -> None:
     gone = ModelAPIError('scripted', 'gone')
     with digging(marcel=[DIG, 'Sorry'], helper=[look('shed'), gone]) as here:
         assert finished(here.say()) == 'Sorry'
@@ -575,6 +743,10 @@ def test_an_error_of_the_model_ends_the_task_with_what_was_found() -> None:
             'Addresses:\n- https://garden.test/shed'
         )
         assert here.garden.did[-1] == 'ann stopped'
+    # The one line in the log: ending the task itself goes without a word.
+    [warned] = [line for line in caplog.records if line.levelno >= logging.WARNING]
+    assert warned.getMessage() == 'A task of a helper went wrong'
+    assert warned.exc_info and warned.exc_info[1] is not None and 'gone' in str(warned.exc_info[1])
 
 
 def test_a_job_never_asks_and_says_what_it_found() -> None:
@@ -585,18 +757,40 @@ def test_a_job_never_asks_and_says_what_it_found() -> None:
         assert not any(step.startswith('sent') for step in here.garden.did)
         assert here.told() == ['I could not send it\n\nAddresses:\n- https://garden.test/shed']
         assert GO_ON_WITH_TASK not in here.script.marcel_offered[0]
+        assert 'Nobody is there to say yes to this step, so it was not done.' in str(here.script.helper_saw[-1])
         # Counted in the limit of the job, with the job's own answers.
+        assert len(here.spending.names('turn')) == 1
         assert here.spending.on('task') == 0
         assert here.spending.on('turn') == here.spending.on('daily')
 
 
-def test_a_job_at_its_limit_stops_the_task_and_keeps_what_was_found() -> None:
+def test_a_job_at_its_limit_stops_the_task_and_keeps_what_was_found(caplog: pytest.LogCaptureFixture) -> None:
+    """What the job itself spent counts too."""
     with digging(marcel=[DIG], helper=[look('shed'), look('tree')]) as here:
         here.garden.on_look = lambda: here.spending.spend('turn')
         here.marcel.jobs.add('ann', 'Dig', here.marcel.clock.now.replace(tzinfo=None), 'once')
         here.marcel.run_due_jobs()
 
         assert here.garden.did == ['ann stopped', 'ann looked at shed', 'ann stopped']
+        assert 'What was found so far:\nStep 1.' in here.helps.told[0]
+    assert 'A task of a helper went wrong' not in caplog.messages
+
+
+def test_a_job_and_its_task_share_the_time_of_the_job() -> None:
+    async def takes_most_of_it() -> None:
+        move_the_loops_clock(700)
+
+    with digging(
+        marcel=[DIG], helper=[look('shed'), look('tree')], settings=Settings(max_seconds_per_turn=900)
+    ) as here:
+        here.garden.on_load = takes_most_of_it
+        # As long again would end after the job's 900 seconds.
+        here.garden.takes = 150
+        here.marcel.jobs.add('ann', 'Dig', here.marcel.clock.now.replace(tzinfo=None), 'once')
+        here.marcel.run_due_jobs()
+
+        assert here.garden.did == ['ann stopped', 'ann looked at shed', 'ann stopped']
+        assert 'the most time that one job may take' in here.helps.told[0]
 
 
 def test_the_member_can_stop_a_task() -> None:

@@ -380,7 +380,10 @@ def _question(declaration: Declaration, name: str, arguments: dict[str, Any]) ->
     """The question of this call with the card the app draws (MAR-10), in the tool's own words if it has them, with
     each value the AI chose kept apart."""
     card, approval = declaration.card(arguments), declaration.approval(arguments)
-    return _undeclared(name, arguments) if approval is None or card is None else {**approval, 'card': card}
+    # One is None exactly when the other is: both fill the same blanks (MAR-278).
+    if approval is None or card is None:  # pragma: no mutate
+        return _undeclared(name, arguments)
+    return {**approval, 'card': card}
 
 
 def _undeclared(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -807,7 +810,9 @@ class KitService:
     def steps_of(self, group: 'HelpersGroup', member: MemberDeps) -> AbstractToolset[MemberDeps]:
         """The steps of this group for the member, besides the one that ends a task: that is for Marcel's code."""
         copy = self._latest()
-        steps = [tool for tool in (copy.tools_of(group.id) if copy else []) if tool.name != group.helper.ends]
+        # The group was read from a copy, so there is one; the [] is for the type (MAR-278).
+        tools = copy.tools_of(group.id) if copy else []  # pragma: no mutate
+        steps = [tool for tool in tools if tool.name != group.helper.ends]
         return self._steps(group.id, steps, self._proof(member.member_id, member.role))
 
     async def end_task(self, group: 'HelpersGroup', member: MemberDeps) -> None:
@@ -816,7 +821,8 @@ class KitService:
         reader = self._reader(address, self._proof(member.member_id, member.role))
         try:
             async with asyncio.timeout(CALL_ANSWERS_WITHIN), reader:
-                await reader.direct_call_tool(group.helper.ends, {})
+                # No arguments and None go out as the same call (MAR-278).
+                await reader.direct_call_tool(group.helper.ends, {})  # pragma: no mutate
         except Exception as error:
             _log.warning('A task could not be ended at %s', address, exc_info=error)
 

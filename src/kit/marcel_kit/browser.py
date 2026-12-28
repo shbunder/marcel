@@ -359,7 +359,8 @@ class Browsers:
 
             await context.expose_binding('marcelHeldBack', held_back)
             await context.add_init_script(_HOLDS_BACK)
-            await context.route('**/*', on_its_way)
+            # None in place of the pattern is every address too, so that bug changes nothing (MAR-278).
+            await context.route('**/*', on_its_way)  # pragma: no mutate
             await context.new_page()
         except BaseException:
             await browser.close()
@@ -368,8 +369,8 @@ class Browsers:
 
     def _close_soon(self, member: str) -> None:
         closing = asyncio.get_running_loop().create_task(self.close(member))
-        # Kept, because asyncio itself does not hold on to a running task.
-        self._closing.add(closing)
+        # Kept, because asyncio itself does not hold on to a running task. No test can make it let go (MAR-278).
+        self._closing.add(closing)  # pragma: no mutate
         closing.add_done_callback(self._closing.discard)
 
     async def close(self, member: str) -> bool:
@@ -438,7 +439,12 @@ async def _go(page: Page, address: str) -> None:
         _log.info('A page was not opened: %s', str(error).splitlines()[0])
         # Chromium puts up a page of its own a moment later, which would interrupt opening the next address.
         with contextlib.suppress(Error):
-            await page.wait_for_url(f'{_ERROR_PAGE}**', wait_until='commit', timeout=_ERROR_PAGE_WITHIN)
+            await page.wait_for_url(
+                f'{_ERROR_PAGE}**',
+                # That page is loaded as soon as it is there, so waiting for either is the same (MAR-278).
+                wait_until='commit',  # pragma: no mutate
+                timeout=_ERROR_PAGE_WITHIN,
+            )
         raise ToolError(_NOT_OPENED) from error
     if answer is not None and REFUSED.lower() in answer.headers:
         raise ToolError(await answer.text())
@@ -449,7 +455,7 @@ async def _settled(page: Page) -> None:
     as it is."""
     await asyncio.sleep(_SETTLES)
     with contextlib.suppress(Error):
-        await page.wait_for_load_state('load', timeout=_LOADS_WITHIN)
+        await page.wait_for_load_state(timeout=_LOADS_WITHIN)
 
 
 async def _shown(task: _Task, part: int = 1) -> Shown:
@@ -484,7 +490,9 @@ def _exactly(on: str, held: dict[str, Any]) -> str:
         raise ToolError(_NO_SIGN_IN)
     if len(held['sends']) > LONGEST_SENT:
         raise ToolError(_TOO_MUCH)
-    return json.dumps({'on': on, 'site': held['site'], 'sends': held['sends']}, ensure_ascii=False)
+    said = {'on': on, 'site': held['site'], 'sends': held['sends']}
+    # None is the same as False here; that the letters stay as typed is tested (MAR-278).
+    return json.dumps(said, ensure_ascii=False)  # pragma: no mutate
 
 
 async def _act(task: _Task, element: Locator, on: str, *, enter: bool) -> None:
@@ -517,7 +525,8 @@ async def _send(task: _Task, element: Locator, on: str, site: str, sends: str) -
         await (element.press('Enter') if enter else element.click())
         await _settled(page)
     finally:
-        task.sending = False
+        # None is the same as False here; that a later form is held back again is tested (MAR-278).
+        task.sending = False  # pragma: no mutate
         for frame in page.frames:
             with contextlib.suppress(Error):
                 await frame.evaluate(_HOLD_AGAIN)

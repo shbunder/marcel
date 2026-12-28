@@ -1,6 +1,7 @@
 """A connector whose tools are steps, which Marcel hands to a helper with a goal (MAR-278); and a tool that gives
 a picture."""
 
+from datetime import date
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -129,6 +130,24 @@ async def test_a_picture_reaches_the_client_as_a_picture_and_not_as_text() -> No
     assert isinstance(words, mt.TextContent)
     assert words.text == '{"address":"https://garden.test/"}'
     assert answer.structured_content == {'address': 'https://garden.test/'}
+
+
+class Snapshot(Picture):
+    taken: date
+
+
+async def test_what_a_picture_says_beside_its_address_reaches_the_client_as_json() -> None:
+    made = Connector('garden', 'The garden', for_='everyone', png=PNG)
+
+    @made.tool(read_only=True, summary='I look at the garden')
+    def garden_look() -> Snapshot:
+        """A picture of the garden, with its day."""
+        return Snapshot(address='https://garden.test/', png=A_PNG, taken=date(2026, 12, 28))
+
+    async with connect(serve('family', made, kit=1)) as client:
+        answer = await client.call_tool('garden_look', {})
+
+    assert answer.structured_content == {'address': 'https://garden.test/', 'taken': '2026-12-28'}
 
 
 async def test_an_answer_that_is_no_picture_where_one_was_promised_is_an_error() -> None:

@@ -21,6 +21,7 @@ SHOP = {
     '<form action="/order" method="post"><label>Name <input name="name"></label><button>Order</button></form>',
     '/sizes': '<title>Sizes</title><p>From 36 to 46</p>',
     '/order': '<title>Thanks</title><p>Thank you for your order</p>',
+    '/basket': '<title>Basket</title><p>You came with: {cookie}</p>',
     '/away': '-> http://192.168.1.1/admin',
 }
 

@@ -151,12 +151,10 @@ def _check(tool: Declared, shape: TypeAdapter[Any], answer: Any) -> Any:
 def _picture(tool: Declared, answer: Any) -> ToolResult:
     if not isinstance(answer, Picture):
         raise ToolError(_message(tool, 'the whole answer'))
-    said = answer.model_dump(mode='json')
-    picture = mt.ImageContent(type='image', data=base64.b64encode(answer.png).decode(), mime_type='image/png')
+    said = answer.model_dump()
+    picture = mt.ImageContent(data=base64.b64encode(answer.png).decode(), mime_type='image/png')
     # In words too: a client that is given a picture may look at nothing but the content.
-    return ToolResult(
-        content=[picture, mt.TextContent(type='text', text=to_json(said).decode())], structured_content=said
-    )
+    return ToolResult(content=[picture, mt.TextContent(text=to_json(said).decode())], structured_content=said)
 
 
 def _message(tool: Declared, places: str) -> str:

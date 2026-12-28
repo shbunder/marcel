@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import io
 import logging
+import socket
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from typing import Any
 
@@ -33,6 +34,7 @@ NAMES = {
         '127.0.0.1',
         '127.8.8.8',
         '::1',
+        '::2',
         '0.0.0.0',
         '10.0.0.1',
         '172.16.0.1',
@@ -88,7 +90,7 @@ class Site:
         self.port = 0
 
     async def answers(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
+        try:
             head = await reader.readuntil(b'\r\n\r\n')
             length = next(
                 (int(line[16:]) for line in head.lower().split(b'\r\n') if line[:15] == b'content-length:'), 0
@@ -96,7 +98,10 @@ class Site:
             self.heard.append(head + await reader.readexactly(length))
             writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello')
             await writer.drain()
-        writer.close()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
 
     async def dial(self, address: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         """The last hop, to here instead of to the internet: what address the gate chose is kept."""
@@ -114,30 +119,48 @@ async def its_own_address() -> str:
     return HOME
 
 
+type Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+
+@contextlib.asynccontextmanager
+async def nothing_left_hanging() -> AsyncGenerator[None]:
+    """Ends what was started here, so a test that fails halfway a connection fails at once, and does not hang."""
+    before = asyncio.all_tasks()
+    try:
+        yield
+    finally:
+        for task in asyncio.all_tasks() - before:
+            task.cancel()
+
+
 @contextlib.asynccontextmanager
 async def standing(
-    look_up: Callable[[str], Awaitable[Sequence[str]]] = names, home: Home | None = None
+    look_up: Callable[[str], Awaitable[Sequence[str]]] = names,
+    home: Home | None = None,
+    connect: Callable[[str, int], Awaitable[Streams]] | None = None,
 ) -> AsyncGenerator[tuple[Site, Callable[[bytes], Awaitable[bytes]]]]:
     """A gate with a site behind it, and a way to send it bytes and read the whole answer."""
     site = Site()
     async with await asyncio.start_server(site.answers, '127.0.0.1', 0) as served:
         site.port = served.sockets[0].getsockname()[1]
-        gate = Gate(home or Home(ask=its_own_address), look_up=look_up, connect=site.dial)
-        async with await gate.serve('127.0.0.1', 0) as listening:
+        gate = Gate(home or Home(ask=its_own_address), look_up=look_up, connect=connect or site.dial)
+        async with await gate.serve('127.0.0.1', 0) as listening, nothing_left_hanging():
             port = listening.sockets[0].getsockname()[1]
 
             async def send(sent: bytes) -> bytes:
                 reader, writer = await asyncio.open_connection('127.0.0.1', port)
                 writer.write(sent)
-                answer = await asyncio.wait_for(reader.read(), 20)
-                writer.close()
-                return answer
+                try:
+                    return await asyncio.wait_for(reader.read(), 5)
+                finally:
+                    writer.close()
 
             yield site, send
 
 
 def get(url: str) -> bytes:
-    return f'GET {url} HTTP/1.1\r\nHost: x\r\nProxy-Connection: keep-alive\r\nAccept: */*\r\n\r\n'.encode()
+    for_the_gate = 'Proxy-Connection: keep-alive\r\nProxy-Authorization: a:b'
+    return f'GET {url} HTTP/1.1\r\nHost: x\r\n{for_the_gate}\r\nAccept: */*\r\n\r\n'.encode()
 
 
 def tunnel(to: str) -> bytes:
@@ -153,6 +176,13 @@ async def test_a_public_page_is_fetched_from_the_address_that_was_checked() -> N
     assert site.dialled == [(SHOP, 80)]
     # Sent as a web server expects it, for one request, and nothing of the gate in it.
     assert site.heard == [b'GET /a?b=c HTTP/1.1\r\nHost: x\r\nAccept: */*\r\nConnection: close\r\n\r\n']
+
+
+async def test_what_follows_a_hash_stays_here_also_in_an_address_with_a_space() -> None:
+    async with standing() as (site, send):
+        await send(get('http://shop.test/a b?c#d'))
+
+    assert site.heard[0].startswith(b'GET /a b?c HTTP/1.1\r\n')
 
 
 async def test_what_a_page_sends_goes_along_whole() -> None:
@@ -250,17 +280,87 @@ async def test_a_request_whose_head_never_ends_is_dropped() -> None:
 
 
 async def test_a_site_that_does_not_answer_is_said_to_be_out_of_reach() -> None:
-    async def refuses(address: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def refuses(address: str, port: int) -> Streams:
         raise ConnectionRefusedError
 
-    async with await Gate(Home(ask=its_own_address), look_up=names, connect=refuses).serve('127.0.0.1', 0) as gate:
-        reader, writer = await asyncio.open_connection(*gate.sockets[0].getsockname())
-        writer.write(get('http://shop.test/'))
-        answer = await reader.read()
-        writer.close()
+    async with standing(connect=refuses) as (_, send):
+        answer = await send(get('http://shop.test/'))
 
     assert answer.startswith(b'HTTP/1.1 502 Bad Gateway\r\n')
     assert answer.endswith(b'\r\n\r\nshop.test could not be reached.')
+
+
+async def hangs(*_: object) -> Any:
+    await asyncio.Event().wait()
+
+
+async def test_nobody_waits_longer_than_a_moment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not for a look-up, not for a site, and not for a browser that does not say what it wants."""
+    monkeypatch.setattr(the_gate, '_REACHED_WITHIN', 0.1)
+    monkeypatch.setattr(the_gate, '_HEAD_WITHIN', 0.1)
+    async with standing(hangs) as (_, send):
+        assert (await send(get('http://shop.test/'))).endswith(b'Not opened: shop.test could not be found.')
+        assert await send(b'GET http://shop.test/') == b''
+    async with standing(connect=hangs) as (_, send):
+        assert (await send(get('http://shop.test/'))).endswith(b'shop.test could not be reached.')
+
+
+class ToSite:
+    """The gate's way to a site, watched: whether it was closed. `breaks`: the site hangs up on what is sent."""
+
+    def __init__(self, answers: asyncio.StreamReader, *, breaks: bool) -> None:
+        self.answers, self.breaks, self.closed = answers, breaks, False
+
+    def write(self, _: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        self.answers.feed_data(b'bye')
+        self.answers.feed_eof()
+        if self.breaks:
+            raise ConnectionResetError
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize('breaks', [False, True])
+async def test_the_way_to_a_site_is_closed_when_it_said_everything_also_when_it_hung_up(breaks: bool) -> None:
+    ways: list[ToSite] = []
+
+    async def dial(*_: object) -> Any:
+        ways.append(ToSite(asyncio.StreamReader(), breaks=breaks))
+        return ways[0].answers, ways[0]
+
+    async with standing(connect=dial) as (_, send):
+        assert (await send(tunnel('shop.test:443') + b'hello')).endswith(b'\r\n\r\nbye')
+
+    assert [way.closed for way in ways] == [True]
+
+
+async def test_the_gate_stands_at_the_port_it_is_given() -> None:
+    with socket.socket() as held:
+        held.bind(('127.0.0.1', 0))
+        port = held.getsockname()[1]
+    async with await Gate(Home(ask=its_own_address)).serve('127.0.0.1', port) as listening:
+        assert listening.sockets[0].getsockname()[1] == port
+
+
+async def test_the_log_says_what_was_not_opened_and_which_connections_ended_early(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger='marcel_kit.gate'):
+        async with standing() as (_, send):
+            await send(get('http://router.test/'))
+            await send(b'GET http://shop.test/ HTTP/1.1\r\nX: ' + b'x' * 300_000)
+
+    refused, early = [line for line in caplog.records if line.name == 'marcel_kit.gate']
+    assert (refused.levelname, refused.message) == (
+        'INFO',
+        'Not opened: router.test leads to an address that is not on the public internet',
+    )
+    assert (early.levelname, early.message) == ('DEBUG', 'A connection ended early')
+    assert early.exc_info
 
 
 # The home's own public address.
@@ -281,7 +381,7 @@ class Asked:
         return answer
 
 
-async def test_while_the_homes_address_is_not_known_nothing_is_opened() -> None:
+async def test_while_the_homes_address_is_not_known_nothing_is_opened(caplog: pytest.LogCaptureFixture) -> None:
     async with standing(home=Home(ask=Asked(OSError('offline'), HOME))) as (site, send):
         refused = await send(get('http://shop.test/'))
         dialled = list(site.dialled)
@@ -291,6 +391,9 @@ async def test_while_the_homes_address_is_not_known_nothing_is_opened() -> None:
     assert refused.endswith(b"\r\n\r\nNot opened: this home's own address is not known yet, so nothing is opened.")
     assert dialled == []
     assert opened.endswith(b'hello')
+    [warned] = [line for line in caplog.records if line.levelname == 'WARNING']
+    assert warned.message == "The home's own address could not be found"
+    assert warned.exc_info and str(warned.exc_info[1]) == 'offline'
 
 
 async def test_an_answer_that_is_no_address_is_not_taken_for_one() -> None:
@@ -299,17 +402,17 @@ async def test_an_answer_that_is_no_address_is_not_taken_for_one() -> None:
 
 
 async def test_the_homes_address_is_asked_again_after_ten_minutes_and_old_ones_stay_refused() -> None:
-    now = [0.0]
+    now = [5000.0]
     asked = Asked(f'{HOME}\n', '81.0.0.1', OSError('offline'))
     home = Home(ask=asked, now=lambda: now[0])
 
     assert await home.addresses() == {HOME}
-    now[0] = 599
+    now[0] = 5599
     assert (await home.addresses(), asked.times) == ({HOME}, 1)
-    now[0] = 600
+    now[0] = 5600
     assert (await home.addresses(), asked.times) == ({HOME, '81.0.0.1'}, 2)
     # Not answered this time: what is known holds.
-    now[0] = 1200
+    now[0] = 6200
     assert (await home.addresses(), asked.times) == ({HOME, '81.0.0.1'}, 3)
 
 

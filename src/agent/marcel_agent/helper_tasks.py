@@ -18,7 +18,6 @@ A job, with nobody there, never asks: its helper stops at the job's own limits, 
 """
 
 import asyncio
-import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterable, Sequence
@@ -65,6 +64,7 @@ from marcel_agent.agent import (
     MemberDeps,
     announce_the_hour,
     daily_limit,
+    family_clock,
 )
 from marcel_agent.at_the_limit import GO_ON, GO_ON_WITH_TASK, STOPPED, StopAtTheLimit, WorkClock, stopped_at
 from marcel_agent.config import Settings
@@ -191,10 +191,8 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
 
     async def _start(self, ctx: RunContext[MemberDeps], group: HelpersGroup, goal: str) -> str:
         member = ctx.deps.member_id
-        if (earlier := self._tasks.get(member)) is not None:
-            if not earlier.expired:
-                raise ToolFailed(_ONE_AT_A_TIME)
-            self._drop(member)
+        if (earlier := self._tasks.get(member)) is not None and not earlier.expired:
+            raise ToolFailed(_ONE_AT_A_TIME)
         clock = ctx.deps.clock if ctx.deps.unattended else WorkClock(self._settings.max_seconds_per_task + GRACE)
         task = self._tasks[member] = _Task(group=group, conversation=ctx.conversation_id, clock=clock)
         try:
@@ -264,11 +262,12 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
         if not alone:
             task.clock.on_end = stopping.cancel
         before = len(task.said)
-        with contextlib.nullcontext() if alone else ctx.deps.clock.standing_still(), capture_run_messages() as said:
+        # A job's helper works by the job's own clock, which counts on within its run.
+        with ctx.deps.clock.standing_still(), capture_run_messages() as said:
             try:
                 result = await self._helper(ctx, task).run(
                     prompt,
-                    deps=replace(ctx.deps, clock=task.clock, yes_began=None),
+                    deps=replace(ctx.deps, clock=task.clock),
                     message_history=task.said or None,
                     deferred_tool_results=answers,
                     # In a job, the job's own: what the task costs counts in the limit of the job.
@@ -314,6 +313,8 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
                 ),
             ],
             store=self._spending,
+            # The conversation's own day, or a task would count in another one than the message (MAR-205).
+            clock=family_clock(settings.timezone),
         )
         at_the_limit = StopAtTheLimit(
             limits=limits,
@@ -322,10 +323,11 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
             max_seconds=settings.max_seconds_per_turn if alone else settings.max_seconds_per_task,
             what='task',
         )
-        nobody = [DenyUnanswered[MemberDeps](message=_NOBODY, question_message=_NOBODY)] if alone else []
+        nobody = [DenyUnanswered[MemberDeps](message=_NOBODY)] if alone else []
         return Agent(
             settings.helper_model or ctx.model,
-            deps_type=MemberDeps,
+            # Only for the type checker (MAR-278).
+            deps_type=MemberDeps,  # pragma: no mutate
             output_type=[str, DeferredToolRequests],
             instructions=f'{_INSTRUCTIONS}{helper.how}',
             toolsets=[task.group.steps(ctx.deps)],
@@ -341,7 +343,8 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
         )
 
     def _drop(self, member: str) -> None:
-        self._tasks.pop(member, None)
+        # The task is always there, so what is given when it is not changes nothing (MAR-278).
+        self._tasks.pop(member, None)  # pragma: no mutate
 
     async def _close_unless_waiting(self, member: MemberDeps, task: _Task) -> None:
         if task.waiting:
@@ -403,4 +406,6 @@ def _lines(messages: Sequence[ModelMessage]) -> list[str]:
 
 def _last_words(messages: Sequence[ModelMessage]) -> str:
     """What Marcel wrote at the limit, for the member."""
-    return next(message.text for message in reversed(messages) if isinstance(message, ModelResponse)) or ''
+    words = next(message.text for message in reversed(messages) if isinstance(message, ModelResponse))
+    # There are always words at a limit; the '' is for the type (MAR-278).
+    return words or ''  # pragma: no mutate
