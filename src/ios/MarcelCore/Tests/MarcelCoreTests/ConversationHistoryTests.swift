@@ -218,6 +218,41 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertEqual(rows.map(\.jobLines), [[], ["Job added: every day.", "Job cancelled: B."], []])
     }
 
+    func testAConnectionOfferedStaysACardOfItsReply() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Read my mail"},
+            {"id": "b", "role": "assistant", "content": "",
+             "toolCalls": [{"id": "t1", "type": "function", "function": {"name": "offer_connection", "arguments": "{}"}}]},
+            {"id": "c", "role": "tool", "toolCallId": "t1", "content": "A card is shown."},
+            {"id": "d", "role": "activity", "activityType": "connection_offer",
+             "content": {"connection": "mail", "name": "Mail", "text": "Offered to connect Mail."}},
+            {"id": "d2", "role": "activity", "activityType": "connection_offer", "content": {"text": "Not a card."}},
+            {"id": "e", "role": "assistant", "content": "Connect Mail on the card."},
+            {"id": "f", "role": "user", "content": "Done"}
+        ], "times": {}}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["Read my mail", "Connect Mail on the card.", "Done"])
+        XCTAssertEqual(rows.map(\.offers), [[], [ConnectionOffer(connection: "mail", name: "Mail")], []])
+        XCTAssertEqual(rows.map(\.jobLines), [[], [], []])
+    }
+
+    func testAMessageKeptBeforeOffersHasNone() throws {
+        let kept = #"{"id":"a","author":"marcel","text":"Hi","isArriving":false,"jobLines":[]}"#
+        let message = try JSONDecoder().decode(ChatMessage.self, from: Data(kept.utf8))
+
+        XCTAssertEqual(message.offers, [])
+    }
+
+    func testAnOfferIsKeptOnThePhone() throws {
+        let message = ChatMessage(id: "a", author: .marcel, text: "", offers: [ConnectionOffer(connection: "mail", name: "Mail")])
+        let again = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(message))
+
+        XCTAssertEqual(again, message)
+    }
+
     // MARK: A message that waits for the phone's answer (MAR-113)
 
     private func waiting(_ after: String = "", tool: String = "phone_location") throws -> WaitingForThePhone? {

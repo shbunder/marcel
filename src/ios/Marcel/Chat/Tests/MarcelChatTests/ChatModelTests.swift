@@ -147,6 +147,23 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.messages[1].jobLines, ["Job added: every Monday at 08:00. Put the bins out."])
     }
 
+    func testAConnectionMarcelOffersIsItsCardUnderWhatMarcelSaid() async {
+        let turn = await send("Read my mail")
+        let mail = ConnectionOffer(connection: "mail", name: "Mail")
+
+        transport.useTool("offer_connection")
+        transport.toolDone("offer_connection")
+        transport.offer(mail)
+        await until("the card shows") { model.messages.count == 2 && !model.messages[1].offers.isEmpty }
+        transport.say("Connect Mail on the card, then ask me again.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.messages[1].text, "Connect Mail on the card, then ask me again.")
+        XCTAssertEqual(model.messages[1].offers, [mail])
+        XCTAssertEqual(model.status, .here)
+    }
+
     func testAnApprovalIsShownAsItsCardUnderWhatMarcelSaid() async {
         let turn = await send("Mail the plumber")
         transport.say("Here it is.")

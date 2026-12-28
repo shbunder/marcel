@@ -344,6 +344,13 @@ All of it is in `MarcelCore`, with URLSession only.
   carries out a yes once whatever arrives. To change something, the member types it: that counts as a no. An answered
   card says what was answered and has no buttons; one whose result nobody knows says so. Values are cleaned again in
   the app (`Approval.swift`).
+- **A connection offered** (MAR-8) is a card under what Marcel said (`ConnectionOfferCard.swift`): "Connect Mail",
+  that the member signs in in the app itself, and Connect. The offer (`ConnectionOffer.swift`) is the activity
+  `connection_offer` the backend sends with the offer tool's result and keeps in the conversation; it holds only the
+  connection's id and name. Connect opens the Connections screens at that connection's sign-in form (or its own page,
+  for a connection without a form), so the card never asks for a password. Whether it is on comes from the member's
+  connections (`GET /connections`, loaded when the card shows): after a sign-in that worked, the card says "Mail is
+  on" and has no button.
 
 ## Development switches
 

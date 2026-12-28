@@ -3,7 +3,7 @@ import PixelKit
 import SwiftUI
 
 /// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left, with a card under it
-/// for each thing it asks the member's yes for (MAR-10).
+/// for each thing it asks the member's yes for (MAR-10), and for each connection it offered (MAR-8).
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
@@ -13,6 +13,10 @@ struct FeedRow: View {
     /// Whether a card's buttons work now.
     var canAnswer = true
     var answer: (String, Bool) -> Void = { _, _ in }
+    /// The member's connections, for the cards of connections Marcel offered (MAR-8). Nil: the app has none.
+    var connections: ConnectionsModel?
+    /// Opens the app's own sign-in for an offered connection.
+    var connect: (ConnectionRoute) -> Void = { _ in }
 
     var body: some View {
         switch message.author {
@@ -27,6 +31,14 @@ struct FeedRow: View {
                     ApprovalCard(approval: approval, look: look, assistant: assistant,
                                  isSending: answering == approval.id || !canAnswer,
                                  answer: { yes in answer(approval.id, yes) })
+                }
+                ForEach(message.offers) { offer in
+                    let card = OfferCard(offer, connection: connections?.connection(offer.connection),
+                                         assistant: assistant)
+                    ConnectionOfferCard(card: card, look: look,
+                                        connect: connections == nil ? nil : card.route.map { route in { connect(route) } })
+                        // Whether it is on already, and the sign-in "Connect" opens, come from the member's list.
+                        .task { if let connections, connections.phase != .loaded { await connections.load() } }
                 }
             }
         }

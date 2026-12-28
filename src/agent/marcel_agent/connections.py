@@ -33,7 +33,7 @@ import httpx2
 import mcp.types as mcp_types
 from mcp import MCPError
 from pydantic import TypeAdapter, ValidationError
-from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
+from pydantic_ai import ApprovalRequired, RunContext, Tool, ToolFailed, ToolReturn
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolCallPart, ToolReturnPart
@@ -45,6 +45,7 @@ from marcel_agent.agent import (
     ASKS_AFTER_OUTSIDE,
     ASKS_BY_ITSELF,
     MARCELS_OWN_TOOLS,
+    OFFER_CONNECTION,
     OWN_SOURCE,
     TAKEN_TOOL_NAMES,
     MemberDeps,
@@ -937,3 +938,121 @@ def _finder(service: str, groups: Sequence[Group]) -> Callable[[str], list[dict[
         ]
 
     return find_groups
+
+
+# Offering a connection with a card in the conversation (MAR-8).
+
+CONNECTION_OFFER = 'connection_offer'
+"""The kind of card the app shows when Marcel offers one of the member's connections (MAR-8)."""
+
+_CAN_HAVE = frozenset({'on', 'off', 'stopped', 'waiting-for-owner'})
+"""The states, as the kit lists them, of a connection the member can have. Not `owner-only` nor `not-for-children`,
+and not a state this version does not know: a newer kit's could be one more the member cannot have."""
+
+
+@dataclass(frozen=True)
+class _Offered:
+    """One connection the member can have, as their list says it: its id, its name, and its state."""
+
+    id: str
+    name: str
+    state: str
+
+
+class OfferConnections(AbstractCapability[MemberDeps]):
+    """The tool with which Marcel puts a card in the conversation to switch on one of the member's connections.
+
+    The card names the connection, and its Connect button opens the app's own sign-in for it: the card asks for
+    nothing, and the AI never sees a sign-in. marcel-agent offers only a connection the member can have, as the
+    family's connection service lists it for them at that moment (`GET /connections` with their proof); anything else
+    is refused, and no card is shown. The card goes to the app as an AG-UI activity with the tool's result, written by
+    the server, as a job's line is (JOB-3): never sent to the model.
+    """
+
+    def __init__(self, services: Sequence[KitService]) -> None:
+        super().__init__()
+        # A fixed id, so its tool is described the same way every turn and the prompt cache holds.
+        self.id = OFFER_CONNECTION
+        self._services = tuple(services)
+
+    async def prepare_tools(self, ctx: RunContext[MemberDeps], tool_defs: list[ToolDefinition]) -> list[ToolDefinition]:
+        """A job running on its own is not offered it: nobody is there to tap Connect, and its results are not in the
+        member's conversation."""
+        if not ctx.deps.unattended:
+            return tool_defs
+        return [tool for tool in tool_defs if tool.name != OFFER_CONNECTION]
+
+    def get_toolset(self) -> FunctionToolset[MemberDeps]:
+        services = self._services
+
+        async def offer_connection(ctx: RunContext[MemberDeps], connection: str) -> ToolReturn:
+            """Put a card under your words with which the person can switch on one of their connections (their mail,
+            calendar or another the family's connection service has) themselves. Use it when what they ask needs a
+            connection that is not on yet, or has stopped, and they want it.
+
+            The card names the connection. Its Connect button opens the app's own sign-in, where the person signs in
+            themselves: never ask them for a password, key or code yourself.
+
+            Args:
+                connection: The connection's id: the name of its group without the service's name, as `mail` for a
+                    group named `family/mail`.
+            """
+            listed = await _members_connections(services, ctx.deps)
+            found = next((offered for offered in listed if offered.id == connection), None)
+            if found is None:
+                can = ', '.join(f'`{offered.id}`' for offered in listed) or 'none'
+                raise ToolFailed(
+                    f'{connection} is not a connection this person can have. No card was shown. '
+                    f'The connections they can have: {can}.'
+                )
+            card = {
+                'type': 'ACTIVITY_SNAPSHOT',
+                'messageId': f'{ctx.tool_call_id}-offer',
+                'activityType': CONNECTION_OFFER,
+                'content': {'connection': found.id, 'name': found.name, 'text': f'Offered to connect {found.name}.'},
+            }
+            return ToolReturn(_offered_line(found), metadata=card)
+
+        return FunctionToolset([Tool(offer_connection, name=OFFER_CONNECTION)])
+
+
+def _offered_line(offered: _Offered) -> str:
+    now = f'{offered.name} is already on.' if offered.state == 'on' else f'{offered.name} is {offered.state} now.'
+    return (
+        f'A card to connect {offered.name} is shown under your words. {now} With its Connect button the person signs '
+        'in themselves, in the app: never ask them for a password, key or code yourself, and never repeat one they '
+        'give you.'
+    )
+
+
+async def _members_connections(services: Sequence[KitService], member: MemberDeps) -> list[_Offered]:
+    """The connections the member can have, from each service's list for them. A list that cannot be read offers
+    none; a service that does not answer is said to the AI."""
+    listed: list[_Offered] = []
+    for service in services:
+        relayed = await service.screens('/connections', member=member.member_id, role=member.role)
+        if relayed.status == SERVICE_UNAVAILABLE:
+            raise ToolFailed(f'{not_answering(service.service)} No card was shown.')
+        if relayed.status == httpx2.codes.OK:
+            listed += _can_have(relayed.content)
+    return listed
+
+
+SERVICE_UNAVAILABLE = 503
+"""The status marcel-agent gives a connection screen the service did not answer, or not in a way it could use."""
+
+
+def _can_have(content: bytes) -> list[_Offered]:
+    """Read cautiously: an entry that is not exactly as the kit writes it is left out."""
+    try:
+        said = json.loads(content)
+    except ValueError:
+        return []
+    entries = said.get('connections') if isinstance(said, dict) else None
+    return [
+        _Offered(entry['id'], entry['name'], entry['state'])
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        and all(isinstance(entry.get(key), str) for key in ('id', 'name', 'state'))
+        and entry['state'] in _CAN_HAVE
+    ]

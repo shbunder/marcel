@@ -16,6 +16,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case toolResult(id: String)
     /// A job was added or cancelled: the line the backend wrote for it, never Marcel's words (JOB-3).
     case jobLine(text: String)
+    /// Marcel offers one of the member's connections, as the backend wrote it (MAR-8).
+    case connectionOffer(ConnectionOffer)
     /// The turn is over. `interrupts` holds what Marcel asks the member's yes for, each as its card (MAR-10); empty
     /// when it simply finished.
     case runFinished(interrupts: [Approval])
@@ -58,6 +60,10 @@ public enum AGUIEvent: Equatable, Sendable {
         case "ACTIVITY_SNAPSHOT" where text("activityType") == "job_change":
             guard let line = (object["content"] as? [String: Any])?["text"] as? String else { return .other(type: type) }
             return .jobLine(text: line)
+        case "ACTIVITY_SNAPSHOT" where text("activityType") == ConnectionOffer.activity:
+            guard let content = object["content"] as? [String: Any], let offer = ConnectionOffer(json: content)
+            else { return .other(type: type) }
+            return .connectionOffer(offer)
         default: return .other(type: type)
         }
     }
@@ -113,6 +119,8 @@ public struct Reply: Equatable, Sendable {
     public private(set) var steps: [Step] = []
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     public private(set) var jobLines: [String] = []
+    /// The connections Marcel offered in this reply, each a card (MAR-8).
+    public private(set) var offers: [ConnectionOffer] = []
     /// What Marcel asks the member's yes for, once the turn ended asking (MAR-10).
     public private(set) var approvals: [Approval] = []
     /// Nil until the turn is over.
@@ -137,6 +145,7 @@ public struct Reply: Equatable, Sendable {
             if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].arguments += delta }
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
         case .jobLine(let line): jobLines.append(line)
+        case .connectionOffer(let offer): offers.append(offer)
         case .runFinished(let interrupts):
             approvals = interrupts
             outcome = interrupts.isEmpty ? .finished : .needsApproval
@@ -176,5 +185,5 @@ public struct Reply: Equatable, Sendable {
     public var isUsingATool: Bool { steps.contains { !$0.done } && outcome == nil }
 
     /// True once there is something to show for it.
-    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty || !approvals.isEmpty }
+    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty || !approvals.isEmpty || !offers.isEmpty }
 }
