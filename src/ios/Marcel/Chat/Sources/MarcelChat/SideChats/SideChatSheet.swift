@@ -44,7 +44,7 @@ struct SideChatSheet: View {
             .padding(.horizontal, PixelMetrics.steps(2))
             .padding(.top, PixelMetrics.steps(2))
 
-            ConversationView(model: model, typing: $typing, attaches: false, answers: SideAnswers(state: { sides.sendStates[$0.id] }, send: { row in
+            ConversationView(model: model, typing: $typing, attaches: false, answers: SideAnswers(state: { sides.sendState(of: $0, in: chat) }, send: { row in
                 Task { await sides.sendAnswer(row, from: chat) }
             }))
         }

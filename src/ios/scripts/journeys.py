@@ -616,7 +616,8 @@ class Tester:
         """Flicks up, animated by momentum, until the words rest at the same place twice, half a second apart. Gives
         that place: the end of the conversation."""
         for _ in range(tries):
-            self.phone.axe("swipe", "--start-x", "201", "--start-y", "750", "--end-x", "201", "--end-y", "120",
+            # From above the message box and the bar under it (ADR-025), so the flick moves the list.
+            self.phone.axe("swipe", "--start-x", "201", "--start-y", "690", "--end-x", "201", "--end-y", "60",
                            "--duration", "0.12", "--delta", "10")
             self.phone.sleep(FLICK_SETTLES)
             first = self.rest_y(words)
@@ -910,10 +911,11 @@ def side_chat_delete_and_send(t: Tester) -> None:
     t.tap("Side chats")
     t.tap("Plan note")
     t.tap("Delete side chat")
-    t.gone("Plan note")
+    # Gone from the list, which is empty now. The note in the conversation under the sheet keeps its title.
+    t.see("No side chats yet")
     t.see("Side chat deleted")
     t.tap("Undo")
-    t.see("Plan note")
+    t.gone("No side chats yet")
     t.tap("Plan note")
     t.see("Heard 1. Last: Plan note")
     t.tap("Back to side chats")
@@ -933,7 +935,7 @@ def side_chat_delete_and_send(t: Tester) -> None:
     t.gone("Side chat deleted", timeout=20.0)
     t.restart()
     t.tap("Side chats")
-    t.gone("Plan note")
+    t.see("No side chats yet")
     # The note stays in the conversation, and opens nothing now.
     t.tap("Back to the conversation")
     t.see("From your side chat · Plan note")

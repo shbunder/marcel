@@ -216,11 +216,12 @@ final class SideChatsModelTests: XCTestCase {
         let row = ChatMessage(id: "m1", author: .marcel, text: "Use the blue plan.")
 
         await sides.sendAnswer(row, from: chat)
-        XCTAssertEqual(sides.sendStates["m1"], .failed(TransportError.unreachable.sentence(assistant: Assistant.marcel.name)))
+        XCTAssertEqual(sides.sendState(of: row, in: chat),
+                       .failed(TransportError.unreachable.sentence(assistant: Assistant.marcel.name)))
 
         await sides.sendAnswer(row, from: chat)
 
-        XCTAssertEqual(sides.sendStates["m1"], .sent)
+        XCTAssertEqual(sides.sendState(of: row, in: chat), .sent)
         XCTAssertEqual(client.sent.map(\.text), ["Use the blue plan."], "Try again finds it there and does not send it twice")
     }
 
@@ -242,7 +243,19 @@ final class SideChatsModelTests: XCTestCase {
         await sides.sendAnswer(row, from: chat)
 
         XCTAssertEqual(client.sent.count, 1)
-        XCTAssertEqual(sides.sendStates["m1"], .sent)
+        XCTAssertEqual(sides.sendState(of: row, in: chat), .sent)
+    }
+
+    /// The side chat loads again after a broken connection, and its answer comes back as a row with another id: it is
+    /// still the answer that was sent, and says so (SIDE-1b).
+    func testASentAnswerStaysSentWhenItsRowComesBackWithAnotherId() async {
+        let chat = SideChat(id: "a", title: nil)
+        await sides.sendAnswer(ChatMessage(id: "streamed", author: .marcel, text: "Done."), from: chat)
+
+        let loadedAgain = ChatMessage(id: "from-history", author: .marcel, text: "Done.")
+        XCTAssertEqual(sides.sendState(of: loadedAgain, in: chat), .sent)
+        XCTAssertNil(sides.sendState(of: loadedAgain, in: SideChat(id: "b", title: nil)), "another side chat's answer")
+        XCTAssertNil(sides.sendState(of: ChatMessage(id: "x", author: .marcel, text: "Other."), in: chat))
     }
 
     func testWhatIsSaidInASideChatDoesNotAppearInTheMainConversation() async throws {

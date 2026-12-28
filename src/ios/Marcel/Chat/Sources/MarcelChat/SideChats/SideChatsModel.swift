@@ -27,8 +27,9 @@ public final class SideChatsModel {
     public private(set) var pendingDeletion: SideChat?
     /// Where the pending side chat stood in the list, so "Undo" puts it back there.
     @ObservationIgnored private var pendingIndex = 0
-    /// How each answer sent to the conversation stands, by the id of its row.
-    public private(set) var sendStates: [String: NoteSend] = [:]
+    /// How each answer sent to the conversation stands, by its side chat and its words: a side chat loaded again (after a
+    /// broken connection) gives its rows other ids, and the backend knows a sent answer by its words too.
+    private var sendStates: [String: NoteSend] = [:]
     /// Told when an answer is in the main conversation, so that it loads again and shows the note.
     public var answerSent: () -> Void = {}
 
@@ -95,19 +96,27 @@ public final class SideChatsModel {
     /// Sends an answer of a side chat to the main conversation, once. Before it is sent again (after a lost reply, or
     /// "Try again") the main conversation is asked whether it already came, so it is never there twice.
     public func sendAnswer(_ row: ChatMessage, from chat: SideChat) async {
-        if sendStates[row.id] == .sending || sendStates[row.id] == .sent { return }
-        sendStates[row.id] = .sending
+        let key = Self.key(row, chat)
+        if sendStates[key] == .sending || sendStates[key] == .sent { return }
+        sendStates[key] = .sending
         do {
             let there = try await client.sentToConversation(from: chat.id)
             if !there.contains(row.text) {
                 try await client.sendToConversation(row.text, from: chat.id)
             }
-            sendStates[row.id] = .sent
+            sendStates[key] = .sent
             answerSent()
         } catch {
-            sendStates[row.id] = .failed(sentence(error))
+            sendStates[key] = .failed(sentence(error))
         }
     }
+
+    /// Where sending this answer of the side chat to the conversation stands; nil when it was not asked.
+    public func sendState(of row: ChatMessage, in chat: SideChat) -> NoteSend? {
+        sendStates[Self.key(row, chat)]
+    }
+
+    private static func key(_ row: ChatMessage, _ chat: SideChat) -> String { chat.id + "\n" + row.text }
 
     /// Loads the list. A failure keeps the list as it was and says why.
     public func reload() async {
