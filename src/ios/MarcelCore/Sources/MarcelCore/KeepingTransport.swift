@@ -84,13 +84,13 @@ public actor KeepingTransport: ChatTransport {
 
     /// The copy without what left the conversation since `known`. When that cannot be asked, the copy is dropped and
     /// filled again from the newest page, so what did arrive is shown meanwhile (MAR-298). Not when the phone is
-    /// signed out or the load was let go of: then the load fails as it is.
+    /// signed out, its Keychain could not be read, or the load was let go of: then the load fails as it is.
     private func withoutChanges(after known: ConversationMark) async throws -> ConversationCopy? {
         do {
             return copy?.without(try await server.changes(after: known))
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-                || (error as? TransportError) == .signedOut { throw error }
+                || [.signedOut, .tokenUnreadable].contains(error as? TransportError) { throw error }
             return nil
         }
     }

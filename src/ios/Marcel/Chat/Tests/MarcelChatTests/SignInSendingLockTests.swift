@@ -35,6 +35,10 @@ final class SignInSendingLockTests: XCTestCase {
             try await hand.switchOff(id, forget: forget)
         }
 
+        func change(_ id: String, list: String, _ change: EntryChange) async throws -> Connection {
+            try await hand.change(id, list: list, change)
+        }
+
         /// Lets the held sign-in finish, if one is waiting.
         func letItFinish() {
             let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in

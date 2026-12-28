@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<!-- "Ask Marcel" in the share sheet (MAR-233): a share extension inside the app. It shows for words, a web link,
-	     and up to five photos or PDFs: what the message box takes. -->
+	     and photos or PDFs: what the message box takes. -->
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

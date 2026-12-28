@@ -25,6 +25,12 @@ final class WelcomeSnapshotTests: XCTestCase {
                         variants: [.light, .dark], padding: 0)
     }
 
+    /// After Marcel's server refused this phone (MAR-205): the welcome screen says why.
+    func testTheWelcomeScreenAfterARefusal() {
+        Snapshot.assert(WelcomeView(note: WelcomeView.noLongerConnected) { _ in }.environment(\.welcomeStill, true),
+                        named: "WelcomeNoLongerConnected", variants: [.light, .dark], padding: 0)
+    }
+
     func testTheLock() {
         let lock = AppLock(authenticator: FakeAuthenticator(), now: { 0 },
                            defaults: UserDefaults(suiteName: "welcome-lock-snapshot")!)

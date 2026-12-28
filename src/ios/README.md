@@ -148,7 +148,7 @@ message box, keyboard up, after anything already typed there. Nothing is sent by
 and taps send.
 
 **"Ask Marcel" in the share sheet (MAR-233).** A share extension, `MarcelShareExtension` (`Marcel/ShareExtension`), for
-words, a web link, and up to five photos or PDFs, from Safari, Photos, Files or any app that shares them. The share
+words, a web link, and photos or PDFs, from Safari, Photos, Files or any app that shares them. The share
 sheet shows it in its row of apps with the app's icon and name, "Marcel"; its own name is "Ask Marcel". It shows nothing of its
 own: it leaves what was shared in the `ShareTray` (MarcelCore), a folder in the App Group `group.com.shbunder.marcel`,
 one file a share and nothing else, and opens the app with `marcel://share`. The app takes the tray when the conversation
@@ -257,12 +257,14 @@ away. A phone without a passcode is never locked.
 
 ## How the app talks to the backend
 
-All of it is in `MarcelCore`, with URLSession only.
+All of it is in `MarcelCore`, with URLSession only. Every client uses an ephemeral session: nothing of a request or an
+answer goes to a cache on disk, and the backend answers `GET /conversation` with `Cache-Control: no-store` (MAR-205).
 
 - **Pairing.** `POST <backend>/pair` with the code after the `#`. The token that comes back goes to the Keychain;
   the backend's address, the time of pairing and the member's assistant (`assistant: {name, tone, avatar}`) go to the app's
-  settings. A backend that does not send `assistant` means Marcel. A used or old link shows "This link no
-  longer works. Ask for a new one."
+  settings, with the member's id (`member.id`). A backend that does not send `assistant` means Marcel. A used or old
+  link shows "This link no longer works. Ask for a new one." The camera tries a code once while it is held in front
+  of it; after a try that did not work, the same code is tried again once it was out of sight for a moment.
 - **One token, one home server.** Every request takes its token from its own pairing (`Pairing` makes everything that
   sends one). Once the phone is disconnected or paired again, what was made for the earlier pairing gets no token and
   sends nothing, so a token never reaches another home server than its own.
@@ -282,8 +284,13 @@ All of it is in `MarcelCore`, with URLSession only.
   after the next message Marcel answered, so the earlier conversation is never left out. It tries at the same pace after
   a message that found the home server out of reach, so "out of reach" goes away by itself; the message waits for "Try
   again". What is on screen stays,
-  with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. A phone the
-  backend no longer knows (401) is not tried again. An app opened while the home server is out of reach shows the
+  with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. The error
+  page of the tunnel in front of the home server (502, 504, 520 to 530, and a 503 that is not JSON) counts as out of
+  reach everywhere, with no error number; marcel-agent's own 503 is JSON and keeps its meaning (MAR-205). A Keychain
+  that cannot give the token just now (the phone is locked) counts as out of reach too: the phone stays paired and asks
+  again. A phone the backend no longer knows (401) is not tried again: the pairing and the copy of the conversation
+  go, and the welcome screen says "This phone is no longer connected to Marcel. Ask for a new link to connect it
+  again." An app opened while the home server is out of reach shows the
   phone's own copy of the conversation, which the next bullet describes.
 - **The phone's copy of the conversation (MAR-141, ADR-026).** Each paired member's phone keeps the whole
   conversation, as the app shows it, in one file: `Conversation/conversation.json` in the app's Application Support.
@@ -324,8 +331,11 @@ All of it is in `MarcelCore`, with URLSession only.
   earlier message) leaves the conversation and is kept on the phone, in the app's settings. Under it, on Marcel's
   side: "That didn't work. Your message is kept on this phone, so you can try again.", a "What happened" that shows
   the backend's own sentence, "Try again" and "Dismiss". At the daily spending limit (code `daily_limit`) the
-  backend's sentence shows instead, without "Try again". It survives a restart. Disconnecting the phone forgets it,
-  and pairing starts with none.
+  backend's sentence shows instead, without "Try again", until the time the backend gives (`tryAgainAt`: midnight in the
+  family's time zone; the phone's own midnight from a backend that does not say). From then on "Try again" is there,
+  with the backend's sentence behind "What happened". It survives a restart. Disconnecting the phone forgets it. After
+  a refusal (401) it stays, marked as the member's (home server and member id): the same member pairing again gets it
+  back, and anyone else pairing on the phone removes it unseen (MAR-205).
 - **Closing the app while a message is being sent.** The message is kept on the phone from before the first try. When
   the app opens again, it shows as above until the backend says otherwise. Each message goes out under an id of its
   own, also used as the turn's run id, and the backend keeps it in the conversation under that id. So the phone lets
@@ -359,6 +369,15 @@ All of it is in `MarcelCore`, with URLSession only.
   network is "out of reach"; 401 sends the phone back to the welcome screen. The answer is read tolerantly: a missing
   optional part gets a default, an entry without an id is left out, and a secret flag that cannot be read counts as
   secret. These requests use a session that writes nothing to disk.
+- **A connection's lists** (KIT-12c), such as the calendars a member subscribes to by link: the connection's screen
+  shows a card per list with the entries' names, and opens the list's screen (`EntryListScreens.swift`,
+  `EntryList.swift`): each entry's name and its value shortened ("calendar.example/work.ics"), or "Kept locked" for a
+  secret list, and "Add a calendar", named after the list. Adding sends `POST
+  /connections/<id>/lists/<list>/entries` with `{"name", "value"}`; an entry's screen renames (`.../<entry>/rename`
+  with `{"name"}`) and removes (`.../<entry>/remove` with `{}`, after asking). 422 shows the connection's own reason
+  in the amber box and keeps what was typed. A value is shown only there, to the member whose entry it is; it is not
+  logged. The decoding and the requests are tested against answers recorded from the kit
+  (`MarcelCoreTests/Fixtures/calendars*.json`).
 - **A question** (Marcel wants to do something that needs your yes, MAR-10) is a card under what Marcel said
   (`ApprovalCard.swift`): the question in the connection's own words, each value Marcel chose in quotes and in its own
   colour, the whole content below it (the mail's text, the event's times), and the connection's yes word ("Send") or
@@ -404,8 +423,8 @@ accepted only for a backend on the same machine.
 |---|---|---|
 | PixelKit | 53 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 43 | The fifteen ready-made animals as pictures (light and dark, standing and hopping), the rules every avatar keeps, reading a recipe (broken ones give the stand-in), an avatar in words, the live avatar on a screen, animation timing and states |
-| MarcelCore | 315 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far and its older pages (`before`), the phone's own copy of it (filling, what changed, a restore, another pairing, a damaged file, the file protection), reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts) and the three connection requests, the live stream of changes (numbers read, a refused token, out of reach) |
-| MarcelChat | 396 | Opening on the phone's copy, what another phone said showing by itself (and the reader staying in place), the live stream closed in the background and opened again after a drop, out of reach in plain words, iOS's question about notifications only after the first answer and never in the way, sending, where the conversation stands as it grows (follows new words at the bottom, stays put further up), scrolling long and many answers, plain or with headings, lists and tables, without freezing (a screen that stands still for 20 s ends the run), scrolling up to the very first message page by page, the reader staying in place, a failed page tried again, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word, the sheet and a connection's page at every text size; the member's own long message whole, inside the margins and its end in view at every text size on the smallest iPhone, also when the size changes while the conversation is open; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them; a reply as VoiceOver reads it (each table row once, a heading only the heading, each link an action of its own sentence); Copy and Share on a message and an answer: the text they take, their VoiceOver actions, none while an answer is arriving |
+| MarcelCore | 338 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far and its older pages (`before`), the phone's own copy of it (filling, what changed, a restore, another pairing, a damaged file, the file protection), reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts, a connection's lists as the kit answers them) and the connection requests, adding, renaming and removing a list's entries included, the live stream of changes (numbers read, a refused token, out of reach) |
+| MarcelChat | 436 | Opening on the phone's copy, what another phone said showing by itself (and the reader staying in place), the live stream closed in the background and opened again after a drop, out of reach in plain words, iOS's question about notifications only after the first answer and never in the way, sending, where the conversation stands as it grows (follows new words at the bottom, stays put further up), scrolling long and many answers, plain or with headings, lists and tables, without freezing (a screen that stands still for 20 s ends the run), scrolling up to the very first message page by page, the reader staying in place, a failed page tried again, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; a connection's lists (KIT-12c): the entries with their links, adding, a refused link, renaming, removing, and their look; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word, the sheet and a connection's page at every text size; the member's own long message whole, inside the margins and its end in view at every text size on the smallest iPhone, also when the size changes while the conversation is open; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them; a reply as VoiceOver reads it (each table row once, a heading only the heading, each link an action of its own sentence); Copy and Share on a message and an answer: the text they take, their VoiceOver actions, none while an answer is arriving |
 | MarcelWelcome | 29 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste at once, type, back, a refused link, copied text that is no link never shown), what VoiceOver reads for the link field, the "No camera here" note at every text size, every button and field of each step reached and tapped at every text size on the smallest iPhone (also with the keyboard up), and the look of each welcome step and the lock screen |
 | MarcelWidget | 10 | The home-screen widget: the assistant's name and avatar, a phone without a card, a rename and a new look, the bubble colour behind it and words that read well on it, a tap that opens the conversation, a long name in its box, and its look light and dark |
 

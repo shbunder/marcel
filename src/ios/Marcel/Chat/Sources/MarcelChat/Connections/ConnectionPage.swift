@@ -22,7 +22,16 @@ public struct ConnectionPage: Equatable, Sendable {
         public var value: String
     }
 
+    /// One of the connection's lists: its label, and the names of the member's entries. Opens the list's screen.
+    public struct ListLine: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var title: String
+        public var detail: String
+    }
+
     public enum Body: Equatable, Sendable {
+        /// Nothing to sign in to, only lists: the lists, then the lock sentence.
+        case lists(lock: String)
         /// "Signing in" with one row, the lock sentence, and for OAuth the note that it comes later.
         case off(signing: Line, lock: String, laterNote: String?)
         /// "Signed in with" the member's fields, and for the owner "Set up by you, for everyone".
@@ -34,6 +43,9 @@ public struct ConnectionPage: Equatable, Sendable {
         case notInThisVersion(String)
         /// Owner only, or not for children: listed, never opened.
         case notAvailable(String)
+
+        /// Whether the lists are the body itself, not shown under it.
+        var isLists: Bool { if case .lists = self { true } else { false } }
     }
 
     public struct Button: Equatable, Sendable {
@@ -55,8 +67,12 @@ public struct ConnectionPage: Equatable, Sendable {
     public var subtitle: String
     public var tools: [ToolRow]
     public var body: Body
+    /// The member's lists, each opening its own screen. Empty for a connection that is not open to the member.
+    public var lists: [ListLine]
     /// Top to bottom. For a connection that is on, side by side.
     public var buttons: [Button]
+
+    public static let listLock = "What you add goes straight to your family's Marcel at home. The AI never sees it."
 
     public static let lock = "Your sign-in goes straight to your family's Marcel at home and is kept locked there. "
         + "The AI never sees it."
@@ -71,12 +87,20 @@ public struct ConnectionPage: Equatable, Sendable {
         tools = connection.reads.map { ToolRow(summary: $0.summary, how: "Without asking") }
             + connection.writes.map { ToolRow(summary: $0.summary, how: "Asks you first") }
         buttons = []
+        lists = connection.lists.map {
+            ListLine(id: $0.id, title: $0.label, detail: $0.entries.isEmpty ? "None yet" : Self.joined($0.entries.map(\.name)))
+        }
+        if [.ownerOnly, .notForChildren, .waitingForOwner].contains(connection.state) { lists = [] }
 
         guard connection.isUnderstood else {
+            lists = []
             body = .notInThisVersion("This version of the app cannot switch it on yet.")
             return
         }
+        let onlyLists = connection.signIn.kind == .none && !lists.isEmpty
         switch connection.state {
+        case .on where onlyLists, .off where onlyLists:
+            body = .lists(lock: Self.listLock)
         case .off where connection.signIn.kind == .oauth:
             body = .off(signing: Line(title: "At \(name) itself",
                                       detail: "In a secure window. \(assistant) never sees your password"),
