@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic_ai import ApprovalRequired, RunContext
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import BinaryContent, ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.profiles import ModelProfile
@@ -102,15 +102,26 @@ class ScriptedModel:
         self.sent.append((info.instructions, list(messages)))
         self.offered.append({tool.name for tool in info.function_tools})
         return [
-            part.content
+            said
             for message in messages
             if isinstance(message, ModelRequest)
             for part in message.parts
             # Only what the member typed. Marcel's own memory excerpt also arrives as user text, marked <system>.
-            if type(part) is UserPromptPart
-            and isinstance(part.content, str)
-            and not part.content.startswith('<system>')
+            if type(part) is UserPromptPart and (said := _said(part)) is not None and not said.startswith('<system>')
         ]
+
+
+def _said(part: UserPromptPart) -> str | None:
+    """What the member sent in one message: their words, then each photo or file they sent with it by its media type,
+    as `What is this? [image/jpeg]` (MAR-242). None when it holds neither."""
+    if isinstance(part.content, str):
+        return part.content
+    pieces = [
+        item if isinstance(item, str) else f'[{item.media_type}]'
+        for item in part.content
+        if isinstance(item, str | BinaryContent)
+    ]
+    return ' '.join(pieces) if pieces else None
 
 
 MAIN_MODEL = 'scripted-main'

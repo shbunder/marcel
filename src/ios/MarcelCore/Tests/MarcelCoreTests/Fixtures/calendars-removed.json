@@ -1,0 +1,37 @@
+{
+  "connection": {
+    "id": "ics_calendar",
+    "name": "Calendars",
+    "description": "Calendars you subscribe to with a link",
+    "for": "everyone",
+    "icon": "calendar",
+    "state": "on",
+    "stopped": null,
+    "reads": [],
+    "writes": [],
+    "signIn": {
+      "kind": "none"
+    },
+    "lists": [
+      {
+        "id": "calendars",
+        "label": "Calendars",
+        "help": "Calendars you subscribe to with a link",
+        "value": {
+          "label": "Link",
+          "help": "The .ics or webcal address of the calendar",
+          "example": null,
+          "link": null,
+          "secret": false
+        },
+        "entries": [
+          {
+            "id": "0d3b9a2fb237",
+            "name": "Club",
+            "value": "webcal://club.example/matches.ics"
+          }
+        ]
+      }
+    ]
+  }
+}

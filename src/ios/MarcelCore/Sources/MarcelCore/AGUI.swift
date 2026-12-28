@@ -83,7 +83,8 @@ public enum AGUIEvent: Equatable, Sendable {
     private static func asked(_ input: [String: Any]?) -> ChatMessage? {
         guard let last = (input?["messages"] as? [[String: Any]])?.last, last["role"] as? String == "user",
               let id = last["id"] as? String else { return nil }
-        return ChatMessage(id: id, author: .member, text: last["content"] as? String ?? "")
+        let content = MemberContent(last["content"], messageId: id)
+        return ChatMessage(id: id, author: .member, text: content.text, attachments: content.attachments)
     }
 }
 

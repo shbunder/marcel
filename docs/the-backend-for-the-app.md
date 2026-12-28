@@ -55,6 +55,34 @@ One continuous conversation per member, kept on the server. The phone is shown a
 - `latest`: the number of the newest change to the conversation and the entry it put in (`{"number": 0,
   "entry": null}` when there has been no change yet).
 
+### Photos and files
+
+A member's message can carry photos and files (MAR-242). In the `POST /agent` request, its `content` is then a list of
+AG-UI parts instead of a string: the words as a `text` part, first, and each photo as an `image` part or each file as
+a `document` part, with its bytes in the source:
+
+```json
+{"type": "image", "source": {"type": "data", "mimeType": "image/jpeg", "value": "<base64>"}}
+```
+
+- Marcel takes JPEG, PNG, GIF and WebP photos and PDF files, at most 5 MB each and 5 in one message. The kind is
+  checked by the file's first bytes, not only by `mimeType`. A source by `url` is refused.
+- One it does not take is refused before the turn begins, with one plain sentence in `detail`: `413` for a file over
+  5 MB or more than 5 in a message, `415` for another kind, `422` for bytes that cannot be read. Nothing is kept then.
+- Each one taken is kept in the member's `inbox/`, named by a checksum of its bytes (the same photo sent twice is kept
+  once), and goes to the model with the message. It is kept as long as the conversation, and goes into the nightly
+  backup with the member's folder.
+
+`GET /conversation` (also with `before` or `after`) gives such a part by its address, without its bytes:
+
+```json
+{"type": "image", "source": {"type": "url", "mimeType": "image/jpeg", "value": "/files/inbox/<checksum>.jpg"}}
+```
+
+| Request | Answer |
+|---|---|
+| `GET /files/inbox/<name>` | The bytes of one photo or file of the member's own inbox, with its media type. It never changes, so the phone may keep it (`Cache-Control: private, immutable`). `404` for a name that is not in this member's inbox, also when it is in another member's |
+
 ### Marcel asks first
 
 A turn that needs the member's yes ends with AG-UI's interrupt (`RUN_FINISHED` with `outcome.type` `"interrupt"`).
@@ -206,8 +234,11 @@ other member, are untouched. A token the backend does not know gets `401`, as ev
 ## Errors
 
 - `401`: no token, or an unknown one. The app returns to pairing.
-- `413`: the request's body is over 4 MiB (4,194,304 bytes), on any address. It is refused without being read
-  whole. That is about what the largest model window holds, so a longer message could not be answered.
+- `413`: the request's body is over 40 MiB (41,943,040 bytes), on any address. It is refused without being read
+  whole. That is the words of the longest message the largest model window holds (about 4 MiB), with the five
+  largest photos or files a message may carry, written as base64. Also a photo or file over 5 MB, or more than five in
+  one message (see "Photos and files").
+- `415`: a photo or file of a kind Marcel does not take.
 - `404`, `409`, `422`: a missing thing, a request in the wrong state, or a body that does not fit. The
   `detail` (or `error`) is one sentence.
 - `503`: the connection service is out of reach or gave an answer that could not be used.

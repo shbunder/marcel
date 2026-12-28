@@ -249,7 +249,12 @@ def calendars_events(day: str, sign_in: SignIn) -> Events:
 ```
 
 - `sign_in.entries('calendars')` gives the member's entries. A `client` gets the same `SignIn`.
-- A `secret` value is kept encrypted and never sent back to the app.
+- A `secret` value is kept encrypted and never sent back to the app: the app shows "Kept locked" in place of it.
+  Without `secret`, the member sees each entry's value (a calendar's link) on their own list screen in the app; no
+  other member does.
+- In the app, the connection's screen leads to each list: the entries by name with their value, "Add a calendar"
+  (named after the list), and on an entry's screen, renaming and removing. To change a value, the member removes the
+  entry and adds it again.
 - The kit's README lists every rule and the requests the app sends.
 
 ### Work in the background
@@ -551,5 +556,3 @@ too; you can go to 0.5.0 in one step):
 - Ready-made connections such as weather, calendars and mail (story KIT-6). For now you write each
   connection yourself.
 - Asking a parent to approve a child's connection.
-- Changing a connection's lists from the Marcel app. The service takes the requests and
-  marcel-agent passes them on, but the app has no screen for them yet (story KIT-12c).
