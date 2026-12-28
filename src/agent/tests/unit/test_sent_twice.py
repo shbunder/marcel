@@ -317,8 +317,6 @@ def test_a_yes_whose_turn_took_too_long_after_the_mail_went_out_is_not_carried_o
     with start_marcel(
         Settings(model=settings.model, fallback_model='none', max_seconds_per_turn=ten_minutes)
     ) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         question = marcel.ask_marcel_to_send_a_mail('ann')
         # The mail goes out on the yes; the scripted reply after it stays mid-sentence, as the time-limit test does.
         marcel.model.hold()

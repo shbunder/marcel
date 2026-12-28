@@ -195,8 +195,6 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
     # only once Marcel's first words are out. Less than the standard limit, so a turn that kept to that one fails.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         marcel.say('ann', 'Hello')
         first_words = marcel.say_and_lose_the_connection('ann', 'This one never finishes', marcel_finishes=False)
         assert first_words == 'Heard 2. '

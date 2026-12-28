@@ -23,7 +23,7 @@ import httpx2
 import pytest
 
 from marcel_agent.live import Live
-from tests.support.app_driver import FAMILY, AppDriver, family_file, start_marcel
+from tests.support.app_driver import FAMILY, PATIENCE, AppDriver, family_file, start_marcel
 from tests.support.held_port import address_of, hold_a_port
 
 ANN_TOKEN = 'ann-app-token'
@@ -109,8 +109,6 @@ def _silence(phone: Phone, seconds: float) -> None:
 @pytest.fixture
 def marcel() -> Iterator[AppDriver]:
     with start_marcel() as driver:
-        # A connection stays open for longer than the five seconds every other request is given.
-        driver.patience.seconds = 60
         yield driver
 
 
@@ -210,7 +208,7 @@ def test_the_server_stops_without_waiting_for_open_phones() -> None:
     )
     try:
         address = address_of(held)
-        _wait_until_answering(address)
+        _wait_until_answering(address, server)
         with httpx2.stream('GET', f'{address}/conversation/changes', headers=ANN, timeout=30) as phone:
             ended = threading.Event()
 
@@ -246,9 +244,13 @@ def _the_image_arguments() -> list[str]:
     return arguments
 
 
-def _wait_until_answering(address: str) -> None:
-    deadline = time.monotonic() + WAIT_SECONDS * 4
+def _wait_until_answering(address: str, server: subprocess.Popen[bytes]) -> None:
+    """Until the server answers. On a busy machine its start can take long, so the limit only guards against a hang;
+    a server that has died fails at once."""
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
+        if (code := server.poll()) is not None:
+            raise AssertionError(f'the server stopped before it answered, with exit code {code}')
         with suppress(httpx2.HTTPError):
             if httpx2.get(f'{address}/health').status_code == 200:
                 return
