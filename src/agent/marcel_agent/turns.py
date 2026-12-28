@@ -28,6 +28,10 @@ _SIGN_OF_LIFE = ': still working\n\n'
 SEEN_WITHIN = 10.0
 
 
+def cannot_be_stopped() -> None:
+    """What stops a turn that cannot be stopped, such as a side chat's: nothing."""
+
+
 class Turn:
     """One turn's reply, kept piece by piece as it is produced, for whoever listens now or later."""
 
@@ -42,6 +46,8 @@ class Turn:
         when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
     ) -> None:
         self.media_type = media_type
+        # What ends the turn early when the member asks (MAR-259). Left as it is, a stop only waits for the end.
+        self.stopping: Callable[[], None] = cannot_be_stopped
         # The id the app gave the turn, which it names when it says it showed the turn's end.
         self.run_id = run_id
         # What a repeat of its request is known by (MAR-110); `Turns.start` adds the ids of the messages it answers.
@@ -89,6 +95,13 @@ class Turn:
     def seen(self) -> None:
         """The app has shown this turn's end: there is nothing to announce."""
         self._seen.set()
+
+    async def stop(self) -> None:
+        """End the turn early, as the member asked (MAR-259), and wait until it is over. The member saw where it
+        ended, so it is not announced."""
+        self.seen()
+        self.stopping()
+        await self.ended()
 
     def _tell_listeners(self) -> None:
         self._news.set()
@@ -175,3 +188,9 @@ class Turns:
         turn = self.latest(member_id)
         if turn is not None and turn.run_id == run_id:
             turn.seen()
+
+    async def stop(self, member_id: str) -> None:
+        """End this member's running turn early, and wait until it is over (MAR-259). Without one, nothing happens."""
+        turn = self.latest(member_id)
+        if turn is not None and turn.running:
+            await turn.stop()

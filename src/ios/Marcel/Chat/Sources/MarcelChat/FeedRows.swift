@@ -19,9 +19,9 @@ struct FeedRow: View {
         case .member: UserBubble(text: message.text, look: look)
         case .marcel:
             VStack(alignment: .leading, spacing: 12) {
-                if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty {
+                if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
                     MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
-                                isArriving: message.isArriving)
+                                stopped: message.stopped, isArriving: message.isArriving)
                 }
                 ForEach(message.approvals) { approval in
                     ApprovalCard(approval: approval, look: look, assistant: assistant,
@@ -64,6 +64,8 @@ struct MarcelReply: View {
     var work: Work?
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     var jobLines: [String]
+    /// The member stopped it while it was written (MAR-259).
+    var stopped = false
     /// True while more of the text is on its way.
     var isArriving = false
 
@@ -89,6 +91,8 @@ struct MarcelReply: View {
             }
             ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
             if let work, !work.steps.isEmpty { WorkLine(work: work) }
+            // The same small grey line as a job's: it is the app's word, not Marcel's.
+            if stopped { JobLine(text: ChatMessage.stoppedLine) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(MessageMenu(text: copied, sharing: $sharing))

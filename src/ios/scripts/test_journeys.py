@@ -249,6 +249,14 @@ class TheApp(Steps):
             ],
         )
 
+    def test_copying_puts_the_words_on_the_simulators_clipboard_as_they_are(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.copy("Tap Paste: https://x/pair#c 'quoted'")
+        self.assertEqual(
+            phone.actions(),
+            [["sh", "-c", f"printf %s 'Tap Paste: https://x/pair#c '\"'\"'quoted'\"'\"'' | xcrun simctl pbcopy {UDID}"]],
+        )
+
     def test_a_restart_keeps_it_installed(self):
         phone, tester = self.phone_and_tester(WELCOME)
         tester.restart()
@@ -828,10 +836,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheNineteen(unittest.TestCase):
-    def test_are_nineteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 19)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 19)
+class TheTwenty(unittest.TestCase):
+    def test_are_twenty_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 20)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 20)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

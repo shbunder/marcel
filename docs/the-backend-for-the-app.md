@@ -20,7 +20,7 @@ whose data is read: a request cannot name another member. The token is sent as `
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
 | `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed proofs with |
-| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app |
+| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, and gives the one line `MARCEL_GET_THE_APP` sets on how to get the app |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
 A pairing code is good for 24 hours and works once. It is made by the owner's command (see
@@ -39,6 +39,7 @@ One continuous conversation per member, kept on the server. The phone is shown a
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
 | `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
+| `POST /agent/stop` | Stops the member's running turn, and answers `204` once it is over. What Marcel wrote so far is kept, marked as stopped, and the model is asked for nothing more. When no turn runs, nothing happens. Only the member's own turn |
 
 `GET /conversation` answers with:
 
@@ -95,6 +96,11 @@ conversation ends with one line that says so: an `activity` message of type `job
 `text` (a job's own note also has `instruction`). While the conversation waits for the member's answer to a
 question, the line is only in the newest page (`GET /conversation` without `after`), and gets its place in the
 conversation later, under another id. The phone is told when the app loads neither within half a minute.
+
+A turn the member stopped (`POST /agent/stop`) ends its stream with `RUN_FINISHED` whose `outcome` is AG-UI's own
+`{"type": "cancelled"}`, also for an app that does not say it speaks AG-UI 1.0. The member's message and what Marcel
+wrote of the answer stay in the conversation; in `GET /conversation` Marcel's words in that answer carry
+`"stopped": true`. The model goes on from it after the next message. A stopped reply is not announced on the phone.
 
 A turn that runs past its time limit (15 minutes unless the owner set another) is ended, and the stream
 says so. A member at the daily spending limit is stopped before the model is called. A turn that fails

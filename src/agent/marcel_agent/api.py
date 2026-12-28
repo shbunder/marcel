@@ -12,9 +12,9 @@ from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMe
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
-from pydantic_ai import UsageLimits
-from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord
-from pydantic_ai.exceptions import RunCancelled
+from pydantic_ai import CancellationToken, UsageLimits
+from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
+from pydantic_ai.exceptions import RunCancelled, RunTimedOut
 from pydantic_ai.models import Model
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -47,8 +47,9 @@ from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
 from marcel_agent.questions import Card, asked_in
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
+from marcel_agent.stopped import keep_what_was_written
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
-from marcel_agent.turns import SEEN_WITHIN, Turns
+from marcel_agent.turns import SEEN_WITHIN, Turns, cannot_be_stopped
 from marcel_agent.view_changes import Change
 
 LARGEST_BODY = 4 * 1024 * 1024
@@ -126,6 +127,8 @@ class Answering:
     look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
+    # The one line the pairing page shows on how to get the app (MARCEL_GET_THE_APP). Empty: no line.
+    get_the_app: str = field(default='', kw_only=True)
     # How long after a restart the app has to load the line about a turn that was cut off, before the phone is
     # told, and how often what could not be told is tried again; None: not on its own (BE-7).
     cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
@@ -197,7 +200,7 @@ def create_app(
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
     app.add_middleware(_SignInBeforeBody, family=family)
-    app.include_router(_without_a_token(family, proofs))
+    app.include_router(_without_a_token(family, proofs, answering.get_the_app))
     app.include_router(_own_assistant(family))
     app.include_router(_introduction(family, conversations, main_turns, services[0] if services else None))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -208,6 +211,7 @@ def create_app(
     app.state.live = live
     app.state.cut_off = cut_off
     app.include_router(_conversation(answering, family, conversations, main_turns, cut_off, services))
+    app.include_router(_stopping(family, main_turns))
     app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations, cut_off)
     app.include_router(_side_chats(conversations, side))
@@ -347,6 +351,20 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
     return door
 
 
+def _stopped_or_took_too_long(
+    store: ConversationStore, member_id: str
+) -> Callable[[RunCancelled], Coroutine[Any, Any, None]]:
+    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), whose turn keeps
+    what was written so far, or by its time limit."""
+
+    async def cut_short(cancelled: RunCancelled) -> None:
+        if isinstance(cancelled, RunTimedOut):
+            _took_too_long(cancelled)
+        await keep_what_was_written(store, member_id, cancelled)
+
+    return cut_short
+
+
 def _took_too_long(_: RunCancelled) -> None:
     """What the app is told when a turn is ended for running out of time.
 
@@ -358,7 +376,7 @@ def _took_too_long(_: RunCancelled) -> None:
     )
 
 
-def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
+def _without_a_token(family: FamilyFile, proofs: Proofs, get_the_app: str) -> APIRouter:
     """What answers a caller with no app token: the health check, pairing, and the public key."""
     door = APIRouter()
 
@@ -374,7 +392,7 @@ def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
     @door.get('/pair')
     async def pairing_link_in_a_browser() -> HTMLResponse:
         """What a member sees who taps the pairing link instead of pasting it in the app."""
-        return HTMLResponse(pairing_page.PAGE, headers=pairing_page.HEADERS)
+        return HTMLResponse(pairing_page.page(get_the_app), headers=pairing_page.HEADERS)
 
     @door.post('/pair')
     async def pair(request: _PairingRequest) -> dict[str, object]:
@@ -494,9 +512,11 @@ class _Conversation:
         response: StreamingResponse,
         *,
         when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
+        stop: Callable[[], None] = cannot_be_stopped,
     ) -> Response:
         """Start the turn that `response` would stream, and listen to it. One that was had before is not started
-        again (MAR-110): of the latest turn the reply there already is is given, any other is refused."""
+        again (MAR-110): of the latest turn the reply there already is is given, any other is refused. `stop` ends
+        it early (MAR-259)."""
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
@@ -535,6 +555,7 @@ class _Conversation:
             message_ids=frozenset({*new_ids, *asked}),
             when_unheard=when_unheard,
         )
+        turn.stopping = stop
         response.body_iterator = turn.follow()
         return response
 
@@ -763,13 +784,16 @@ def _conversation(
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
+        store = conversations.for_the_model(member.id)
+        # What the member's stop fires (MAR-259).
+        stopping = CancellationToken()
         response = await PlainAdapter.dispatch_request(
             request,
             agent=answering.agent,
             deps=_deps(member, sent_before, member.id),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
-            conversation_store=conversations.for_the_model(member.id),
+            conversation_store=store,
             conversation_scope=member.id,
             conversation_id=member.id,
             # The library's default cap counts requests over the whole conversation, which would
@@ -778,14 +802,20 @@ def _conversation(
             # A turn belongs to the server and outlives the connection, so nothing else ends one
             # that is stuck. And while it runs, the member cannot send another message.
             timeout=answering.max_seconds_per_turn,
-            on_cancel=_took_too_long,
+            cancellation_token=stopping,
+            on_cancel=_stopped_or_took_too_long(store, member.id),
         )
         if not isinstance(response, StreamingResponse):
             # The request was refused before a turn began; the answer says why.
             return response
         here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING, cut_off)
         # A reply that ends after the app hung up is announced on the phone (PUSH-1).
-        return await here.answer(request, response, when_unheard=lambda: _announce(cut_off.push, conversations, member))
+        return await here.answer(
+            request,
+            response,
+            when_unheard=lambda: _announce(cut_off.push, conversations, member),
+            stop=stopping.cancel,
+        )
 
     @door.post('/agent/seen', status_code=204)
     async def saw(seen: _Seen, credentials: _Credentials) -> Response:
@@ -839,6 +869,19 @@ def _conversation(
             cut_off.shown(member.id, waiting_too=False)
             return since
         return await _so_far(answering, cut_off, pages, member, limit=limit, before=before)
+
+    return door
+
+
+def _stopping(family: FamilyFile, turns: Turns) -> APIRouter:
+    door = APIRouter()
+
+    @door.post('/agent/stop', status_code=204)
+    async def stop(credentials: _Credentials) -> Response:
+        """Stops the member's running turn, and answers once it is over (MAR-259). What Marcel wrote so far is kept,
+        marked as stopped, and the model is asked for nothing more. When no turn runs, nothing happens."""
+        await turns.stop(_member_for(family, credentials).id)
+        return Response(status_code=204)
 
     return door
 

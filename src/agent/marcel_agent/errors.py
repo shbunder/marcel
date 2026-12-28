@@ -14,7 +14,7 @@ draws (`metadata.card`, questions.py): the connection's words with each value th
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent, RunAgentInput
+from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import NativeToolReturnPart, ToolCallPart
 from pydantic_ai.tools import DeferredToolApprovalResult, DeferredToolRequests, ToolApproved
@@ -123,6 +123,16 @@ class _PlainEventStream(AGUIEventStream):
         interrupts = [_asked(interrupt, calls.get(interrupt.tool_call_id or '')) for interrupt in outcome.interrupts]
         return outcome.model_copy(update={'interrupts': interrupts})
 
+    async def after_stream(self) -> AsyncIterator[BaseEvent]:
+        async for event in super().after_stream():
+            yield _as_stopped(event) if self.cancelled is not None else event
+
+
+def _as_stopped(event: BaseEvent) -> BaseEvent:
+    """The last event of a turn the member stopped (MAR-259), with AG-UI's own outcome for it. The library gives that
+    only to an app that says it speaks AG-UI 1.0; without it, a stopped turn would read as one that finished."""
+    return event.model_copy(update={'outcome': RunFinishedCancelledOutcome()})
+
 
 UNDECLARED = 'undeclared'
 """Where connections.py puts the question of a call that has none in its tool's own words. The app gets it as the
@@ -141,8 +151,8 @@ def _asked(interrupt: Interrupt, call: ToolCallPart | None) -> Interrupt:
 
 class PlainAdapter(AGUIAdapter):
     """The model library's AG-UI handling, except that errors reach the app in plain words, a
-    question in its tool's own words, a turn says first what it answers (MAR-103), and a search
-    result whose search the stream did not see is left out (LIB-1)."""
+    question in its tool's own words, a turn says first what it answers (MAR-103), a search
+    result whose search the stream did not see is left out (LIB-1), and a stopped turn says so (MAR-259)."""
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()

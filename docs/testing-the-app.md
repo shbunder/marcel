@@ -91,7 +91,7 @@ Every command exits with 0 when it worked and 1 when it did not, so a list of th
 ```sh
 hands() { python3 src/ios/scripts/hands.py "$@"; }
 hands launch --fresh -- -MarcelNoLock
-hands tap "Paste the link"
+hands tap "Type the link"
 hands tap "Link to your family's Marcel"   # the link field
 hands type "http://127.0.0.1:7466/pair#<code>"
 hands tap "Connect"
@@ -109,9 +109,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The nineteen fixed journeys
+## The twenty fixed journeys
 
-Nineteen journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Twenty journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -149,11 +149,11 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-17 of 19 journeys passed.
+18 of 20 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All nineteen take about thirteen minutes.
+journey failed. All twenty take about fourteen minutes.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -173,8 +173,8 @@ journey failed. All nineteen take about thirteen minutes.
 
 | # | Journey | Starts | Does | Must be on screen |
 |---|---|---|---|---|
-| 1 | first-answer | The app never installed | Paste the link, "Create your Marcel" as offered, say "Hello from the tester" | First Marcel's two lines, "Hi, I'm Marcel, your own assistant. …" with a pointer to Connections, then "Heard 1. Last: Hello from the tester" |
-| 2 | refused-links | The app never installed | Paste a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that starts with https://." |
+| 1 | first-answer | The app never installed | Copy a message with the link, tap Paste once, "Create your Marcel" as offered, say "Hello from the tester" | First Marcel's two lines, "Hi, I'm Marcel, your own assistant. …" with a pointer to Connections, then "Heard 1. Last: Hello from the tester" |
+| 2 | refused-links | The app never installed | Type a link with a made-up code, then a plain-http link to another machine | "This link no longer works. Ask for a new one." with the link still in the field, then "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that starts with https://." |
 | 3 | your-own-marcel | Just paired | Take one of the three other animals, name it Juno, choose Playful, open Settings | "Message Juno…" in the field and "Hi, I'm Juno, …" as the first message; Settings shows that animal, Juno and Playful |
 | 4 | comes-back | In the conversation | Say "Remember this", close and open the app, say "And this"; type "Not sent yet", go to the home screen, a job's note arrives, tap the icon | Both earlier lines, then "Heard 2. Last: And this"; after the icon the note "The bins go out tonight.", and "Not sent yet" still in the field |
 | 5 | out-of-reach | In the conversation | The home server goes out of reach; say "Are you there"; it comes back; tap "Try again" | "That didn't work. Your message is kept on this phone…" and "Can't reach Marcel at home…", which goes away by itself while the message stays, then "Heard 1. Last: Are you there" |

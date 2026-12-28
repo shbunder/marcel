@@ -1,10 +1,10 @@
-"""The nineteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The twenty fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all nineteen
+    python3 src/ios/scripts/journeys.py                  all twenty
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -20,6 +20,7 @@ import glob
 import os
 import re
 import shutil
+import shlex
 import signal
 import socket
 import subprocess
@@ -283,6 +284,11 @@ class Tester:
         self.phone.simctl("uninstall", self.phone.udid, hands.BUNDLE_ID)
         self.phone.simctl("install", self.phone.udid, hands.APP)
         self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS, *arguments)
+
+    def copy(self, text: str) -> None:
+        """Puts the words on the simulator's clipboard, as copying them in Messages does."""
+        udid = self.phone.udid
+        self.phone.run(["sh", "-c", f"printf %s {shlex.quote(text)} | xcrun simctl pbcopy {shlex.quote(udid)}"])
 
     def restart(self, *arguments: str) -> None:
         """The app closed and opened again, with these arguments."""
@@ -669,7 +675,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The nineteen journeys ------------------------------------------------------------------------------------------
+# --- The twenty journeys --------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -685,10 +691,9 @@ class Journey:
 def first_answer(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install()
-    t.tap("Paste the link")
-    t.tap("Link to your family's Marcel")
-    t.type(backend.pairing_link)
-    t.tap("Connect")
+    # The whole message is copied, as a newcomer does in Messages; one tap on the system's Paste pairs (MAR-209).
+    t.copy(f"Welcome to our Marcel! Open the app and tap Paste: {backend.pairing_link}")
+    t.tap("Paste")
     t.see("Step 1 of 3")
     t.tap("This is my Marcel")
     t.tap("Continue")
@@ -706,7 +711,7 @@ def refused_links(t: Tester) -> None:
     backend = t.start_backend()
     used = backend.pairing_link.rsplit("#", 1)[0] + "#made-up-code"
     t.fresh_install()
-    t.tap("Paste the link")
+    t.tap("Type the link")
     t.tap("Link to your family's Marcel")
     t.type(used)
     t.tap("Connect")
@@ -829,7 +834,7 @@ def disconnect(t: Tester) -> None:
     t.tap("Disconnect")
     t.see("Welcome to Marcel")
     t.restart()
-    t.see("Paste the link")
+    t.see("Type the link")
     t.not_see("Message to")
 
 
@@ -994,6 +999,34 @@ def left_during_an_answer(t: Tester) -> None:
     t.see("Heard 2. Last: Think about Saturday")
     t.gone("answering")
     t.see_once_above(question, answer)
+
+
+STOPPED = "You stopped this reply."
+"""The small line under a reply the member stopped (MAR-259)."""
+
+
+def stop_a_reply(t: Tester) -> None:
+    question = "You said: Tell me a long story"
+    t.paired()
+    assert t.backend is not None
+    t.backend.hold_answers(after=1)
+    t.send("Tell me a long story")
+    t.see("Heard 1.")
+    t.see("answering")
+    t.not_see("Send")
+    t.tap("Stop")
+    t.see(STOPPED)
+    t.gone("answering")
+    t.see("Send")
+    t.see_once_above(question, STOPPED)
+    t.backend.let_answers_go()
+    t.send("A short one then")
+    t.see("Heard 2. Last: A short one then")
+    t.not_see("Last: Tell me a long story")
+    t.restart()
+    t.see("Heard 2. Last: A short one then")
+    t.see_once_above(STOPPED, "You said: A short one then")
+    t.not_see("Last: Tell me a long story")
 
 
 MAY_IT_LOOK = "access your calendar?"
@@ -1245,13 +1278,13 @@ def asked_first(t: Tester) -> None:
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
-        'Paste the link, "Create your Marcel" as offered, say "Hello from the tester"',
+        'Copy a message with the link, tap Paste once, "Create your Marcel" as offered, say "Hello from the tester"',
         'First Marcel\'s two lines, "Hi, I\'m Marcel, your own assistant. …" with a pointer to Connections, then '
         '"Heard 1. Last: Hello from the tester"', first_answer,
     ),
     Journey(
         "refused-links", "A link that does not work is explained", "The app never installed",
-        "Paste a link with a made-up code, then a plain-http link to another machine",
+        "Type a link with a made-up code, then a plain-http link to another machine",
         '"This link no longer works. Ask for a new one." with the link still in the field, then "This link '
         'starts with http://, which is not safe. …"', refused_links,
     ),
@@ -1320,6 +1353,13 @@ JOURNEYS = [
         'Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open '
         "the app; half the answer comes; to the home screen and back; the rest comes",
         '"answering" and the message, once, every time; then the message above its answer', left_during_an_answer,
+    ),
+    Journey(
+        "stop-a-reply", "Stopping a reply while it is written", "Paired, in the conversation",
+        'Say "Tell me a long story" while the answer is held after its first words; tap "Stop"; say "A short one then"; '
+        "close and open the app",
+        f'Stop in place of Send while it answers; "Heard 1." with "{STOPPED}" under it, Send again, then "Heard 2. Last: '
+        'A short one then"; after opening again the stopped reply is still there, and never its rest', stop_a_reply,
     ),
     Journey(
         "phone-answer-lost", "The phone's own answer does not reach Marcel", "Paired, in the conversation",
@@ -1462,7 +1502,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all nineteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")
