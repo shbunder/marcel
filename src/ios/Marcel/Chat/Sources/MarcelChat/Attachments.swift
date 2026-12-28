@@ -230,6 +230,18 @@ enum AttachmentMaking {
         return drawn.jpegData(compressionQuality: quality)
     }
 
+    /// What a photo from the camera becomes: a JPEG, as a photo chosen from the library. Nil when it cannot be drawn.
+    static func camera(_ image: UIImage) -> Attachment? {
+        jpeg(image).map { Attachment(mediaType: "image/jpeg", data: $0) }
+    }
+
+    /// What a finished scan becomes: its pages, in order, as one PDF called "Scan". Nil for a scan without pages (the
+    /// member cancelled). One over 5 MB is still made: the message box refuses it in the backend's words, as any file.
+    static func scan(_ pages: [UIImage]) -> Attachment? {
+        guard !pages.isEmpty else { return nil }
+        return Attachment(mediaType: "application/pdf", data: pdf(pages: pages), name: "Scan")
+    }
+
     /// A scan's pages as one PDF, each page a JPEG of at most 1600 points on its long side: readable for the model,
     /// and ten pages stay well under 5 MB.
     static func pdf(pages: [UIImage]) -> Data {
@@ -353,18 +365,14 @@ struct AttachmentPickers: ViewModifier {
             .fullScreenCover(isPresented: shows(.camera)) {
                 CameraPicker { image in
                     source = nil
-                    if let image, let jpeg = AttachmentMaking.jpeg(image) {
-                        model.add(Attachment(mediaType: "image/jpeg", data: jpeg))
-                    }
+                    if let photo = image.flatMap(AttachmentMaking.camera) { model.add(photo) }
                 }
                 .ignoresSafeArea()
             }
             .fullScreenCover(isPresented: shows(.scanner)) {
                 DocumentScanner { pages in
                     source = nil
-                    guard !pages.isEmpty else { return }
-                    model.add(Attachment(mediaType: "application/pdf", data: AttachmentMaking.pdf(pages: pages),
-                                         name: "Scan"))
+                    if let scan = AttachmentMaking.scan(pages) { model.add(scan) }
                 }
                 .ignoresSafeArea()
             }
