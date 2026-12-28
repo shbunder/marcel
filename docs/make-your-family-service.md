@@ -20,7 +20,7 @@ The [kit's README](../src/kit/README.md) is the full reference.
 ## 1. Copy the template
 
 ```sh
-git clone --depth 1 --branch kit-0.4.0 https://github.com/shbunder/marcel /tmp/marcel
+git clone --depth 1 --branch kit-0.5.0 https://github.com/shbunder/marcel /tmp/marcel
 mkdir our-family && cp -R /tmp/marcel/src/kit/template/. our-family/
 cd our-family
 git init
@@ -33,7 +33,7 @@ What you get:
 | File | What it is |
 |---|---|
 | `service.py` | The service: two connectors to change or replace |
-| `notes.png`, `library.png` | Each connector's icon (from the kit version after 0.4.0) |
+| `notes.png`, `library.png` | Each connector's icon |
 | `tests/test_service.py` | Its tests: the kit's check on every tool, and calls through a real client |
 | `pyproject.toml` | The kit and any other library you need |
 | `settings.env` | Every setting, with a safe default. In git, so no secrets |
@@ -46,11 +46,11 @@ version (a git tag):
 
 ```toml
 [tool.uv.sources]
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.4.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.5.0" }
 ```
 
 To upgrade the kit, change the tag, run `uv lock` and run the tests. What this version asks of you is
-under [Moving up to kit-0.4.0](#moving-up-to-kit-040).
+under [Moving up to kit-0.5.0](#moving-up-to-kit-050).
 
 Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
 marcel-agent calls it by that name.
@@ -123,8 +123,7 @@ service = serve('our-family', notes, kit=1)  # every connector, in the order the
 
 - `for_` is `everyone`, `adults`, `owner` or `children-with-permission`. The kit rejects calls from
   anyone else without running the tool.
-- `png` is the connector's icon, a PNG file you keep beside its code. Every connector needs one from the
-  next kit version, the one after 0.4.0 (kit-0.4.0 does not know `png=` yet). Claude Code and other
+- `png` is the connector's icon, a PNG file you keep beside its code. Every connector needs one. Claude Code and other
   MCP clients get it as the standard MCP icon. A small square picture will do, such as 128 by 128
   pixels and a few kilobytes. Keep it small: newer clients get it whole with every answer. Draw your own, or use one whose licence allows
   it. Do not export Apple's SF Symbols: their licence limits where they may be used.
@@ -364,7 +363,7 @@ and the key, as below.
 
 ### A nightly backup
 
-The kit has a backup command (from the kit version after 0.4.0). It copies the service's data folder
+The kit has a backup command. It copies the service's data folder
 and its key into a folder named after the day: `<copies>/2026-12-24/data` and `<copies>/2026-12-24/key`.
 Both are readable by their own user only. A second copy on the same day replaces the first, and only
 the newest 14 days are kept (`--keep` changes that).
@@ -473,19 +472,39 @@ Only if you add a background task or a `Folder`:
   of the service's tools, or after opening the connections in the app. Until then the service does not
   know whose sign-in it holds.
 
-## Moving up to the next kit version
+## Moving up to kit-0.5.0
 
-Not released yet: kit-0.4.0 is the newest. From the version after it, every connector needs a PNG icon.
-When you move up:
+What is new:
 
-1. Put a PNG in each connector's own folder, beside its code, and name it in the declaration:
-   `png=Path(__file__).with_name('notes.png')`. Without one, the service does not start.
-2. Let the `Dockerfile` copy the pictures too. In the template's, that is `COPY service.py *.png ./`.
+- Every connector needs an icon, a PNG file named with `png=`. Without one, the service does not start.
+  Claude Code and other MCP clients get it. `icon=`, the SF Symbol the iPhone app shows, stays as it is.
+- A tool that reads only what is the member's own, such as their mail or calendar, can say so with
+  `own_source=True` (see [Declare a connector and its tools](#3-declare-a-connector-and-its-tools)). Marcel
+  then reads it without asking, also after outside content and in a job.
+- The kit has a backup command, `python -m marcel_kit.backup` (see [A nightly backup](#a-nightly-backup)).
+- When a call or a background task fails because the outside refused a sign-in, and the member has signed in
+  again meanwhile, the new sign-in stays on.
+- When one member's kept file cannot be read, the other members' background tasks still run. The server's log
+  names the file. A power cut can no longer leave an empty file in place of a good one.
+- A plain (not async) `switched_off` of a form no longer holds up other members' calls while it waits. It
+  now runs in a worker thread, as a plain `check` does since 0.4.0.
 
-`icon=`, the SF Symbol the iPhone app shows, stays as it is.
+What to do, for a service on 0.4.0 (on 0.2.0 or 0.3.0, read [Moving up to kit-0.4.0](#moving-up-to-kit-040)
+too; you can go to 0.5.0 in one step):
 
-That version also has the backup command, `python -m marcel_kit.backup` (see
-[A nightly backup](#a-nightly-backup)).
+1. Change the tag in `pyproject.toml` to `kit-0.5.0` and run `uv lock`.
+2. Put a PNG in each connector's own folder, beside its code, and name it in the declaration:
+   `png=Path(__file__).with_name('notes.png')`.
+3. Let git and the image take the pictures along. See that `.gitignore` and `.dockerignore` do not leave out
+   `*.png`, and that the `Dockerfile` copies them. In the template's, that is `COPY service.py *.png ./`.
+4. Add `own_source=True` to the tools that read only the member's own mail, calendar or notes. Never add it
+   to a tool that opens an address or searches a place the AI picks. A tool that does not say
+   `open_world=False` counts as reaching outside. Without `own_source=True`, Marcel asks before it uses such
+   a tool after another outside read, and a job cannot use it then.
+5. If a plain `switched_off` uses something that may only be used from one thread, such as an open SQLite
+   connection, open it inside the function.
+6. Run the tests, then start the service again with `docker compose up -d --build`. The members' sign-ins
+   and lists stay.
 
 ## What is not built yet
 
