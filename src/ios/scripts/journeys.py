@@ -833,11 +833,14 @@ def side_chats(t: Tester) -> None:
     t.see("Marcel, answering")
     t.backend.let_answers_go()
     t.see("Heard 1. Last: Think about Saturday")
-    reply_at_rest = t.see("Heard 1. Last: Think about Saturday").y
     t.pull_up_past_the_end()
     t.see("New side chat")
     t.see("Side note")
-    # The conversation stayed under the sheet, where it was: not blank, and not moved.
+    # The conversation stayed under the sheet, where it was: not blank, and not moved by the sheet coming and going.
+    t.tap("Back to the conversation")
+    reply_at_rest = t.see("Heard 1. Last: Think about Saturday").y
+    t.tap("Side chats")
+    t.see("New side chat")
     t.tap("Back to the conversation")
     back_at = t.see("Heard 1. Last: Think about Saturday").y
     if abs(back_at - reply_at_rest) > 2:

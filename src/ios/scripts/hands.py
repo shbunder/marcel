@@ -197,12 +197,14 @@ def in_front(elements: list[Element]) -> list[Element]:
 
 
 def by_name(elements: list[Element], words: str) -> Optional[Element]:
-    """The element called exactly this, or else the one element whose label or value contains it. With a sheet up, only
-    what is on the sheet, as VoiceOver reads it."""
+    """The element called exactly this (the last one, which is in front), or else the one element whose label or value
+    contains it. With a sheet up, only what is on the sheet, as VoiceOver reads it."""
     elements = in_front(elements)
     exact = [element for element in elements if element.called(words)]
     if exact:
-        return exact[0]
+        # The last of two with the same name: a sheet is listed after what it covers, also when the keyboard is up and
+        # iOS lists no "dismiss popup".
+        return exact[-1]
     containing = [element for element in elements if element.says(words)]
     return containing[0] if len(containing) == 1 else None
 

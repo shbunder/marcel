@@ -102,6 +102,11 @@ struct ConversationView: View {
                                   dismiss: { model.dismiss(message.id) })
                     }
                 }
+                // A tap on the plain text of a message, or beside it, puts the keyboard away too (BAR-1). A button or a link
+                // takes its own tap first, so it does what it did. On the rows, not the list: the list runs on under the
+                // message box, and there it took the tap on Send (SIDE-1b).
+                .contentShape(Rectangle())
+                .onTapGesture { if typing.wrappedValue { typing.wrappedValue = false } }
                 .feedRow(EdgeInsets(top: 0, leading: FeedMetrics.inset, bottom: FeedMetrics.spacing,
                                     trailing: FeedMetrics.inset))
                 Color.clear.frame(height: 1).id(Self.end).feedRow(EdgeInsets())
@@ -126,9 +131,6 @@ struct ConversationView: View {
             .simultaneousGesture(DragGesture().onEnded { drag in
                 if typing.wrappedValue, KeyboardDrag.closes(drag.translation) { typing.wrappedValue = false }
             })
-            // A tap on the plain text of a message, or beside it, puts the keyboard away too (BAR-1). A button or a link
-            // takes its own tap first, so it does what it did.
-            .onTapGesture { if typing.wrappedValue { typing.wrappedValue = false } }
             .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
                 // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
                 if abs(new.covered - old.covered) >= 1 {

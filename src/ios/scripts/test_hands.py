@@ -401,6 +401,16 @@ class Tap(OwnSimulator):
         hands_on(phone, "tap", field)
         self.assertEqual(phone.actions(), [["axe", "tap", "-x", "201", "-y", "802", "--udid", UDID]])
 
+    def test_takes_the_last_of_two_with_the_same_name_which_is_in_front(self):
+        # With the keyboard up, iOS lists no "dismiss popup": the sheet's elements come after what lies under it.
+        under_a_sheet = [node("Application", "Marcel", children=[
+            node("Button", "Send", frame=(340, 450, 44, 44)),
+            node("Button", "Send", frame=(340, 500, 44, 44)),
+        ])]
+        phone = Phone(under_a_sheet)
+        hands_on(phone, "tap", "Send")
+        self.assertEqual(phone.actions(), [["axe", "tap", "-x", "362", "-y", "522", "--udid", UDID]])
+
     def test_does_not_guess_between_two_labels_that_contain_the_words(self):
         phone = Phone(ALERT)
         _, err, code = hands_on(phone, "tap", "Al", "--timeout", "0")
