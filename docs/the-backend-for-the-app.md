@@ -171,6 +171,26 @@ checked first; the service gets a new signed proof for that member, never the ap
 - Any other status from the service, its own `401` included: `503` with a sentence saying the answer
   could not be used. Both are logged, without the body.
 
+### Marcel offers a connection
+
+Where the family has a connection service, Marcel has the tool `offer_connection` (MAR-8). It asks the service's
+`GET /connections` for the member, and offers the connection only when it is listed there as `on`, `off`, `stopped` or
+`waiting-for-owner`. Any other connection, one that is `owner-only` or `not-for-children`, one in a state this
+version does not know, or no answer, is refused: the AI is told so and no card is shown. A job running on its own
+does not have the tool.
+
+An offer comes to the app with the tool's result, as an AG-UI activity, and stays in the conversation the same way
+(an `activity` message in `GET /conversation`):
+
+```json
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "<call id>-offer", "activityType": "connection_offer",
+ "content": {"connection": "mail", "name": "Mail", "text": "Offered to connect Mail."}}
+```
+
+The app draws it as a card that names the connection. Its Connect button opens the app's own sign-in for it (the
+connection screens above), so the card never asks for a password; once the member's list says the connection is
+`on`, the card says so. `text` is for readers that do not know the card, such as the export.
+
 ## Push
 
 `PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives this phone's address for

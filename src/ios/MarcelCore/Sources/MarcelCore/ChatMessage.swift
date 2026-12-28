@@ -23,10 +23,12 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var approvals: [Approval]
     /// The member stopped this reply while it was being written: it is only what was written by then (MAR-259).
     public var stopped: Bool
+    /// The connections Marcel offered in this reply, each a card under its words (MAR-8).
+    public var offers: [ConnectionOffer]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
                 time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
-                stopped: Bool = false) {
+                stopped: Bool = false, offers: [ConnectionOffer] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -36,12 +38,15 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.jobLines = jobLines
         self.approvals = approvals
         self.stopped = stopped
+        self.offers = offers
     }
 
-    private enum CodingKeys: String, CodingKey { case id, author, text, isArriving, time, work, jobLines, approvals, stopped }
+    private enum CodingKeys: String, CodingKey {
+        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers
+    }
 
     /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
-    /// could be stopped has no `stopped`: none of its replies was.
+    /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8).
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -53,6 +58,7 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         jobLines = try values.decode([String].self, forKey: .jobLines)
         approvals = try values.decodeIfPresent([Approval].self, forKey: .approvals) ?? []
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+        offers = try values.decodeIfPresent([ConnectionOffer].self, forKey: .offers) ?? []
     }
 
     /// The small grey line under a reply the member stopped.

@@ -88,6 +88,41 @@ final class ReplyTests: XCTestCase {
         XCTAssertFalse(reply.hasContent)
     }
 
+    // MARK: A connection offered (MAR-8)
+
+    func testAConnectionMarcelOffersIsACardOfTheReply() {
+        let reply = Reply.reading([
+            #"data: {"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"offer_connection"}"#,
+            #"data: {"type":"TOOL_CALL_RESULT","toolCallId":"t1","content":"A card to connect Mail is shown."}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","messageId":"t1-offer","activityType":"connection_offer","#
+                + #""content":{"connection":"mail","name":"Mail","text":"Offered to connect Mail."}}"#,
+            #"data: {"type":"RUN_FINISHED","threadId":"x","runId":"r"}"#,
+        ])
+
+        XCTAssertEqual(reply.offers, [ConnectionOffer(connection: "mail", name: "Mail")])
+        XCTAssertEqual(reply.jobLines, [])
+        XCTAssertEqual(reply.outcome, .finished)
+    }
+
+    func testAnOfferAloneIsSomethingToShow() {
+        let reply = Reply.reading([
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":{"connection":"mail","name":"Mail"}}"#,
+        ])
+
+        XCTAssertTrue(reply.hasContent)
+    }
+
+    func testAnOfferWithoutItsConnectionOrNameIsLeftOut() {
+        let reply = Reply.reading([
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":{"name":"Mail"}}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":{"connection":"mail","name":""}}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":"mail"}"#,
+        ])
+
+        XCTAssertEqual(reply.offers, [])
+        XCTAssertFalse(reply.hasContent)
+    }
+
     func testWhileAToolRunsMarcelIsWorking() throws {
         let lines = try Self.lines("tool-step.sse")
         let upToTheCall = lines.prefix { !$0.contains("TOOL_CALL_RESULT") }

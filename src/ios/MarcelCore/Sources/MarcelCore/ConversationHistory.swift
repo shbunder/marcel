@@ -189,6 +189,9 @@ public enum ConversationHistory {
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
+            case "activity" where message.activityType == ConnectionOffer.activity:
+                // A connection Marcel offered in this reply, as the backend wrote it (MAR-8).
+                if let offer = message.offer { reply?.offers.append(offer) }
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -226,6 +229,8 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
+    /// The connections Marcel offered in this reply (MAR-8).
+    var offers: [ConnectionOffer] = []
     /// What Marcel asked the member's yes for in this reply (MAR-10).
     var approvals: [Approval] = []
     /// The member stopped this reply (MAR-259).
@@ -269,7 +274,7 @@ private struct ReplySoFar {
         }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: self.asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines, approvals: approvals, stopped: stopped)
+                           jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers)
     }
 }
 
@@ -295,6 +300,8 @@ private struct SoFar: Decodable {
         var activityType: String?
         /// An activity's content, such as what a job did.
         var note: Note?
+        /// An activity's content when it is a connection Marcel offered (MAR-8).
+        var offer: ConnectionOffer?
         /// Marcel's words in a reply the member stopped (MAR-259).
         var stopped: Bool
 
@@ -311,6 +318,7 @@ private struct SoFar: Decodable {
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
+            offer = try? values.decodeIfPresent(ConnectionOffer.self, forKey: .content)
             stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         }
     }

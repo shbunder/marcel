@@ -919,3 +919,25 @@ def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_s
     [note] = so_far
     assert note['activityType'] == 'task_note'
     assert (data_dir / 'tasks-told.json').exists()
+
+
+@pytest.mark.parametrize('with_a_service', [True, False])
+def test_marcel_can_offer_a_connection_only_where_the_family_has_a_connection_service(
+    data_dir: Path, with_a_service: bool
+) -> None:
+    offered: set[str] = set()
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        offered.update(tool.name for tool in info.function_tools)
+        yield 'ok'
+
+    # Nothing listens at this address: the service's own tools are left out, the offer is not (MAR-8).
+    kit = KitService('http://127.0.0.1:1/mcp', service='harry', proofs=Proofs.in_folder(data_dir))
+    services = [kit] if with_a_service else []
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[], services=services)
+    with backend.agent.override(model=FunctionModel(stream_function=reply)):
+        response = TestClient(backend.app).post('/agent', json=turn_body('Hello'), headers=ANN)
+
+    assert response.status_code == 200
+    assert offered
+    assert ('offer_connection' in offered) == with_a_service
