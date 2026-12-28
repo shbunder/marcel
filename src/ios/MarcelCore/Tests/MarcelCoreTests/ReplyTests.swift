@@ -132,6 +132,25 @@ final class ReplyTests: XCTestCase {
                        .runError(message: "Oops.", code: nil))
     }
 
+    /// MAR-259: recorded from a real marcel-agent, stopped after its first words.
+    func testAStoppedTurnEndsAsStoppedWithWhatWasWritten() throws {
+        let reply = Reply.reading(try Self.lines("stopped.sse"))
+
+        XCTAssertEqual(reply.outcome, .stopped)
+        XCTAssertEqual(reply.text, "Heard 1. ")
+        XCTAssertFalse(reply.isUsingATool)
+    }
+
+    /// A stopped turn with a question for the phone open asks the phone nothing: the question was stopped too.
+    func testAStoppedTurnAsksThePhoneNothing() {
+        var reply = Reply()
+        reply.apply(.toolStarted(id: "t1", name: "phone_location"))
+        reply.apply(.runStopped)
+
+        XCTAssertEqual(reply.questionsForThePhone, [])
+        XCTAssertEqual(reply.shownText, "")
+    }
+
     func testAStreamCutInTheMiddleHasNoOutcome() throws {
         let reply = Reply.reading(try Self.lines("cut-mid-reply.sse"))
 

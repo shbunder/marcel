@@ -11,7 +11,8 @@ import Observation
 ///   the home server out of reach (MAR-116).
 /// - It opens on the copy this phone keeps (MAR-141), so it can be read before the backend answers or without it.
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
-///   is arriving you can type the next message, but not send it.
+///   is arriving you can type the next message, but not send it. You can stop it instead (MAR-259): what was written
+///   stays, marked as stopped, and the next message can go.
 /// - A message Marcel did not answer leaves the conversation and is kept on the phone (`unsent`), with the reason,
 ///   until it is sent again or dismissed. The backend keeps nothing of a failed turn (ADR-015).
 /// - It is kept from before the first try (`sending`), so it is there when the app closes meanwhile (MAR-98). The phone
@@ -131,6 +132,9 @@ public final class ChatModel {
 
     public var canSend: Bool { !answering && !text.isEmpty }
 
+    /// Whether Stop stands in place of Send: while a reply is arriving (MAR-259).
+    public var canStop: Bool { answering }
+
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
 
@@ -168,6 +172,16 @@ public final class ChatModel {
         let text = text
         draft = ""
         return start(text)
+    }
+
+    /// Asks the backend to stop the reply that is arriving (MAR-259). The reply then ends as stopped, with what was
+    /// written so far, and the field can send again. The task it returns ends once the backend answered. Nil, and
+    /// nothing, while no reply is arriving.
+    @discardableResult
+    public func stop() -> Task<Void, Never>? {
+        guard canStop else { return nil }
+        let transport = transport
+        return Task { await transport.stopTurn() }
     }
 
     /// Sends an unsent message again; it leaves the unsent list. Nil while a reply is still arriving.
@@ -345,7 +359,8 @@ public final class ChatModel {
         let work = reply.steps.isEmpty
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
         let row = ChatMessage(id: id, author: .marcel, text: reply.shownText(assistant: assistantName),
-                              isArriving: !over, time: started, work: work, jobLines: reply.jobLines)
+                              isArriving: !over, time: started, work: work, jobLines: reply.jobLines,
+                              stopped: reply.outcome == .stopped)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 
@@ -374,6 +389,9 @@ public final class ChatModel {
         case .finished, .needsApproval:
             settled(id)
             answered()
+        case .stopped:
+            // The backend kept the message and what was written of its answer.
+            settled(id)
         case nil: break
         }
     }

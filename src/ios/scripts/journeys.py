@@ -1,10 +1,10 @@
-"""The eighteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The nineteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all eighteen
+    python3 src/ios/scripts/journeys.py                  all nineteen
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -654,7 +654,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The eighteen journeys ------------------------------------------------------------------------------------------
+# --- The nineteen journeys -----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -981,6 +981,34 @@ def left_during_an_answer(t: Tester) -> None:
     t.see_once_above(question, answer)
 
 
+STOPPED = "You stopped this reply."
+"""The small line under a reply the member stopped (MAR-259)."""
+
+
+def stop_a_reply(t: Tester) -> None:
+    question = "You said: Tell me a long story"
+    t.paired()
+    assert t.backend is not None
+    t.backend.hold_answers(after=1)
+    t.send("Tell me a long story")
+    t.see("Heard 1.")
+    t.see("answering")
+    t.not_see("Send")
+    t.tap("Stop")
+    t.see(STOPPED)
+    t.gone("answering")
+    t.see("Send")
+    t.see_once_above(question, STOPPED)
+    t.backend.let_answers_go()
+    t.send("A short one then")
+    t.see("Heard 2. Last: A short one then")
+    t.not_see("Last: Tell me a long story")
+    t.restart()
+    t.see("Heard 2. Last: A short one then")
+    t.see_once_above(STOPPED, "You said: A short one then")
+    t.not_see("Last: Tell me a long story")
+
+
 MAY_IT_LOOK = "access your calendar?"
 """What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
 
@@ -1247,6 +1275,13 @@ JOURNEYS = [
         '"answering" and the message, once, every time; then the message above its answer', left_during_an_answer,
     ),
     Journey(
+        "stop-a-reply", "Stopping a reply while it is written", "Paired, in the conversation",
+        'Say "Tell me a long story" while the answer is held after its first words; tap "Stop"; say "A short one then"; '
+        "close and open the app",
+        f'Stop in place of Send while it answers; "Heard 1." with "{STOPPED}" under it, Send again, then "Heard 2. Last: '
+        'A short one then"; after opening again the stopped reply is still there, and never its rest', stop_a_reply,
+    ),
+    Journey(
         "phone-answer-lost", "The phone's own answer does not reach Marcel", "Paired, in the conversation",
         'Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home '
         'server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks '
@@ -1377,7 +1412,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all eighteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all nineteen when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

@@ -272,6 +272,8 @@ public struct ChatComposerField<Accessory: View>: View {
     public var sendLabel: String
     /// False while nothing may be sent (a reply is still arriving); typing stays possible.
     public var sendEnabled: Bool
+    /// While set, a Stop button stands in place of Send, and does this: a reply is arriving that can be stopped.
+    public var stop: (() -> Void)?
     /// Above the field, on the strip: what goes with the next message.
     public var accessory: Accessory
     /// The member's own colours. When set, the composer is quiet (ADR-015): the plain background, no lines, the
@@ -282,8 +284,10 @@ public struct ChatComposerField<Accessory: View>: View {
 
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
-                look: MemberLook? = nil, send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
+                look: MemberLook? = nil, stop: (() -> Void)? = nil, send: @escaping () -> Void,
+                @ViewBuilder accessory: () -> Accessory) {
         self.look = look
+        self.stop = stop
         self.sendLabel = sendLabel
         self.sendEnabled = sendEnabled
         _text = text
@@ -314,13 +318,16 @@ public struct ChatComposerField<Accessory: View>: View {
     private var fieldFill: PixelColor { look == nil ? ChatPalette(scheme).well : Neutral.field(scheme) }
     private var fieldBorder: Color { look == nil ? ChatPalette(scheme).line.color : .clear }
 
+    /// Whether the round button can be tapped: to send, or to stop.
+    private var lit: Bool { canSend || stop != nil }
+
     private func sendFill(_ palette: ChatPalette) -> PixelColor {
-        guard canSend else { return look == nil ? palette.well : Neutral.field(scheme) }
+        guard lit else { return look == nil ? palette.well : Neutral.field(scheme) }
         return look?.button ?? ChatCardKind.done.label(in: palette)
     }
 
     private func sendInk(_ palette: ChatPalette) -> PixelColor {
-        guard canSend else { return look == nil ? palette.muted : Neutral.quiet(scheme) }
+        guard lit else { return look == nil ? palette.muted : Neutral.quiet(scheme) }
         return look?.buttonText ?? ChatCardKind.done.buttonText(in: palette)
     }
 
@@ -333,19 +340,19 @@ public struct ChatComposerField<Accessory: View>: View {
                 .background(fieldFill.color, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(fieldBorder, lineWidth: 1))
-            Button(action: send) {
-                Image(systemName: "arrow.up")
+            Button(action: stop ?? send) {
+                Image(systemName: stop == nil ? "arrow.up" : "stop.fill")
                     .font(.body.weight(.bold))
                     // It grows with the text until the circle is full.
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .foregroundStyle(sendInk(palette).color)
                     .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
                     .background(sendFill(palette).color, in: Circle())
-                    .overlay(Circle().strokeBorder(canSend ? Color.clear : fieldBorder, lineWidth: 1))
+                    .overlay(Circle().strokeBorder(lit ? Color.clear : fieldBorder, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .disabled(!canSend)
-            .accessibilityLabel(sendLabel)
+            .disabled(!lit)
+            .accessibilityLabel(stop == nil ? sendLabel : "Stop")
         }
     }
 
@@ -408,8 +415,9 @@ extension ChatComposerField where Accessory == EmptyView {
     /// A composer with nothing above the field.
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String = "Send", sendEnabled: Bool = true,
-                look: MemberLook? = nil, send: @escaping () -> Void) {
+                look: MemberLook? = nil, stop: (() -> Void)? = nil, send: @escaping () -> Void) {
         self.init(text: text, placeholder: placeholder, fieldLabel: fieldLabel, still: still, focused: focused,
-                  sendLabel: sendLabel, sendEnabled: sendEnabled, look: look, send: send, accessory: { EmptyView() })
+                  sendLabel: sendLabel, sendEnabled: sendEnabled, look: look, stop: stop, send: send,
+                  accessory: { EmptyView() })
     }
 }
