@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 from httpx2 import Response
 from pydantic_ai.capabilities import Toolset
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
 
-from marcel_agent.at_the_limit import ASKED, GO_ON, NOT_FINISHED, SAID_NO, WENT_ON
+from marcel_agent.at_the_limit import ASKED, GO_ON, NOT_FINISHED, SAID_NO, WENT_ON, stopped_at
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_UNSURE
 from tests.support.app_driver import (
@@ -39,9 +39,9 @@ class Work:
     """A long piece of work: the model asks for `look_up` with the next number until `steps` are done, then answers.
     Keeps every step that ran and every request made of the model."""
 
-    def __init__(self, steps: int = 10, *, tools: dict[int, str] | None = None) -> None:
+    def __init__(self, steps: int = 10, *, tools: dict[int, str | tuple[str, ...]] | None = None) -> None:
         self.steps = steps
-        # The tool of a step by its number, when not `look_up`.
+        # The tool of a step by its number, when not `look_up`; more than one are asked for at once.
         self.tools = tools or {}
         self.ran: list[int] = []
         self.requests = 0
@@ -60,8 +60,12 @@ class Work:
             self.requests += 1
             done = self.done(messages)
             if done < self.steps:
-                tool = self.tools.get(done + 1, 'look_up')
-                yield {0: DeltaToolCall(name=tool, json_args=json.dumps({'n': done + 1}))}
+                tools = self.tools.get(done + 1, 'look_up')
+                named = (tools,) if isinstance(tools, str) else tools
+                yield {
+                    index: DeltaToolCall(name=tool, json_args=json.dumps({'n': done + 1}))
+                    for index, tool in enumerate(named)
+                }
             else:
                 yield 'Done'
 
@@ -73,6 +77,17 @@ class Work:
             """Look something up."""
             self.ran.append(n)
             return f'found {n}'
+
+        def look_again(n: int) -> str:
+            """Look something up another way."""
+            self.ran.append(n)
+            return f'found again {n}'
+
+        async def wait_on_it(n: int) -> str:
+            """Never answers either."""
+            self.ran.append(n)
+            await asyncio.Event().wait()
+            return 'never'
 
         async def hang(n: int) -> str:
             """Never answers."""
@@ -86,7 +101,7 @@ class Work:
             move_the_loops_clock(400)
             return f'thought {n}'
 
-        return FunctionToolset([look_up, hang, think_long])
+        return FunctionToolset([look_up, look_again, hang, wait_on_it, think_long])
 
 
 @contextmanager
@@ -138,15 +153,20 @@ def so_far(marcel: AppDriver, member: str = 'ann') -> dict[str, Any]:
     return marcel.client.get('/conversation', headers=headers(member)).json()
 
 
-def results_kept(marcel: AppDriver, member: str = 'ann') -> list[str]:
-    """What the steps found, as the conversation keeps it for the model."""
+def kept_messages(marcel: AppDriver, member: str = 'ann') -> list[ModelMessage]:
+    """The member's conversation, as it is kept for the model."""
     portal = marcel.client.portal
     assert portal is not None
     kept = portal.call(marcel.conversations.of(member).load, member)
     assert kept is not None
+    return kept.messages
+
+
+def results_kept(marcel: AppDriver, member: str = 'ann') -> list[str]:
+    """What the steps found, as the conversation keeps it for the model."""
     return [
         str(part.content)
-        for message in kept.messages
+        for message in kept_messages(marcel, member)
         if isinstance(message, ModelRequest)
         for part in message.parts
         if isinstance(part, ToolReturnPart)
@@ -171,7 +191,7 @@ def test_a_message_that_reaches_its_limit_keeps_its_finished_steps_and_asks() ->
 
 
 def test_yes_goes_on_from_where_it_was_with_the_same_amount_again_and_no_step_runs_twice() -> None:
-    work = Work(steps=3)
+    work = Work(steps=3, tools={2: 'look_again'})
     with working(work, Settings(max_usd_per_turn=TINY)) as marcel:
         first = asked(say(marcel, 'ann', 'Find it all'))
         second = asked(answer(marcel, 'ann', first, yes=True))
@@ -180,8 +200,9 @@ def test_yes_goes_on_from_where_it_was_with_the_same_amount_again_and_no_step_ru
         kept = results_kept(marcel)
 
     assert work.ran == [1, 2, 3]
-    assert kept == ['found 1', WENT_ON, 'found 2', WENT_ON, 'found 3']
-    assert 'So far I have done 3 steps for this (look up)' in reply_text(third.text)
+    assert kept == ['found 1', WENT_ON, 'found again 2', WENT_ON, 'found 3']
+    # Each tool named once, in the order it was first used.
+    assert 'So far I have done 3 steps for this (look up, look again).' in reply_text(third.text)
 
 
 def test_no_ends_it_without_asking_the_model_and_the_steps_stay_in_the_conversation() -> None:
@@ -191,9 +212,12 @@ def test_no_ends_it_without_asking_the_model_and_the_steps_stay_in_the_conversat
         no = answer(marcel, 'ann', question, yes=False)
         shown = so_far(marcel)
         kept = results_kept(marcel)
+        where = stopped_at(kept_messages(marcel))
 
     finished(no)
     assert reply_text(no.text) == SAID_NO
+    # Its answer to the no is not stopping at a limit.
+    assert where is None
     assert (work.ran, work.requests) == ([1], 1)
     assert kept[0] == 'found 1'
     [card] = shown['questions']
@@ -235,6 +259,7 @@ def test_a_member_with_a_daily_limit_can_say_yes_until_that_limit_and_not_past_i
         assert (work.ran, work.requests) == ([1, 2, 3, 4, 5, 6], requests)
         assert reply_text(refused.text).startswith("You have reached today's spending limit, so I stopped here.")
         assert reply_text(refused.text).endswith('A parent can raise the limit; then say yes, and I go on.')
+        assert stopped_at(kept_messages(marcel, 'ben')) == 'daily'
 
         # A parent raises it, and the work goes on.
         marcel.family.change('ben', daily_budget_usd=Decimal('100'))
@@ -251,6 +276,7 @@ def test_a_member_without_a_daily_limit_can_say_yes_three_times_and_is_not_asked
             question = asked(answer(marcel, 'ann', question, yes=True))
         last = answer(marcel, 'ann', question, yes=True)
         shown = so_far(marcel)
+        where = stopped_at(kept_messages(marcel))
         # A new message starts again from three.
         again = say(marcel, 'ann', 'Go on with it')
 
@@ -260,6 +286,7 @@ def test_a_member_without_a_daily_limit_can_say_yes_three_times_and_is_not_asked
         'I stopped here: I have gone on three times for this message, the most I may without a daily limit.'
     )
     assert [card['answer'] for card in shown['questions']] == ['yes', 'yes', 'yes']
+    assert where == 'turn'
     asked(again)
 
 
@@ -288,6 +315,7 @@ def test_a_step_that_hangs_is_broken_off_and_named_as_not_finished() -> None:
         marcel.let_the_server_wait(TEN_MINUTES)
         stuck = marcel.get_turn(token='ann-app-token')
         kept = results_kept(marcel)
+        messages = kept_messages(marcel)
 
     told = events_in(stuck.text)[-1]
     assert (told['type'], told['code']) == ('RUN_ERROR', 'took_too_long')
@@ -297,6 +325,40 @@ def test_a_step_that_hangs_is_broken_off_and_named_as_not_finished() -> None:
     )
     assert work.ran == [1, 2]
     assert kept == ['found 1', NOT_FINISHED]
+    # Its result answers the very call that hung, as failed, in the run that made it.
+    [hung] = [call for message in messages if isinstance(message, ModelResponse) for call in message.tool_calls][-1:]
+    [(broken, result)] = [
+        (message, part)
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, ToolReturnPart) and part.content == NOT_FINISHED
+    ]
+    assert (result.tool_call_id, result.outcome) == (hung.tool_call_id, 'failed')
+    assert broken.run_id is not None
+    assert broken.run_id == messages[-1].run_id
+
+
+def test_steps_that_hang_together_are_each_named_once() -> None:
+    work = Work(tools={2: ('hang', 'wait_on_it', 'hang')})
+    with working(work, Settings(max_seconds_per_turn=TEN_MINUTES)) as marcel:
+        arrived = ''
+        with marcel.client.stream('POST', '/agent', json=turn_body('Find it all'), headers=headers('ann')) as started:
+            for piece in started.iter_text():
+                arrived += piece
+                if arrived.count('TOOL_CALL_END') == 4:
+                    break
+        marcel.settle()
+        marcel.let_the_server_wait(TEN_MINUTES)
+        stuck = marcel.get_turn(token='ann-app-token')
+        kept = results_kept(marcel)
+
+    told = events_in(stuck.text)[-1]
+    assert told['message'] == (
+        'Marcel took too long to answer and was stopped. What it did and wrote so far is kept. '
+        'These steps did not finish, so it is not known whether they were done: hang, wait on it.'
+    )
+    assert kept == ['found 1', NOT_FINISHED, NOT_FINISHED, NOT_FINISHED]
 
 
 def test_a_job_without_anybody_there_stops_at_its_limit_keeps_what_it_has_and_says_so(

@@ -11,9 +11,17 @@ import pytest
 from pydantic_ai import Conversation
 from pydantic_ai.conversation_store import ConversationConflict, InMemoryConversationStore
 from pydantic_ai.exceptions import RunCancelled
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
+from marcel_agent.at_the_limit import NOT_FINISHED
 from marcel_agent.stopped import keep_what_was_written
 from tests.support.app_driver import AppDriver, events_in, reply_text, turn_body
 
@@ -205,3 +213,38 @@ async def test_what_a_stopped_turn_wrote_is_never_added_to_a_conversation_of_som
 
     # Not even read.
     assert store.given == [None]
+
+
+def _stopped_during_a_step() -> RunCancelled:
+    """A turn stopped while its one step ran: the step has no result."""
+    asked = ModelRequest(parts=[UserPromptPart('Look it up')], run_id='r')
+    called = ModelResponse(parts=[ToolCallPart('look_up', {}, tool_call_id='c')], run_id='r')
+    return RunCancelled('stopped', messages=[asked, called], run_id='r')
+
+
+@pytest.mark.anyio
+async def test_a_step_under_way_when_the_member_stops_is_kept_as_it_was() -> None:
+    store = InMemoryConversationStore()
+    stopped = _stopped_during_a_step()
+
+    # The member stopped it: the library closes the step itself, as interrupted, when the conversation goes on.
+    assert await keep_what_was_written(store, 'ann', stopped) == []
+
+    kept = await store.load('ann', scope='ann')
+    assert kept is not None
+    assert kept.messages == stopped.all_messages()
+
+
+@pytest.mark.anyio
+async def test_a_step_under_way_when_the_time_ran_out_is_kept_as_broken_off_in_its_own_run() -> None:
+    store = InMemoryConversationStore()
+    stopped = _stopped_during_a_step()
+
+    [hung] = await keep_what_was_written(store, 'ann', stopped, hung=True)
+
+    kept = await store.load('ann', scope='ann')
+    assert kept is not None
+    *_, broken = kept.messages
+    assert isinstance(broken, ModelRequest)
+    assert (hung.tool_call_id, broken.run_id) == ('c', 'r')
+    assert [part.content for part in broken.parts if isinstance(part, ToolReturnPart)] == [NOT_FINISHED]

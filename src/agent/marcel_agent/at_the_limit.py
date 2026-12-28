@@ -135,7 +135,7 @@ class StopAtTheLimit(AbstractCapability[Any]):
         turn = this_turn(request_context.messages)
         time_up = self._time_up()
         if _said_no(turn[-1]):
-            raise SkipModelRequest(_written(SAID_NO, None, ask=False))
+            raise SkipModelRequest(_written(SAID_NO, None))
         if not any(isinstance(message, ModelResponse) for message in turn):
             # Nothing done for this message yet: the library refuses it at a spent limit, with nothing to keep.
             return request_context
@@ -164,20 +164,21 @@ class StopAtTheLimit(AbstractCapability[Any]):
 def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage]) -> ModelResponse:
     if deps.unattended:
         # Only its answer is kept, so that says how far it came.
-        return _written(f'{_JOB[limit]} {how_far(turn)}', limit, ask=False)
+        return _written(f'{_JOB[limit]} {how_far(turn)}', limit)
     far = f'{how_far(turn)} {_KEPT}'
     if limit == 'daily':
         return _written(f'{_ASKS[limit]} {far} {_RAISE}', limit, ask=True)
     if deps.daily_budget_usd is None and _yeses(turn) >= MOST_YESES:
-        return _written(f'{_NO_MORE} {far}', limit, ask=False)
+        return _written(f'{_NO_MORE} {far}', limit)
     return _written(f'{_ASKS[limit]} {far}', limit, ask=True)
 
 
-def _written(text: str, limit: Limit | None, *, ask: bool) -> ModelResponse:
+def _written(text: str, limit: Limit | None, *, ask: bool = False) -> ModelResponse:
+    """Marcel's own words in place of the model's. `limit`: the one it stopped at; None for its answer to a no."""
     parts: list[TextPart | ToolCallPart] = [TextPart(text)]
     if ask:
-        parts.append(ToolCallPart(GO_ON, {}))
-    return ModelResponse(parts=parts, metadata={STOPPED: limit or 'no'})
+        parts.append(ToolCallPart(GO_ON))
+    return ModelResponse(parts=parts, metadata={STOPPED: limit} if limit else None)
 
 
 def how_far(turn: Sequence[ModelMessage]) -> str:
@@ -230,8 +231,7 @@ def stopped_at(messages: Sequence[ModelMessage]) -> Limit | None:
     """The limit at which Marcel stopped a run, given its messages; None when it was not stopped at one."""
     for message in reversed(messages):
         if isinstance(message, ModelResponse):
-            stopped = (message.metadata or {}).get(STOPPED)
-            return stopped if stopped in _ASKS else None
+            return (message.metadata or {}).get(STOPPED)
     return None
 
 
