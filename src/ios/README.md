@@ -169,7 +169,10 @@ Tapping the avatar opens a sheet, only as tall as what is in it: at the top the 
 a close button, then one card with four rows, each with a small sign and a grey second line. "Connections" (see
 below), "Settings", "This phone" (the backend's address, and since when it is paired) and "Disconnect this phone" ("You need a
 new link to connect again"). The rows that open something have a chevron. Disconnecting asks first, then forgets the
-token and the address and goes back to the welcome screen. The app
+token and the address and goes back to the welcome screen. Then it tells the backend (`BackendDisconnect`,
+`DELETE /phone`, MAR-261), with the token it had, so the backend lets that token in no longer and sends nothing more to
+the phone's push address. With the backend out of reach (it waits 10 s at most) the phone is disconnected all the same,
+and the welcome screen says that Marcel's server could not be told. The app
 also goes back there by itself when the backend no longer knows the phone's token.
 
 **Where the phone is (LOC-1).** Marcel can ask the phone where it is, when a question needs it ("the weather

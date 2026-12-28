@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
-from marcel_agent.family import Member, Phone
+from marcel_agent.family import Member, Phone, hash_token
 from marcel_agent.members import pairing_link
 from marcel_agent.push import ApplePush, Outcome, Push, PushAddress, PushAddresses
 from tests.support.app_driver import ADDRESS, PATIENCE, AppDriver, start_marcel, turn_body
@@ -306,6 +306,59 @@ def test_a_phone_the_owner_cut_off_by_name_is_told_nothing_and_her_other_phone_s
     marcel.wait_for_the_reply('ann')
 
     assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+
+
+# MARK: A phone that disconnects itself (MAR-261)
+
+
+def _disconnect(marcel: AppDriver, token: str) -> int:
+    return marcel.client.delete('/phone', headers={'Authorization': f'Bearer {token}'}).status_code
+
+
+def test_a_phone_that_disconnects_is_let_in_no_longer_and_told_nothing(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    _give_address(marcel, 'ben', ANNS_IPAD)
+
+    assert _disconnect(marcel, 'ann-app-token') == 204
+
+    assert marcel.client.get('/agent', headers=ANN).status_code == 401
+    assert _disconnect(marcel, 'ann-app-token') == 401
+    assert marcel.family.phones_of('ann') == frozenset()
+    assert _address_of(marcel.server.state.cut_off.push.addresses, 'ann', hash_token('ann-app-token')) is None
+    # Ben, another member, is untouched: still let in, and still told.
+    marcel.say_and_lose_the_connection('ben', 'Plan my week')
+    marcel.wait_for_the_reply('ben')
+    assert marcel.pushed == [(PushAddress(ANNS_IPAD, sandbox=True), 'Marcel', 'Answered your message.')]
+
+
+def test_a_phone_that_disconnects_leaves_the_members_other_phone_paired_and_told(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    ipad = _pair_her_ipad(marcel)
+
+    assert _disconnect(marcel, ipad) == 204
+    marcel.say_and_lose_the_connection('ann', 'Plan my week')
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+    assert marcel.family.phones_of('ann') == frozenset({hash_token('ann-app-token')})
+
+
+def test_only_a_paired_phone_may_disconnect(marcel: AppDriver) -> None:
+    assert marcel.client.delete('/phone').status_code == 401
+    assert _disconnect(marcel, 'nobodys-token') == 401
+    assert marcel.family.phones_of('ann') == frozenset({hash_token('ann-app-token')})
+
+
+def test_forgetting_a_phone_forgets_its_address_whatever_it_was_and_no_other(tmp_path: Path) -> None:
+    addresses = PushAddresses(tmp_path / 'push.json')
+    addresses.keep('ann', SANDBOX, token_sha256='t1')
+    addresses.keep('ann', PushAddress(ANNS_IPAD, sandbox=False), token_sha256='t2')
+
+    addresses.forget_phone('t1')
+    addresses.forget_phone('t3')
+
+    assert _address_of(addresses, 'ann', 't1') is None
+    assert _address_of(addresses, 'ann', 't2') == PushAddress(ANNS_IPAD, sandbox=False)
 
 
 def test_a_push_address_kept_before_phones_were_kept_one_by_one_still_reaches_the_phone(tmp_path: Path) -> None:

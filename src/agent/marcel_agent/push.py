@@ -96,6 +96,12 @@ class PushAddresses:
             del kept[token_sha256]
             self._write(kept)
 
+    def forget_phone(self, token_sha256: str) -> None:
+        """Forget the address of the phone with this token hash, whatever it is: the phone disconnected (MAR-261)."""
+        kept = self._read()
+        if kept.pop(token_sha256, None) is not None:
+            self._write(kept)
+
 
 def _by_phone(key: str, record: dict[str, object]) -> tuple[str, dict[str, object]]:
     """One kept address, by the phone's token hash. One from before is kept by the member's id instead."""

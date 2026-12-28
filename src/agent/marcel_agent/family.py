@@ -263,6 +263,21 @@ class FamilyFile:
             self._write(tuple(unpaired if other is member else other for other in members))
         return code
 
+    def disconnect(self, token_sha256: str) -> bool:
+        """The phone with this token hash disconnects itself: it is let in no longer (MAR-261).
+
+        The member's other phones stay paired, and a pairing code waiting for them stays good. False when no phone
+        has this token.
+        """
+        with self._changing() as members:
+            for member in members:
+                kept = tuple(phone for phone in member.phones if phone.token_sha256 != token_sha256)
+                if len(kept) < len(member.phones):
+                    left = replace(member, phones=kept)
+                    self._write(tuple(left if other is member else other for other in members))
+                    return True
+        return False
+
     def another_phone(self, member_id: str) -> str:
         """Return a code that pairs one more phone of this member. Their phones that are paired stay so (MAR-306).
 

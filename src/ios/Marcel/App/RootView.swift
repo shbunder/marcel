@@ -26,7 +26,7 @@ struct RootView: View {
         _lock = State(initialValue: lock)
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
-                                                assistant: start.assistant))
+                                                assistant: start.assistant, disconnecting: start.disconnecting))
     }
 
     var body: some View {
@@ -49,11 +49,12 @@ struct RootView: View {
                 CreateMarcelScreen(create: create) { member.created() }
             } else {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
-                           yours: member.yours, showsSheet: start.showsSheet, disconnect: phone.forget)
+                           yours: member.yours, showsSheet: start.showsSheet,
+                           disconnect: { Task { await phone.disconnect() } })
                     .task { await begin(member) }
             }
         } else {
-            WelcomeView(pair: pair)
+            WelcomeView(note: phone.serverNotTold ? WelcomeView.serverNotTold : nil, pair: pair)
                 .task {
                     guard let link = start.pairingLink else { return }
                     try? await pair(link)
