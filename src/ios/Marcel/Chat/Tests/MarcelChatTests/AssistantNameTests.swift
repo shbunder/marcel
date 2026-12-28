@@ -78,7 +78,7 @@ final class AssistantNameTests: XCTestCase {
         XCTAssertEqual(model.assistantName, "Juno")
     }
 
-    func testAnApprovalIsSpokenOfByTheAssistantsName() async {
+    func testAnApprovalIsACardForJunoToo() async {
         let model = ChatModel(transport: transport, assistant: Assistant(name: "Juno"))
         model.draft = "Mail the plumber"
         let turn = model.send()
@@ -86,7 +86,7 @@ final class AssistantNameTests: XCTestCase {
         transport.askApproval()
         await turn?.value
 
-        XCTAssertEqual(model.messages.last?.text, "Juno wants to do something; approvals come later.")
+        XCTAssertEqual(model.messages.last?.approvals.count, 1)
     }
 
     func testAMessageJunoDidNotAnswerSaysSo() async {

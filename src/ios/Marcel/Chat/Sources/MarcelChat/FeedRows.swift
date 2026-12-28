@@ -2,17 +2,33 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left.
+/// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left, with a card under it
+/// for each thing it asks the member's yes for (MAR-10).
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
+    var assistant = Assistant.marcel.name
+    /// The question whose answer is on its way; nil when none is.
+    var answering: String?
+    /// Whether a card's buttons work now.
+    var canAnswer = true
+    var answer: (String, Bool) -> Void = { _, _ in }
 
     var body: some View {
         switch message.author {
         case .member: UserBubble(text: message.text, look: look)
         case .marcel:
-            MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
-                        stopped: message.stopped, isArriving: message.isArriving)
+            VStack(alignment: .leading, spacing: 12) {
+                if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
+                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
+                                stopped: message.stopped, isArriving: message.isArriving)
+                }
+                ForEach(message.approvals) { approval in
+                    ApprovalCard(approval: approval, look: look, assistant: assistant,
+                                 isSending: answering == approval.id || !canAnswer,
+                                 answer: { yes in answer(approval.id, yes) })
+                }
+            }
         }
     }
 }

@@ -22,7 +22,7 @@ Config/             the Info.plist additions: the app's (the icon, the `marcel:/
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the nineteen fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the twenty fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -42,7 +42,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The nineteen fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The twenty fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios check` | `app`, `test-scripts`, then `test` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
@@ -335,8 +335,15 @@ All of it is in `MarcelCore`, with URLSession only.
   network is "out of reach"; 401 sends the phone back to the welcome screen. The answer is read tolerantly: a missing
   optional part gets a default, an entry without an id is left out, and a secret flag that cannot be read counts as
   secret. These requests use a session that writes nothing to disk.
-- **An approval** (Marcel wants to do something that needs your say-so) shows as the sentence "Marcel wants to do
-  something; approvals come later." Approvals are a later story.
+- **A question** (Marcel wants to do something that needs your yes, MAR-10) is a card under what Marcel said
+  (`ApprovalCard.swift`): the question in the connection's own words, each value Marcel chose in quotes and in its own
+  colour, the whole content below it (the mail's text, the event's times), and the connection's yes word ("Send") or
+  Yes, and No. The card comes with the turn's end (`metadata.card` of the interrupt) and with the conversation
+  (`questions`), so an open one is still there after a restart and on another phone. A tap sends AG-UI's resume
+  (`BackendTransport.answer`); while it is on its way the buttons wait, so a second tap sends nothing, and the backend
+  carries out a yes once whatever arrives. To change something, the member types it: that counts as a no. An answered
+  card says what was answered and has no buttons; one whose result nobody knows says so. Values are cleaned again in
+  the app (`Approval.swift`).
 
 ## Development switches
 
@@ -385,7 +392,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: nineteen fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: twenty fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

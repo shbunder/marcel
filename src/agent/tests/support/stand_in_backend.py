@@ -31,6 +31,10 @@ A second phone or simulator pairs as Tess too, with the owner's own command on i
     MARCEL_DATA_DIR=<its folder> MARCEL_PUBLIC_URL=http://127.0.0.1:7466 \\
       uv run python -m marcel_agent.members another-phone tess
 
+With --made-up-family it also has a connection that asks first (MAR-10): the kit's made-up family, started as its own
+program and reached the way a real family's service is. "Mail Ann about <subject>" loads its mail and has it send Ann a
+mail, which it asks the member's yes for. Each mail the connection sent is added to the file `sent` in its folder.
+
 Prints the pairing link, then serves until stopped. It refuses a folder that already holds a family, so it never
 runs on a real family's data.
 """
@@ -48,19 +52,24 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
+from pydantic_ai._deferred_capabilities import LoadCapabilityReturnPart
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelSource, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.config import Settings
+from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS
 from marcel_agent.job_runs import JobNotePart
 from marcel_agent.main import assemble
 from marcel_agent.members import pairing_link
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, PushAddress
 from marcel_agent.summaries import writes_its_own
+from tests.evals.made_up_family import NAME as MADE_UP_FAMILY
+from tests.evals.made_up_family import made_up_family
 from tests.support.app_driver import MAIN_MODEL, ScriptedModel
 from tests.support.own_folder import own_folder
 
@@ -79,6 +88,12 @@ ASKS_THE_PHONE = {'my calendar': 'phone_calendar', 'where I am': 'phone_location
 PUSHED = 'pushed'
 """The file each notification the backend would send through Apple is added to, one line of JSON each."""
 
+MAIL = re.compile(r'^Mail (\w+) about (.+)$', re.DOTALL)
+"""A message that has the made-up family's mail send someone a mail, after the member's yes (MAR-10)."""
+
+SENT = 'sent'
+"""The file with each mail the connection sent, one line each, as the connection answered."""
+
 FIND_OR_TEXT = re.compile(r'^(Find|Text) (\w+) ?(.*)$')
 """A message that asks the phone's contacts for someone: "Find Anna", or "Text Anna I am late", which then hands off
 a message to them (MAR-231)."""
@@ -91,6 +106,7 @@ class HeldBack(ScriptedModel):
         super().__init__()
         self._file = folder / HELD
         self._phone_said = folder / PHONE_SAID
+        self._sent = folder / SENT
 
     async def reply(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
         said = 0
@@ -111,6 +127,9 @@ class HeldBack(ScriptedModel):
             if isinstance(text, str) and (found := FIND_OR_TEXT.match(text)):
                 yield _ask('phone_contacts', {'name': found[2]})
                 return
+        if (step := _mail_step(messages, self._sent)) is not None:
+            yield step
+            return
         answers = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         with self._phone_said.open('a') as said:
             said.writelines(part.model_response_str() + '\n' for part in answers)
@@ -126,6 +145,47 @@ class HeldBack(ScriptedModel):
             return said >= int(self._file.read_text() or 0)
         except FileNotFoundError:
             return False
+
+
+def _mail_step(messages: list[ModelMessage], sent: Path) -> str | DeltaToolCalls | None:
+    """The next step of "Mail Ann about <subject>": load the mail, send it, then say what came of it. None when the
+    member's last message was no such message."""
+    typed = [part.content for part in messages[-1].parts if isinstance(part, UserPromptPart)]
+    if typed and isinstance(typed[-1], str) and MAIL.match(typed[-1]):
+        return _ask('load_capability', {'id': f'{MADE_UP_FAMILY}/mail'})
+    answers = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+    if any(isinstance(part, LoadCapabilityReturnPart) for part in answers):
+        asked = _last_mail_asked(messages)
+        if asked is not None:
+            to, subject = asked
+            text = f'Hi {to},\n\nShall we have dinner on Friday at 19:00?\n\nTess'
+            return _ask('mail_send', {'to': f'{to.lower()}@example.com', 'subject': subject, 'text': text})
+    if [part.tool_name for part in answers] == ['mail_send']:
+        [answer] = answers
+        if answer.outcome == 'denied':
+            return 'All right, I did not send it.'
+        if answer.outcome != 'success':
+            return f'I could not send it: {answer.model_response_str()}'
+        with sent.open('a') as kept:
+            kept.write(answer.model_response_str() + '\n')
+        return 'Sent.'
+    return None
+
+
+def _last_mail_asked(messages: list[ModelMessage]) -> tuple[str, str] | None:
+    """Who and what of the member's last message, when it was "Mail <who> about <what>". The library's own notes, such
+    as which tools a load added, are not the member's."""
+    typed = [
+        part.content
+        for message in messages
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, UserPromptPart)
+        and isinstance(part.content, str)
+        and not part.content.startswith('<system>')
+    ]
+    found = MAIL.match(typed[-1]) if typed else None
+    return None if found is None else (found[1], found[2])
 
 
 def _ask(tool: str, arguments: dict[str, str]) -> DeltaToolCalls:
@@ -167,8 +227,9 @@ class Recorded:
         return Outcome.SENT
 
 
-def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
-    """The backend, with its data in `folder`, and the link that pairs the app with it as Tess."""
+def start(folder: Path, *, port: int, connection: str | None = None) -> tuple[FastAPI, str]:
+    """The backend, with its data in `folder`, and the link that pairs the app with it as Tess. `connection`: the
+    address of the made-up family's service, which it then has as the family's connection service."""
     family = folder / 'family.json'
     if family.exists():
         raise FileExistsError(f'{family} holds a family already. The stand-in backend starts in an empty folder.')
@@ -185,7 +246,10 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
         fallback_model='none',
         public_url=address,
     )
-    backend = assemble(settings)
+    services = (
+        () if connection is None else (KitService(connection, service=MADE_UP_FAMILY, proofs=Proofs.in_folder(folder)),)
+    )
+    backend = assemble(settings, services=services)
     if backend.push is not None:
         backend.push.sender = Recorded(folder)
     model = HeldBack(folder)
@@ -210,14 +274,20 @@ def main(argv: Sequence[str] | None = None, *, serve: Callable[..., object] = uv
         '--folder', help='an empty folder for its data; left out, a temporary one that goes when it stops'
     )
     parser.add_argument('--add-note', metavar='TEXT', help='add this note to the conversation in --folder, and stop')
+    parser.add_argument(
+        '--made-up-family', action='store_true', help="with the kit's made-up family as a connection that asks first"
+    )
     args = parser.parse_args(argv)
     if args.add_note is not None:
         if not args.folder:
             parser.error('--add-note needs --folder, the folder of the backend')
         asyncio.run(add_note(Path(args.folder), args.add_note))
         return
-    with nullcontext(Path(args.folder)) if args.folder else own_folder('marcel-stand-in-') as folder:
-        app, link = start(folder, port=args.port)
+    with (
+        nullcontext(Path(args.folder)) if args.folder else own_folder('marcel-stand-in-') as folder,
+        made_up_family(folder) if args.made_up_family else nullcontext() as family,
+    ):
+        app, link = start(folder, port=args.port, connection=None if family is None else family.address)
         sys.stdout.write(f'Pair the app with: {link}\nIts data is in {folder}\n')
         sys.stdout.flush()
         serve(app, host=HOST, port=args.port)
