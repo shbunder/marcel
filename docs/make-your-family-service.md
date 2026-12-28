@@ -20,7 +20,7 @@ The [kit's README](../src/kit/README.md) is the full reference.
 ## 1. Copy the template
 
 ```sh
-git clone --depth 1 --branch kit-0.4.0 https://github.com/shbunder/marcel /tmp/marcel
+git clone --depth 1 --branch kit-0.5.0 https://github.com/shbunder/marcel /tmp/marcel
 mkdir our-family && cp -R /tmp/marcel/src/kit/template/. our-family/
 cd our-family
 git init
@@ -33,7 +33,7 @@ What you get:
 | File | What it is |
 |---|---|
 | `service.py` | The service: two connectors to change or replace |
-| `notes.png`, `library.png` | Each connector's icon (from the kit version after 0.4.0) |
+| `notes.png`, `library.png` | Each connector's icon |
 | `tests/test_service.py` | Its tests: the kit's check on every tool, and calls through a real client |
 | `pyproject.toml` | The kit and any other library you need |
 | `settings.env` | Every setting, with a safe default. In git, so no secrets |
@@ -46,11 +46,11 @@ version (a git tag):
 
 ```toml
 [tool.uv.sources]
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.4.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.5.0" }
 ```
 
 To upgrade the kit, change the tag, run `uv lock` and run the tests. What this version asks of you is
-under [Moving up to kit-0.4.0](#moving-up-to-kit-040).
+under [Moving up to kit-0.5.0](#moving-up-to-kit-050).
 
 Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
 marcel-agent calls it by that name.
@@ -72,7 +72,24 @@ call the client a "connector". In the kit, a connector is what the member connec
 ## 3. Declare a connector and its tools
 
 A read-only tool runs immediately. When a tool changes something, Marcel first asks the member, using the
-question and button text that you provide.
+question and button text that you provide. A tool marked `open_world` reaches outside the family (a website,
+or mail from outside it). Once a turn has had a result or an error from such a tool, Marcel asks the member first
+for the rest of that turn before it writes memory, reads the phone's data (location, calendar, contacts), makes a
+new job, searches or reads the web, or uses another `open_world` tool. In a job nobody can say yes, so there that
+step does not run. A tool that changes something still asks with its own question and button.
+
+A tool that reads only what is the member's own, such as their mail or calendar, can say so with
+`own_source=True`. Marcel then reads it without asking, also after outside content and in a job:
+
+```python
+@mail.tool(read_only=True, summary='I read the mail in your inbox', open_world=True, own_source=True)
+```
+
+- Keep `open_world=True` when others can write what is in it, as with mail or a shared calendar. What the tool
+  gives still counts as outside content for the steps after it.
+- Never declare it on a tool that opens an address or searches a place the AI picks: a web page, a web search,
+  a link in a mail. Such a request can carry private text out.
+- Only a read-only tool can have it. The kit refuses it on one that changes something.
 
 ```python
 from pathlib import Path
@@ -106,12 +123,15 @@ service = serve('our-family', notes, kit=1)  # every connector, in the order the
 
 - `for_` is `everyone`, `adults`, `owner` or `children-with-permission`. The kit rejects calls from
   anyone else without running the tool.
-- `png` is the connector's icon, a PNG file you keep beside its code. Every connector needs one from the
-  next kit version, the one after 0.4.0 (kit-0.4.0 does not know `png=` yet). Claude Code and other
+- `png` is the connector's icon, a PNG file you keep beside its code. Every connector needs one. Claude Code and other
   MCP clients get it as the standard MCP icon. A small square picture will do, such as 128 by 128
   pixels and a few kilobytes. Keep it small: newer clients get it whole with every answer. Draw your own, or use one whose licence allows
   it. Do not export Apple's SF Symbols: their licence limits where they may be used.
 - The service does not start when the file is missing or is not a PNG. It says which connector it is.
+- Marcel shows what the AI fills in for a blank in `ask` between quotes, on one line and cut off at 200
+  characters. If you already put quotes around the blank, as above, it adds none.
+- When a blank outside `[ ]` has no value, Marcel asks in its own words instead: the tool's name and every
+  argument, each between quotes and cut off the same way.
 - `icon='note.text'` is something else, and optional: the name of the SF Symbol the iPhone app shows.
 - The return type is a `TypedDict` or a pydantic model. The kit checks every answer against it before
   sending it.
@@ -333,17 +353,57 @@ export MARCEL_CONNECTIONS_SERVICE=our-family      # the name in serve('our-famil
 
 and in Marcel's folder: `docker compose up -d marcel-agent`.
 
-With every call, marcel-agent sends a note that names the member and is signed with its private key. Your
-service checks the signature with the public key from step 3. The note expires after a minute. If
+With every call, marcel-agent sends a proof that names the member and is signed with its private key. Your
+service checks the signature with the public key from step 3. The proof expires after a minute. If
 marcel-agent's key is ever replaced, copy the new public key to your service.
 
 The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted with the
 family's key. What the connectors' tasks fetch is kept there too, not encrypted. Back up the volume
-and the key.
+and the key, as below.
+
+### A nightly backup
+
+The kit has a backup command. It copies the service's data folder
+and its key into a folder named after the day: `<copies>/2026-12-24/data` and `<copies>/2026-12-24/key`.
+Both are readable by their own user only. A second copy on the same day replaces the first, and only
+the newest 14 days are kept (`--keep` changes that).
+
+Before it copies anything, it checks that the key opens every kept sign-in. A copy with a key that
+cannot open the sign-ins is no backup. If the key cannot open one, the command stops with an error
+that says how many it could not open, copies nothing and exits with 1.
+
+When the copy worked, and only then, it touches `<backups>/<name>.last-backup`. That is the stamp
+marcel-agent watches: if it gets more than 26 hours old, the owner's phone is told that the
+backup has stopped working (see [Backups](running-on-a-home-server.md#backups)). A run that fails
+leaves the earlier copies and the stamp as they were.
+
+Keep the copies outside `~/marcel-backups`. They hold the family's key, and marcel-agent's container
+can read everything in that folder. Only the stamp goes there. On the server:
+
+```sh
+mkdir -p -m 700 ~/family-kit-backups
+docker compose run --rm --no-deps \
+  -v "$HOME/family-kit-backups:/copies" -v "$HOME/marcel-backups:/stamps" \
+  family-kit /app/.venv/bin/python -m marcel_kit.backup /copies --stamp-in /stamps --name family-kit
+# Backed up to /copies/2026-12-24
+```
+
+It runs in its own container, beside the running service. It reads `MARCEL_KIT_DATA` and
+`MARCEL_KIT_SECRET_KEY` from the same settings and sees the same volume. In the container the
+service runs as user 1000, so both folders must be writable by that user. On most servers your own
+user is 1000 (`id -u` shows it). The name takes letters, digits, `-` and `_`, starts with a letter or
+a digit, and is not `marcel`. The owner is told about the backup by that name.
+
+To run it every night, use a systemd timer, as for Marcel's own backup in
+[Running on a home server](running-on-a-home-server.md#every-night), with the command above as its `ExecStart`
+and your service's folder as its `WorkingDirectory`.
+
+To put a copy back, stop the service, empty the volume, copy `<day>/data/.` into it, and set
+`MARCEL_KIT_SECRET_KEY` in `.env.local` to the contents of `<day>/key` if it changed.
 
 ## 7. Add it to Claude Code with a personal token
 
-Claude Code can't sign notes as marcel-agent does, so each member gets a fixed personal token for it.
+Claude Code can't sign proofs as marcel-agent does, so each member gets a fixed personal token for it.
 
 1. Make a token (on the server; the member id is the one `members list` shows, the role is
    `owner`, `parent` or `member`):
@@ -412,16 +472,39 @@ Only if you add a background task or a `Folder`:
   of the service's tools, or after opening the connections in the app. Until then the service does not
   know whose sign-in it holds.
 
-## Moving up to the next kit version
+## Moving up to kit-0.5.0
 
-Not released yet: kit-0.4.0 is the newest. From the version after it, every connector needs a PNG icon.
-When you move up:
+What is new:
 
-1. Put a PNG in each connector's own folder, beside its code, and name it in the declaration:
-   `png=Path(__file__).with_name('notes.png')`. Without one, the service does not start.
-2. Let the `Dockerfile` copy the pictures too. In the template's, that is `COPY service.py *.png ./`.
+- Every connector needs an icon, a PNG file named with `png=`. Without one, the service does not start.
+  Claude Code and other MCP clients get it. `icon=`, the SF Symbol the iPhone app shows, stays as it is.
+- A tool that reads only what is the member's own, such as their mail or calendar, can say so with
+  `own_source=True` (see [Declare a connector and its tools](#3-declare-a-connector-and-its-tools)). Marcel
+  then reads it without asking, also after outside content and in a job.
+- The kit has a backup command, `python -m marcel_kit.backup` (see [A nightly backup](#a-nightly-backup)).
+- When a call or a background task fails because the outside refused a sign-in, and the member has signed in
+  again meanwhile, the new sign-in stays on.
+- When one member's kept file cannot be read, the other members' background tasks still run. The server's log
+  names the file. A power cut can no longer leave an empty file in place of a good one.
+- A plain (not async) `switched_off` of a form no longer holds up other members' calls while it waits. It
+  now runs in a worker thread, as a plain `check` does since 0.4.0.
 
-`icon=`, the SF Symbol the iPhone app shows, stays as it is.
+What to do, for a service on 0.4.0 (on 0.2.0 or 0.3.0, read [Moving up to kit-0.4.0](#moving-up-to-kit-040)
+too; you can go to 0.5.0 in one step):
+
+1. Change the tag in `pyproject.toml` to `kit-0.5.0` and run `uv lock`.
+2. Put a PNG in each connector's own folder, beside its code, and name it in the declaration:
+   `png=Path(__file__).with_name('notes.png')`.
+3. Let git and the image take the pictures along. See that `.gitignore` and `.dockerignore` do not leave out
+   `*.png`, and that the `Dockerfile` copies them. In the template's, that is `COPY service.py *.png ./`.
+4. Add `own_source=True` to the tools that read only the member's own mail, calendar or notes. Never add it
+   to a tool that opens an address or searches a place the AI picks. A tool that does not say
+   `open_world=False` counts as reaching outside. Without `own_source=True`, Marcel asks before it uses such
+   a tool after another outside read, and a job cannot use it then.
+5. If a plain `switched_off` uses something that may only be used from one thread, such as an open SQLite
+   connection, open it inside the function.
+6. Run the tests, then start the service again with `docker compose up -d --build`. The members' sign-ins
+   and lists stay.
 
 ## What is not built yet
 

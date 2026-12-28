@@ -53,6 +53,13 @@ class SentBefore:
         kept = await store.load(conversation_id, scope=member_id)  # pragma: no mutate
         return kept is not None and any(get_ui_message_id(message) in ids for message in kept.messages)
 
+    async def waiting_for(self, member_id: str, conversation_id: str) -> set[str]:
+        """The calls the conversation waits for the phone to answer. Not those that wait for a yes or no."""
+        record = await self._conversations.of(member_id).read_record(conversation_id)
+        if record is None or record.deferred_tool_requests is None:
+            return set()
+        return {call.tool_call_id for call in record.deferred_tool_requests.calls}
+
     def begun(self, member_id: str, conversation_id: str, ids: AbstractSet[str]) -> bool:
         """Whether a turn by one of these ids ever began, however it ended. Raises CannotKeepError."""
         with _in_the_log(self._file(member_id)) as file:

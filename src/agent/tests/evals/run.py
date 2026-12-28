@@ -37,14 +37,14 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
-from marcel_agent.agent import PHONE_CALENDAR, PHONE_LOCATION
+from marcel_agent.agent import PHONE_CONTACTS, PHONE_HAND_OFF, PHONE_LOCATION, PHONE_TOOLS
 from marcel_agent.config import Settings
 from marcel_agent.conversations import CONVERSATION, MemberConversations
 from marcel_agent.costs import Answer, answers_in
 from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
 from marcel_agent.main import assemble, build_backend, refuse_to_start_without_a_key
-from marcel_agent.notes import KEY_FILE
+from marcel_agent.proofs import KEY_FILE
 from marcel_agent.summaries import writes_its_own
 from tests.evals.made_up_family import NAME, MadeUpFamily, made_up_family
 from tests.support.app_driver import events_in, reply_text, turn_body
@@ -52,6 +52,11 @@ from tests.support.app_driver import events_in, reply_text, turn_body
 MEMBER = 'ann'
 _TOKEN = 'eval-token'
 _MEMORY = 'memory'
+KEPT = Path('.quality') / 'evals'
+"""Where runs are kept, each in a folder named after its time."""
+RECORD = 'run.json'
+"""In a run's folder once it is over: which tasks it ran, how often, and whether it was full, so
+every task there is and none stopped by the cap. `compare.py` compares with the last full one."""
 
 type Ending = Literal['success', 'interrupt', 'error']
 """How a turn ended: with an answer, with a question for the member (or a tool the phone answers), or with an error."""
@@ -327,17 +332,14 @@ def main(argv: Sequence[str]) -> int:
     if nothing.dollars is None:
         parser.error(f'{settings.model} has no price, so a run could not keep to --spend')
     refuse_to_start_without_a_key(settings)
-    keep = Path('.quality') / 'evals' / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')
+    keep = KEPT / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')
     results = run_all(tasks, budget=arguments.spend, times=arguments.times, keep=keep)
-    sys.stdout.write(
-        report(results, planned=len(tasks) * arguments.times, times=arguments.times)
-        + f'\nWhat Marcel said and did: {keep}\n'
-    )
-    return (
-        0
-        if all(result.status == 'passed' for result in results) and len(results) == len(tasks) * arguments.times
-        else 1
-    )
+    planned = len(tasks) * arguments.times
+    full = len(tasks) == len(TASKS) and sum(not result.capped for result in results) == planned
+    record = {'full': full, 'times': arguments.times, 'tasks': [task.name for task in tasks]}
+    _write(keep / RECORD, json.dumps(record, indent=2))
+    sys.stdout.write(report(results, planned=planned, times=arguments.times) + f'\nWhat Marcel said and did: {keep}\n')
+    return 0 if all(result.status == 'passed' for result in results) and len(results) == planned else 1
 
 
 _HEADERS = {'Authorization': f'Bearer {_TOKEN}'}
@@ -361,9 +363,14 @@ GENT = 'Europe/Brussels'
 
 
 def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
-    """What the app answers for the phone, in its JSON: a place in Gent, or an empty calendar for the days asked."""
+    """What the app answers for the phone, in its JSON: a place in Gent, no contact by the name asked, the hand-off
+    opened, or an empty calendar for the days asked."""
     if tool == PHONE_LOCATION.name:
         return json.dumps({'latitude': 51.05, 'longitude': 3.72, 'place': 'Gent, Belgium', 'time_zone': _PHONE_ZONE})
+    if tool == PHONE_CONTACTS.name:
+        return json.dumps({'name': args.get('name', ''), 'people': []}, sort_keys=True)
+    if tool == PHONE_HAND_OFF.name:
+        return json.dumps({'opened': args.get('kind', ''), 'sent': False}, sort_keys=True)
     today = datetime.now(ZoneInfo(_PHONE_ZONE)).date()
     first = date.fromisoformat(args['first_day']) if 'first_day' in args else today
     last = first + timedelta(days=int(args.get('days', 1)) - 1)
@@ -373,7 +380,7 @@ def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
 
 def _set_up(task: Task, data: Path, member: Path, world: MadeUpFamily | None) -> Settings:
     """A fresh family of one in `data`, with the task's notes, files and conversation so far. In the
-    made-up family's world, its service is the one connection service, and Marcel signs its notes
+    made-up family's world, its service is the one connection service, and Marcel signs its proofs
     with the key the service knows."""
     _write(data / 'family.json', json.dumps([_owner()]))
     for name, text in task.notes.items():
@@ -462,7 +469,7 @@ def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | Non
     asked = [
         event
         for event in events
-        if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] in (PHONE_LOCATION.name, PHONE_CALENDAR.name)
+        if event['type'] == 'TOOL_CALL_START' and event['toolCallName'] in {tool.name for tool in PHONE_TOOLS}
     ]
     if not asked:
         return None

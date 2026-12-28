@@ -1,4 +1,4 @@
-"""The owner's command for the family: add a member, list them, give one a new link, remove one.
+"""The owner's command for the family: add a member, list them, pair one more phone, give a new link, remove one.
 
     python -m marcel_agent.members add "Cas"
     python -m marcel_agent.members add "Dee de Vos" --role parent --daily-budget 3.50 --id dee
@@ -6,13 +6,18 @@
     python -m marcel_agent.members add "Cas" --assistant-name Juno --tone warm
     python -m marcel_agent.members change cas --role parent --daily-budget 4.50   (or --no-daily-limit)
     python -m marcel_agent.members change cas --assistant-name Juno --tone playful
-    python -m marcel_agent.members relink cas      a new pairing link; their old phone is cut off
+    python -m marcel_agent.members change cas --web off      Marcel does not use the web for Cas (or: on)
+    python -m marcel_agent.members another-phone cas      a pairing link for one more phone; the others stay on
+    python -m marcel_agent.members relink cas      a new pairing link; every phone of theirs is cut off
+    python -m marcel_agent.members relink cas --phone 2      only their phone 2 is cut off (list shows the numbers)
     python -m marcel_agent.members remove cas
+    python -m marcel_agent.members add "Cas" --same-person      Cas, who was removed, comes back
 
 Each member's assistant has its own name (1 to 30 characters, Marcel unless given) and tone
 (plain, warm or playful; plain unless given).
 
 Adding prints a link that pairs their phone, in a terminal also as a QR code. A link works once and for 24 hours.
+A member can have several phones or iPads paired at the same time, each with its own app token (MAR-306).
 Nobody edits `family.json` by hand.
 """
 
@@ -64,8 +69,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument('--daily-budget', type=_amount)
     parser.add_argument('--no-daily-limit', action='store_true')
     parser.add_argument('--id')
+    parser.add_argument('--same-person', action='store_true')
     parser.add_argument('--assistant-name')
     parser.add_argument('--tone', choices=['plain', 'warm', 'playful'])
+    parser.add_argument('--web', choices=['on', 'off'])
+    parser.add_argument('--phone')
     wanted = parser.parse_args(argv)
 
     settings = Settings()
@@ -82,26 +90,30 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif not settings.public_url.startswith(('https://', 'http://')):
         sys.exit(_NEEDS_THE_ADDRESS)
     elif wanted.action == 'relink':
-        _relink(family, wanted.who, settings.public_url)
+        _relink(family, wanted.who, wanted.phone, settings.public_url)
+    elif wanted.action == 'another-phone':
+        _another_phone(family, wanted.who, settings.public_url)
     else:
         _add(family, wanted, settings.public_url)
 
 
 def _check(parser: argparse.ArgumentParser, wanted: argparse.Namespace) -> None:
     """Refuse, before anything is changed, a command that does not say enough or says too much."""
-    if wanted.action not in ('add', 'change', 'relink', 'remove'):
-        parser.error(f'cannot {wanted.action!r}: use add, list, change, relink or remove')
+    if wanted.action not in ('add', 'change', 'another-phone', 'relink', 'remove'):
+        parser.error(f'cannot {wanted.action!r}: use add, list, change, another-phone, relink or remove')
     if wanted.who is None:
         parser.error(f'say who: {wanted.action} <name or id>')
     if wanted.daily_budget is not None and wanted.no_daily_limit:
         parser.error('a daily limit, or no daily limit: not both')
+    if wanted.phone is not None and wanted.action != 'relink':
+        parser.error('--phone names the one phone relink cuts off; it goes with relink only')
     if wanted.action == 'change' and not _says_what_changes(wanted):
-        parser.error('say what changes: --role, --daily-budget, --no-daily-limit, --assistant-name or --tone')
+        parser.error('say what changes: --role, --daily-budget, --no-daily-limit, --web, --assistant-name or --tone')
 
 
 def _says_what_changes(wanted: argparse.Namespace) -> bool:
     # An empty name is a change too: one to refuse, with the reason, not to take for no change.
-    given = (wanted.role, wanted.tone, wanted.no_daily_limit)
+    given = (wanted.role, wanted.tone, wanted.no_daily_limit, wanted.web)
     return any(given) or wanted.daily_budget is not None or wanted.assistant_name is not None
 
 
@@ -113,10 +125,14 @@ def _add(family: FamilyFile, wanted: argparse.Namespace, public_url: str) -> Non
             daily_budget_usd=wanted.daily_budget,
             member_id=wanted.id,
             assistant=_assistant_wanted(wanted),
+            same_person=wanted.same_person,
         )
     except ValueError as problem:
         sys.exit(f'Not added: {problem}')
     added = family.members()[-1]
+    if wanted.web == 'off':
+        # Before their phone can pair: nobody has the code yet.
+        family.switch_web(added.id, on=False)
 
     # Printing is the point in this file: it is what the owner reads and passes on.
     print(f'Added {added.name} as {_AS[added.role]}.')  # noqa: T201
@@ -175,16 +191,41 @@ def _can_show_squares(encoding: str) -> bool:
     return True
 
 
-def _relink(family: FamilyFile, member_id: str, public_url: str) -> None:
+def _relink(family: FamilyFile, member_id: str, phone: str | None, public_url: str) -> None:
+    had = sum(len(member.phones) for member in family.members() if member.id == member_id)
     try:
-        code = family.relink(member_id)
+        code = family.relink(member_id, phone=phone)
     except ValueError as problem:
         sys.exit(f'No new link: {problem}')
     [member] = [member for member in family.members() if member.id == member_id]
 
-    print(f"{member.name}'s phone is cut off.")  # noqa: T201
+    if phone is None:
+        print(f"{member.name}'s {'phones are' if had > 1 else 'phone is'} cut off.")  # noqa: T201
+    else:
+        print(f"{member.name}'s phone {phone} is cut off; {_phones(member)}.")  # noqa: T201
     print('Pairing link for their next phone. It works once, and for 24 hours:')  # noqa: T201
     _hand_over(pairing_link(public_url, code))
+
+
+def _another_phone(family: FamilyFile, member_id: str, public_url: str) -> None:
+    try:
+        code = family.another_phone(member_id)
+    except ValueError as problem:
+        sys.exit(f'No new link: {problem}')
+    [member] = [member for member in family.members() if member.id == member_id]
+
+    print(f'One more phone for {member.name}; what is paired stays so ({_phones(member)}).')  # noqa: T201
+    print('Pairing link for that phone. It works once, and for 24 hours:')  # noqa: T201
+    _hand_over(pairing_link(public_url, code))
+
+
+def _phones(member: Member) -> str:
+    """Which of the member's phones are paired, by the numbers `relink --phone` takes."""
+    if not member.phones:
+        return 'no phone paired'
+    if len(member.phones) == 1:
+        return f'phone {member.phones[0].id} paired'
+    return f'phones {", ".join(phone.id for phone in member.phones)} paired'
 
 
 def _change(family: FamilyFile, wanted: argparse.Namespace) -> None:
@@ -197,13 +238,19 @@ def _change(family: FamilyFile, wanted: argparse.Namespace) -> None:
             assistant_name=wanted.assistant_name,
             tone=wanted.tone,
         )
+        if wanted.web is not None:
+            changed = family.switch_web(wanted.who, on=wanted.web == 'on')
     except ValueError as problem:
         sys.exit(f'Not changed: {problem}')
-    print(f'{changed.name} is now {_AS[changed.role]}, {_limit(changed)}, {_assistant(changed)}.')  # noqa: T201
+    print(f'{changed.name} is now {_AS[changed.role]}, {_limit(changed)}{_web(changed)}, {_assistant(changed)}.')  # noqa: T201
 
 
 def _limit(member: Member) -> str:
     return 'no daily limit' if member.daily_budget_usd is None else f'${member.daily_budget_usd} a day'
+
+
+def _web(member: Member) -> str:
+    return '' if member.web else ', web off'
 
 
 def _assistant(member: Member) -> str:
@@ -232,8 +279,11 @@ def _list(family: FamilyFile) -> None:
     if not members:
         print('Nobody yet. Add the first member: python -m marcel_agent.members add "<name>"')  # noqa: T201
     for member in members:
-        phone = 'phone paired' if member.token_sha256 else 'waiting for their phone'
-        print(f'{member.id}: {member.name}, {member.role}, {_limit(member)}, {phone}, {_assistant(member)}')  # noqa: T201
+        phone = _phones(member)
+        if member.pairing is not None:
+            phone = 'waiting for their phone' if not member.phones else f'{phone}, waiting for one more'
+        may = f'{_limit(member)}{_web(member)}'
+        print(f'{member.id}: {member.name}, {member.role}, {may}, {phone}, {_assistant(member)}')  # noqa: T201
 
 
 # Not covered: this line only runs when the file is started as a program, and the tests call main().

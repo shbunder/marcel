@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -73,7 +74,13 @@ class Steps(OwnSimulator):
     def phone_and_tester(self, *screens):
         phone = Phone(*screens)
         self.backend = FakeBackend()
-        return phone, journeys.Tester(hands.Phone(phone.run, phone.sleep), lambda: self.backend)
+        self.backend_options = []
+
+        def new_backend(*options):
+            self.backend_options.append(options)
+            return self.backend
+
+        return phone, journeys.Tester(hands.Phone(phone.run, phone.sleep), new_backend)
 
 
 class Tapping(Steps):
@@ -82,6 +89,13 @@ class Tapping(Steps):
         phone, tester = self.phone_and_tester(*sliding)
         tester.tap("Settings")
         self.assertEqual(taps(phone), [["-x", "201", "-y", "500"]])
+
+    def test_twice_taps_the_same_spot_twice_once_it_stands_still(self):
+        """MAR-10: an impatient finger on the card's yes."""
+        sliding = [screen(button("Send, yes", y=y)) for y in (600, 500, 500)]
+        phone, tester = self.phone_and_tester(*sliding)
+        tester.tap_twice("Send, yes")
+        self.assertEqual(taps(phone), [["-x", "201", "-y", "500"]] * 2)
 
     def test_fails_with_the_screen_when_it_never_comes(self):
         phone, tester = self.phone_and_tester(WELCOME)
@@ -233,6 +247,14 @@ class TheApp(Steps):
                 ["xcrun", "simctl", "launch", UDID, hands.BUNDLE_ID, "-MarcelNoLock", "-MarcelPairingLink",
                  "http://x/pair#c"],
             ],
+        )
+
+    def test_copying_puts_the_words_on_the_simulators_clipboard_as_they_are(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.copy("Tap Paste: https://x/pair#c 'quoted'")
+        self.assertEqual(
+            phone.actions(),
+            [["sh", "-c", f"printf %s 'Tap Paste: https://x/pair#c '\"'\"'quoted'\"'\"'' | xcrun simctl pbcopy {UDID}"]],
         )
 
     def test_a_restart_keeps_it_installed(self):
@@ -392,7 +414,7 @@ class Runs(OwnSimulator):
 
     backend = FakeBackend
 
-    def new_backend(self):
+    def new_backend(self, *_options):
         self.backends.append(self.backend())
         return self.backends[-1]
 
@@ -636,6 +658,39 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
+class ABackendWithOptions(unittest.TestCase):
+    def test_starts_the_stand_in_with_them(self):
+        """MAR-10: the journey of the question card needs the made-up family's connection."""
+        commands = []
+
+        def recorded(command, **_):
+            commands.append(command)
+            raise OSError("not started")
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with mock.patch.object(subprocess, "Popen", recorded), \
+                mock.patch.object(tempfile, "mkdtemp", lambda **_: folder):
+            with self.assertRaises(OSError):
+                journeys.Backend(os.path.join(folder, "backend.log"), "--made-up-family")
+        self.assertEqual(commands[0][-1], "--made-up-family")
+
+    def test_says_the_mails_its_connection_sent(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            self.assertEqual(backend.sent(), [])
+            with open(os.path.join(backend.folder, journeys.SENT), "w") as sent:
+                sent.write("to ann\nto bob\n")
+            self.assertEqual(backend.sent(), ["to ann", "to bob"])
+
+
+class PairedWithOptions(Steps):
+    def test_hands_them_to_the_new_backend(self):
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.start_backend("--made-up-family")
+        self.assertEqual(self.backend_options, [("--made-up-family",)])
+
+
 class WhatThePhoneSaid(Steps):
     def expect(self, clock, *said):
         """Looks at what the phone says at these moments, expecting that it could not tell where it is."""
@@ -658,6 +713,38 @@ class WhatThePhoneSaid(Steps):
             self.expect([100.0], '{"error":"Something else"}')
         self.assertIn("Something else", str(failed.exception))
 
+    def answers(self, said, *checks):
+        """Checks the phone's answers in turn against what the backend gives at each look."""
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.backend = mock.Mock()
+        tester.backend.phone_said.side_effect = said
+        with mock.patch.object(journeys.time, "monotonic", return_value=100.0):
+            for parts, without in checks:
+                tester.phone_answers(*parts, without=without)
+
+    def test_answers_are_taken_one_at_a_time_whether_they_are_read_together_or_not(self):
+        """MAR-231: the contacts' answer, then the hand-off's."""
+        for said in (['{"people":["Anna"]}\n{"opened":"message"}\n'],
+                     ['{"people":["Anna"]}\n', None, '{"opened":"message"}\n']):
+            self.answers(said, (('"Anna"',), ()), (('"opened":"message"',), ()))
+
+    def test_an_answer_with_what_must_not_be_said_fails_with_it(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.answers(['{"people":["Anna","Hanna"]}\n'], (('"Anna"',), ("Hanna", "Bob")))
+        self.assertIn('with Hanna.', str(failed.exception))
+
+    def test_the_next_answer_is_checked_not_a_later_one(self):
+        with self.assertRaises(journeys.Failed) as failed:
+            self.answers(['{"people":["Anna"]}\n{"opened":"message"}\n'], (('"opened"',), ()))
+        self.assertIn('{"people":["Anna"]}, without "opened"', str(failed.exception))
+
+    def test_the_phones_the_backend_lets_in_are_counted_from_its_family_file(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            with open(os.path.join(backend.folder, "family.json"), "w") as family:
+                family.write('[{"id": "tess", "phones": [{"id": "1"}, {"id": "2"}]}, {"id": "cas", "phones": []}]')
+            self.assertEqual(backend.phones_paired(), 2)
+
     def test_is_read_once_from_the_backends_folder(self):
         backend = journeys.Backend.__new__(journeys.Backend)
         with tempfile.TemporaryDirectory() as backend.folder:
@@ -667,6 +754,41 @@ class WhatThePhoneSaid(Steps):
                     said.write(written)
                 self.assertEqual(backend.phone_said(), read)
             self.assertIsNone(backend.phone_said())
+
+
+class ThePhonesContacts(Steps):
+    def test_are_added_to_the_simulator_from_a_vcard(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.add_contacts(journeys.PEOPLE)
+        [added] = [command for command in phone.commands if "addmedia" in command]
+        self.assertEqual(added[:4], ["xcrun", "simctl", "addmedia", UDID])
+        self.assertTrue(added[4].endswith(".vcf"))
+        self.assertFalse(os.path.exists(added[4]), "the vCard is left behind")
+
+    def test_the_member_allows_or_refuses_them_beforehand(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.contacts_are(allowed=False)
+        tester.contacts_are(allowed=True)
+        privacy = [command[3:] for command in phone.commands if command[2:3] == ["privacy"]]
+        self.assertEqual(privacy, [[UDID, "revoke", "contacts", hands.BUNDLE_ID],
+                                   [UDID, "grant", "contacts", hands.BUNDLE_ID]])
+
+    def test_what_was_handed_off_is_seen_in_messages_not_in_marcel(self):
+        messages = [node("Application", "Messages", children=[text("I am late")])]
+        phone, tester = self.phone_and_tester(screen(text("You said: Text Anna I am late")), messages)
+        tester.see_in("Messages", "I am late")
+
+    def test_in_marcel_it_is_not_handed_off(self):
+        phone, tester = self.phone_and_tester(screen(text("You said: Text Anna I am late")))
+        with self.assertRaises(journeys.Failed) as failed:
+            tester.see_in("Messages", "I am late", timeout=1)
+        self.assertIn('"I am late" is not in Messages', str(failed.exception))
+
+    def test_coming_back_opens_the_app_as_it_was(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.come_back()
+        [launched] = [command for command in phone.commands if "launch" in command]
+        self.assertEqual(launched[2:], ["launch", UDID, hands.BUNDLE_ID])
 
 
 class HoldingAnswersBack(unittest.TestCase):
@@ -721,10 +843,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheSeventeen(unittest.TestCase):
-    def test_are_seventeen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 17)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 17)
+class TheTwenty(unittest.TestCase):
+    def test_are_twenty_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 20)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 20)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

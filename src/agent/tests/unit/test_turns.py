@@ -8,8 +8,17 @@ from decimal import Decimal
 import pytest
 
 from marcel_agent.config import Settings
-from marcel_agent.turns import Turn
-from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
+from marcel_agent.turns import Turn, Turns, Unheard
+from tests.support.app_driver import (
+    PATIENCE,
+    AppDriver,
+    events_in,
+    move_the_loops_clock,
+    nothing_else_moves,
+    reply_text,
+    start_marcel,
+    turn_body,
+)
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 
@@ -28,7 +37,7 @@ def test_catching_up_replays_the_turn_exactly_as_it_was_first_sent(marcel: AppDr
     again = marcel.get_turn(token='ann-app-token')
 
     assert again.status_code == 200
-    assert again.text == first.text
+    assert events_in(again.text) == events_in(first.text)
     assert again.headers['content-type'] == first.headers['content-type']
 
 
@@ -195,8 +204,6 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
     # only once Marcel's first words are out. Less than the standard limit, so a turn that kept to that one fails.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         marcel.say('ann', 'Hello')
         first_words = marcel.say_and_lose_the_connection('ann', 'This one never finishes', marcel_finishes=False)
         assert first_words == 'Heard 2. '
@@ -209,11 +216,13 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
         # The app is told plainly. Without this the reply would end as if it had finished.
         told = events_in(stuck.text)[-1]
         assert told['type'] == 'RUN_ERROR'
-        assert told['message'] == 'Marcel took too long to answer and was stopped. Nothing from this turn was kept.'
+        assert told['message'] == (
+            'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.'
+        )
         assert told['code'] == 'took_too_long'
         assert marcel.model.stopped_mid_reply
-        # The turn that ran out of time is not kept, like any turn that failed.
-        assert marcel.say('ann', 'Again') == 'Heard 2. Last: Again'
+        # The turn that ran out of time is kept, as a stopped one is (MAR-226).
+        assert marcel.say('ann', 'Again') == 'Heard 3. Last: Again'
 
 
 def test_a_turn_well_within_its_time_is_left_alone() -> None:
@@ -239,7 +248,7 @@ def test_stopping_the_backend_stops_a_turn_that_is_still_running(caplog: pytest.
 
 async def next_piece(listener: AsyncIterator[object]) -> object:
     """The listener's next piece. A listener that never gets one fails the test instead of hanging it."""
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(PATIENCE):
         return await anext(listener)
 
 
@@ -257,12 +266,12 @@ async def test_a_listener_is_let_go_when_the_reply_ends_some_time_after_its_last
     listener = turn.follow()
     assert await next_piece(listener) == 'the only piece'
     the_rest = asyncio.ensure_future(anext(listener, 'no more to come'))
-    await asyncio.sleep(0.01)
+    await nothing_else_moves()
     assert not the_rest.done(), 'the listener stopped before the turn had ended'
 
     ending.set()
 
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(PATIENCE):
         assert await the_rest == 'no more to come'
     assert not turn.running
 
@@ -287,7 +296,7 @@ async def test_a_listener_busy_with_the_last_piece_still_hears_that_the_turn_end
     # One step more, so that the news of the end has been given before the listener carries on.
     await asyncio.sleep(0)
 
-    async with asyncio.timeout(1):
+    async with asyncio.timeout(PATIENCE):
         assert [piece async for piece in listener] == []
 
 
@@ -301,7 +310,7 @@ async def test_a_turn_that_breaks_is_reported_at_once_and_lets_its_listeners_go(
 
     with caplog.at_level(logging.ERROR, logger='marcel_agent.turns'):
         turn = Turn(reply(), media_type=None, run_id='run-1')
-        async with asyncio.timeout(1):
+        async with asyncio.timeout(PATIENCE):
             heard = [piece async for piece in turn.follow()]
         # The report is made as soon as the server gets round to it, which is its very next step.
         await asyncio.sleep(0)
@@ -415,15 +424,16 @@ def test_a_turn_the_app_says_it_showed_is_not_announced_even_when_said_before_th
             await go_on.wait()
             yield 'last'
 
-        async def told() -> None:
+        async def told(shown_on: frozenset[str]) -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.2, when_unheard=told)
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=Unheard(told))
         assert await anext(turn.follow()) == 'first'
         if said:
             turn.seen()
         go_on.set()
-        await asyncio.wait_for(turn.ended(), 5)
+        await _past_the_wait_for_the_apps_word(turn, 60)
+        await asyncio.wait_for(turn.ended(), PATIENCE)
 
     asyncio.run(scenario())
     assert unheard == ([] if said else ['told'])
@@ -438,13 +448,26 @@ async def test_a_turn_with_nobody_to_tell_simply_ends() -> None:
 
     turn = Turn(reply(), media_type=None, run_id='run-1')
 
-    await asyncio.wait_for(turn.ended(), 5)
+    await asyncio.wait_for(turn.ended(), PATIENCE)
 
     async def everything() -> list[str]:
         return [str(piece) async for piece in turn.follow()]
 
-    # Within a second: a turn that has ended has nothing more to wait for.
-    assert await asyncio.wait_for(everything(), 1) == ['only']
+    # A turn that has ended has nothing more to wait for: its whole reply is there before anything else moves.
+    listening = asyncio.ensure_future(everything())
+    await nothing_else_moves()
+    assert listening.done()
+    assert listening.result() == ['only']
+
+
+async def _past_the_wait_for_the_apps_word(turn: Turn, seen_within: float) -> None:
+    """Once the turn's reply has ended and nothing else moves, its loop's clock is moved past the wait for the app's
+    word that it was shown: whatever that wait would set off is then due, however slow the machine (MAR-301)."""
+    async for _ in turn.follow():
+        pass
+    await nothing_else_moves()
+    move_the_loops_clock(seen_within)
+    await nothing_else_moves()
 
 
 def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
@@ -456,12 +479,45 @@ def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
             # What the server's shutdown does to a turn that is still running.
             raise asyncio.CancelledError
 
-        async def told() -> None:
+        async def told(shown_on: frozenset[str]) -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.01, when_unheard=told)
-        await asyncio.wait_for(turn.ended(), 5)
-        await asyncio.sleep(0.1)
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=Unheard(told))
+        await _past_the_wait_for_the_apps_word(turn, 60)
+        await asyncio.wait_for(turn.ended(), PATIENCE)
 
     asyncio.run(scenario())
     assert unheard == []
+
+
+def test_waiting_for_the_running_turns_ends_when_each_is_kept_and_not_before() -> None:
+    """What the server's stop waits for before it closes the phones' connections (MAR-333)."""
+
+    async def run() -> None:
+        go_on = asyncio.Event()
+
+        async def slow() -> AsyncIterator[str]:
+            yield 'a'
+            await go_on.wait()
+            yield 'b'
+
+        async def quick() -> AsyncIterator[str]:
+            yield 'c'
+
+        turns = Turns()
+        turns.start('ann', quick(), media_type=None, run_id='1')
+        await asyncio.sleep(0)
+        held = turns.start('ben', slow(), media_type=None, run_id='2')
+        waiting = asyncio.create_task(turns.all_recorded())
+        await nothing_else_moves()
+        assert not waiting.done()
+
+        go_on.set()
+        await asyncio.wait_for(waiting, PATIENCE)
+        assert not held.running
+
+    asyncio.run(run())
+
+
+def test_with_no_turn_running_there_is_nothing_to_wait_for() -> None:
+    asyncio.run(asyncio.wait_for(Turns().all_recorded(), PATIENCE))

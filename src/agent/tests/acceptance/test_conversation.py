@@ -6,7 +6,7 @@ Coding agents may not edit this folder (a hook blocks it). Change it only on the
 import httpx2
 
 from marcel_agent.connections import KitService
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import PushAddress
 from tests.support.app_driver import AppDriver, start_marcel
 
@@ -151,9 +151,9 @@ def test_the_owner_hears_once_when_a_connections_background_task_keeps_failing_a
         row = {'connector': 'bank', 'task': 'bank_fetch', 'member': None, 'lastSuccess': success, 'lastSkipped': None}
         return httpx2.Response(200, json={'tasks': [{**row, 'failedInARow': failed, 'lastError': error}]})
 
-    def harry(notes: Notes) -> KitService:
+    def harry(proofs: Proofs) -> KitService:
         stand_in = httpx2.MockTransport(health)
-        return KitService('http://harry:7430/mcp', service='harry', notes=notes, transport=stand_in)
+        return KitService('http://harry:7430/mcp', service='harry', proofs=proofs, transport=stand_in)
 
     with start_marcel(kit=harry) as marcel:
         for member, phone in (('ann', 'a' * 64), ('ben', 'b' * 64)):

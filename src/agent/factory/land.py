@@ -106,7 +106,7 @@ def run_checks(tree: Path, checks: tuple[str, ...]) -> bool:
 
 
 def _try_git(folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
-    # Not mutated: a Mac's disk ignores letter case, so GIT is git there.
+    # Not mutated: a Mac's disk ignores letter case, so GIT is git there. FACTORY-1.
     command = ['git', *words]  # pragma: no mutate
     return subprocess.run(command, cwd=folder, env=_clean_environment(), capture_output=True, text=True)
 
@@ -319,10 +319,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     branches = asked or os.environ.get('KAIROS_BRANCHES', '').split()
     if not branches:
         parser.error('name the branches to land, or set KAIROS_BRANCHES')
-    # Not mutated: without a folder, git runs in this same one.
+    # Not mutated: without a folder, git runs in this same one. FACTORY-1.
     here = Path.cwd()  # pragma: no mutate
     if not asked:
+        # Not mutated: without a folder, git runs in this same one. MAR-224.
         fetch_from_github(here, branches)  # pragma: no mutate
+    # Not mutated: without a folder, git runs in this same one. FACTORY-1.
     report = land_branches(here, branches, run_checks)  # pragma: no mutate
     for line in report.lines():
         print(line)  # noqa: T201

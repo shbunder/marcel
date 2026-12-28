@@ -15,13 +15,10 @@ import pytest
 
 import factory.image as factory_image
 from factory.image import BUILT, COMMIT, Images, main, run_docker
+from tests.unit.test_land import git
 
 REPO = next(folder for folder in Path(__file__).resolve().parents if (folder / 'docker-compose.yml').exists())
 START = datetime(2026, 12, 18, 9, 5, 7, tzinfo=UTC)
-
-
-def git(folder: Path, *words: str) -> str:
-    return subprocess.run(['git', *words], cwd=folder, capture_output=True, text=True, check=True).stdout.strip()
 
 
 @pytest.fixture(autouse=True)

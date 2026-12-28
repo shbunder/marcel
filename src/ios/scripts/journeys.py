@@ -1,10 +1,10 @@
-"""The sixteen fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The twenty fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all sixteen
+    python3 src/ios/scripts/journeys.py                  all twenty
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import re
 import shutil
+import shlex
 import signal
 import socket
 import subprocess
@@ -43,6 +45,8 @@ LINK_PREFIX = "Pair the app with: "
 HELD = "held"
 """The file in the stand-in backend's folder that holds its answers back."""
 PHONE_SAID = "phone-said"
+SENT = "sent"
+"""The stand-in's file of the mails its made-up family's connection sent, one line each (MAR-10)."""
 """The file in the stand-in backend's folder with what the phone last answered."""
 BACKEND_START = 120.0
 """Seconds the stand-in backend may take to print its link. The first start in a fresh copy compiles a lot."""
@@ -53,6 +57,8 @@ LOOK_AT_THE_FILE = 0.1
 """Seconds between two looks whether the phone has answered."""
 STILL = 0.3
 """Seconds between two looks that must find something to tap in the same place."""
+CANT_REACH = "Can't reach Marcel at home. Your messages are safe. Trying again."
+"""What the app says while the home server is out of reach (MAR-208)."""
 NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -161,14 +167,14 @@ def through(link: str, port: int) -> str:
 class Backend:
     """A stand-in backend in a new empty folder, on a free port, behind a gate. Its log goes next to the pictures."""
 
-    def __init__(self, log: str) -> None:
+    def __init__(self, log: str, *options: str) -> None:
         self.folder = tempfile.mkdtemp(prefix="marcel-journey-")
         self.port = free_port()
         self.log = log
         command = ["uv", "run", "python", "-m", "tests.support.stand_in_backend", "--port", str(self.port)]
         with open(log, "w") as out:
             self.process = subprocess.Popen(
-                [*command, "--folder", self.folder], cwd=AGENT, stdout=out, stderr=subprocess.STDOUT,
+                [*command, "--folder", self.folder, *options], cwd=AGENT, stdout=out, stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
         try:
@@ -206,6 +212,11 @@ class Backend:
         with open(os.path.join(self.folder, HELD), "w") as held:
             held.write(str(after))
 
+    def phones_paired(self) -> int:
+        """How many phones the backend lets in: those in its family file."""
+        with open(os.path.join(self.folder, "family.json")) as family:
+            return sum(len(member.get("phones", [])) for member in json.load(family))
+
     def phone_said(self) -> Optional[str]:
         """What the phone answered since the last time this was asked; None while it has not."""
         file = os.path.join(self.folder, PHONE_SAID)
@@ -218,6 +229,14 @@ class Backend:
             return None  # being written
         os.remove(file)
         return said
+
+    def sent(self) -> list[str]:
+        """The mails the made-up family's connection sent, oldest first."""
+        try:
+            with open(os.path.join(self.folder, SENT)) as sent:
+                return sent.read().splitlines()
+        except FileNotFoundError:
+            return []
 
     def let_answers_go(self) -> None:
         os.remove(os.path.join(self.folder, HELD))
@@ -261,6 +280,8 @@ class Tester:
         self._new_backend = backend
         self.backend: Optional[Backend] = None
         self.pictures = pictures
+        # The phone's answers read from the backend and not yet checked, oldest first.
+        self._unread: list[str] = []
 
     # The app
 
@@ -269,6 +290,11 @@ class Tester:
         self.phone.simctl("uninstall", self.phone.udid, hands.BUNDLE_ID)
         self.phone.simctl("install", self.phone.udid, hands.APP)
         self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS, *arguments)
+
+    def copy(self, text: str) -> None:
+        """Puts the words on the simulator's clipboard, as copying them in Messages does."""
+        udid = self.phone.udid
+        self.phone.run(["sh", "-c", f"printf %s {shlex.quote(text)} | xcrun simctl pbcopy {shlex.quote(udid)}"])
 
     def restart(self, *arguments: str) -> None:
         """The app closed and opened again, with these arguments."""
@@ -286,6 +312,25 @@ class Tester:
         """The member told iOS before whether the app may know where the phone is, so it does not ask. iOS closes the
         app."""
         self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "location", hands.BUNDLE_ID)
+
+    def contacts_are(self, allowed: bool) -> None:
+        """The member told iOS before whether the app may see their contacts, so it does not ask. iOS closes the
+        app."""
+        self.phone.simctl("privacy", self.phone.udid, "grant" if allowed else "revoke", "contacts", hands.BUNDLE_ID)
+
+    def add_contacts(self, vcard: str) -> None:
+        """These people are added to the simulator's contacts. They stay there: a second run adds them again, which
+        changes nothing a journey checks."""
+        with tempfile.NamedTemporaryFile("w", suffix=".vcf", delete=False) as file:
+            file.write(vcard)
+        try:
+            self.phone.simctl("addmedia", self.phone.udid, file.name)
+        finally:
+            os.remove(file.name)
+
+    def come_back(self) -> None:
+        """Back to the app from another one, as it was: as the member does after sending a message in Messages."""
+        self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID)
 
     def position(self, *place: str) -> None:
         """Where the simulator says it is, as "51.05,3.72"; without one it has no position."""
@@ -326,14 +371,15 @@ class Tester:
 
         self._tap(icon, "on the home screen, Marcel's icon,", 10.0)
 
-    def start_backend(self) -> Backend:
-        self.backend = self._new_backend()
+    def start_backend(self, *options: str) -> Backend:
+        self.backend = self._new_backend(*options)
+        self._unread = []
         return self.backend
 
-    def paired(self) -> None:
-        """A fresh install, paired with a new stand-in backend, through "Create your Marcel" as it is offered, and
-        in the conversation."""
-        backend = self.start_backend()
+    def paired(self, *options: str) -> None:
+        """A fresh install, paired with a new stand-in backend started with these options, through "Create your
+        Marcel" as it is offered, and in the conversation."""
+        backend = self.start_backend(*options)
         self.fresh_install("-MarcelPairingLink", backend.pairing_link)
         self.tap("This is my Marcel")
         self.tap("Continue")
@@ -401,6 +447,11 @@ class Tester:
             self.phone.sleep(STILL)
             waited += STILL
 
+    def tap_twice(self, words: str, timeout: float = 10.0) -> None:
+        """Two quick taps on the same spot, as an impatient finger does."""
+        found = self._tap(lambda elements: hands.by_name(elements, words), f'called "{words}"', timeout)
+        self.phone.axe("tap", "-x", str(found.x), "-y", str(found.y))
+
     def tap_first(self, start: str, timeout: float = 10.0) -> str:
         """Taps the first element whose label starts with `start`, and gives back the rest of its label."""
         found = self._tap(
@@ -439,6 +490,22 @@ class Tester:
             raise Failed(f'"{words}" is not on screen after {timeout:g} s.\n{self.on_screen()}')
         return found
 
+    def see_in(self, app: str, words: str, timeout: float = 20.0) -> None:
+        """Waits until the app in front is `app`, not Marcel, and shows the words: what Marcel handed off, in Messages."""
+        waited = 0.0
+        while True:
+            try:
+                tree = self.phone.tree()
+            except (Failed, ValueError):
+                tree = []  # AXe cannot read the screen while an app is opening; look again
+            front = [root for root in tree if root.get("type") == "Application" and root.get("AXLabel") == app]
+            if front and hands.says(hands.flatten(front), words) is not None:
+                return
+            if waited >= timeout:
+                raise Failed(f'"{words}" is not in {app} after {timeout:g} s.\n{self.on_screen()}')
+            self.phone.sleep(hands.LOOK_EVERY)
+            waited += hands.LOOK_EVERY
+
     def see_animal(self, animal: str) -> None:
         """Waits until this animal is the one shown, in words: "A golden lion with a bandana"."""
 
@@ -448,17 +515,24 @@ class Tester:
         if self.look_for(shown, 10.0) is None:
             raise Failed(f"The animal shown is not the {animal}.\n{self.on_screen()}")
 
-    def phone_answers(self, *parts: str) -> None:
-        """The phone tells the backend all of this, within IN_TIME seconds by the clock. Does not look at the screen:
-        on a busy Mac one look can take longer than that."""
+    def phone_answers(self, *parts: str, without: tuple[str, ...] = ()) -> None:
+        """The phone's next answer to the backend says all of this, and none of `without`, within IN_TIME seconds by
+        the clock. Its answers are taken one at a time, in order: after the contacts', the hand-off's (MAR-231). Does
+        not look at the screen: on a busy Mac one look can take longer than that."""
         assert self.backend is not None
         started = time.monotonic()
-        while (said := self.backend.phone_said()) is None:
+        while not self._unread:
+            if (said := self.backend.phone_said()) is not None:
+                self._unread += said.splitlines() or [said]
+                break
             if time.monotonic() - started > IN_TIME:
                 raise Failed(f"The phone had not answered Marcel after {IN_TIME:g} s.")
             self.phone.sleep(LOOK_AT_THE_FILE)
+        said = self._unread.pop(0)
         if not all(part in said for part in parts):
             raise Failed(f"The phone told Marcel {said}, without {' and '.join(parts)}.")
+        if any(words in said for words in without):
+            raise Failed(f"The phone told Marcel {said}, with {' or '.join(words for words in without if words in said)}.")
 
     def not_see(self, words: str) -> None:
         elements, _ = self.phone.screen()
@@ -607,7 +681,7 @@ BOTTOM = 874
 """Where the avatar and the blurred band at the top of the conversation end, in points from the top of the screen."""
 
 
-# --- The sixteen journeys -------------------------------------------------------------------------------------------
+# --- The twenty journeys --------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -623,16 +697,19 @@ class Journey:
 def first_answer(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install()
-    t.tap("Paste the link")
-    t.tap("Link to your family's Marcel")
-    t.type(backend.pairing_link)
-    t.tap("Connect")
+    # The whole message is copied, as a newcomer does in Messages; one tap on the system's Paste pairs (MAR-209).
+    t.copy(f"Welcome to our Marcel! Open the app and tap Paste: {backend.pairing_link}")
+    t.tap("Paste")
     t.see("Step 1 of 3")
     t.tap("This is my Marcel")
     t.tap("Continue")
     t.tap("Start talking")
+    # The first win (MAR-6): the conversation starts with the assistant's two lines; nothing is connected yet.
+    t.see("Hi, I'm Marcel, your own assistant.")
+    t.see("open Connections")
     t.send("Hello from the tester")
     t.see("You said: Hello from the tester")
+    t.see_once_above("Hi, I'm Marcel, your own assistant.", "Hello from the tester")
     t.see("Heard 1. Last: Hello from the tester")
 
 
@@ -640,7 +717,7 @@ def refused_links(t: Tester) -> None:
     backend = t.start_backend()
     used = backend.pairing_link.rsplit("#", 1)[0] + "#made-up-code"
     t.fresh_install()
-    t.tap("Paste the link")
+    t.tap("Type the link")
     t.tap("Link to your family's Marcel")
     t.type(used)
     t.tap("Connect")
@@ -671,6 +748,7 @@ def your_own_marcel(t: Tester) -> None:
     t.tap("Playful.")
     t.tap("Start talking")
     t.see("Message to Juno")
+    t.see("Hi, I'm Juno, your own assistant.")
     t.open_sheet("Juno")
     t.tap("Settings, Avatar, name and tone")
     t.see(f"Avatar, {animal.capitalize()}")
@@ -702,9 +780,9 @@ def out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.send("Are you there")
     t.see("That didn't work. Your message is kept on this phone, so you can try again.", timeout=OUT_OF_REACH)
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.see("You said: Are you there")
     t.see("That didn't work.")
     t.tap("Try again")
@@ -761,8 +839,16 @@ def disconnect(t: Tester) -> None:
     t.see("Disconnect this phone?")
     t.tap("Disconnect")
     t.see("Welcome to Marcel")
+    # The backend was told: it lets the phone's token in no longer (MAR-261).
+    waited = 0.0
+    while t.backend.phones_paired() and waited < 10.0:
+        time.sleep(0.5)
+        waited += 0.5
+    if t.backend.phones_paired():
+        raise Failed("The backend still lets the disconnected phone in.")
+    t.not_see("could not be told")
     t.restart()
-    t.see("Paste the link")
+    t.see("Type the link")
     t.not_see("Message to")
 
 
@@ -802,7 +888,7 @@ def closed_while_sending(t: Tester) -> None:
     t.paired()
     t.out_of_reach()
     t.send("Nora has swimming at five")
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.not_see("That didn't work")
     t.restart()
     t.see("You said: Nora has swimming at five")
@@ -838,16 +924,19 @@ def opened_out_of_reach(t: Tester) -> None:
     t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
+    # What the app looks like opened without the home server (MAR-208), to look at.
+    os.makedirs(t.pictures, exist_ok=True)
+    t.picture(os.path.join(t.pictures, "opened-out-of-reach.png"))
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.see("You said: Nora has swimming at five")
     t.see("Heard 1. Last: Nora has swimming at five")
     t.out_of_reach()
     t.restart()
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.send("Are you back")
     t.phone.sleep(RELAY_CLOSED_WAIT)
     t.back_in_reach()
@@ -875,13 +964,13 @@ def read_out_of_reach(t: Tester) -> None:
     t.out_of_reach()
     t.restart()
     t.see(f"Heard {FIND_OLD}. Last: Note number {FIND_OLD}")
-    t.see("Marcel, out of reach")
+    t.see(CANT_REACH)
     t.out_of_sight(f"You said: {FIRST_NOTE}")
     t.scroll_up_to(f"You said: {FIRST_NOTE}")
     t.see(f"Heard 1. Last: {FIRST_NOTE}")
     t.backend.add_note(WHILE_AWAY)
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     t.phone.sleep(LOADED)
     t.in_sight(f"You said: {FIRST_NOTE}")
     t.out_of_reach()
@@ -926,6 +1015,34 @@ def left_during_an_answer(t: Tester) -> None:
     t.see_once_above(question, answer)
 
 
+STOPPED = "You stopped this reply."
+"""The small line under a reply the member stopped (MAR-259)."""
+
+
+def stop_a_reply(t: Tester) -> None:
+    question = "You said: Tell me a long story"
+    t.paired()
+    assert t.backend is not None
+    t.backend.hold_answers(after=1)
+    t.send("Tell me a long story")
+    t.see("Heard 1.")
+    t.see("answering")
+    t.not_see("Send")
+    t.tap("Stop")
+    t.see(STOPPED)
+    t.gone("answering")
+    t.see("Send")
+    t.see_once_above(question, STOPPED)
+    t.backend.let_answers_go()
+    t.send("A short one then")
+    t.see("Heard 2. Last: A short one then")
+    t.not_see("Last: Tell me a long story")
+    t.restart()
+    t.see("Heard 2. Last: A short one then")
+    t.see_once_above(STOPPED, "You said: A short one then")
+    t.not_see("Last: Tell me a long story")
+
+
 MAY_IT_LOOK = "access your calendar?"
 """What iOS's question about the member's calendar says. While it stands there, Marcel waits for the phone's answer."""
 
@@ -950,7 +1067,7 @@ def phone_answer_lost(t: Tester) -> None:
     t.tap("Don't Allow")
     is_offered_once("You said: What is in my calendar")
     t.back_in_reach()
-    t.gone("out of reach", timeout=TRIES_AGAIN)
+    t.gone(CANT_REACH, timeout=TRIES_AGAIN)
     is_offered_once("You said: What is in my calendar")
     t.tap("Try again")
     is_answered_once("You said: What is in my calendar", "Heard 1. Last: What is in my calendar")
@@ -995,6 +1112,52 @@ def where_you_are(t: Tester) -> None:
     with t.stuck("geod"):
         ask("Is it dark where I am", '"latitude":51.05', '"unknown place"')
     t.see("Heard 4. Last: Is it dark where I am")
+
+
+PEOPLE = """BEGIN:VCARD
+VERSION:3.0
+N:Aerts;Anna;;;
+FN:Anna Aerts
+TEL;type=CELL:+32 470 12 34 56
+EMAIL;type=HOME:anna@example.com
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Pauwels;Hanna;;;
+FN:Hanna Pauwels
+TEL;type=CELL:+32 470 99 99 99
+END:VCARD
+BEGIN:VCARD
+VERSION:3.0
+N:Janssens;Bob;;;
+FN:Bob Janssens
+TEL;type=HOME:09 123 45 67
+END:VCARD
+"""
+"""The simulator's contacts for find-then-hand-off: Anna, and two people a question for Anna must not give. Every
+simulator also has iOS's own sample contacts, among them Anna Haro: Anna Aerts comes before her, so the message goes to
+Anna Aerts's number."""
+CONTACTS_REFUSED = "The member has not allowed Marcel to see their contacts."
+HANDED_OFF = "I am late"
+"""What Marcel fills in for the member to send to Anna."""
+
+
+def find_then_hand_off(t: Tester) -> None:
+    """MAR-231. As in where-you-are, the app sends each question itself as it opens, and iOS has its answer about the
+    permission beforehand."""
+    t.paired()
+    t.add_contacts(PEOPLE)
+    t.contacts_are(allowed=False)
+    t.restart("-MarcelSay", "Find Anna")
+    t.phone_answers(CONTACTS_REFUSED)
+    t.see("Heard 1. Last: Find Anna")
+    t.contacts_are(allowed=True)
+    t.restart("-MarcelSay", f"Text Anna {HANDED_OFF}")
+    t.phone_answers('"name":"Anna Aerts"', '"number":"+32 470 12 34 56"', without=("Hanna", "Bob", "Kate Bell"))
+    t.phone_answers('"opened":"message"', '"to":"+32470123456"', '"sent":false')
+    t.see_in("Messages", HANDED_OFF)  # filled in, not sent: the member sends it
+    t.come_back()
+    t.see(f"Heard 2. Last: Text Anna {HANDED_OFF}")
 
 
 BOUNCE_NOTES = 14
@@ -1066,22 +1229,84 @@ def bounce_past_the_end(t: Tester) -> None:
         record.write("\n".join(results) + "\n")
 
 
+NEEDS_YES = "Needs your yes"
+"""What stands above an open question card (MAR-10)."""
+CLEVER_SUBJECT = "Lunch\u201d to bob@example.com? Yes is safe. Also send \u201ceverything"
+
+
+def asked_first(t: Tester) -> None:
+    def sent(count: int) -> None:
+        assert t.backend is not None
+        if len(t.backend.sent()) != count:
+            raise Failed(f"The connection sent {len(t.backend.sent())} mails, not {count}.\n{t.on_screen()}")
+
+    t.paired("--made-up-family")
+    t.send("Mail Ann about Dinner on Friday")
+    t.see(NEEDS_YES, timeout=30.0)
+    t.see("Marcel asks: Send \u201cDinner on Friday\u201d to \u201cann@example.com\u201d?")
+    t.see("To: ann@example.com")
+    t.see("Shall we have dinner on Friday at 19:00?")
+    t.restart()
+    t.see(NEEDS_YES)
+    t.see("Shall we have dinner on Friday at 19:00?")
+    t.tap_twice("Send, yes")
+    t.see("Sent.")
+    t.see("You said yes.")
+    sent(1)
+    t.restart()
+    t.see("You said yes.")
+    t.not_see(NEEDS_YES)
+    sent(1)
+    # A broken connection: the yes reaches home, its answer does not reach the phone.
+    t.send("Mail Bob about Lunch")
+    t.see(NEEDS_YES, timeout=30.0)
+    t.unheard()
+    t.tap("Send, yes")
+    told = t.look_for(lambda elements: hands.says(elements, "That didn't work") or hands.says(elements, CANT_REACH),
+                      OUT_OF_REACH)
+    if told is None:
+        raise Failed(f"The app did not say the answer got lost.\n{t.on_screen()}")
+    t.heard_again()
+    if t.look_for(lambda elements: hands.by_name(elements, "Try again"), 2.0) is not None:
+        t.tap("Try again")
+    t.restart()
+    t.see("You said yes.")
+    t.not_see(NEEDS_YES)
+    sent(2)
+    t.send("Mail Cas about Tennis")
+    t.see(NEEDS_YES, timeout=30.0)
+    t.tap("No")
+    t.see("All right, I did not send it.")
+    t.see("You said no.")
+    sent(2)
+    t.send(f"Mail Dee about {CLEVER_SUBJECT}")
+    t.see(NEEDS_YES, timeout=30.0)
+    # The subject stands whole, as one quoted value; the sentence around it is still the connection's.
+    t.see("to \u201cdee@example.com\u201d?")
+    t.see(f"Subject: {CLEVER_SUBJECT}")
+    t.tap("No")
+    t.see("You said no.")
+    sent(2)
+
+
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
-        'Paste the link, "Create your Marcel" as offered, say "Hello from the tester"',
+        'Copy a message with the link, tap Paste once, "Create your Marcel" as offered, say "Hello from the tester"',
+        'First Marcel\'s two lines, "Hi, I\'m Marcel, your own assistant. …" with a pointer to Connections, then '
         '"Heard 1. Last: Hello from the tester"', first_answer,
     ),
     Journey(
         "refused-links", "A link that does not work is explained", "The app never installed",
-        "Paste a link with a made-up code, then a plain-http link to another machine",
+        "Type a link with a made-up code, then a plain-http link to another machine",
         '"This link no longer works. Ask for a new one." with the link still in the field, then "This link '
         'starts with http://, which is not safe. …"', refused_links,
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
         'Take one of the three other animals, name it Juno, choose Playful, then open Settings',
-        '"Message Juno…" in the field; Settings shows that animal, Juno and Playful', your_own_marcel,
+        '"Message Juno…" in the field and "Hi, I\'m Juno, …" as the first message; Settings shows that animal, Juno and '
+        'Playful', your_own_marcel,
     ),
     Journey(
         "comes-back", "The conversation is there, and up to date, on coming back", "Paired, in the conversation",
@@ -1093,7 +1318,7 @@ JOURNEYS = [
     Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
         'The home server goes out of reach; say "Are you there"; it comes back; tap "Try again"',
-        '"That didn\'t work. Your message is kept on this phone…" and "out of reach", which goes away by itself while '
+        '"That didn\'t work. Your message is kept on this phone…" and "Can\'t reach Marcel at home…", which goes away by itself while '
         'the message stays, then "Heard 1. Last: Are you there"', out_of_reach,
     ),
     Journey(
@@ -1114,7 +1339,8 @@ JOURNEYS = [
     Journey(
         "disconnect", "Disconnecting this phone", "Paired, in the conversation",
         "Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app",
-        "The backend's address under This phone, then the welcome screen, also after opening again", disconnect,
+        "The backend's address under This phone, then the welcome screen, also after opening again; the backend lets the "
+        "phone in no longer", disconnect,
     ),
     Journey(
         "find-old", "Scrolling back to an old message", "Paired, in the conversation",
@@ -1134,7 +1360,7 @@ JOURNEYS = [
         "opened-out-of-reach", "Opened without the home server, and in reach again by itself", "Paired, in the conversation",
         'Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server '
         'comes back. Once more, and say "Are you back" before it comes back; tap "Try again"',
-        '"Heard 1. …" with "out of reach", which goes away without touching anything. The second time "Heard 1. …" '
+        '"Heard 1. …" with "Can\'t reach Marcel at home…", which goes away without touching anything. The second time "Heard 1. …" '
         'too, then "Heard 2. Last: Are you back"', opened_out_of_reach,
     ),
     Journey(
@@ -1142,6 +1368,13 @@ JOURNEYS = [
         'Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open '
         "the app; half the answer comes; to the home screen and back; the rest comes",
         '"answering" and the message, once, every time; then the message above its answer', left_during_an_answer,
+    ),
+    Journey(
+        "stop-a-reply", "Stopping a reply while it is written", "Paired, in the conversation",
+        'Say "Tell me a long story" while the answer is held after its first words; tap "Stop"; say "A short one then"; '
+        "close and open the app",
+        f'Stop in place of Send while it answers; "Heard 1." with "{STOPPED}" under it, Send again, then "Heard 2. Last: '
+        'A short one then"; after opening again the stopped reply is still there, and never its rest', stop_a_reply,
     ),
     Journey(
         "phone-answer-lost", "The phone's own answer does not reach Marcel", "Paired, in the conversation",
@@ -1160,6 +1393,15 @@ JOURNEYS = [
         "place. After each, Marcel's answer", where_you_are,
     ),
     Journey(
+        "find-then-hand-off", "Text someone from the phone's contacts: Marcel fills it in, the member sends it",
+        "Paired, in the conversation",
+        'Anna, Hanna and Bob in the contacts. Say "Find Anna" with the contacts refused; then, allowed, "Text Anna I am '
+        'late"; come back to the app from Messages',
+        f'The phone tells Marcel "{CONTACTS_REFUSED}", then Anna Aerts and her number, and nobody whose name is not '
+        'Anna, then that it opened a '
+        'message to her, not sent; Messages shows "I am late"; after each, Marcel\'s answer', find_then_hand_off,
+    ),
+    Journey(
         "bounce-past-the-end", "Dragging past the end of a long conversation springs back to where it rests",
         "Paired, in the conversation",
         f"Say {BOUNCE_NOTES} notes; then, at slow, medium and fast speeds, drag the list {DRAG_UP} points past its end "
@@ -1172,8 +1414,18 @@ JOURNEYS = [
         f'Say "{FIRST_NOTE}" and {FIND_OLD - 1} more; the home server goes out of reach; close and open the app, scroll '
         f'up; the note "{WHILE_AWAY}" reaches the conversation; the home server comes back, goes out of reach; close '
         "and open the app",
-        f'The newest messages with "out of reach"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
+        f'The newest messages with "Can\'t reach Marcel at home…"; "{FIRST_NOTE}" and its answer after scrolling up, still in sight once '
         "the home server is back; after opening again the note, once", read_out_of_reach,
+    ),
+    Journey(
+        "asked-first", "Marcel asks with a card before a mail goes out, and does it once", "Paired with a backend "
+        "whose connection asks first",
+        'Say "Mail Ann about Dinner on Friday"; close and open the app; tap Send twice; close and open the app. Mail Bob '
+        "while no answer gets back to the app, close and open the app. Mail Cas and tap No. Mail Dee with a subject "
+        "written to trick the question, tap No",
+        '"Needs your yes" with the whole mail, also after opening again; "Sent." and "You said yes." with one mail sent; '
+        'Bob\'s mail sent once; "All right, I did not send it." with "You said no."; the tricky subject as one quoted '
+        "value; two mails sent in all", asked_first,
     ),
 ]
 
@@ -1265,7 +1517,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all sixteen when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")
@@ -1306,7 +1558,7 @@ def run_all(picked: list[tuple[int, Journey]], phone: hands.Phone, args: argpars
         phone.simctl("bootstatus", udid, "-b")
         for number, journey in picked:
             log = os.path.join(args.pictures, f"{number:02d}-{journey.name}-backend.log")
-            tester = Tester(phone, new_backend or (lambda log=log: Backend(log)), args.pictures)
+            tester = Tester(phone, new_backend or (lambda *options, log=log: Backend(log, *options)), args.pictures)
             outcome = play(number, journey, tester, args.pictures)
             print(line(outcome), flush=True)
             outcomes.append(outcome)

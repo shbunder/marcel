@@ -40,13 +40,12 @@ class Home:
         self.data.mkdir()
         self.clock = Clock()
         family = FamilyFile(self.data / 'family.json')
-        family.add(name='Ann')
-        family.add(name='Ben')
+        paired = [family.pair(family.add(name='Ann')), family.pair(family.add(name='Ben'))]
         self.family = family
         addresses = PushAddresses(self.data / 'push.json')
-        for member, phone in (('ann', ANNS_PHONE), ('ben', BENS_PHONE)):
-            [found] = [kept for kept in family.members() if kept.id == member]
-            addresses.keep(member, phone, token_sha256=found.token_sha256)
+        for found, phone in zip(paired, (ANNS_PHONE, BENS_PHONE), strict=True):
+            assert found is not None
+            addresses.keep(found[0].id, phone, token_sha256=found[0].phones[0].token_sha256)
         # The real sender, reaching Apple over HTTP: what Apple refuses or cannot take is what these tests see.
         self.apple = AppleOverHttp()
         self.push = Push(addresses, self.apple.sender())
@@ -314,10 +313,10 @@ async def test_an_address_apple_says_is_gone_is_forgotten_and_the_new_phone_is_t
     await watch.look()
     assert home.told() == []
     [owner] = [member for member in home.family.members() if member.role == 'owner']
-    assert home.push.addresses.of('ann', token_sha256=owner.token_sha256) is None
+    assert home.push.addresses.of(owner) == {}
 
     new_phone = PushAddress(address='ann-new-phone', sandbox=True)
-    home.push.addresses.keep('ann', new_phone, token_sha256=owner.token_sha256)
+    home.push.addresses.keep('ann', new_phone, token_sha256=owner.phones[0].token_sha256)
     await watch.look()
     await watch.look()
 

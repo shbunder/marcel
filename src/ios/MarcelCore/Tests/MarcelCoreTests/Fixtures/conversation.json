@@ -81,5 +81,29 @@
         "01a270b7-823e-763b-a69b-d5b006335e64.0": "2026-12-13T18:43:24.348242+00:00",
         "msg-5": "2026-12-13T18:43:24.364296+00:00",
         "01a270b7-99ce-777a-a49f-ff6df0781d3d.0": "2026-12-13T18:43:24.366511+00:00"
-    }
+    },
+    "questions": [
+        {
+            "says": [
+                {
+                    "words": "Use "
+                },
+                {
+                    "value": "send_mail"
+                },
+                {
+                    "words": " now?"
+                }
+            ],
+            "button": null,
+            "details": [
+                {
+                    "name": "to",
+                    "value": "the plumber"
+                }
+            ],
+            "id": "int-call_mail_1",
+            "answer": "no"
+        }
+    ]
 }

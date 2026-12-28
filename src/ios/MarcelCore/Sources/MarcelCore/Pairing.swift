@@ -72,14 +72,18 @@ public struct Pairing: Sendable {
     private let service: any PairingService
     private let tokens: any TokenStore
     private let backends: any PairedBackendStore
+    private let widget: any WidgetShelf
     private let clock: @Sendable () -> Date
 
+    /// `widget` is where the home-screen widget reads the assistant's name and avatar (APP-WIDGET).
     public init(service: any PairingService, tokens: any TokenStore = KeychainTokenStore(),
                 backends: any PairedBackendStore = UserDefaultsPairedBackendStore(),
+                widget: any WidgetShelf = NoWidgetShelf(),
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.service = service
         self.tokens = tokens
         self.backends = backends
+        self.widget = widget
         self.clock = clock
     }
 
@@ -95,6 +99,13 @@ public struct Pairing: Sendable {
         // A token the Keychain will not delete is useless without its address, which is cleared either way.
         try? tokens.delete()
         backends.clear()
+        widget.save(nil)
+    }
+
+    /// Brings the widget's card in line with the pairing, on start: a phone paired by a version without the widget
+    /// gets its card, and an unpaired phone loses a card left over.
+    public func shareWithWidget() {
+        widget.save(backend.map(WidgetCard.init))
     }
 
     /// The backend this phone is paired with, or nil. An address without its token does not count: without the
@@ -116,6 +127,7 @@ public struct Pairing: Sendable {
         try tokens.save(answer.token)
         let backend = PairedBackend(address: link.backend, pairedAt: clock(), assistant: answer.assistant)
         try backends.save(backend)
+        widget.save(WidgetCard(backend))
         return backend
     }
 
@@ -126,6 +138,7 @@ public struct Pairing: Sendable {
         backend.assistant = assistant
         // Only the name shown at the next start is at stake; the next load of the conversation brings it again.
         try? backends.save(backend)
+        widget.save(WidgetCard(backend))
     }
 }
 

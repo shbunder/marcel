@@ -4,6 +4,7 @@
 
 `make promote` runs it with `--after-landing`: then it builds only if the code in the image's folders changed
 since the last image. It builds from main only, never from `next`: the live Marcel runs what main has.
+(`make deploy-dev` builds the test Marcel's images from `next`, under names of their own: factory/deploy_dev.py.)
 The image is `marcel-agent:<short commit>`, and `marcel-agent:main` is the newest one.
 
 It keeps the last ten. An older one is removed by its name, without force, and only if no container, running
@@ -59,6 +60,7 @@ def _git(folder: Path, *words: str) -> bytes:
 
 @dataclass(frozen=True)
 class _Image:
+    repository: str
     tag: str
     id: str
     commit: str
@@ -66,7 +68,22 @@ class _Image:
 
     @property
     def name(self) -> str:
-        return f'{NAME}:{self.tag}'
+        return f'{self.repository}:{self.tag}'
+
+
+def build_image(repo: Path, docker: Docker, name: str, source: tuple[str, str], *, built: datetime, file: str) -> None:
+    """Builds `source` (a commit and a folder in it) in a folder of its own with only what is in that commit,
+    whatever is checked out here."""
+    commit, part = source
+    with tempfile.TemporaryDirectory() as folder:
+        # From the top: started in a folder of the repository, git packs only that folder of what it is given.
+        top = Path(_git(repo, 'rev-parse', '--show-toplevel').decode().strip())
+        files = _git(top, 'archive', f'{commit}:{part}')
+        subprocess.run(['tar', '-x', '-C', folder], input=files, check=True)
+        date = built.strftime('%Y-%m-%dT%H:%M:%SZ')
+        labels = ('--label', f'{COMMIT}={commit}', '--label', f'{BUILT}={date}')
+        dockerfile = ('--file', f'{folder}/{file}') if file else ()
+        docker(['build', '--build-arg', f'MARCEL_COMMIT={commit}', *labels, *dockerfile, '--tag', name, folder])
 
 
 @dataclass(frozen=True)
@@ -76,6 +93,7 @@ class Images:
     repo: Path
     docker: Docker
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    name: str = NAME
 
     def build(self, asked: str | None, *, only_if_changed: bool) -> list[str]:
         """Builds the image of a commit on main (none: the newest) and says what it did, line by line."""
@@ -84,16 +102,16 @@ class Images:
         ours = self._ours()
         newest = ours.get(NEWEST)
         if only_if_changed and newest and not self._changed(newest.commit, commit):
-            return [f'No new image: marcel-agent has not changed since {NAME}:{newest.commit[:8]}.']
+            return [f'No new image: marcel-agent has not changed since {self.name}:{newest.commit[:8]}.']
         if short in ours:
-            said = [f'{NAME}:{short} was there already.']
+            said = [f'{self.name}:{short} was there already.']
         else:
             self._build(commit, short)
-            said = [f'Built {NAME}:{short}.']
+            said = [f'Built {self.name}:{short}.']
         if newest is None or not self._goes_back(newest.commit, commit):
-            self.docker(['tag', f'{NAME}:{short}', f'{NAME}:{NEWEST}'])
-            said.append(f'{NAME}:{NEWEST} is {NAME}:{short}.')
-        return said + self._remove_old(keeping=short)
+            self.docker(['tag', f'{self.name}:{short}', f'{self.name}:{NEWEST}'])
+            said.append(f'{self.name}:{NEWEST} is {self.name}:{short}.')
+        return said + self.remove_old(keeping=short)
 
     def _on_main(self, asked: str | None) -> str:
         _git(self.repo, 'fetch', 'origin', 'main')
@@ -115,31 +133,22 @@ class Images:
         return older and commit != newest
 
     def _build(self, commit: str, short: str) -> None:
-        """From a folder of its own with only what is in that commit, whatever is checked out here."""
-        with tempfile.TemporaryDirectory() as folder:
-            # From the top: started in a folder of the repository, git packs only that folder of what it is given.
-            top = Path(_git(self.repo, 'rev-parse', '--show-toplevel').decode().strip())
-            files = _git(top, 'archive', f'{commit}:src/agent')
-            subprocess.run(['tar', '-x', '-C', folder], input=files, check=True)
-            built = self.now().strftime('%Y-%m-%dT%H:%M:%SZ')
-            labels = ('--label', f'{COMMIT}={commit}', '--label', f'{BUILT}={built}')
-            self.docker(
-                ['build', '--build-arg', f'MARCEL_COMMIT={commit}', *labels, '--tag', f'{NAME}:{short}', folder]
-            )
+        name = f'{self.name}:{short}'
+        build_image(self.repo, self.docker, name, (commit, 'src/agent'), built=self.now(), file='')
 
     def _ours(self) -> dict[str, _Image]:
         """The images this command made, by tag. Another image of that name has no label that fits its tag."""
-        listed = self.docker(['images', '--format', '{{.Tag}}', NAME]).split()
+        listed = self.docker(['images', '--format', '{{.Tag}}', self.name]).split()
         tags = [tag for tag in listed if tag == NEWEST or _A_COMMIT.fullmatch(tag)]
         found = {}
         for tag in tags:
-            (image,) = json.loads(self.docker(['image', 'inspect', f'{NAME}:{tag}']))
+            (image,) = json.loads(self.docker(['image', 'inspect', f'{self.name}:{tag}']))
             labels = image['Config'].get('Labels') or {}
             if {COMMIT, BUILT} <= labels.keys() and (tag == NEWEST or labels[COMMIT].startswith(tag)):
-                found[tag] = _Image(tag, image['Id'], labels[COMMIT], labels[BUILT])
+                found[tag] = _Image(self.name, tag, image['Id'], labels[COMMIT], labels[BUILT])
         return found
 
-    def _remove_old(self, keeping: str) -> list[str]:
+    def remove_old(self, keeping: str) -> list[str]:
         """Removes the oldest until ten are left. Not the one just asked for, not the newest main, and not
         one a container uses. If a container took it since we looked, docker refuses to take its last name."""
         ours = self._ours()

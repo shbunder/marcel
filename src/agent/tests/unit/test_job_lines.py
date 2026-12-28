@@ -29,10 +29,12 @@ ADDED = f'Job added: every Monday at 08:00, first on Monday 21 December 2026. {B
 Call = tuple[str, dict[str, object]]
 
 
-def asked(marcel: AppDriver, *calls: Call, model: FunctionModel | None = None) -> list[dict[str, Any]]:
-    """One turn of Ann's in which Marcel makes these calls; the events the app is sent."""
+def asked(
+    marcel: AppDriver, *calls: Call, model: FunctionModel | None = None, token: str = 'ann-app-token'
+) -> list[dict[str, Any]]:
+    """One turn, Ann's unless told, in which Marcel makes these calls; the events the app is sent."""
     with marcel.agent.override(model=model or streaming(*calls)):
-        response = marcel.post_turn('Please', token='ann-app-token')
+        response = marcel.post_turn('Please', token=token)
     assert response.status_code == 200, response.text
     return events_in(response.text)
 
@@ -70,6 +72,16 @@ def test_the_line_stays_in_the_conversation_the_app_loads(marcel: AppDriver) -> 
     asked(marcel, schedule())
 
     assert lines_kept(marcel) == [('tool', ADDED)]
+
+
+def test_a_job_every_weekday_is_shown_as_every_weekday_in_the_conversation(marcel: AppDriver) -> None:
+    weekdays: Call = ('schedule_job', {'instruction': BINS, 'first_time': '2026-12-21 07:00', 'repeat': 'weekdays'})
+
+    events = asked(marcel, weekdays)
+
+    added = f'Job added: every weekday at 07:00, first on Monday 21 December 2026. {BINS}'
+    assert lines_in(events) == [added]
+    assert lines_kept(marcel) == [('tool', added)]
 
 
 def test_a_cancelled_job_is_shown_with_what_it_did(marcel: AppDriver) -> None:
@@ -143,13 +155,12 @@ def test_a_turn_that_fails_after_cancelling_a_job_puts_it_back_as_it_was(marcel:
 
 
 @pytest.mark.parametrize('first', ['add', 'cancel'])
-def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> None:
+def test_a_turn_that_runs_out_of_time_keeps_its_job_changes(first: str) -> None:
+    """What the turn did is kept, as its steps are (MAR-226)."""
     # The test says when the ten minutes are over, and only once the job has been changed, so the computer's
     # speed decides nothing.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         kept = marcel.jobs.add('ann', 'Check the parcel.', datetime(2026, 12, 16, 9, 30), 'once')
         change = schedule() if first == 'add' else ('cancel_job', {'job_id': kept.id})
 
@@ -164,8 +175,8 @@ def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> 
         stuck = marcel.get_turn(token='ann-app-token')
 
         assert events_in(stuck.text)[-1]['code'] == 'took_too_long'
-        assert marcel.jobs.of('ann') == [kept]
-        assert lines_kept(marcel) == []
+        assert [job.instruction for job in marcel.jobs.of('ann')] == changed
+        assert len(lines_kept(marcel)) == 1
 
 
 def test_another_tools_line_for_the_app_is_not_taken_for_a_job_line() -> None:

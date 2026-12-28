@@ -16,8 +16,13 @@ public enum AGUIEvent: Equatable, Sendable {
     case toolResult(id: String)
     /// A job was added or cancelled: the line the backend wrote for it, never Marcel's words (JOB-3).
     case jobLine(text: String)
-    /// The turn is over. `interrupts` holds what Marcel asks the member's say-so for; empty when it simply finished.
-    case runFinished(interrupts: [String])
+    /// Marcel offers one of the member's connections, as the backend wrote it (MAR-8).
+    case connectionOffer(ConnectionOffer)
+    /// The turn is over. `interrupts` holds what Marcel asks the member's yes for, each as its card (MAR-10); empty
+    /// when it simply finished.
+    case runFinished(interrupts: [Approval])
+    /// The turn is over because the member stopped it (MAR-259): AG-UI's `cancelled` outcome.
+    case runStopped
     /// The turn failed or ran over its time. `message` is the backend's plain sentence for the member; `code` says
     /// which kind (`took_too_long`, `daily_limit`, `failed`), nil from a backend that sends none.
     case runError(message: String, code: String?)
@@ -48,14 +53,30 @@ public enum AGUIEvent: Equatable, Sendable {
         case "TOOL_CALL_RESULT": return .toolResult(id: text("toolCallId"))
         case "RUN_FINISHED":
             let outcome = object["outcome"] as? [String: Any]
+            if outcome?["type"] as? String == "cancelled" { return .runStopped }
             let interrupts = outcome?["interrupts"] as? [[String: Any]] ?? []
-            return .runFinished(interrupts: interrupts.map { $0["message"] as? String ?? "" })
+            return .runFinished(interrupts: interrupts.compactMap(Self.approval))
         case "RUN_ERROR": return .runError(message: text("message"), code: object["code"] as? String)
         case "ACTIVITY_SNAPSHOT" where text("activityType") == "job_change":
             guard let line = (object["content"] as? [String: Any])?["text"] as? String else { return .other(type: type) }
             return .jobLine(text: line)
+        case "ACTIVITY_SNAPSHOT" where text("activityType") == ConnectionOffer.activity:
+            guard let content = object["content"] as? [String: Any], let offer = ConnectionOffer(json: content)
+            else { return .other(type: type) }
+            return .connectionOffer(offer)
         default: return .other(type: type)
         }
+    }
+
+    /// One question of the turn's end, as its card. From a backend that sends no card, the question's own sentence.
+    private static func approval(_ interrupt: [String: Any]) -> Approval? {
+        guard let id = interrupt["id"] as? String, !id.isEmpty else { return nil }
+        if let card = (interrupt["metadata"] as? [String: Any])?["card"] as? [String: Any],
+           let approval = Approval(json: card, id: id) {
+            return approval
+        }
+        let message = interrupt["message"] as? String ?? ""
+        return Approval(id: id, sentence: [.words(message.isEmpty ? "Marcel wants to do something." : message)])
     }
 
     /// What the member asked, from what the turn was started with: its last message, when that is the member's.
@@ -71,10 +92,12 @@ public enum AGUIEvent: Equatable, Sendable {
 public struct Reply: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
         case finished
-        /// Marcel wants to do something that needs the member's say-so. Approvals are a later story.
+        /// Marcel wants to do something that needs the member's yes: `Reply.approvals` says what (MAR-10).
         case needsApproval
         /// The backend's sentence for what went wrong, and its code.
         case failed(message: String, code: String?)
+        /// The member stopped it (MAR-259). What was written by then is kept in the conversation.
+        case stopped
     }
 
     public struct Step: Equatable, Sendable {
@@ -85,16 +108,8 @@ public struct Reply: Equatable, Sendable {
         public var arguments = ""
     }
 
-    /// Shown in place of an approval until approvals are built, with the assistant's own name.
-    public static func approvalsComeLater(assistant name: String) -> String {
-        "\(name) wants to do something; approvals come later."
-    }
-
     /// Shown under a stored reply that stopped while it waited for the phone's answer and never got it (MAR-120).
     public static let waitingForThePhone = "Marcel was waiting for an answer from your phone."
-
-    /// The same, for an assistant called Marcel.
-    public static let approvalsComeLater = approvalsComeLater(assistant: Assistant.marcel.name)
 
     /// The turn this is, from its first event.
     public private(set) var runId: String?
@@ -104,6 +119,10 @@ public struct Reply: Equatable, Sendable {
     public private(set) var steps: [Step] = []
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     public private(set) var jobLines: [String] = []
+    /// The connections Marcel offered in this reply, each a card (MAR-8).
+    public private(set) var offers: [ConnectionOffer] = []
+    /// What Marcel asks the member's yes for, once the turn ended asking (MAR-10).
+    public private(set) var approvals: [Approval] = []
     /// Nil until the turn is over.
     public private(set) var outcome: Outcome?
     /// The text message the last words belong to: a reply can be several, around its tool steps.
@@ -126,7 +145,11 @@ public struct Reply: Equatable, Sendable {
             if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].arguments += delta }
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
         case .jobLine(let line): jobLines.append(line)
-        case .runFinished(let interrupts): outcome = interrupts.isEmpty ? .finished : .needsApproval
+        case .connectionOffer(let offer): offers.append(offer)
+        case .runFinished(let interrupts):
+            approvals = interrupts
+            outcome = interrupts.isEmpty ? .finished : .needsApproval
+        case .runStopped: outcome = .stopped
         case .runError(let message, let code): outcome = .failed(message: message, code: code)
         default: break
         }
@@ -141,15 +164,8 @@ public struct Reply: Equatable, Sendable {
         return reply
     }
 
-    /// What the member reads, with the assistant's own name in the sentence that stands in for an approval.
-    public func shownText(assistant name: String) -> String {
-        guard outcome == .needsApproval else { return text }
-        let sentence = Self.approvalsComeLater(assistant: name)
-        return text.isEmpty ? sentence : text + "\n\n" + sentence
-    }
-
-    /// What the member reads: the text, and for an approval the sentence that stands in for it (for Marcel).
-    public var shownText: String { shownText(assistant: Assistant.marcel.name) }
+    /// What the member reads. What Marcel asks the member's yes for is not in it: it stands on its card (MAR-10).
+    public var shownText: String { text }
 
     /// What Marcel asked the phone, once the turn has ended waiting for the phone's answer (LOC-1).
     public var questionsForThePhone: [Step] {
@@ -169,5 +185,5 @@ public struct Reply: Equatable, Sendable {
     public var isUsingATool: Bool { steps.contains { !$0.done } && outcome == nil }
 
     /// True once there is something to show for it.
-    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty }
+    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty || !approvals.isEmpty || !offers.isEmpty }
 }

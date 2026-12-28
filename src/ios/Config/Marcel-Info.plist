@@ -17,5 +17,17 @@
 			</array>
 		</dict>
 	</dict>
+	<!-- marcel://conversation: the home-screen widget opens the app at the conversation (APP-WIDGET). -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.shbunder.marcel</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>marcel</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

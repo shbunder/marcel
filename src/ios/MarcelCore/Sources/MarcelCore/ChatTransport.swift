@@ -28,21 +28,41 @@ public protocol ChatTransport: Sendable {
     /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
     /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
     func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
+    /// Sends the member's yes or no to the question by this id (MAR-10), and follows the turn that carries it out, or
+    /// in which Marcel answers on a no. The backend carries out a yes once, however often it is sent: the same yes again
+    /// gets the turn it started, which throws `notDelivered` here, and an answer to a question answered otherwise before
+    /// throws `busy` or ends the turn as failed. The conversation, loaded after it, shows what was answered.
+    func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
     /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
     /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
     func seen(_ runId: String) async
+    /// Stops the turn that is running, and returns once it is over (MAR-259): the stream of `send` then ends with the
+    /// outcome `stopped`. Never fails: a stop that does not arrive leaves the reply to go on.
+    func stopTurn() async
     /// The newest messages of the copy on this phone, to show before the backend answers (MAR-141). Nil without a copy.
     func held() -> Conversation?
     /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
     func forget()
+    /// The backend's live stream of changes while the app is open (MAR-160, ADR-026 point 8): the number of the newest
+    /// change to the member's conversation, once on connecting and again each time it moves. It carries no messages:
+    /// the app loads the conversation for those. Ends when the connection ends; throws `signedOut` for a token taken
+    /// back. Nil for a transport with no live stream.
+    func liveChanges() -> AsyncThrowingStream<Int, Error>?
 }
 
 extension ChatTransport {
+    /// A transport without questions has nothing to answer.
+    public func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
     public func held() -> Conversation? { nil }
     public func forget() {}
+    public func stopTurn() async {}
+    public func liveChanges() -> AsyncThrowingStream<Int, Error>? { nil }
 }
 
 /// A transport that can also say what changed in the conversation after a mark, for the phone's copy (ADR-026).

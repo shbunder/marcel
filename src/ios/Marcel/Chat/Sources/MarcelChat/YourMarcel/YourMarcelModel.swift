@@ -166,6 +166,16 @@ public final class YourMarcelModel {
         return false
     }
 
+    /// Asks the backend for the assistant's introduction, the first message of the conversation (MAR-6). It is a
+    /// welcome, not a step: when it does not come, the member goes on to their conversation all the same.
+    public func introduce() async {
+        do {
+            try await client.introduce()
+        } catch AssistantError.signedOut {
+            signedOut = true
+        } catch {}
+    }
+
     /// What to ask of the backend for this part; nil when it has it already.
     private func change(_ part: Part) -> AssistantChange? {
         switch part {
@@ -208,7 +218,13 @@ public final class CreateMarcel {
 
     func next() async {
         guard await model.save(part) else { return }
-        if at + 1 < Self.parts.count { part = Self.parts[at + 1] } else { done = true }
+        guard at + 1 == Self.parts.count else {
+            part = Self.parts[at + 1]
+            return
+        }
+        // Before the conversation opens, so it opens on the introduction.
+        await model.introduce()
+        done = true
     }
 
     func back() { if canGoBack, !model.saving { part = Self.parts[at - 1] } }
