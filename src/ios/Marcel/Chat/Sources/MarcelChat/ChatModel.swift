@@ -49,6 +49,12 @@ public final class ChatModel {
     @ObservationIgnored private var disconnected = false
     /// What is in the text field.
     public var draft = ""
+    /// The photos and files in the message box, to go with the next message (MAR-242).
+    public private(set) var attachments: [Attachment] = []
+    /// Why the last photo or file could not be added, in plain words; nil once the box changes again.
+    public private(set) var attachmentProblem: String?
+    /// The bytes of photos fetched from the backend, by address, so scrolling back does not fetch them again.
+    @ObservationIgnored private let fetched = NSCache<NSString, NSData>()
     public private(set) var status: Status = .here
     /// The backend no longer knows this phone. The app goes back to the welcome screen.
     public private(set) var signedOut = false
@@ -96,22 +102,52 @@ public final class ChatModel {
     @ObservationIgnored private var timesHeard = 0
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let waitForTheLimit: @Sendable (Duration) async throws -> Void
+    /// Waits for the moment a message kept at the daily limit can be sent again, while the app is open.
+    @ObservationIgnored private var limitWatch: Task<Void, Never>?
 
     /// `assistant` is what pairing kept (nil: Marcel); `remember` keeps a new name the backend gives on a load, so it
-    /// shows at once after a restart. `pause` waits between two tries to load the conversation.
+    /// shows at once after a restart. `pause` waits between two tries to load the conversation; `waitForTheLimit`
+    /// waits until the family's new day, when a message kept at the daily limit can be sent again.
     public init(transport: any ChatTransport, unsent: any UnsentStore = MemoryUnsentStore(),
                 assistant: Assistant? = nil, remember: @escaping (Assistant) -> Void = { _ in },
                 now: @escaping () -> Date = Date.init, messages: [ChatMessage] = [],
-                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                waitForTheLimit: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.transport = transport
         self.store = unsent
         self.assistant = assistant ?? .marcel
         self.remember = remember
         self.now = now
         self.pause = pause
+        self.waitForTheLimit = waitForTheLimit
         self.messages = messages
         self.unsent = unsent.load()
         openOnTheCopy()
+        liftLimits()
+    }
+
+    /// A message kept at the daily limit can be sent again from the family's new day on (MAR-205): looked at on start,
+    /// on every load and return, and at that moment itself while the app is open.
+    private func liftLimits() {
+        guard !disconnected else { return }
+        var lifted = false
+        for at in unsent.indices where unsent[at].liftLimit(at: now()) { lifted = true }
+        if lifted { save() }
+        limitWatch?.cancel()
+        let next = unsent.filter { !$0.canTryAgain }.compactMap(\.tryAgainAt).min()
+        guard let next else { return }
+        let wait = Duration.seconds(max(0, next.timeIntervalSince(now())))
+        limitWatch = Task { [weak self, waitForTheLimit] in
+            guard (try? await waitForTheLimit(wait)) != nil, !Task.isCancelled else { return }
+            self?.liftLimits()
+        }
+    }
+
+    /// When the family's new day begins, as far as the phone knows: for a backend that does not say.
+    private var nextDay: Date {
+        let calendar = Calendar.current
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now())) ?? now()
     }
 
     /// Shows what this phone holds of the conversation, before the backend answers and also while it is out of reach
@@ -134,7 +170,7 @@ public final class ChatModel {
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    public var canSend: Bool { !answering && !text.isEmpty }
+    public var canSend: Bool { !answering && (!text.isEmpty || !attachments.isEmpty) }
 
     /// Whether Stop stands in place of Send: while a reply is arriving (MAR-259).
     public var canStop: Bool { answering }
@@ -179,9 +215,48 @@ public final class ChatModel {
     @discardableResult
     public func send() -> Task<Void, Never>? {
         guard canSend else { return nil }
-        let text = text
+        let (text, attachments) = (text, attachments)
         draft = ""
-        return start(text)
+        self.attachments = []
+        attachmentProblem = nil
+        return start(text, attachments: attachments)
+    }
+
+    // MARK: Photos and files
+
+    /// Puts a photo or file in the message box, to go with the next message (MAR-242). One the backend would refuse (a
+    /// kind it does not take, too large, one too many) is not added: `attachmentProblem` says why, in its words.
+    public func add(_ attachment: Attachment) {
+        if attachments.count >= Attachment.most {
+            attachmentProblem = Attachment.tooMany
+        } else if let refusal = attachment.refusal {
+            attachmentProblem = refusal
+        } else {
+            attachments.append(attachment)
+            attachmentProblem = nil
+        }
+    }
+
+    /// Says why a photo or file could not be added, such as one that could not be read.
+    public func couldNotAdd(_ why: String) {
+        attachmentProblem = why
+    }
+
+    /// Takes a photo or file out of the message box: the cross on its thumbnail.
+    public func remove(_ id: String) {
+        attachments.removeAll { $0.id == id }
+        attachmentProblem = nil
+    }
+
+    /// The bytes of a photo or file of a message, to show it: its own while it is on this phone, else fetched from the
+    /// backend by its address, once. Nil when it cannot be had now.
+    public func bytes(of attachment: Attachment) async -> Data? {
+        if let data = attachment.data { return data }
+        guard let address = attachment.address, !disconnected else { return nil }
+        if let kept = fetched.object(forKey: address as NSString) { return kept as Data }
+        guard let data = try? await transport.attachment(at: address) else { return nil }
+        fetched.setObject(data as NSData, forKey: address as NSString)
+        return data
     }
 
     /// Asks the backend to stop the reply that is arriving (MAR-259). The reply then ends as stopped, with what was
@@ -199,7 +274,7 @@ public final class ChatModel {
     public func tryAgain(_ id: String) -> Task<Void, Never>? {
         guard !answering, let message = unsent.first(where: { $0.id == id }), message.canTryAgain else { return nil }
         unsent.removeAll { $0.id == id }
-        return start(message.text, earlier: message.ids)
+        return start(message.text, attachments: message.attachments ?? [], earlier: message.ids)
     }
 
     /// Forgets an unsent message.
@@ -210,13 +285,17 @@ public final class ChatModel {
     }
 
     /// The phone is disconnected: the unsent messages and the copy of the conversation go, and a message still being
-    /// sent is not kept either.
-    func forgetEverything() {
+    /// sent is not kept either. `keepingUnsent`: the home server refused the phone, and the member's unsent messages
+    /// stay on it, for them only, until someone else pairs (MAR-205).
+    func forgetEverything(keepingUnsent: Bool = false) {
         disconnected = true
         listening?.cancel()
         nextTry?.cancel()
+        attachments = []
+        fetched.removeAllObjects()
         stopWatching()
-        store.save([])
+        limitWatch?.cancel()
+        if !keepingUnsent { store.save([]) }
         transport.forget()
     }
 
@@ -227,9 +306,10 @@ public final class ChatModel {
 
     /// `earlier`: the ids this text was sent under before. Each try has its own: the backend takes an id it knows for
     /// a message to answer again.
-    private func start(_ text: String, earlier: [String]? = nil) -> Task<Void, Never> {
-        let message = UnsentMessage(text: text, reason: sentence(TransportError.unreachable), earlier: earlier)
-        messages.append(ChatMessage(id: message.id, author: .member, text: text, time: now()))
+    private func start(_ text: String, attachments: [Attachment] = [], earlier: [String]? = nil) -> Task<Void, Never> {
+        let message = UnsentMessage(text: text, reason: sentence(TransportError.unreachable), earlier: earlier,
+                                    attachments: attachments)
+        messages.append(ChatMessage(id: message.id, author: .member, text: text, time: now(), attachments: attachments))
         sending.append(message)
         save()
         answering = true
@@ -308,7 +388,7 @@ public final class ChatModel {
             signedOut = true
         } catch {
             // Answered before, perhaps on another phone, or by an earlier try: the load after this shows it.
-            status = (error as? TransportError) == .unreachable ? .outOfReach : .problem
+            status = (error as? TransportError)?.passes == true ? .outOfReach : .problem
             if status == .outOfReach { tryAgainLater() }
         }
         answering = false
@@ -352,6 +432,7 @@ public final class ChatModel {
         guard away else { return }
         away = false
         failedLoads = 0
+        liftLimits()
         watch()
         // Back before the backend had the turn: keep listening to it.
         leaving = false
@@ -378,7 +459,9 @@ public final class ChatModel {
         backendHasIt = false
         leaving = false
         do {
-            for try await update in transport.send(message.text, id: message.id, earlier: message.earlier ?? []) {
+            let turn = transport.send(message.text, attachments: message.attachments ?? [], id: message.id,
+                                      earlier: message.earlier ?? [])
+            for try await update in turn {
                 switch update {
                 case .reconnecting:
                     backendHasIt = false
@@ -417,13 +500,16 @@ public final class ChatModel {
             noLongerListening(status: unsent.isEmpty ? .here : .problem)
             // Loaded after this turn, or on return when the app is in the background.
             missedALoad = true
+        } catch TransportError.notTaken(let why) {
+            // A photo or file the backend does not take: sending it again cannot help (MAR-242).
+            keep(message.id, reply: replyId, reason: why, code: UnsentMessage.notTaken, status: .problem)
         } catch TransportError.alreadyArrived {
             // The conversation, loaded after this, shows it where it was said, with its answer.
             settled(message.id)
             status = .here
             missedALoad = true
         } catch {
-            let outOfReach = (error as? TransportError) == .unreachable
+            let outOfReach = (error as? TransportError)?.passes == true
             keep(message.id, reply: replyId, reason: sentence(error), status: outOfReach ? .outOfReach : .problem)
             // So that "out of reach" goes away by itself (MAR-116). A load that was missed comes right after this turn.
             if outOfReach, !missedALoad { tryAgainLater() }
@@ -465,14 +551,16 @@ public final class ChatModel {
     }
 
     /// Takes the message and its reply out of the conversation and shows the message as unsent.
-    private func keep(_ id: String, reply: String, reason: String, code: String? = nil, status: Status) {
+    private func keep(_ id: String, reply: String, reason: String, code: String? = nil, tryAgainAt: Date? = nil,
+                      status: Status) {
         messages.removeAll { $0.id == id || $0.id == reply }
         guard let at = sending.firstIndex(where: { $0.id == id }) else { return }
         var message = sending.remove(at: at)
-        (message.reason, message.code) = (reason, code)
+        (message.reason, message.code, message.tryAgainAt) = (reason, code, tryAgainAt)
         unsent.append(message)
         save()
         self.status = status
+        if tryAgainAt != nil { liftLimits() }
     }
 
     /// The backend has the message, so it is not out of reach: what to say if its answer is never seen.
@@ -485,7 +573,10 @@ public final class ChatModel {
     /// The turn of this message is over, as `current` says.
     private func ended(_ id: String, reply: String) {
         switch current?.outcome {
-        case .failed(let why, let code): keep(id, reply: reply, reason: why, code: code, status: .problem)
+        case .failed(let why, let code):
+            let limited = code == UnsentMessage.dailyLimit
+            keep(id, reply: reply, reason: why, code: code, tryAgainAt: limited ? current?.tryAgainAt ?? nextDay : nil,
+                 status: .problem)
         case .finished, .needsApproval:
             settled(id)
             answered()
@@ -572,12 +663,14 @@ public final class ChatModel {
     }
 
     /// Puts a message being answered in the conversation, unless it is there.
-    private func showAsked(_ message: UnsentMessage) { showAsked(message.id, message.text) }
+    private func showAsked(_ message: UnsentMessage) {
+        showAsked(message.id, message.text, attachments: message.attachments ?? [])
+    }
 
-    private func showAsked(_ id: String, _ text: String) {
+    private func showAsked(_ id: String, _ text: String, attachments: [Attachment] = []) {
         guard !messages.contains(where: { $0.id == id }) else { return }
         // With a time: without one, the day line of its answer would come between the two.
-        messages.append(ChatMessage(id: id, author: .member, text: text, time: now()))
+        messages.append(ChatMessage(id: id, author: .member, text: text, time: now(), attachments: attachments))
     }
 
     /// When the backend is still busy with an earlier message: show that turn until it is over.
@@ -588,7 +681,9 @@ public final class ChatModel {
             for try await case .reply(let reply) in transport.follow() {
                 asked = asked ?? recognise(reply.runId)
                 // Sent from another phone: the turn says itself what it answers (MAR-103).
-                if asked == nil, let question = reply.asked { showAsked(question.id, question.text) }
+                if asked == nil, let question = reply.asked {
+                    showAsked(question.id, question.text, attachments: question.attachments)
+                }
                 show(reply, as: id, started: now())
             }
             shown(current)
@@ -648,6 +743,7 @@ public final class ChatModel {
     public func reload() async {
         // The token may already be that of whoever paired after this member.
         guard !disconnected else { return }
+        liftLimits()
         watch()
         // Back before the backend had the turn: keep listening to it.
         leaving = false
@@ -699,7 +795,7 @@ public final class ChatModel {
         } catch {
             // A newer load answers for this one, or the reply that is arriving has its own word and loads after it.
             guard load == loadsStarted, !answering else { return }
-            status = (error as? TransportError) == .unreachable ? .outOfReach : .problem
+            status = (error as? TransportError)?.passes == true ? .outOfReach : .problem
             statusIsOfALoad = true
             tryAgainLater()
         }

@@ -98,7 +98,10 @@ If `make check` passes, your setup works. The checks never call a real model, so
      is kept.
    - A turn that ends in an error ends with a `RUN_ERROR` event holding one plain sentence for
      the member (`message`) and a code the app can act on (`code`): `took_too_long`,
-     `daily_limit` or `failed`. The technical cause is only in the server's log.
+     `daily_limit` or `failed`. The technical cause is only in the server's log. With
+     `daily_limit` it also says when the limit starts over (`tryAgainAt`, in UTC, such as
+     `2026-12-28T23:00:00Z`): the member's spending day ends at midnight in the family's time zone
+     (`MARCEL_TIMEZONE`).
    - Only the latest turn can be replayed. It is kept in memory, so restarting marcel-agent clears it.
    - A restart ends a turn that is still running, and nothing of it is kept. At the next start the
      member's conversation gets one line saying the reply was cut off and that what was asked may or may

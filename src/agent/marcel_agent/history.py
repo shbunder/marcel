@@ -8,6 +8,7 @@ from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
+from marcel_agent.attachments import shown_by_address
 from marcel_agent.connections import CONNECTION_OFFER
 from marcel_agent.cut_off import Begun, cut_off_in
 from marcel_agent.introduction import introduction_in
@@ -33,7 +34,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
     and its tool steps. Marcel's instructions, the notes it keeps and its summaries are left out. A note sent from
     a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`. The assistant's
     introduction (MAR-6) is shown as its message. Marcel's words in a reply the member stopped say `stopped`
-    (MAR-259).
+    (MAR-259). A photo or file the member sent is shown by its address in their inbox, not by its bytes (MAR-242).
     """
     messages: list[dict[str, object]] = []
     times: dict[str, str] = {}
@@ -66,8 +67,10 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
 
 def _as_shown(message: Message, stored: ModelMessage) -> dict[str, object]:
     """The message as the app is given it. Marcel's words in a reply the member stopped say so: the model library marks
-    that reply as `interrupted` (MAR-259)."""
+    that reply as `interrupted` (MAR-259). A photo or file the member sent comes by its address (MAR-242)."""
     shown = message.model_dump(by_alias=True)
+    if message.role == 'user' and isinstance(shown['content'], list):
+        shown['content'] = shown_by_address(shown['content'])
     if message.role == 'assistant' and isinstance(stored, ModelResponse) and stored.state == 'interrupted':
         shown['stopped'] = True
     return shown

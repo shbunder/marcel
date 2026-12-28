@@ -84,13 +84,13 @@ public actor KeepingTransport: ChatTransport {
 
     /// The copy without what left the conversation since `known`. When that cannot be asked, the copy is dropped and
     /// filled again from the newest page, so what did arrive is shown meanwhile (MAR-298). Not when the phone is
-    /// signed out or the load was let go of: then the load fails as it is.
+    /// signed out, its Keychain could not be read, or the load was let go of: then the load fails as it is.
     private func withoutChanges(after known: ConversationMark) async throws -> ConversationCopy? {
         do {
             return copy?.without(try await server.changes(after: known))
         } catch {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-                || (error as? TransportError) == .signedOut { throw error }
+                || [.signedOut, .tokenUnreadable].contains(error as? TransportError) { throw error }
             return nil
         }
     }
@@ -163,8 +163,9 @@ public actor KeepingTransport: ChatTransport {
 
     // MARK: A turn
 
-    public nonisolated func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
-        let turn = server.send(text, id: id, earlier: earlier)
+    public nonisolated func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
+        let turn = server.send(text, attachments: attachments, id: id, earlier: earlier)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -206,6 +207,7 @@ public actor KeepingTransport: ChatTransport {
     /// The backend's live stream as it is: what it tells is loaded through `conversation`, which keeps it.
     public nonisolated func liveChanges() -> AsyncThrowingStream<Int, Error>? { server.liveChanges() }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
+    public func attachment(at address: String) async throws -> Data { try await server.attachment(at: address) }
     public func seen(_ runId: String) async { await server.seen(runId) }
     public func stopTurn() async { await server.stopTurn() }
 }

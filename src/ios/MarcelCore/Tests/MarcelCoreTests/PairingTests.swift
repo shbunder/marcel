@@ -129,6 +129,13 @@ final class PairingTests: XCTestCase {
 }
 
 /// The app token in memory.
+/// A Keychain that cannot be read just now: locked, or busy (MAR-205).
+struct UnreadableTokens: TokenStore {
+    func token() throws -> String? { throw KeychainError(status: errSecInteractionNotAllowed) }
+    func save(_ token: String) throws { throw KeychainError(status: errSecInteractionNotAllowed) }
+    func delete() throws { throw KeychainError(status: errSecInteractionNotAllowed) }
+}
+
 final class MemoryTokens: TokenStore, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: String?

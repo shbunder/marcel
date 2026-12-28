@@ -156,6 +156,14 @@ private actor DemoConnections: ConnectionsClient {
                  {"name": "password", "label": "App password",
                   "help": "Not your own password: an app password made for Marcel",
                   "link": "https://vault.example/app-passwords", "secret": true, "per": "member"}]}},
+              {"id": "ics_calendar", "name": "Calendars", "description": "Calendars you subscribe to with a link",
+               "icon": "calendar", "state": "on",
+               "reads": [{"tool": "ics_calendar_events", "summary": "I read the calendars you subscribe to"}],
+               "signIn": {"kind": "none"},
+               "lists": [{"id": "calendars", "label": "Calendars", "help": "Calendars you subscribe to with a link",
+                 "value": {"label": "Link", "help": "The .ics or webcal address of the calendar", "secret": false},
+                 "entries": [{"id": "work", "name": "Work", "value": "https://calendar.example/work.ics"},
+                             {"id": "club", "name": "Club", "value": "webcal://club.example/matches.ics"}]}]},
               {"id": "admin", "name": "Admin", "description": "Looking after this service: what it holds",
                "icon": "gearshape", "state": "owner-only", "signIn": {"kind": "none"}}
             ]}
@@ -171,6 +179,29 @@ private actor DemoConnections: ConnectionsClient {
 
     func switchOff(_ id: String, forget: Bool) async throws -> Connection {
         try change(id, to: .off)
+    }
+
+    /// A list change as the kit makes it: kept in memory, on while a list has an entry.
+    func change(_ id: String, list listID: String, _ change: EntryChange) async throws -> Connection {
+        guard let at = list.firstIndex(where: { $0.id == id }),
+              let l = list[at].lists.firstIndex(where: { $0.id == listID }) else {
+            throw ConnectionsError.error("No such list.")
+        }
+        var entries = list[at].lists[l].entries
+        switch change {
+        case .add(let name, let value):
+            guard !entries.contains(where: { $0.name == name }) else {
+                throw ConnectionsError.error("\(list[at].lists[l].label) already has an entry named '\(name)'")
+            }
+            entries.append(.init(id: UUID().uuidString.prefix(12).lowercased(), name: name, value: value))
+        case .rename(let entry, let name):
+            entries = entries.map { $0.id == entry ? .init(id: $0.id, name: name, value: $0.value) : $0 }
+        case .remove(let entry):
+            entries.removeAll { $0.id == entry }
+        }
+        list[at].lists[l].entries = entries
+        list[at].state = list[at].lists.contains { !$0.entries.isEmpty } ? .on : .off
+        return list[at]
     }
 
     private func change(_ id: String, to state: Connection.State) throws -> Connection {

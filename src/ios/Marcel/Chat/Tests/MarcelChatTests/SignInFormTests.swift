@@ -277,4 +277,6 @@ private final class SlowConnections: ConnectionsClient, @unchecked Sendable {
     }
 
     func switchOff(_ id: String, forget: Bool) async throws -> Connection { Sample.vault }
+
+    func change(_ id: String, list: String, _ change: EntryChange) async throws -> Connection { Sample.vault }
 }
