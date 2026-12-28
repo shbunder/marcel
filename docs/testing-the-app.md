@@ -60,6 +60,18 @@ folder is in the second line it prints:
 cd src/agent && uv run python -m tests.support.stand_in_backend --folder <its folder> --add-note "The bins go out tonight."
 ```
 
+To try a member's several phones (MAR-306), pair a second simulator as Tess with the owner's command on the
+stand-in's folder, and start each app with its own stand-in push address, since a simulator gets none from Apple:
+
+```sh
+cd src/agent && MARCEL_DATA_DIR=<its folder> MARCEL_PUBLIC_URL=http://127.0.0.1:7466 \
+  uv run python -m marcel_agent.members another-phone tess
+xcrun simctl launch <the simulator's id> com.shbunder.marcel -MarcelNoLock -MarcelPushAddress b2b2…b2
+```
+
+The stand-in has no key from Apple: each notification it would send is a line in `<its folder>/pushed`, with the
+address of the phone it is for. Hand it to that simulator with `xcrun simctl push` to see it arrive.
+
 To see the app while Marcel is still answering, hold the answers back: 0 lets nothing of an answer come, 1 only its first
 words ("Heard 1."). Remove the file to let them go on.
 

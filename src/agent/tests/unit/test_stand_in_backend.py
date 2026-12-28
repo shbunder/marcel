@@ -14,8 +14,9 @@ from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo
 
+from marcel_agent.family import FamilyFile
 from tests.support.app_driver import events_in, reply_text, turn_body
-from tests.support.stand_in_backend import HELD, PHONE_SAID, HeldBack, main, start
+from tests.support.stand_in_backend import HELD, PHONE_SAID, PUSHED, HeldBack, main, start
 
 
 def test_pairs_a_phone_and_answers_with_the_scripted_model(tmp_path: Path) -> None:
@@ -30,6 +31,32 @@ def test_pairs_a_phone_and_answers_with_the_scripted_model(tmp_path: Path) -> No
         second = client.post('/agent', json=turn_body('And again'), headers={'Authorization': f'Bearer {token}'})
     assert reply_text(first.text) == 'Heard 1. Last: Hello'
     assert reply_text(second.text) == 'Heard 2. Last: And again'
+
+
+def test_a_notification_is_written_down_for_the_phone_that_did_not_show_the_reply(tmp_path: Path) -> None:
+    """MAR-306: two phones of Tess, each with its own address; the one that showed the reply is not told."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        phone = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        code = FamilyFile(tmp_path / 'family.json').another_phone('tess')
+        ipad = client.post('/pair', json={'code': code}).json()['token']
+        for token, address in ((phone, 'a1' * 32), (ipad, 'b2' * 32)):
+            given = client.put('/push', json={'address': address, 'sandbox': True}, headers=_bearer(token))
+            assert given.status_code == 204
+        shown = client.post('/agent', json=turn_body('Hello'), headers=_bearer(phone)).text
+        [run_id] = [event['runId'] for event in events_in(shown) if event['type'] == 'RUN_STARTED']
+        assert client.post('/agent/seen', json={'runId': run_id}, headers=_bearer(phone)).status_code == 204
+        deadline = time.monotonic() + 30
+        while not (tmp_path / PUSHED).exists():
+            assert time.monotonic() < deadline, 'nothing was written down'
+            time.sleep(0.1)
+    assert [json.loads(line) for line in (tmp_path / PUSHED).read_text().splitlines()] == [
+        {'address': 'b2' * 32, 'sandbox': True, 'title': 'Marcel', 'body': 'Answered your message.'}
+    ]
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {'Authorization': f'Bearer {token}'}
 
 
 def test_the_family_is_one_member_called_tess_whose_marcel_has_no_avatar_yet(tmp_path: Path) -> None:

@@ -710,9 +710,10 @@ def test_a_phones_push_address_is_kept_in_the_data_folder_even_before_the_key_is
     # Exact name: the Mac's file system ignores letter case, the NUC's does not.
     assert 'push.json' in {path.name for path in data_dir.iterdir()}
     assert backend.push is not None and backend.push.sender is None
-    assert PushAddresses(data_dir / 'push.json').of('ann', token_sha256=hash_token('ann-token')) == PushAddress(
-        'ab' * 32, sandbox=True
-    )
+    [ann] = [member for member in FamilyFile(data_dir / 'family.json').members() if member.id == 'ann']
+    assert PushAddresses(data_dir / 'push.json').of(ann) == {
+        hash_token('ann-token'): PushAddress('ab' * 32, sandbox=True)
+    }
 
 
 def _old_notes(data_dir: Path, notes: dict[str, str]) -> None:

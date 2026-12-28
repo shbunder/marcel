@@ -1,8 +1,8 @@
 """PUSH-1: a notification on the member's phone when Marcel's reply ends while nobody is watching.
 
-The phone gives its push address after pairing. When a turn ends and no app is following it, the
-member's phone is told through Apple's push service. The notification says only that the assistant
-answered, never what: what is in a notification passes through Apple.
+Each phone gives its push address after pairing. When a turn ends and no app is following it, the
+member's phones are told through Apple's push service: each of them that did not show the reply (MAR-306).
+The notification says only that the assistant answered, never what: what is in a notification passes through Apple.
 """
 
 import json
@@ -10,6 +10,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -53,17 +54,22 @@ class Sender(Protocol):
 
 
 class PushAddresses:
-    """Each member's push address, with the phone it came from, in a file in the data folder."""
+    """The push address of each paired phone, in a file in the data folder.
+
+    Kept by the hash of the phone's app token, so each phone of a member has its own (MAR-306). A file from
+    before held one address per member, by the member's id, with the phone's token hash in it: it is read so.
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
 
     def _read(self) -> dict[str, dict[str, object]]:
-        return json.loads(self._path.read_text()) if self._path.exists() else {}
+        kept: dict[str, dict[str, object]] = json.loads(self._path.read_text()) if self._path.exists() else {}
+        return dict(_by_phone(key, record) for key, record in kept.items())
 
     def keep(self, member_id: str, to: PushAddress, *, token_sha256: str) -> None:
         kept = self._read()
-        kept[member_id] = {'address': to.address, 'sandbox': to.sandbox, 'token_sha256': token_sha256}
+        kept[token_sha256] = {'member': member_id, 'address': to.address, 'sandbox': to.sandbox}
         self._write(kept)
 
     def _write(self, kept: dict[str, dict[str, object]]) -> None:
@@ -74,19 +80,28 @@ class PushAddresses:
             json.dump(kept, file)
         fresh.replace(self._path)
 
-    def of(self, member_id: str, *, token_sha256: str) -> PushAddress | None:
-        """The address, only if it came from the phone the member uses now: a phone cut off is told nothing."""
-        record = self._read().get(member_id)
-        if record is None or record['token_sha256'] != token_sha256:
-            return None
-        return PushAddress(str(record['address']), sandbox=bool(record['sandbox']))
-
-    def forget(self, member_id: str, to: PushAddress) -> None:
+    def of(self, member: Member) -> dict[str, PushAddress]:
+        """The address of each phone the member has paired now, by its token hash: a phone cut off is told nothing."""
         kept = self._read()
-        record = kept.get(member_id)
+        return {
+            phone.token_sha256: PushAddress(str(record['address']), sandbox=bool(record['sandbox']))
+            for phone in member.phones
+            if (record := kept.get(phone.token_sha256)) is not None and record['member'] == member.id
+        }
+
+    def forget(self, token_sha256: str, to: PushAddress) -> None:
+        kept = self._read()
+        record = kept.get(token_sha256)
         if record is not None and record['address'] == to.address:
-            del kept[member_id]
+            del kept[token_sha256]
             self._write(kept)
+
+
+def _by_phone(key: str, record: dict[str, object]) -> tuple[str, dict[str, object]]:
+    """One kept address, by the phone's token hash. One from before is kept by the member's id instead."""
+    if 'token_sha256' not in record:
+        return key, record
+    return str(record['token_sha256']), {'member': key, 'address': record['address'], 'sandbox': record['sandbox']}
 
 
 class Push:
@@ -97,16 +112,22 @@ class Push:
         # None: no key from Apple yet, so nothing is sent; the addresses are kept all the same.
         self.sender = sender
 
-    async def answered(self, member: Member, *, body: str = ANSWERED) -> bool:
-        """`body`: one of the fixed texts, never anything Marcel said. True only when Apple took it: anything
-        else is tried again at a later look, and an address Apple says is gone is forgotten."""
-        to = self.addresses.of(member.id, token_sha256=member.token_sha256)
-        if self.sender is None or to is None:
+    async def answered(self, member: Member, *, body: str = ANSWERED, not_to: AbstractSet[str] = frozenset()) -> bool:
+        """Tell each of the member's phones, but those `not_to` names by their token hash: the phones that showed
+        the reply already. `body`: one of the fixed texts, never anything Marcel said. True only when Apple took it
+        for one phone at least: anything else is tried again at a later look, and an address Apple says is gone is
+        forgotten."""
+        if self.sender is None:
             return False
-        outcome = await self.sender.send(to, title=member.assistant.name, body=body)
-        if outcome is Outcome.GONE:
-            self.addresses.forget(member.id, to)
-        return outcome is Outcome.SENT
+        told = False
+        for phone, to in self.addresses.of(member).items():
+            if phone in not_to:
+                continue
+            outcome = await self.sender.send(to, title=member.assistant.name, body=body)
+            if outcome is Outcome.GONE:
+                self.addresses.forget(phone, to)
+            told = told or outcome is Outcome.SENT
+        return told
 
 
 # Apple refuses a key that signs anew more often than every 20 minutes, and a signature older than an hour.

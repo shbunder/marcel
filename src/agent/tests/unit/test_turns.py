@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from marcel_agent.config import Settings
-from marcel_agent.turns import Turn
+from marcel_agent.turns import Turn, Unheard
 from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -418,10 +418,10 @@ def test_a_turn_the_app_says_it_showed_is_not_announced_even_when_said_before_th
             await go_on.wait()
             yield 'last'
 
-        async def told() -> None:
+        async def told(shown_on: frozenset[str]) -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.2, when_unheard=told)
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.2, when_unheard=Unheard(told))
         assert await anext(turn.follow()) == 'first'
         if said:
             turn.seen()
@@ -459,10 +459,10 @@ def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
             # What the server's shutdown does to a turn that is still running.
             raise asyncio.CancelledError
 
-        async def told() -> None:
+        async def told(shown_on: frozenset[str]) -> None:
             unheard.append('told')
 
-        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.01, when_unheard=told)
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=0.01, when_unheard=Unheard(told))
         await asyncio.wait_for(turn.ended(), 5)
         await asyncio.sleep(0.1)
 

@@ -35,7 +35,7 @@ from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
 from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
 from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
-from marcel_agent.family import FamilyFile, Member
+from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
@@ -46,7 +46,7 @@ from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.stopped import keep_what_was_written
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
-from marcel_agent.turns import SEEN_WITHIN, Turns, cannot_be_stopped
+from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
 
 LARGEST_BODY = 4 * 1024 * 1024
@@ -506,12 +506,13 @@ class _Conversation:
         request: Request,
         response: StreamingResponse,
         *,
-        when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
+        when_unheard: Unheard | None = None,
         stop: Callable[[], None] = cannot_be_stopped,
+        phone: str | None = None,
     ) -> Response:
         """Start the turn that `response` would stream, and listen to it. One that was had before is not started
         again (MAR-110): of the latest turn the reply there already is is given, any other is refused. `stop` ends
-        it early (MAR-259)."""
+        it early (MAR-259). `phone`: the token hash of the phone that asks, which has seen the turn before it."""
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
@@ -547,9 +548,10 @@ class _Conversation:
             reply,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=frozenset({*new_ids, *asked}),
             when_unheard=when_unheard,
+            phone=phone,
         )
+        turn.ids |= {*new_ids, *asked}
         turn.stopping = stop
         response.body_iterator = turn.follow()
         return response
@@ -708,11 +710,20 @@ def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
         return []
 
 
-async def _announce(push: Push, conversations: MemberConversations, member: Member) -> None:
-    """A reply that ended while nobody watched. One that waits for the phone or the member's yes says to
-    open the app (PUSH-2): until then nothing goes on."""
+async def _announce(
+    push: Push, conversations: MemberConversations, member: Member, shown_on: frozenset[str] = frozenset()
+) -> None:
+    """A reply that ended while not every phone watched: told on each phone but those it was `shown_on` (MAR-306).
+    One that waits for the phone or the member's yes says to open the app (PUSH-2): until then nothing goes on."""
     waits = await owes_an_answer(conversations, member.id)
-    await push.answered(member, body=GO_ON if waits else ANSWERED)
+    await push.answered(member, body=GO_ON if waits else ANSWERED, not_to=shown_on)
+
+
+def _phone(credentials: HTTPAuthorizationCredentials | None) -> str:
+    """Which phone asks: the hash of its app token, as the family file and the push addresses know it (MAR-306).
+    Only after `_member_for` let the request in."""
+    assert credentials is not None
+    return hash_token(credentials.credentials)
 
 
 def _conversation(
@@ -757,26 +768,31 @@ def _conversation(
             # The request was refused before a turn began; the answer says why.
             return response
         here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING, cut_off)
-        # A reply that ends after the app hung up is announced on the phone (PUSH-1).
+        # A reply that ends after the app hung up is announced on the phone, and on each other phone of the member
+        # that did not show it (PUSH-1, MAR-306).
         return await here.answer(
             request,
             response,
-            when_unheard=lambda: _announce(cut_off.push, conversations, member),
+            when_unheard=Unheard(
+                lambda shown_on: _announce(cut_off.push, conversations, member, shown_on),
+                lambda: family.phones_of(member.id),
+            ),
             stop=stopping.cancel,
+            phone=_phone(credentials),
         )
 
     @door.post('/agent/seen', status_code=204)
     async def saw(seen: _Seen, credentials: _Credentials) -> Response:
         """The app has shown the end of the member's turn by this id, so it is not announced (PUSH-3)."""
-        turns.seen(member_for(credentials).id, seen.run_id)
+        turns.seen(member_for(credentials).id, seen.run_id, _phone(credentials))
         return Response(status_code=204)
 
     @door.put('/push', status_code=204)
     async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
-        """Where Apple reaches this member's phone, kept with the phone it came from."""
+        """Where Apple reaches this phone of the member, kept with the phone it came from (MAR-306)."""
         member = member_for(credentials)
         cut_off.push.addresses.keep(
-            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
+            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=_phone(credentials)
         )
         return Response(status_code=204)
 
