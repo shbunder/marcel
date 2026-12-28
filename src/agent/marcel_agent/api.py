@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, NotRequired, TypedDict
 
-from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
+from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, ToolMessage, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
@@ -491,6 +491,7 @@ _HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it,
 _ANSWER_HAD_BEFORE = (
     'Marcel already acted on a yes to this, and what it was for may have been done. This answer was not carried out.'
 )
+_NOT_WAITED_FOR = 'Marcel no longer waits for this answer. Load the conversation to see what was answered.'
 _CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
 
 
@@ -537,6 +538,7 @@ class _Conversation:
         own = {run.run_id, *new_ids[:1], *asked}
         # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
+        waited_for = await self._waited_for(run)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
         latest = self.turns.latest(self.id)
         if latest is not None and not latest.ids.isdisjoint(own):
@@ -546,6 +548,8 @@ class _Conversation:
                 raise HTTPException(status_code=409, detail=_ANSWER_HAD_BEFORE if answers else _HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
+            if not waited_for:
+                raise HTTPException(status_code=409, detail=_NOT_WAITED_FOR)
             self._begin(run.run_id, ids, new, yes=bool(asked))
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
@@ -565,6 +569,18 @@ class _Conversation:
         turn.stopping = stop
         response.body_iterator = turn.follow()
         return response
+
+    async def _waited_for(self, run: RunAgentInput) -> bool:
+        """False for a phone's answer to a question that is no longer open, as when another phone of the member
+        answered it first (MAR-162). The model library drops such an answer, and the turn then fails."""
+        answers = _phones_answers(run)
+        while answers:
+            before = self.turns.latest(self.id), self.turns.running(self.id)
+            waiting = await self.sent_before.waiting_for(self.member_id, self.id)
+            # A turn that began or ended meanwhile may have answered the question: look again.
+            if before == (self.turns.latest(self.id), self.turns.running(self.id)):
+                return not answers.isdisjoint(waiting)
+        return True
 
     def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage], *, yes: bool) -> None:
         """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept. `yes`: it carries out
@@ -590,6 +606,13 @@ def _new_messages(run: RunAgentInput) -> list[UserMessage]:
         if isinstance(message, UserMessage):
             new.append(message)
     return new
+
+
+def _phones_answers(run: RunAgentInput) -> set[str]:
+    """The calls a turn answers for the phone, when that is all it brings: no message and no yes or no."""
+    if run.resume or _new_messages(run):
+        return set()
+    return {message.tool_call_id for message in run.messages if isinstance(message, ToolMessage)}
 
 
 def _typed(newest_first: Sequence[UserMessage]) -> list[Said]:
