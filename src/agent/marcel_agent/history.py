@@ -5,7 +5,7 @@ from typing import TypedDict
 
 from ag_ui.core import ActivityMessage, AssistantMessage, Message, UserMessage
 from pydantic_ai.conversation_store import ConversationEntry
-from pydantic_ai.messages import ModelMessage, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from marcel_agent.cut_off import Begun, cut_off_in
@@ -31,7 +31,8 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
     The model library decides what a client may see: what the member typed, Marcel's replies
     and its tool steps. Marcel's instructions, the notes it keeps and its summaries are left out. A note sent from
     a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`. The assistant's
-    introduction (MAR-6) is shown as its message.
+    introduction (MAR-6) is shown as its message. Marcel's words in a reply the member stopped say `stopped`
+    (MAR-259).
     """
     messages: list[dict[str, object]] = []
     times: dict[str, str] = {}
@@ -54,12 +55,21 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
             # library makes up a new id on every load, so it gets one from where it is stored.
             if message.role != 'user':
                 message = message.model_copy(update={'id': f'{entry.id}.{position}'})
-            messages.append(message.model_dump(by_alias=True))
+            messages.append(_as_shown(message, entry.message))
             # A message itself carries no time, and the app draws day separators. The library
             # allows a stored message without one; such a message is given without a time.
             if said_at is not None:
                 times[message.id] = said_at.isoformat()
     return {'messages': messages, 'times': times, 'running': running}
+
+
+def _as_shown(message: Message, stored: ModelMessage) -> dict[str, object]:
+    """The message as the app is given it. Marcel's words in a reply the member stopped say so: the model library marks
+    that reply as `interrupted` (MAR-259)."""
+    shown = message.model_dump(by_alias=True)
+    if message.role == 'assistant' and isinstance(stored, ModelResponse) and stored.state == 'interrupted':
+        shown['stopped'] = True
+    return shown
 
 
 def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome], entries: Sequence[ConversationEntry]) -> SoFar:

@@ -142,6 +142,11 @@ public struct BackendTransport: ConversationServer {
         _ = try? await session.data(for: request)
     }
 
+    public func stopTurn() async {
+        guard let request = try? request("agent/stop", method: "POST") else { return }
+        _ = try? await session.data(for: request)
+    }
+
     private typealias Yield = @Sendable (TurnUpdate) -> Void
 
     private enum Heard: Equatable {

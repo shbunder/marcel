@@ -179,6 +179,59 @@ final class ChatModelTests: XCTestCase {
         await until("the second text was sent") { transport.sent == ["One", "Two"] }
     }
 
+    // MARK: Stopping a reply (MAR-259)
+
+    func testStopEndsTheReplyKeepsWhatWasWrittenAndFreesTheMessageBox() async {
+        let first = await send("Tell me a long story")
+        XCTAssertTrue(model.canStop, "Marcel can be stopped while it thinks, before its first words")
+        transport.say("Once upon ")
+        await until("the reply shows") { model.messages.count == 2 }
+        model.draft = "A short one"
+        XCTAssertTrue(model.canStop)
+        XCTAssertFalse(model.canSend)
+
+        await model.stop()?.value
+        await first?.value
+
+        XCTAssertEqual(transport.stops, 1)
+        XCTAssertEqual(texts(), ["Tell me a long story", "Once upon "])
+        XCTAssertEqual(model.messages.map(\.stopped), [false, true])
+        XCTAssertFalse(model.messages.contains(where: \.isArriving))
+        XCTAssertTrue(model.unsent.isEmpty, "the backend kept the message: it is not offered again")
+        XCTAssertEqual(model.status, .here)
+        XCTAssertNil(model.statusWord)
+        XCTAssertEqual(model.avatar, .idle)
+        XCTAssertFalse(model.canStop)
+        XCTAssertTrue(model.canSend)
+        XCTAssertNotNil(model.send())
+        await until("the next message was sent") { transport.sent == ["Tell me a long story", "A short one"] }
+    }
+
+    func testAStoppedReplyCountsAsShownSoItIsNotAnnounced() async {
+        let first = await send("Tell me a long story")
+        transport.say("Once upon ")
+        await until("the reply shows") { model.messages.count == 2 }
+
+        await model.stop()?.value
+        await first?.value
+
+        await until("the end was said to be shown") { transport.seen == ["r1"] }
+    }
+
+    func testStopIsNotThereWhileNoReplyIsArriving() async {
+        XCTAssertFalse(model.canStop)
+        XCTAssertNil(model.stop())
+        let first = await send("Hello")
+        transport.say("Hi")
+        transport.finish()
+        await first?.value
+
+        XCTAssertFalse(model.canStop)
+        XCTAssertNil(model.stop())
+        XCTAssertEqual(transport.stops, 0)
+        XCTAssertEqual(model.messages.map(\.stopped), [false, false])
+    }
+
     // MARK: A dropped connection
 
     func testWhileReconnectingMarcelIsOutOfReachAndTheReplayReplacesThePartialReply() async {
