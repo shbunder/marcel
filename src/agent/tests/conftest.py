@@ -32,3 +32,10 @@ def marcel() -> Generator[AppDriver]:
     """A running Marcel with a small family and a scripted model. See tests/support/app_driver.py."""
     with start_marcel() as driver:
         yield driver
+
+
+@pytest.fixture(autouse=True)
+def _proofs_of_this_test_only(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`make prove` writes what it passed for the whole computer (factory/prove.py). A test writes it in a
+    throwaway folder of its own, never in the record the real `make deploy-prod` reads."""
+    monkeypatch.setenv('MARCEL_PROOFS', str(tmp_path_factory.mktemp('proofs') / 'proofs.json'))
