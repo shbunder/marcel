@@ -887,6 +887,12 @@ def _provider(model: str) -> type[Provider[Any]]:
     return infer_provider_class(model.partition(':')[0])
 
 
+def family_clock(timezone: str) -> Callable[[], datetime]:
+    """The time now where the family lives, with its zone."""
+    zone = ZoneInfo(timezone)
+    return lambda: datetime.now(zone)
+
+
 def build_agent(
     settings: Settings,
     *,
@@ -911,6 +917,8 @@ def build_agent(
             Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
         ],
         store=kept.spending or InMemorySpendStore(),
+        # The day of the daily budget is the family's own: it starts over at their midnight, not at UTC's (MAR-205).
+        clock=family_clock(settings.timezone),
     )
     the_hour = _announce_the_hour(timezone=settings.timezone)
     capabilities: list[AbstractCapability[MemberDeps]] = [

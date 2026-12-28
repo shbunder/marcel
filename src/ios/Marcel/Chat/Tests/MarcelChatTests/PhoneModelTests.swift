@@ -279,6 +279,88 @@ final class PhoneModelTests: XCTestCase {
         XCTAssertFalse(phone.serverNotTold)
     }
 
+    // MARK: A Keychain error or a refusal keeps the unsent messages (MAR-205)
+
+    private let mine = UnsentMessage(id: "u1", text: "Only for my own Marcel", reason: "lost")
+
+    /// Ben's phone, paired, with one message he wrote that Marcel did not answer.
+    private func bensPhoneWithAnUnsentMessage() async throws -> PhoneModel {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        service.member = "ben"
+        try await phone.pair(link)
+        unsent.save([mine])
+        return self.phone(answering: Assistant(name: "Juno", avatar: frog))
+    }
+
+    func testAKeychainThatCannotBeReadKeepsThePairingAndTheMessagesAndIsTriedAgain() async throws {
+        _ = try await bensPhoneWithAnUnsentMessage()
+        tokens.unreadable = true
+
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        let chat = try XCTUnwrap(phone.member?.chat, "still paired after a restart with the Keychain locked")
+        transport.conversationFails(TransportError.tokenUnreadable)
+        await chat.reload()
+
+        XCTAssertFalse(phone.signedOut)
+        XCTAssertEqual(chat.status, .outOfReach, "tried again later")
+        XCTAssertEqual(chat.unsent.map(\.text), [mine.text])
+        tokens.unreadable = false
+        XCTAssertEqual(try tokens.token(), "t")
+    }
+
+    func testARefusalUnpairsThePhoneSaysWhyAndKeepsTheMessages() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+        transport.conversationFails(TransportError.signedOut)
+        await phone.member?.chat.reload()
+        XCTAssertTrue(phone.signedOut)
+
+        phone.refused()
+
+        XCTAssertNil(phone.member)
+        XCTAssertTrue(phone.noLongerConnected)
+        XCTAssertNil(try tokens.token())
+        XCTAssertNil(backends.load())
+        XCTAssertTrue(transport.copyIsForgotten, "the copy of the conversation goes")
+        XCTAssertEqual(unsent.load().map(\.text), [mine.text], "kept, for Ben only")
+        XCTAssertNil(self.phone().member, "nor paired after a restart")
+    }
+
+    func testTheSameMemberPairingAgainGetsTheirMessagesBack() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+        phone.refused()
+
+        try await phone.pair(link)
+
+        XCTAssertFalse(phone.noLongerConnected)
+        XCTAssertEqual(phone.member?.chat.unsent.map(\.text), [mine.text])
+        XCTAssertEqual(self.phone().member?.chat.unsent.map(\.text), [mine.text], "and after a restart")
+    }
+
+    func testAnotherMemberPairingOnThePhoneNeverSeesTheMessages() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+        phone.refused()
+        service.member = "ann"
+
+        try await phone.pair(link)
+
+        XCTAssertEqual(phone.member?.chat.unsent, [])
+        XCTAssertEqual(unsent.load(), [], "gone from the phone")
+        service.member = "ben"
+        phone.forget()
+        try await phone.pair(link)
+        XCTAssertEqual(phone.member?.chat.unsent, [], "not back for Ben either")
+    }
+
+    func testDisconnectingStillForgetsTheMessages() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+
+        await phone.disconnect()
+        try await phone.pair(link)
+
+        XCTAssertEqual(phone.member?.chat.unsent, [])
+        XCTAssertFalse(phone.noLongerConnected)
+    }
+
     // MARK: A kept message belongs to one member (MAR-98)
 
     func testAMessageStillBeingSentWhenThePhoneIsDisconnectedIsKeptForNobody() async throws {
@@ -481,13 +563,22 @@ final class PhoneModelTests: XCTestCase {
 private final class PhoneService: PairingService, @unchecked Sendable {
     /// What the next pairing is told.
     var assistant: Assistant?
+    /// The member the next pairing is for; nil as from an older backend.
+    var member: String?
     init(assistant: Assistant?) { self.assistant = assistant }
-    func answer(for link: PairingLink) async throws -> PairingAnswer { PairingAnswer(token: "t", assistant: assistant) }
+    func answer(for link: PairingLink) async throws -> PairingAnswer {
+        PairingAnswer(token: "t", assistant: assistant, member: member)
+    }
 }
 
 private final class PhoneTokens: TokenStore, @unchecked Sendable {
     private var kept: String?
-    func token() throws -> String? { kept }
+    /// The Keychain cannot be read just now: locked, or busy (MAR-205).
+    var unreadable = false
+    func token() throws -> String? {
+        if unreadable { throw KeychainError(status: errSecInteractionNotAllowed) }
+        return kept
+    }
     func save(_ token: String) throws { kept = token }
     func delete() throws { kept = nil }
 }

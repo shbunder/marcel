@@ -563,6 +563,74 @@ final class ChatModelTests: XCTestCase {
         XCTAssertTrue(model.unsent.isEmpty)
     }
 
+    // MARK: The daily limit starts over (MAR-205)
+
+    private let limit = "You have reached today's spending limit. A parent can raise it."
+
+    func testAfterMidnightInTheFamilysTimeTryAgainIsThereForAMessageAtTheDailyLimit() async throws {
+        let midnight = clock.addingTimeInterval(3600)
+        let turn = await send("Plan the holiday")
+        transport.fail(limit, code: "daily_limit", tryAgainAt: midnight)
+        await turn?.value
+        let kept = try XCTUnwrap(model.unsent.first)
+        XCTAssertFalse(kept.canTryAgain)
+        XCTAssertEqual(kept.tryAgainAt, midnight)
+        XCTAssertEqual(unsent.load().first?.tryAgainAt, midnight, "kept for after a restart")
+
+        clock = midnight.addingTimeInterval(-1)
+        await model.reload()
+        XCTAssertEqual(model.unsent.map(\.canTryAgain), [false], "one second before midnight")
+
+        clock = midnight
+        await model.reload()
+        XCTAssertEqual(model.unsent.map(\.canTryAgain), [true])
+        XCTAssertEqual(FailureLine(try XCTUnwrap(model.unsent.first)).offersTryAgain, true)
+        XCTAssertEqual(model.unsent.first?.reason, limit, "behind What happened")
+        XCTAssertEqual(unsent.load(), model.unsent)
+
+        transport.conversationIs([])
+        let again = model.tryAgain(kept.id)
+        XCTAssertNotNil(again)
+        await until("sent again") { transport.sent.count == 2 }
+        transport.finish()
+        await again?.value
+    }
+
+    func testTryAgainComesAtMidnightWhileTheAppIsOpen() async throws {
+        let waited = Waited()
+        model = ChatModel(transport: transport, unsent: unsent, now: { [unowned self] in clock },
+                          waitForTheLimit: { duration in
+                              waited.add(duration)
+                              try await Task.sleep(for: .milliseconds(20))
+                          })
+        let turn = await send("Plan the holiday")
+        transport.fail(limit, code: "daily_limit", tryAgainAt: clock.addingTimeInterval(90))
+        await turn?.value
+        XCTAssertEqual(model.unsent.map(\.canTryAgain), [false])
+
+        clock = clock.addingTimeInterval(90)
+
+        await until("Try again is there") { model.unsent.first?.canTryAgain == true }
+        XCTAssertEqual(waited.all.first, .seconds(90))
+    }
+
+    func testAtTheLimitOfABackendThatSaysNoTimeTryAgainComesAtThePhonesMidnight() async throws {
+        let turn = await send("Plan the holiday")
+        transport.fail(limit, code: "daily_limit")
+        await turn?.value
+
+        let calendar = Calendar.current
+        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: clock))
+        XCTAssertEqual(model.unsent.first?.tryAgainAt, midnight)
+    }
+
+    func testAMessageAtTheLimitKeptFromYesterdayCanBeTriedAgainAfterARestart() {
+        unsent.save([UnsentMessage(id: "y", text: "Plan the holiday", reason: limit, code: "daily_limit",
+                                   tryAgainAt: clock.addingTimeInterval(-60))])
+
+        XCTAssertEqual(makeModel().unsent.map(\.canTryAgain), [true])
+    }
+
     func testWhileTextArrivesAfterAToolMarcelTalks() async {
         let turn = await send("Weather?")
         transport.useTool("weather")
@@ -1645,4 +1713,12 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(PhoneSheet.address(URL(string: "http://127.0.0.1:7499")!), "http://127.0.0.1:7499")
         XCTAssertEqual(PhoneSheet.address(URL(string: "https://example.org:8443/marcel")!), "example.org:8443/marcel")
     }
+}
+
+/// The waits for the daily limit a test was asked for.
+private final class Waited: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [Duration] = []
+    var all: [Duration] { lock.withLock { asked } }
+    func add(_ duration: Duration) { lock.withLock { asked.append(duration) } }
 }

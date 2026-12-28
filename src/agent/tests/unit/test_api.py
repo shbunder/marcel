@@ -42,6 +42,15 @@ def test_the_conversation_is_stored_on_the_server_in_the_members_own_database(ma
     assert asyncio.run(marcel.conversations.of('ben').load('from-the-app', scope='ben')) is None
 
 
+def test_no_cache_may_keep_the_conversation(marcel: AppDriver) -> None:
+    """MAR-205: neither a cache on the way nor the phone's own keeps the member's words."""
+    marcel.say('ann', 'Hello')
+    sign_in = {'Authorization': 'Bearer ann-app-token'}
+
+    for asked in ('/conversation', '/conversation?after=0'):
+        assert marcel.client.get(asked, headers=sign_in).headers['Cache-Control'] == 'no-store'
+
+
 def test_a_long_conversation_is_not_cut_off_by_a_request_cap(marcel: AppDriver) -> None:
     # The library's default cap is 50 model requests over the whole conversation.
     for turn in range(52):

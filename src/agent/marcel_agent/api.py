@@ -804,7 +804,7 @@ def _conversation(
         store = conversations.for_the_model(member.id)
         # What the member's stop fires (MAR-259).
         stopping = CancellationToken()
-        response = await PlainAdapter.dispatch_request(
+        response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
             request,
             agent=answering.agent,
             deps=_deps(member, sent_before, member.id),
@@ -868,6 +868,7 @@ def _conversation(
     @door.get('/conversation')
     async def conversation_so_far(
         credentials: _Credentials,
+        response: Response,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         before: Annotated[str | None, Query(max_length=64)] = None,
         after: Annotated[int | None, Query(ge=0)] = None,
@@ -885,6 +886,8 @@ def _conversation(
         `fits` is false when the app's copy is not the server's (a restore from an older backup); then the app
         drops its copy and fills it again. `limit` and `before` are not used then.
         """
+        # The member's words: no cache on the way, nor the phone's own, may keep them (MAR-205).
+        response.headers['Cache-Control'] = 'no-store'
         member = member_for(credentials)
         if after is not None:
             since = await _changes_since(conversations, member, after=after, after_entry=after_entry)
@@ -1063,7 +1066,7 @@ def _side_chat_turns(
     async def run_side_chat(side_chat_id: str, request: Request, credentials: _Credentials) -> Response:
         """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
         member, record = await found(credentials, side_chat_id)
-        response = await PlainAdapter.dispatch_request(
+        response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
             request,
             agent=answering.agent,
             deps=_deps(member, sent_before, side_chat_id),

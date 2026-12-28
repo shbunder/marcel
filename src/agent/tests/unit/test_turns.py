@@ -3,11 +3,14 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from marcel_agent.config import Settings
+from marcel_agent.errors import as_the_app_reads_it, new_day
 from marcel_agent.turns import Turn, Turns, Unheard
 from tests.support.app_driver import (
     PATIENCE,
@@ -346,6 +349,42 @@ def test_a_member_at_their_daily_limit_is_told_so_plainly(marcel: AppDriver) -> 
     assert told['message'] == "You have reached today's spending limit. A parent can raise it."
     # Others are not affected.
     assert marcel.say('ann', 'Hello') == 'Heard 1. Last: Hello'
+
+
+def test_at_the_daily_limit_the_app_is_told_when_the_familys_new_day_begins() -> None:
+    """MAR-205: the app offers "Try again" from the family's next midnight, when the limit starts over."""
+    with start_marcel(Settings(timezone='Pacific/Kiritimati')) as marcel:
+        marcel.family.change('ben', daily_budget_usd=Decimal('0'))
+        before = datetime.now(UTC)
+        told = events_in(marcel.post_turn('Hello', token='ben-app-token').text)[-1]
+        after = datetime.now(UTC)
+
+    at = datetime.strptime(told['tryAgainAt'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC)
+    zone = ZoneInfo('Pacific/Kiritimati')
+    assert at.astimezone(zone).time() == time()
+    assert before < at <= after + timedelta(days=1)
+    assert at.astimezone(zone).date() in {
+        (moment.astimezone(zone) + timedelta(days=1)).date() for moment in (before, after)
+    }
+
+
+def test_the_familys_new_day_is_their_next_midnight_also_across_a_change_of_the_clocks() -> None:
+    brussels = ZoneInfo('Europe/Brussels')
+    # 29 March 2026, 23:30 in Brussels, after the clocks went forward that morning.
+    late = datetime(2026, 3, 29, 21, 30, tzinfo=UTC)
+
+    assert new_day(brussels, late) == datetime(2026, 3, 30, tzinfo=brussels)
+    assert as_the_app_reads_it(new_day(brussels, late)) == '2026-03-29T22:00:00Z'
+    assert as_the_app_reads_it(new_day(UTC, late)) == '2026-03-30T00:00:00Z'
+
+
+def test_any_other_error_says_no_time_to_try_again(marcel: AppDriver) -> None:
+    marcel.model.break_next_reply()
+
+    told = events_in(marcel.post_turn('This one fails', token='ann-app-token').text)[-1]
+
+    assert told['code'] == 'failed'
+    assert 'tryAgainAt' not in told
 
 
 def test_what_really_went_wrong_is_kept_in_the_servers_log(marcel: AppDriver, caplog: pytest.LogCaptureFixture) -> None:
