@@ -24,8 +24,9 @@ public enum AGUIEvent: Equatable, Sendable {
     /// The turn is over because the member stopped it (MAR-259): AG-UI's `cancelled` outcome.
     case runStopped
     /// The turn failed or ran over its time. `message` is the backend's plain sentence for the member; `code` says
-    /// which kind (`took_too_long`, `daily_limit`, `failed`), nil from a backend that sends none.
-    case runError(message: String, code: String?)
+    /// which kind (`took_too_long`, `daily_limit`, `failed`), nil from a backend that sends none. `tryAgainAt`: at the
+    /// daily limit, when the family's new day begins (MAR-205); nil from a backend that does not say.
+    case runError(message: String, code: String?, tryAgainAt: Date? = nil)
     case other(type: String)
 
     /// Reads one line of the stream. Nil for anything that is not a `data:` line holding an event: blank lines,
@@ -56,7 +57,9 @@ public enum AGUIEvent: Equatable, Sendable {
             if outcome?["type"] as? String == "cancelled" { return .runStopped }
             let interrupts = outcome?["interrupts"] as? [[String: Any]] ?? []
             return .runFinished(interrupts: interrupts.compactMap(Self.approval))
-        case "RUN_ERROR": return .runError(message: text("message"), code: object["code"] as? String)
+        case "RUN_ERROR":
+            let at = (object["tryAgainAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
+            return .runError(message: text("message"), code: object["code"] as? String, tryAgainAt: at)
         case "ACTIVITY_SNAPSHOT" where text("activityType") == "job_change":
             guard let line = (object["content"] as? [String: Any])?["text"] as? String else { return .other(type: type) }
             return .jobLine(text: line)
@@ -126,6 +129,8 @@ public struct Reply: Equatable, Sendable {
     public private(set) var approvals: [Approval] = []
     /// Nil until the turn is over.
     public private(set) var outcome: Outcome?
+    /// When it failed at the daily limit: when sending again can help, as the backend says (MAR-205).
+    public private(set) var tryAgainAt: Date?
     /// The text message the last words belong to: a reply can be several, around its tool steps.
     private var speaking: String?
 
@@ -151,7 +156,7 @@ public struct Reply: Equatable, Sendable {
             approvals = interrupts
             outcome = interrupts.isEmpty ? .finished : .needsApproval
         case .runStopped: outcome = .stopped
-        case .runError(let message, let code): outcome = .failed(message: message, code: code)
+        case .runError(let message, let code, let at): (outcome, tryAgainAt) = (.failed(message: message, code: code), at)
         default: break
         }
     }

@@ -287,8 +287,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     }
 
     /// The turn failed on the backend (RUN_ERROR).
-    func fail(_ message: String, code: String? = "failed") {
-        apply(.runError(message: message, code: code))
+    func fail(_ message: String, code: String? = "failed", tryAgainAt: Date? = nil) {
+        apply(.runError(message: message, code: code, tryAgainAt: tryAgainAt))
         lock.withLock { turn }?.finish()
     }
 

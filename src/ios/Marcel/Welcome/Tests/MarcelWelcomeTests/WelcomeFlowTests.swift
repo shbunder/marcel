@@ -37,6 +37,48 @@ final class WelcomeFlowTests: XCTestCase {
         XCTAssertEqual(flow.step, .choose)
     }
 
+    // MARK: The camera hands on each code once, and again after a failure (MAR-205)
+
+    func testTheSameCodeWorksAtASecondScanAfterAFailure() async {
+        let pairing = Pairing()
+        pairing.fails = true
+        let flow = WelcomeFlow(pair: pairing.pair)
+        var gate = ScanGate()
+        let code = "https://marcel.example/pair#abc"
+        var now = Date(timeIntervalSince1970: 0)
+        func read() async {
+            if gate.lets(code, at: now) {
+                await flow.scanned(code)
+                gate.tried(at: now)
+            }
+        }
+
+        // The camera reads the code ten times a second while it is held in front of it.
+        for _ in 0..<10 {
+            await read()
+            now += 0.1
+        }
+        XCTAssertEqual(pairing.given, [code], "tried once while held still")
+        XCTAssertNotNil(flow.problem)
+
+        // Taken away for a moment, then scanned a second time: tried again.
+        now += 1
+        pairing.fails = false
+        await read()
+        XCTAssertEqual(pairing.given, [code, code])
+        XCTAssertNil(flow.problem)
+    }
+
+    func testNothingElseIsHandedOnWhileACodeIsTried() {
+        var gate = ScanGate()
+        let now = Date(timeIntervalSince1970: 0)
+
+        XCTAssertTrue(gate.lets("one", at: now))
+        XCTAssertFalse(gate.lets("two", at: now + 5), "one at a time")
+        gate.tried(at: now + 5)
+        XCTAssertTrue(gate.lets("two", at: now + 5), "another code at once")
+    }
+
     func testThePasteFieldStillTakesALinkTypedIn() {
         let flow = WelcomeFlow { _ in }
         flow.type()

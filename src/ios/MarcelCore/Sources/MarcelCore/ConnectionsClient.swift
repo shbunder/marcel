@@ -54,7 +54,7 @@ public enum ConnectionsError: Error, Equatable, Sendable {
 public struct BackendConnections: ConnectionsClient {
     public let address: URL
     private let tokens: any TokenSource
-    private let session: URLSession
+    let session: URLSession
 
     /// marcel-agent gives the service 20 seconds, then answers 503 itself.
     static let wait: TimeInterval = 30
@@ -99,7 +99,10 @@ public struct BackendConnections: ConnectionsClient {
 
     /// `parts` after the connection's id: each name one path part, as the id is.
     private func request(_ id: String?, _ parts: [String], body: Data?) throws -> URLRequest {
-        guard let token = try? tokens.token() else { throw ConnectionsError.signedOut }
+        let token: String?
+        // A Keychain that cannot be read just now: as out of reach, tried again later (MAR-205).
+        do { token = try tokens.appToken() } catch { throw ConnectionsError.outOfReach }
+        guard let token else { throw ConnectionsError.signedOut }
         var url = address.appending(path: "connections")
         if let id {
             // One path part, whatever the id holds: a slash in it is sent as %2F.
@@ -123,6 +126,8 @@ public struct BackendConnections: ConnectionsClient {
         } catch let error as URLError where error.code != .cancelled {
             throw ConnectionsError.outOfReach
         }
+        // The tunnel's error page, and marcel-agent's own 503 for a connection service that does not answer.
+        if HomeServer.outOfReach(response) { throw ConnectionsError.outOfReach }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200:
