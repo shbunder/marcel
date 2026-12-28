@@ -39,6 +39,11 @@ KINDS = {
 
 _MEDIA_TYPES = {ending: media_type for media_type, ending in KINDS.items()}
 
+LARGEST_WORDS = 4 * 1024 * 1024
+"""The most bytes the words of one request may bring (MAR-203, MAR-343), as UTF-8. The app sets no limit to a message,
+so this is what the largest model window holds: a million tokens, about four million letters. A longer message could
+not be answered."""
+
 LARGEST_FILE = 5 * 1024 * 1024
 """The most bytes one photo or file may have: the largest photo Claude takes. A scan of ten pages fits."""
 
@@ -53,6 +58,7 @@ TOO_MANY = 'A message can carry at most 5 photos or files. Send the rest in anot
 UNKNOWN_KIND = (
     'Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent.'
 )
+TOO_LONG = 'This message is longer than Marcel can read at once, about 4 MB of text. Send it in shorter parts.'
 UNREADABLE = 'This photo or file could not be read, so it was not sent. Try it again.'
 
 _NAME = re.compile(r'[0-9a-f]{32}\.(' + '|'.join(KINDS.values()) + ')')
@@ -76,15 +82,33 @@ class Attachment:
 
 def taken_from(body: bytes) -> list[Attachment]:
     """The photos and files of the member's messages in a turn's request, checked. Raises RefusedError for one Marcel
-    does not take. A request that is no valid turn holds none: the model library refuses it as before."""
+    does not take, and for words longer than LARGEST_WORDS together (MAR-343). A request that is no valid turn holds
+    none: the model library refuses it as before."""
     try:
         run = RunAgentInput.model_validate_json(body)
     except ValidationError:
         return []
-    parts = [part for message in run.messages if isinstance(message, UserMessage) for part in _parts_of(message)]
+    messages = [message for message in run.messages if isinstance(message, UserMessage)]
+    if _bytes_of_words(messages) > LARGEST_WORDS:
+        raise RefusedError(413, TOO_LONG)
+    parts = [part for message in messages for part in _parts_of(message)]
     if len(parts) > MOST_FILES:
         raise RefusedError(413, TOO_MANY)
     return [_checked(part) for part in parts]
+
+
+def _bytes_of_words(messages: Sequence[UserMessage]) -> int:
+    """How many bytes the words of these messages take together, as UTF-8."""
+    return sum(len(words.encode()) for message in messages for words in _words_in(message))
+
+
+def _words_in(message: UserMessage) -> Iterator[str]:
+    """Every part of a message that is words."""
+    content = message.content
+    if isinstance(content, str):
+        yield content
+    else:
+        yield from (part.text for part in content if isinstance(part, TextPart))
 
 
 def _parts_of(message: UserMessage) -> Iterator[Any]:

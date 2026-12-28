@@ -61,6 +61,18 @@ final class LiveChangesTests: XCTestCase {
         }
     }
 
+    func testTheTunnelsErrorPageIsOutOfReach() async {
+        for status in [502, 503, 530] {
+            server.on("GET /conversation/changes", .tunnel(status))
+            do {
+                _ = try await heard(transport().liveChanges())
+                XCTFail("\(status) was heard")
+            } catch {
+                XCTAssertEqual(error as? TransportError, .unreachable, "\(status)")
+            }
+        }
+    }
+
     func testAnotherAnswerIsRefused() async {
         server.on("GET /conversation/changes", .status(404))
         do {

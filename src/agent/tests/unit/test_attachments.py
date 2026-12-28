@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
 
-from marcel_agent.api import LARGEST_BODY, LARGEST_WORDS
-from marcel_agent.attachments import LARGEST_ALL, LARGEST_FILE, MOST_FILES, taken_from
+from marcel_agent.api import LARGEST_BODY
+from marcel_agent.attachments import LARGEST_ALL, LARGEST_FILE, LARGEST_WORDS, MOST_FILES, TOO_LONG, taken_from
 from marcel_agent.backup import back_up
 from tests.support.app_driver import AppDriver, reply_text
 
@@ -287,3 +287,41 @@ def test_they_go_into_the_backups(marcel: AppDriver, tmp_path: Path) -> None:
 
 def test_a_request_may_bring_the_most_words_and_the_most_files_together() -> None:
     assert LARGEST_BODY >= LARGEST_WORDS + LARGEST_ALL * 4 // 3 + 64 * 1024
+
+
+@pytest.mark.parametrize('content', ['string', 'parts'])
+@pytest.mark.parametrize('where', ['conversation', 'side chat'])
+def test_words_over_the_limit_are_refused_plainly(marcel: AppDriver, where: str, content: str) -> None:
+    path = '/agent' if where == 'conversation' else f'/side-chats/{marcel.start_side_chat("ann")}/agent'
+    # One letter that takes two bytes: the limit is in bytes, as the request brings them.
+    words = 'é' * (LARGEST_WORDS // 2) + 'x'
+    request = body(text(words))
+    if content == 'string':
+        request['messages'][0]['content'] = words
+
+    response = marcel.client.post(path, json=request, headers={'Authorization': 'Bearer ann-app-token'})
+
+    assert response.status_code == 413
+    assert response.json()['detail'] == TOO_LONG
+    assert marcel.model.sent == []
+
+
+def test_words_of_two_messages_count_together(marcel: AppDriver) -> None:
+    request = body(text('x' * (LARGEST_WORDS // 2)))
+    request['messages'].append({'id': str(uuid.uuid4()), 'role': 'user', 'content': 'y' * (LARGEST_WORDS // 2 + 1)})
+
+    response = marcel.client.post('/agent', json=request, headers={'Authorization': 'Bearer ann-app-token'})
+
+    assert response.status_code == 413
+    assert marcel.model.sent == []
+
+
+@pytest.mark.parametrize('where', ['conversation', 'side chat'])
+def test_the_most_words_with_the_largest_files_still_go_through(marcel: AppDriver, where: str) -> None:
+    path = '/agent' if where == 'conversation' else f'/side-chats/{marcel.start_side_chat("ann")}/agent'
+    largest = [pdf(b'%PDF-1.7\n' + bytes([number]) * (LARGEST_FILE - 9)) for number in range(MOST_FILES)]
+
+    response = send(marcel, text('x' * LARGEST_WORDS), *largest, path=path)
+
+    assert response.status_code == 200, response.text
+    assert len(sent_files(marcel)) == MOST_FILES

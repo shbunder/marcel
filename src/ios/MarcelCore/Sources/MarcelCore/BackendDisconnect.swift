@@ -13,7 +13,7 @@ public struct BackendDisconnect: DisconnectTelling {
     public static let patience: TimeInterval = 10
 
     public let address: URL
-    private let session: URLSession
+    let session: URLSession
 
     public init(address: URL, session: URLSession = BackendDisconnect.session()) {
         self.address = address

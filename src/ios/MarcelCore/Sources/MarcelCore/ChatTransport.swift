@@ -97,6 +97,8 @@ public enum TransportError: Error, LocalizedError, Equatable {
     case alreadyArrived
     /// The backend answered with a status the app does not expect.
     case refused(Int)
+    /// The phone's Keychain could not give the app token just now. The phone stays paired and tries again later.
+    case tokenUnreadable
     /// The backend did not take the message, and said why in its own words: a photo or file too large, or of a kind it
     /// does not take (MAR-242).
     case notTaken(String)
@@ -112,9 +114,13 @@ public enum TransportError: Error, LocalizedError, Equatable {
         case .notDelivered: "This message did not reach \(name)."
         case .alreadyArrived: "This message had already reached \(name)."
         case .refused(let status): "Marcel's server could not take this (error \(status))."
+        case .tokenUnreadable: "This phone could not read its sign-in just now. It tries again by itself."
         case .notTaken(let why): why
         }
     }
+
+    /// Whether it passes by itself, so the app tries again later: out of reach, or a Keychain that could not be read.
+    public var passes: Bool { self == .unreachable || self == .tokenUnreadable }
 
     public var errorDescription: String? { sentence(assistant: Assistant.marcel.name) }
 }

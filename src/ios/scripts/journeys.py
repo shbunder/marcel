@@ -386,6 +386,25 @@ class Tester:
         self.tap("Start talking")
         self.see("Message to Marcel")
 
+    def caches_holding(self, *words: str) -> list[str]:
+        """The files in the app's Library/Caches that are a web cache, or hold any of these words."""
+        data = self.phone.simctl("get_app_container", self.phone.udid, hands.BUNDLE_ID, "data").strip()
+        caches = os.path.join(data, "Library", "Caches")
+        if not os.path.isdir(caches):
+            raise Failed(f"The app has no Caches folder to look in: {caches}")
+        found = []
+        for folder, _, files in os.walk(caches):
+            for name in files:
+                path = os.path.join(folder, name)
+                if name.startswith("Cache.db") or "fsCachedData" in path:
+                    found.append(os.path.relpath(path, caches))
+                    continue
+                with open(path, "rb") as file:
+                    held = file.read()
+                if any(word.encode() in held for word in words):
+                    found.append(os.path.relpath(path, caches))
+        return found
+
     def out_of_reach(self) -> None:
         assert self.backend is not None
         self.backend.gate.close()
@@ -830,9 +849,15 @@ def connections(t: Tester) -> None:
     t.see("Message to Marcel")
 
 
+SAID_BEFORE_DISCONNECTING = "Words only this phone heard"
+"""What the member says before disconnecting, so the app's caches can be searched for it (MAR-205)."""
+
+
 def disconnect(t: Tester) -> None:
     t.paired()
     assert t.backend is not None
+    t.send(SAID_BEFORE_DISCONNECTING)
+    t.see(f"Heard 1. Last: {SAID_BEFORE_DISCONNECTING}")
     t.open_sheet()
     t.see(f"This phone, http://127.0.0.1:{t.backend.gate.port}")
     t.tap("Disconnect this phone, You need a new link to connect again")
@@ -847,6 +872,10 @@ def disconnect(t: Tester) -> None:
     if t.backend.phones_paired():
         raise Failed("The backend still lets the disconnected phone in.")
     t.not_see("could not be told")
+    # Nothing of the conversation or the sign-in stays in the app's caches: every request is ephemeral (MAR-205).
+    left = t.caches_holding(SAID_BEFORE_DISCONNECTING, "Bearer ")
+    if left:
+        raise Failed(f"The app's Caches folder still holds the conversation or the token: {', '.join(left)}")
     t.restart()
     t.see("Type the link")
     t.not_see("Message to")
@@ -1338,9 +1367,9 @@ JOURNEYS = [
     ),
     Journey(
         "disconnect", "Disconnecting this phone", "Paired, in the conversation",
-        "Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app",
+        "Say something, then avatar, check This phone, Disconnect this phone, Disconnect; close and open the app",
         "The backend's address under This phone, then the welcome screen, also after opening again; the backend lets the "
-        "phone in no longer", disconnect,
+        "phone in no longer, and the app's Caches folder holds nothing of what was said or of the token", disconnect,
     ),
     Journey(
         "find-old", "Scrolling back to an old message", "Paired, in the conversation",

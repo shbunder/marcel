@@ -20,6 +20,10 @@ public struct WelcomeView: View {
     public static let serverNotTold = "This phone is disconnected, but Marcel's server could not be told. "
         + "Ask the person who runs Marcel at home to cut this phone off."
 
+    /// After Marcel's server refused this phone's sign-in (MAR-205). The same words as the conversation's.
+    public static let noLongerConnected =
+        "This phone is no longer connected to Marcel. Ask for a new link to connect it again."
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
     @Environment(\.dynamicTypeSize) private var textSize
@@ -108,7 +112,7 @@ public struct WelcomeView: View {
                 if still {
                     Neutral.field(scheme).color
                 } else {
-                    QRScannerView { code in Task { await flow.scanned(code) } }
+                    QRScannerView { code in await flow.scanned(code) }
                 }
             }
             // With large text the box takes the full width and more height, for the note that there is no camera.
