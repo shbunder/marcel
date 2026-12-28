@@ -8,8 +8,8 @@ import UIKit
 /// The welcome screen until the phone is paired, then "Create your Marcel" for a member who has no avatar yet, then the
 /// conversation. No tab bar. While paired, the Face ID lock
 /// covers everything (`AppLock`). The conversation is loaded from the backend on start and whenever the app comes
-/// back from the background; when the backend no longer knows this phone, the app forgets it and shows the welcome
-/// screen again.
+/// back from the background; when the backend no longer knows this phone, the app forgets the pairing and shows the
+/// welcome screen again with the reason, keeping the member's unsent messages (MAR-205).
 struct RootView: View {
     private let start: AppStart
     private let notifications: Notifications?
@@ -38,7 +38,7 @@ struct RootView: View {
             // The one place the member's avatar and its colours are set; every screen reads them.
             .memberAvatar(phone.avatar)
             // Whichever screen shows and whichever request found out.
-            .onChange(of: phone.signedOut) { _, out in if out { phone.forget() } }
+            .onChange(of: phone.signedOut) { _, out in if out { phone.refused() } }
             .onChange(of: scenePhase) { _, now in
                 if now == .active { notifications?.cleared() }
                 phone.scene(now)
@@ -56,12 +56,18 @@ struct RootView: View {
                     .task { await begin(member) }
             }
         } else {
-            WelcomeView(note: phone.serverNotTold ? WelcomeView.serverNotTold : nil, pair: pair)
+            WelcomeView(note: note, pair: pair)
                 .task {
                     guard let link = start.pairingLink else { return }
                     try? await pair(link)
                 }
         }
+    }
+
+    /// Why the welcome screen shows on a phone that was paired.
+    private var note: String? {
+        if phone.noLongerConnected { return WelcomeView.noLongerConnected }
+        return phone.serverNotTold ? WelcomeView.serverNotTold : nil
     }
 
     private func begin(_ member: MemberModel) async {

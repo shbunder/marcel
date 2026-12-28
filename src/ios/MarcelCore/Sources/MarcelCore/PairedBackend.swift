@@ -8,12 +8,18 @@ public struct PairedBackend: Codable, Equatable, Sendable {
     /// The member's assistant as last heard from the backend. Nil for an older backend, or a pairing kept before this
     /// was recorded.
     public var assistant: Assistant?
+    /// The member's id at the home server. Nil for an older backend, or a pairing kept before this was recorded.
+    public var member: String?
 
-    public init(address: URL, pairedAt: Date? = nil, assistant: Assistant? = nil) {
+    public init(address: URL, pairedAt: Date? = nil, assistant: Assistant? = nil, member: String? = nil) {
         self.address = address
         self.pairedAt = pairedAt
         self.assistant = assistant
+        self.member = member
     }
+
+    /// Whose unsent messages this pairing may see: this member at this home server (MAR-205).
+    public var owner: UnsentOwner { UnsentOwner(address: address, member: member) }
 
     /// The assistant's name, Marcel when the backend never said.
     public var assistantName: String { (assistant ?? .marcel).name }

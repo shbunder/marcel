@@ -10,6 +10,9 @@ public final class PhoneModel {
     public private(set) var member: MemberModel?
     /// The phone disconnected, but the home server could not be told (MAR-261): it may still let the old token in.
     public private(set) var serverNotTold = false
+    /// The home server refused this phone's token (MAR-205): the welcome screen says so. The member's unsent messages
+    /// are still kept, for them only.
+    public private(set) var noLongerConnected = false
 
     @ObservationIgnored private let pairing: Pairing
     @ObservationIgnored private let unsent: any UnsentStore
@@ -56,11 +59,25 @@ public final class PhoneModel {
     /// Pairs with what was scanned or pasted. Throws the reason it did not work.
     public func pair(_ text: String) async throws {
         let backend = try await pairing.pair(text)
-        // Whatever is still kept was written to the Marcel this phone belonged to before.
-        unsent.save([])
+        // What is still kept stays only for the member who wrote it: the same member pairing again after a refusal.
+        unsent.keep(onlyOf: backend.owner)
+        // The side chats' unsent messages are not marked with their member: they go, whoever pairs.
         sideUnsent.forgetAll()
         serverNotTold = false
+        noLongerConnected = false
         member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
+    }
+
+    /// The home server refused this phone's token (a 401): the pairing and the copy of the conversation go, and the
+    /// welcome screen says why. Unlike disconnecting, the member's unsent messages stay, so that pairing again gives them
+    /// back; another member pairing on this phone removes them (MAR-205).
+    public func refused() {
+        guard member != nil else { return }
+        member?.chat.forgetEverything(keepingUnsent: true)
+        pairing.forget()
+        member = nil
+        serverNotTold = false
+        noLongerConnected = true
     }
 
     /// "Disconnect this phone": the phone forgets itself at once, as `forget` does, then tells the home server, which lets
@@ -70,6 +87,7 @@ public final class PhoneModel {
         let tell = pairing.leave(telling: disconnecting)
         forget()
         serverNotTold = false
+        noLongerConnected = false
         let told = await tell()
         // Paired again meanwhile: that pairing is not the one the server was not told of.
         if !told, member == nil { serverNotTold = true }
@@ -102,8 +120,10 @@ public final class PhoneModel {
     }
 
     private func member(for backend: PairedBackend, creates: Bool) -> MemberModel {
+        unsent.claim(for: backend.owner)
         // It starts with the assistant kept with the pairing, so its name and avatar show at once.
-        let chat = ChatModel(transport: transport(backend), unsent: unsent, assistant: backend.assistant,
+        let chat = ChatModel(transport: transport(backend), unsent: OwnedUnsentStore(unsent, owner: backend.owner),
+                             assistant: backend.assistant,
                              remember: { [pairing] in pairing.remember($0) })
         let sideTransport = sideTransport
         // A side chat speaks to the backend as the conversation does, and is told the member's assistant as it is.

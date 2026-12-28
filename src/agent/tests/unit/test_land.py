@@ -667,6 +667,26 @@ def test_kairos_names_the_branches_and_they_are_fetched_from_github_first(
     assert 'src/agent/one.py' in repo.on_next()
 
 
+def test_a_landing_starts_in_a_copy_whose_git_folder_stands_elsewhere(
+    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kairos starts the landing in a copy like this one. Around its git folder there is no repository."""
+    git(repo.folder, 'push', 'origin', repo.branch('one', 'src/agent/one.py'))
+    apart, copy = tmp_path / 'git-folders' / 'job', tmp_path / 'copies' / 'job'
+    apart.parent.mkdir()
+    git(tmp_path, 'clone', f'--separate-git-dir={apart}', str(repo.origin), str(copy))
+    repo.make_mine(copy)
+    trees: list[Path] = []
+    monkeypatch.chdir(copy)
+    monkeypatch.setenv('KAIROS_BRANCHES', 'one')
+    monkeypatch.setattr(land, 'run_checks', lambda tree, checks: trees.append(tree) or True)
+
+    assert main([]) == 0
+
+    assert trees == [apart / 'marcel-landing']
+    assert 'src/agent/one.py' in repo.on_next()
+
+
 def test_without_branches_named_or_given_the_landing_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv('KAIROS_BRANCHES', raising=False)
 

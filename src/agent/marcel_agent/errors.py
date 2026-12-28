@@ -13,6 +13,8 @@ draws (`metadata.card`, questions.py): the connection's words with each value th
 
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, time, timedelta, tzinfo
+from typing import ClassVar, cast
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome
 from pydantic_ai.exceptions import UserError
@@ -66,6 +68,17 @@ def questions_said_yes(run: object) -> list[str]:
     return [question for question, approval in _answers(run) if isinstance(approval, ToolApproved)]
 
 
+def new_day(zone: tzinfo, now: datetime) -> datetime:
+    """The next midnight where the family lives, after `now`: when the daily spending limit starts over (MAR-205)."""
+    tomorrow = now.astimezone(zone).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, time(), tzinfo=zone)
+
+
+def as_the_app_reads_it(moment: datetime) -> str:
+    """A moment in ISO 8601, in UTC, to the second: `2026-12-28T23:00:00Z`."""
+    return moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
 def plainly(error: Exception) -> tuple[str, str]:
     """The code and the sentence the member is shown for this error."""
     if isinstance(error, TookTooLongError):
@@ -83,6 +96,9 @@ def plainly(error: Exception) -> tuple[str, str]:
 
 
 class _PlainEventStream(AGUIEventStream):
+    # Where the family lives, for when the daily limit starts over. Set by the adapter that builds the stream.
+    zone: tzinfo = UTC
+
     async def before_stream(self) -> AsyncIterator[BaseEvent]:
         # The turn says what it answers, in the protocol's own place for it: a question is in the conversation
         # only once its turn is over, and another phone can open the app meanwhile (MAR-103).
@@ -99,8 +115,12 @@ class _PlainEventStream(AGUIEventStream):
         if code == 'failed':
             _log.error('A turn ended with an error', exc_info=error)
         # The library writes the error event from the error's text, so it is handed the sentence.
+        # At the daily limit the app says "Try again" from the family's next midnight on (MAR-205).
+        update: dict[str, str] = {'code': code}
+        if code == 'daily_limit':
+            update['tryAgainAt'] = as_the_app_reads_it(new_day(self.zone, datetime.now(UTC)))
         async for event in super().on_error(Exception(sentence)):
-            yield event.model_copy(update={'code': code})
+            yield event.model_copy(update=update)
 
     async def handle_builtin_tool_return(self, part: NativeToolReturnPart) -> AsyncIterator[BaseEvent]:
         # LIB-1: Claude may send the result of its own tool search only in its next reply, after the
@@ -152,11 +172,21 @@ def _asked(interrupt: Interrupt, call: ToolCallPart | None) -> Interrupt:
 class PlainAdapter(AGUIAdapter):
     """The model library's AG-UI handling, except that errors reach the app in plain words, a
     question in its tool's own words, a turn says first what it answers (MAR-103), a search
-    result whose search the stream did not see is left out (LIB-1), and a stopped turn says so (MAR-259)."""
+    result whose search the stream did not see is left out (LIB-1), and a stopped turn says so (MAR-259).
+    `where` gives one for the family's time zone, which says when the daily limit starts over (MAR-205)."""
+
+    zone: ClassVar[tzinfo] = UTC
+
+    @classmethod
+    def where(cls, zone: tzinfo) -> type['PlainAdapter']:
+        """The adapter for a family that lives in this time zone."""
+        return type(cls.__name__, (cls,), {'zone': zone})
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()
         # The library's own stream, exactly as it was set up, made to answer errors plainly. A
         # subclass that only adds a method, so swapping the class changes nothing else.
         built.__class__ = _PlainEventStream
-        return built
+        plain = cast(_PlainEventStream, built)
+        plain.zone = self.zone
+        return plain

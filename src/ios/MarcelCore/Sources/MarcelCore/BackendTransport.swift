@@ -14,7 +14,7 @@ import Foundation
 public struct BackendTransport: ConversationServer {
     public let address: URL
     private let tokens: any TokenSource
-    private let session: URLSession
+    let session: URLSession
     private let retryDelays: [Duration]
     /// Answers what Marcel asks the phone itself (LOC-1). Without it, a turn that asks ends with the question.
     private let phone: (any PhoneAnswering)?
@@ -37,7 +37,7 @@ public struct BackendTransport: ConversationServer {
     /// How often one message may go back and forth with the phone's answers before the turn is left as it is.
     static let mostRoundsWithThePhone = 3
 
-    public init(address: URL, tokens: any TokenSource, session: URLSession = .shared,
+    public init(address: URL, tokens: any TokenSource, session: URLSession = URLSession(configuration: .ephemeral),
                 retryDelays: [Duration] = BackendTransport.retryDelays, phone: (any PhoneAnswering)? = nil) {
         self.address = address
         self.tokens = tokens
@@ -91,6 +91,7 @@ public struct BackendTransport: ConversationServer {
         } catch let error as URLError where error.code != .cancelled {
             throw TransportError.unreachable
         }
+        if HomeServer.outOfReach(response) { throw TransportError.unreachable }
         switch Self.status(response) {
         case 200: return data
         case 401: throw TransportError.signedOut
@@ -128,6 +129,8 @@ public struct BackendTransport: ConversationServer {
         } catch let error as URLError where error.code != .cancelled {
             throw TransportError.unreachable
         }
+        // The tunnel's error page: out of reach, opened again after a wait (MAR-205).
+        if HomeServer.outOfReach(response) { throw TransportError.unreachable }
         switch Self.status(response) {
         case 200: return bytes
         case 401: throw TransportError.signedOut
@@ -267,14 +270,16 @@ public struct BackendTransport: ConversationServer {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
             let (bytes, response) = try await session.bytes(for: request)
-            switch Self.status(response) {
+            // The tunnel's error page: out of reach, and the message may still have arrived. Found out below.
+            switch HomeServer.outOfReach(response) ? nil : Self.status(response) {
+            case nil: break
             case 200:
                 let (heard, reply) = try await read(bytes, runId: runId, from: earlier, yield)
                 if heard == .ended { return reply }
             case 401: throw TransportError.signedOut
             case 409: throw TransportError.busy
             case 413, 415, 422: throw await Self.notTaken(bytes, status: Self.status(response))
-            case let status: throw TransportError.refused(status)
+            case let status?: throw TransportError.refused(status)
             }
         } catch let error as URLError where error.code != .cancelled {
             // Broken before or during the answer; the message may well have arrived. Find out below.
@@ -302,6 +307,7 @@ public struct BackendTransport: ConversationServer {
     private func catchUp(runId: String?, _ yield: Yield) async throws -> (Heard, Reply) {
         do {
             let (bytes, response) = try await session.bytes(for: request(agentPath))
+            if HomeServer.outOfReach(response) { return (.broken, Reply()) }
             switch Self.status(response) {
             case 200: return try await read(bytes, runId: runId, from: Reply(), yield)
             case 204: return (.nothing, Reply())
@@ -374,7 +380,9 @@ public struct BackendTransport: ConversationServer {
     private var agentPath: String { sideChatId.map { "side-chats/\($0)/agent" } ?? "agent" }
 
     private func request(_ path: String, method: String = "GET") throws -> URLRequest {
-        guard let token = try? tokens.token() else { throw TransportError.signedOut }
+        let token: String?
+        do { token = try tokens.appToken() } catch { throw TransportError.tokenUnreadable }
+        guard let token else { throw TransportError.signedOut }
         var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.quietLimit)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

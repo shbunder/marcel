@@ -10,6 +10,8 @@ final class StubServer: @unchecked Sendable {
         var breaks = false
         /// No answer at all: the connection fails before any status arrives.
         var unreachable = false
+        /// Headers besides `Content-Type: text/event-stream`, which they can replace.
+        var headers: [String: String] = [:]
 
         static func status(_ status: Int, _ body: String = "") -> Answer {
             Answer(status: status, pieces: body.isEmpty ? [] : [Data(body.utf8)])
@@ -22,6 +24,17 @@ final class StubServer: @unchecked Sendable {
         }
 
         static let offline = Answer(unreachable: true)
+
+        /// The error page of the tunnel in front of the home server (Cloudflare's), for a marcel-agent it cannot reach.
+        static func tunnel(_ status: Int) -> Answer {
+            Answer(status: status, pieces: [Data("<!DOCTYPE html><title>error code: \(status)</title>".utf8)],
+                   headers: ["Content-Type": "text/html; charset=UTF-8", "Server": "cloudflare"])
+        }
+
+        /// An answer of marcel-agent itself, which is JSON.
+        static func json(_ status: Int, _ body: String) -> Answer {
+            Answer(status: status, pieces: [Data(body.utf8)], headers: ["Content-Type": "application/json"])
+        }
     }
 
     struct Request {
@@ -108,7 +121,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "text/event-stream"])!
+                                       headerFields: ["Content-Type": "text/event-stream"].merging(answer.headers) { $1 })!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         for piece in answer.pieces { client?.urlProtocol(self, didLoad: piece) }
         if answer.breaks {

@@ -176,6 +176,11 @@ VoiceOver on the avatar, "Juno is out of reach" when a message was not answered.
 it is Marcel. "Marcel" stays the name of the app and of the family's home server: the welcome and lock screens,
 "the person who runs Marcel at home", "Marcel's server".
 
+A small mark of three pixel dots on the avatar's lower right says it opens a menu (MAR-210); it turns orange when a
+connection needs the member, and VoiceOver then says "1 connection needs you". VoiceOver's hint on the avatar: "Opens
+the menu: your connections, settings and this phone". The connections are loaded when the conversation opens, so the
+mark is right before the menu is opened.
+
 Tapping the avatar opens a sheet, only as tall as what is in it: at the top the avatar and the assistant's name with
 a close button, then one card with four rows, each with a small sign and a grey second line. "Connections" (see
 below), "Settings", "This phone" (the backend's address, and since when it is paired) and "Disconnect this phone" ("You need a
@@ -225,10 +230,10 @@ has no code for any one connection: every screen is drawn from the backend's `GE
 connection added on the home server shows up without an app update. The screens follow Kairos's design page `design/experience`,
 "Building the connection screens (KIT-4b)", word for word:
 
-- **The list**, grouped: Needs you, On, Switch on, Waiting for the owner, Only for the owner, Not for children. Each
-  group shows only when it has a connection; rows keep the answer's order. Each row has the connection's icon (an Apple
-  SF Symbol; a plain plug when there is none or the phone does not have it). The last two groups are greyed and cannot
-  be tapped. The list loads each time it opens and on pull down. While loading: a small spinner. None: "No connections
+- **The list**, in at most three groups (MAR-210): Needs you, On, and Available (off, or waiting for the owner).
+  What is not for this member (only for the owner, not for children) is not shown. Each group shows only when it has
+  a connection; rows keep the answer's order. Each row has the connection's icon (an Apple SF Symbol; a plain plug
+  when there is none or the phone does not have it). The list loads each time it opens and on pull down. While loading: a small spinner. None: "No connections
   yet. The person who runs Marcel at home adds them." Out of reach: an amber box and "Try again".
 - **One connection**, per state: off (what it does, how you sign in, "Switch on and sign in"), on (what was given,
   never the values; "Sign in again" and "Switch off"), stopped (when and why, "Sign in again"), waiting for the owner.
@@ -239,7 +244,7 @@ connection added on the home server shows up without an app update. The screens 
   outlines them. After a sign-in that works: the avatar, "<name> is on", and "Back to the conversation".
 - **Switch off** asks first, in a sheet: "Keep it on", "Switch off", or "Switch off and forget what Marcel learned".
   The owner of a family connection gets "Switch off for everyone" instead.
-- A state or sign-in kind this version does not know shows greyed, last in the list, and its screen says "This version
+- A state or sign-in kind this version does not know shows greyed, last under Available, and its screen says "This version
   of the app cannot switch it on yet." It never stops the list from loading.
 
 What a member types to sign in is sent once. The app does not log or store it, and it clears the fields after a
@@ -255,12 +260,14 @@ away. A phone without a passcode is never locked.
 
 ## How the app talks to the backend
 
-All of it is in `MarcelCore`, with URLSession only.
+All of it is in `MarcelCore`, with URLSession only. Every client uses an ephemeral session: nothing of a request or an
+answer goes to a cache on disk, and the backend answers `GET /conversation` with `Cache-Control: no-store` (MAR-205).
 
 - **Pairing.** `POST <backend>/pair` with the code after the `#`. The token that comes back goes to the Keychain;
   the backend's address, the time of pairing and the member's assistant (`assistant: {name, tone, avatar}`) go to the app's
-  settings. A backend that does not send `assistant` means Marcel. A used or old link shows "This link no
-  longer works. Ask for a new one."
+  settings, with the member's id (`member.id`). A backend that does not send `assistant` means Marcel. A used or old
+  link shows "This link no longer works. Ask for a new one." The camera tries a code once while it is held in front
+  of it; after a try that did not work, the same code is tried again once it was out of sight for a moment.
 - **One token, one home server.** Every request takes its token from its own pairing (`Pairing` makes everything that
   sends one). Once the phone is disconnected or paired again, what was made for the earlier pairing gets no token and
   sends nothing, so a token never reaches another home server than its own.
@@ -280,8 +287,13 @@ All of it is in `MarcelCore`, with URLSession only.
   after the next message Marcel answered, so the earlier conversation is never left out. It tries at the same pace after
   a message that found the home server out of reach, so "out of reach" goes away by itself; the message waits for "Try
   again". What is on screen stays,
-  with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. A phone the
-  backend no longer knows (401) is not tried again. An app opened while the home server is out of reach shows the
+  with "out of reach" under the avatar, or "ran into a problem" when a server did answer but with an error. The error
+  page of the tunnel in front of the home server (502, 504, 520 to 530, and a 503 that is not JSON) counts as out of
+  reach everywhere, with no error number; marcel-agent's own 503 is JSON and keeps its meaning (MAR-205). A Keychain
+  that cannot give the token just now (the phone is locked) counts as out of reach too: the phone stays paired and asks
+  again. A phone the backend no longer knows (401) is not tried again: the pairing and the copy of the conversation
+  go, and the welcome screen says "This phone is no longer connected to Marcel. Ask for a new link to connect it
+  again." An app opened while the home server is out of reach shows the
   phone's own copy of the conversation, which the next bullet describes.
 - **The phone's copy of the conversation (MAR-141, ADR-026).** Each paired member's phone keeps the whole
   conversation, as the app shows it, in one file: `Conversation/conversation.json` in the app's Application Support.
@@ -322,8 +334,11 @@ All of it is in `MarcelCore`, with URLSession only.
   earlier message) leaves the conversation and is kept on the phone, in the app's settings. Under it, on Marcel's
   side: "That didn't work. Your message is kept on this phone, so you can try again.", a "What happened" that shows
   the backend's own sentence, "Try again" and "Dismiss". At the daily spending limit (code `daily_limit`) the
-  backend's sentence shows instead, without "Try again". It survives a restart. Disconnecting the phone forgets it,
-  and pairing starts with none.
+  backend's sentence shows instead, without "Try again", until the time the backend gives (`tryAgainAt`: midnight in the
+  family's time zone; the phone's own midnight from a backend that does not say). From then on "Try again" is there,
+  with the backend's sentence behind "What happened". It survives a restart. Disconnecting the phone forgets it. After
+  a refusal (401) it stays, marked as the member's (home server and member id): the same member pairing again gets it
+  back, and anyone else pairing on the phone removes it unseen (MAR-205).
 - **Closing the app while a message is being sent.** The message is kept on the phone from before the first try. When
   the app opens again, it shows as above until the backend says otherwise. Each message goes out under an id of its
   own, also used as the turn's run id, and the backend keeps it in the conversation under that id. So the phone lets
