@@ -8,24 +8,31 @@ import SwiftUI
 @Observable
 public final class PhoneModel {
     public private(set) var member: MemberModel?
+    /// The phone disconnected, but the home server could not be told (MAR-261): it may still let the old token in.
+    public private(set) var serverNotTold = false
 
     @ObservationIgnored private let pairing: Pairing
     @ObservationIgnored private let unsent: any UnsentStore
     @ObservationIgnored private let transport: (PairedBackend) -> any ChatTransport
     @ObservationIgnored private let connections: (PairedBackend) -> any ConnectionsClient
     @ObservationIgnored private let assistant: (PairedBackend) -> any AssistantClient
+    @ObservationIgnored private let disconnecting: (PairedBackend) -> any DisconnectTelling
 
     /// The last three make what talks to the backend this phone is paired with. `creates` starts with "Create your
     /// Marcel" on a phone that is already paired, for a screenshot.
     public init(pairing: Pairing, unsent: any UnsentStore, creates: Bool = false,
                 transport: @escaping (PairedBackend) -> any ChatTransport,
                 connections: @escaping (PairedBackend) -> any ConnectionsClient,
-                assistant: @escaping (PairedBackend) -> any AssistantClient) {
+                assistant: @escaping (PairedBackend) -> any AssistantClient,
+                disconnecting: @escaping (PairedBackend) -> any DisconnectTelling = {
+                    BackendDisconnect(address: $0.address)
+                }) {
         self.pairing = pairing
         self.unsent = unsent
         self.transport = transport
         self.connections = connections
         self.assistant = assistant
+        self.disconnecting = disconnecting
         member = pairing.backend.map { member(for: $0, creates: creates) }
     }
 
@@ -40,7 +47,20 @@ public final class PhoneModel {
         let backend = try await pairing.pair(text)
         // Whatever is still kept was written to the Marcel this phone belonged to before.
         unsent.save([])
+        serverNotTold = false
         member = member(for: backend, creates: CreateMarcel.isFor(backend.assistant))
+    }
+
+    /// "Disconnect this phone": the phone forgets itself at once, as `forget` does, then tells the home server, which lets
+    /// its token in no longer and forgets its push address (MAR-261). With the server out of reach the phone is
+    /// disconnected all the same, and `serverNotTold` says so.
+    public func disconnect() async {
+        let tell = pairing.leave(telling: disconnecting)
+        forget()
+        serverNotTold = false
+        let told = await tell()
+        // Paired again meanwhile: that pairing is not the one the server was not told of.
+        if !told, member == nil { serverNotTold = true }
     }
 
     /// "Disconnect this phone", or the backend no longer knows it: the token, the address, the unsent

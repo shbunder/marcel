@@ -14,18 +14,26 @@ extension EnvironmentValues {
 /// system's paste button, which pairs at once with what is copied, with no question from iOS (MAR-209).
 public struct WelcomeView: View {
     @State private var flow: WelcomeFlow
+    private let note: String?
+
+    /// After disconnecting from a home server that could not be reached (MAR-261).
+    public static let serverNotTold = "This phone is disconnected, but Marcel's server could not be told. "
+        + "Ask the person who runs Marcel at home to cut this phone off."
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
     @Environment(\.dynamicTypeSize) private var textSize
 
-    public init(pair: @escaping (String) async throws -> Void) {
+    /// `note`: one sentence shown under the grey line, such as `serverNotTold`.
+    public init(note: String? = nil, pair: @escaping (String) async throws -> Void) {
         _flow = State(initialValue: WelcomeFlow(pair: pair))
+        self.note = note
     }
 
     /// A given flow, for the snapshot tests of each step.
-    init(flow: WelcomeFlow) {
+    init(flow: WelcomeFlow, note: String? = nil) {
         _flow = State(initialValue: flow)
+        self.note = note
     }
 
     public var body: some View {
@@ -38,6 +46,13 @@ public struct WelcomeView: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .frame(maxWidth: 300)
+                if let note {
+                    Text(note)
+                        .font(.subheadline)
+                        .foregroundStyle(Neutral.text(scheme).color)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 300)
+                }
                 step
                 if let problem = flow.problem {
                     Text(problem)

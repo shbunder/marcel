@@ -43,7 +43,7 @@ from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.live import Live
 from marcel_agent.proofs import Proofs
-from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
+from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress, PushAddresses
 from marcel_agent.questions import Card, asked_in
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
@@ -217,6 +217,7 @@ def create_app(
     app.state.cut_off = cut_off
     app.include_router(_conversation(answering, family, conversations, main_turns, cut_off, services))
     app.include_router(_stopping(family, main_turns))
+    app.include_router(_this_phone(family, cut_off.push.addresses))
     app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations, cut_off)
     app.include_router(_side_chats(conversations, side))
@@ -890,6 +891,22 @@ def _conversation(
             cut_off.shown(member.id, waiting_too=False)
             return since
         return await _so_far(answering, cut_off, pages, member, limit=limit, before=before)
+
+    return door
+
+
+def _this_phone(family: FamilyFile, addresses: PushAddresses) -> APIRouter:
+    door = APIRouter()
+
+    @door.delete('/phone', status_code=204)
+    async def disconnect(credentials: _Credentials) -> Response:
+        """This phone disconnects: its app token is let in no longer and its push address is told nothing (MAR-261).
+        The member's other phones, and every other member, are untouched."""
+        _member_for(family, credentials)
+        phone = _phone(credentials)
+        addresses.forget_phone(phone)
+        family.disconnect(phone)
+        return Response(status_code=204)
 
     return door
 
