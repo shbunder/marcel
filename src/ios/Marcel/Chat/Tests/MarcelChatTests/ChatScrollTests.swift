@@ -24,9 +24,11 @@ final class ChatScrollTests: XCTestCase {
     }
 
     /// Opens the conversation, which loads the old messages, as when the app starts.
-    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true, older: String? = nil) async throws {
+    private func open(_ messages: [ChatMessage]? = nil, isLong: Bool = true, older: String? = nil,
+                      live: Bool = false) async throws {
         window?.isHidden = true
         transport = HandTransport()
+        transport.isLive = live
         transport.conversationIs(messages ?? old, older: older)
         model = ChatModel(transport: transport)
         let yours = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
@@ -477,6 +479,37 @@ final class ChatScrollTests: XCTestCase {
         await settle()
         XCTAssertEqual(model.messages.last?.id, "note")
         XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
+    }
+
+    func testWhatIsSaidOnAnotherPhoneLeavesTheMemberWhereTheyWereReading() async throws {
+        try await open(live: true)
+        await until { transport.liveOpenNow == 1 }
+        await scroll(to: feed.contentOffset.y - 300)
+        let reading = feed.contentOffset.y
+        let long = String(repeating: "Said on the other phone. ", count: 20)
+        transport.conversationIs(old + [ChatMessage(id: "other", author: .member, text: long),
+                                        ChatMessage(id: "other.0", author: .marcel, text: long)])
+
+        transport.changed(7)
+
+        await until { model.messages.last?.id == "other.0" }
+        XCTAssertEqual(model.messages.last?.id, "other.0")
+        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
+        model.wentAway()
+    }
+
+    func testWhatIsSaidOnAnotherPhoneShowsWhenAtTheBottom() async throws {
+        try await open(live: true)
+        await until { transport.liveOpenNow == 1 }
+        let long = String(repeating: "Said on the other phone. ", count: 20)
+        transport.conversationIs(old + [ChatMessage(id: "other", author: .member, text: long)])
+
+        transport.changed(7)
+
+        await until { model.messages.last?.id == "other" }
+        XCTAssertEqual(model.messages.last?.id, "other")
+        await settledAtTheEnd("what the other phone said is in view")
+        model.wentAway()
     }
 
     func testANoteFoundOnComingBackShowsWhenAtTheBottom() async throws {

@@ -390,6 +390,8 @@ class Tester:
         """The files in the app's Library/Caches that are a web cache, or hold any of these words."""
         data = self.phone.simctl("get_app_container", self.phone.udid, hands.BUNDLE_ID, "data").strip()
         caches = os.path.join(data, "Library", "Caches")
+        if not os.path.isdir(caches):
+            raise Failed(f"The app has no Caches folder to look in: {caches}")
         found = []
         for folder, _, files in os.walk(caches):
             for name in files:

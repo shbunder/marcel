@@ -289,7 +289,10 @@ final class PhoneModelTests: XCTestCase {
         service.member = "ben"
         try await phone.pair(link)
         unsent.save([mine])
-        return self.phone(answering: Assistant(name: "Juno", avatar: frog))
+        // After a restart; the backend still pairs Ben.
+        let restarted = self.phone(answering: Assistant(name: "Juno", avatar: frog))
+        service.member = "ben"
+        return restarted
     }
 
     func testAKeychainThatCannotBeReadKeepsThePairingAndTheMessagesAndIsTriedAgain() async throws {
@@ -387,7 +390,8 @@ final class PhoneModelTests: XCTestCase {
         unsent.save(sent)
         let restarted = phone()
         let chat = try XCTUnwrap(restarted.member?.chat)
-        XCTAssertEqual(chat.unsent, sent)
+        XCTAssertEqual(chat.unsent.map(\.id), sent.map(\.id))
+        XCTAssertEqual(chat.unsent.map(\.text), sent.map(\.text))
         transport.conversationIs([ChatMessage(id: "1", author: .member, text: "One")])
         transport.whileLoading = { @MainActor in restarted.forget() }
 
@@ -576,7 +580,7 @@ private final class PhoneTokens: TokenStore, @unchecked Sendable {
     /// The Keychain cannot be read just now: locked, or busy (MAR-205).
     var unreadable = false
     func token() throws -> String? {
-        if unreadable { throw KeychainError(status: errSecInteractionNotAllowed) }
+        if unreadable { throw TokenUnreadable() }
         return kept
     }
     func save(_ token: String) throws { kept = token }

@@ -18,7 +18,9 @@ enum HomeServer {
 
 /// The app token could not be read from the Keychain just now (it is locked, or busy). The phone stays paired and asks
 /// again later; only the home server's refusal unpairs it.
-public struct TokenUnreadable: Error, Equatable {}
+public struct TokenUnreadable: Error, Equatable {
+    public init() {}
+}
 
 extension TokenSource {
     /// The token, nil when there is none to send. A Keychain that cannot be read throws `TokenUnreadable`.
