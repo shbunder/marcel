@@ -11,6 +11,8 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
     private let lock = NSLock()
     private var now: Assistant
     private var log: [AssistantChange] = []
+    private var introductions = 0
+    private var introductionFails: AssistantError?
     private var failure: AssistantError?
     private var holding = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -18,6 +20,9 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
     init(_ assistant: Assistant = .marcel) { now = assistant }
 
     var asked: [AssistantChange] { lock.withLock { log } }
+    /// How often the assistant was asked to introduce itself.
+    var introduced: Int { lock.withLock { introductions } }
+    func introductionFails(_ error: AssistantError?) { lock.withLock { introductionFails = error } }
     /// Answers nothing until `release()`, as on a slow connection.
     func hold() { lock.withLock { holding = true } }
     func release() {
@@ -36,6 +41,13 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
             now = Assistant(name: change.name?.trimmingCharacters(in: .whitespaces) ?? now.name,
                             tone: change.tone ?? now.tone, avatar: change.avatar ?? now.avatar)
             return now
+        }
+    }
+
+    func introduce() async throws {
+        try lock.withLock {
+            introductions += 1
+            if let introductionFails { throw introductionFails }
         }
     }
 }
@@ -278,7 +290,38 @@ final class YourMarcelTests: XCTestCase {
 
         XCTAssertTrue(create.done)
         XCTAssertEqual(saved.last, Assistant(name: "Juno", tone: "warm", avatar: model.avatar.code))
+        XCTAssertEqual(client.introduced, 1, "the conversation opens on the assistant's introduction (MAR-6)")
         XCTAssertTrue(AvatarLook.readyMade.joined().contains(model.avatar), "starts on one of the fifteen, never the stand-in")
+    }
+
+    /// The introduction is asked for only once the last step is saved, and not by the steps before it (MAR-6).
+    func testOnlyTheLastStepAsksForTheIntroduction() async {
+        let create = CreateMarcel(model: model())
+        await create.next()
+        await create.next()
+        XCTAssertEqual(client.introduced, 0)
+        create.model.tone = .warm
+        client.fails(.outOfReach)
+        await create.next()
+        XCTAssertEqual(client.introduced, 0, "not while the tone is not saved")
+        XCTAssertFalse(create.done)
+    }
+
+    /// The introduction is a welcome, not a step: when it does not come, the conversation opens all the same.
+    func testAnIntroductionThatDoesNotComeDoesNotKeepTheMemberFromTheirConversation() async {
+        let create = CreateMarcel(model: model())
+        client.introductionFails(.outOfReach)
+        for _ in 0..<3 { await create.next() }
+        XCTAssertTrue(create.done)
+        XCTAssertNil(create.model.problem)
+        XCTAssertFalse(create.model.signedOut)
+    }
+
+    func testAPhoneTheServerNoLongerKnowsSignsOutWhenItAsksForTheIntroduction() async {
+        let create = CreateMarcel(model: model())
+        client.introductionFails(.signedOut)
+        for _ in 0..<3 { await create.next() }
+        XCTAssertTrue(create.model.signedOut)
     }
 
     func testGoingBackAStepKeepsWhatWasChosen() async {

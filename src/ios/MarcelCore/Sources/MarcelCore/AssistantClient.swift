@@ -18,6 +18,9 @@ public struct AssistantChange: Encodable, Equatable, Sendable {
 public protocol AssistantClient: Sendable {
     /// Answers the assistant as it now is.
     func change(_ change: AssistantChange) async throws -> Assistant
+    /// Asks the assistant to introduce itself, as the first message of the member's conversation (MAR-6). The backend
+    /// writes it once: asked again, or for a conversation that has begun, it writes nothing.
+    func introduce() async throws
 }
 
 /// Why a change to the assistant did not go through. Nothing was changed.
@@ -41,7 +44,7 @@ public enum AssistantError: Error, Equatable, Sendable {
     }
 }
 
-/// The real client: marcel-agent's `PATCH /assistant`, with the phone's app token.
+/// The real client: marcel-agent's `PATCH /assistant` and `POST /assistant/introduction`, with the phone's app token.
 public struct BackendAssistant: AssistantClient {
     public let address: URL
     private let tokens: any TokenSource
@@ -56,19 +59,7 @@ public struct BackendAssistant: AssistantClient {
     }
 
     public func change(_ change: AssistantChange) async throws -> Assistant {
-        guard let token = try? tokens.token() else { throw AssistantError.signedOut }
-        var request = URLRequest(url: address.appending(path: "assistant"), timeoutInterval: Self.wait)
-        request.httpMethod = "PATCH"
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(change)
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch let error as URLError where error.code != .cancelled {
-            throw AssistantError.outOfReach
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let (data, status) = try await send("PATCH", to: "assistant", body: try JSONEncoder().encode(change))
         switch status {
         case 200:
             guard let now = try? JSONDecoder().decode(Assistant.self, from: data) else {
@@ -84,5 +75,33 @@ public struct BackendAssistant: AssistantClient {
             throw AssistantError.refused(refusal.detail)
         default: throw AssistantError.unexpected(status)
         }
+    }
+
+    public func introduce() async throws {
+        let (_, status) = try await send("POST", to: "assistant/introduction")
+        switch status {
+        // 201: written now; 204: the conversation had begun already.
+        case 201, 204: return
+        case 401: throw AssistantError.signedOut
+        default: throw AssistantError.unexpected(status)
+        }
+    }
+
+    private func send(_ method: String, to path: String, body: Data? = nil) async throws -> (Data, Int) {
+        guard let token = try? tokens.token() else { throw AssistantError.signedOut }
+        var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.wait)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code != .cancelled {
+            throw AssistantError.outOfReach
+        }
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 }

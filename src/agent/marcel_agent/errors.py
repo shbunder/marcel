@@ -6,19 +6,21 @@ server's log: its text is written for developers, and can hold things the member
 A question for the member is the model library's AG-UI interrupt. Its `message` is the one
 standard place for the words the member is shown, so a tool's own question (see
 connections.py) goes there. The button has no standard place; it travels in the interrupt's
-`metadata`, beside a copy of the question, so the app can tell a declared question from the
-library's own "Approve tool(arguments)?".
+`metadata`, beside a copy of the question, so the app can tell a declared question from an
+"Approve tool(arguments)?" of the library or of connections.py.
 """
 
 import logging
 from collections.abc import AsyncIterator
 
-from ag_ui.core import BaseEvent, RunFinishedEvent
+from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedEvent
+from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import NativeToolReturnPart
+from pydantic_ai.tools import DeferredToolApprovalResult, ToolApproved
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
-from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome
+from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome, resume_entry_to_approval
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.agent import spent_its_own_limit
@@ -28,6 +30,33 @@ _log = logging.getLogger(__name__)
 
 class TookTooLongError(Exception):
     """A turn ran past its time limit. Its text is written for the member."""
+
+
+_WENT_WRONG = "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment."
+_NOT_FINISHED = "Something went wrong on Marcel's side, so this was not finished."
+_MAY_HAVE_BEEN_DONE = 'What you said yes to may have been done, and it will not be done again.'
+
+
+def _answers(run: object) -> list[tuple[str, DeferredToolApprovalResult]]:
+    """Each question this request answers, by its id, as the model library reads the answer. With one malformed
+    answer among them nothing is answered: the library then ends the run with an error before any is carried out.
+    Not a run, nothing is answered."""
+    if not isinstance(run, RunAgentInput):
+        return []
+    try:
+        return [(entry.interrupt_id, resume_entry_to_approval(entry)) for entry in run.resume or []]
+    except UserError:
+        return []
+
+
+def questions_answered(run: object) -> list[str]:
+    """The ids of the questions this request answers, yes or no."""
+    return [question for question, _ in _answers(run)]
+
+
+def questions_said_yes(run: object) -> list[str]:
+    """The ids of the questions this request says yes to."""
+    return [question for question, approval in _answers(run) if isinstance(approval, ToolApproved)]
 
 
 def plainly(error: Exception) -> tuple[str, str]:
@@ -43,7 +72,7 @@ def plainly(error: Exception) -> tuple[str, str]:
         )
     if isinstance(error, SpendLimitExceeded):
         return 'daily_limit', "You have reached today's spending limit. A parent can raise it."
-    return 'failed', "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment."
+    return 'failed', _WENT_WRONG
 
 
 class _PlainEventStream(AGUIEventStream):
@@ -56,6 +85,10 @@ class _PlainEventStream(AGUIEventStream):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         code, sentence = plainly(error)
+        # A yes to a question may have been carried out before the turn failed (MAR-200). The time limit says so
+        # itself. Whatever else stopped the turn is said, and then that; but not to try the yes again.
+        if code != 'took_too_long' and questions_said_yes(self.run_input):
+            sentence = f'{_NOT_FINISHED if sentence == _WENT_WRONG else sentence} {_MAY_HAVE_BEEN_DONE}'
         if code == 'failed':
             _log.error('A turn ended with an error', exc_info=error)
         # The library writes the error event from the error's text, so it is handed the sentence.
@@ -85,8 +118,16 @@ def _in_declared_words(event: BaseEvent) -> BaseEvent:
     return event.model_copy(update={'outcome': event.outcome.model_copy(update={'interrupts': interrupts})})
 
 
+UNDECLARED = 'undeclared'
+"""Where connections.py puts the question of a call that has none in its tool's own words. The app gets it as the
+message alone, with no metadata, as it gets the library's own question."""
+
+
 def _asked(interrupt: Interrupt) -> Interrupt:
-    question = (interrupt.metadata or {}).get('question')
+    asked = interrupt.metadata or {}
+    if UNDECLARED in asked:
+        return interrupt.model_copy(update={'message': asked[UNDECLARED], 'metadata': None})
+    question = asked.get('question')
     return interrupt if question is None else interrupt.model_copy(update={'message': question})
 
 

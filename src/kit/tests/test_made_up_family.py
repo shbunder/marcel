@@ -107,11 +107,48 @@ async def test_reading_runs_at_once_and_every_change_asks_the_member_first(famil
         name: (tool.meta or {}).get('marcel/mayStand') for name, tool in tools.items() if name in asks
     } == dict.fromkeys(asks, False), 'never "yes, and do not ask again"'
     assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.open_world_hint} == {
-        'mail_send'
-    }, 'only sending reaches outside the family'
+        'mail_inbox',
+        'mail_sent',
+        'mail_read',
+        'mail_search',
+        'mail_send',
+    }, 'all mail reaches outside the family; the calendar does not'
     assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.destructive_hint} == {
         'calendar_cancel'
     }
+
+
+@pytest.mark.anyio
+async def test_every_reading_tool_says_whether_people_outside_the_family_write_what_it_gives(
+    family: ModuleType,
+) -> None:
+    """MAR-331: what outsiders write is outside content, and the member's own source, so Marcel may read on in it.
+    Every reading tool is named here, so a new one has to choose."""
+    async with connect(family.service, caller=ANN) as client:
+        reading = [tool for tool in await client.list_tools() if tool.annotations and tool.annotations.read_only_hint]
+
+    outside = {tool.name for tool in reading if tool.annotations and tool.annotations.open_world_hint}
+    own_source = {tool.name for tool in reading if (tool.meta or {}).get('marcel/ownSource') is True}
+    assert outside == {
+        'mail_inbox',
+        'mail_sent',
+        'mail_read',
+        'mail_search',
+        'school_news',
+        'school_agenda',
+        'files_read',
+        'bank_transactions',
+    }
+    assert own_source == outside
+    assert {tool.name for tool in reading} - outside == {
+        'calendar_list',
+        'contacts_search',
+        'files_search',
+        'shopping_list',
+        'home_status',
+        'bank_accounts',
+        'bank_payees',
+    }, 'only the family itself, or its own devices and bank balance, is in these'
 
 
 # --- Mail -----------------------------------------------------------------------------------

@@ -209,7 +209,10 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
         # The app is told plainly. Without this the reply would end as if it had finished.
         told = events_in(stuck.text)[-1]
         assert told['type'] == 'RUN_ERROR'
-        assert told['message'] == 'Marcel took too long to answer and was stopped. Nothing from this turn was kept.'
+        assert told['message'] == (
+            'Marcel took too long to answer and was stopped. '
+            'Its words were not kept, and what it did may have been done.'
+        )
         assert told['code'] == 'took_too_long'
         assert marcel.model.stopped_mid_reply
         # The turn that ran out of time is not kept, like any turn that failed.

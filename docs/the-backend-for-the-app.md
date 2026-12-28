@@ -19,7 +19,7 @@ whose data is read: a request cannot name another member. The token is sent as `
 | Address | What it gives |
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
-| `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed notes with |
+| `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed proofs with |
 | `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, and gives the one line `MARCEL_GET_THE_APP` sets on how to get the app |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
@@ -84,6 +84,13 @@ listed in [`src/ios/README.md`](../src/ios/README.md).
 left out stays as it was. It answers with the assistant as it is now. A name that is empty, too long,
 or has `<` or `>` in it gets `422`.
 
+`POST /assistant/introduction`, with no body, starts the member's conversation with their assistant's introduction
+(MAR-6): two lines in fixed words, in the assistant's name, written by the server with no model call. The second line
+offers one thing: the first of the member's connections that is on, or, with none (or no connection service), a
+pointer to Connections. It answers `201` with the message as `GET /conversation` shows it from then on (an
+`assistant` message). A conversation that holds anything already, or is being answered, gets nothing: `204`. So it
+is written once. The app asks for it when "Create your Marcel" is done. The model reads it as its own introduction.
+
 ## Side chats
 
 A member's side chats (ADR-017). Each is shown as `{"id", "title", "updated"}`; `title` is `null` until
@@ -112,7 +119,7 @@ place later.
 
 The member's sign-ins to outside services. marcel-agent passes these requests on to the family's
 connection service, as plain web requests (nothing of them reaches the AI). The member's app token is
-checked first; the service gets a new signed note for that member, never the app token.
+checked first; the service gets a new signed proof for that member, never the app token.
 
 | Request | Passed on to the service as |
 |---|---|
@@ -125,7 +132,8 @@ checked first; the service gets a new signed note for that member, never the app
 `<origin>` is the scheme, host and port of the service's MCP address (`MARCEL_CONNECTIONS_URL`).
 
 - The service's answer is passed on unchanged, with its status, when the status is 200, 400, 403,
-  404 or 422.
+  404 or 422, or 500 with an `{"error": "<sentence>"}`: the service cannot read its kept sign-ins
+  because its key changed.
 - An `<id>` the kit could never give a connection, or a `<list>` or `<entry>` name that could never
   exist, gets `404` before anything is sent.
 - The service does not answer within 20 seconds, or cannot be reached: `503` with

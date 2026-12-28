@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 from factory.plant import files_to_plant, main
 
 AGENT, KIT = 'src/agent', 'src/kit'
+OURS = Path(__file__).parents[2]
 SETTINGS = '[tool.mutmut]\nsource_paths = [{}]\nprocess_isolation = "forkserver"\n'
 
 
@@ -389,3 +391,36 @@ def test_with_the_real_tool(package: Path, capsys: pytest.CaptureFixture[str], f
 
     assert main([file]) == code
     assert says in capsys.readouterr().out.splitlines()
+
+
+def test_only_the_tests_of_the_real_model_checks_are_left_out_of_the_planted_bugs() -> None:
+    """They go through nearly all of marcel-agent, slowly, but test the checks and not the product (MAR-303).
+    The tool says nothing about a file that is not there, so one that is renamed would come back unnoticed."""
+    settings = tomllib.loads((OURS / 'pyproject.toml').read_text())['tool']
+    left_out = 'tests/pair/test_evals_with_the_made_up_family.py'
+
+    assert settings['mutmut']['pytest_add_cli_args_test_selection'] == [f'--ignore={left_out}']
+    assert (OURS / left_out).is_file()
+    assert left_out not in str(settings['pytest']), 'make check still runs it'
+
+
+@pytest.mark.parametrize('selection', ['', 'pytest_add_cli_args_test_selection = ["--ignore=tests/test_slow.py"]\n'])
+def test_the_real_tool_leaves_out_a_test_file_named_in_its_settings(
+    package: Path, capsys: pytest.CaptureFixture[str], selection: str
+) -> None:
+    write(
+        package / 'pyproject.toml',
+        SETTINGS.format('"app"') + selection + '[tool.pytest.ini_options]\ntestpaths = ["tests"]\npythonpath = ["."]\n',
+    )
+    write(package / 'app/__init__.py')
+    write(package / 'app/good.py', 'def more(n: int) -> int:\n    return n + 1\n')
+    write(package / 'tests/test_app.py', 'from app.good import more\n\n\ndef test_runs() -> None:\n    more(1)\n')
+    write(
+        package / 'tests/test_slow.py',
+        'from app.good import more\n\n\ndef test_more() -> None:\n    assert more(1) == 2\n',
+    )
+
+    # Only the file that is left out would notice the bugs.
+    assert main(['app/good.py']) == (1 if selection else 0)
+    caught = 0 if selection else 2
+    assert f'{caught} of 2 planted bugs caught or exempt.' in capsys.readouterr().out.splitlines()

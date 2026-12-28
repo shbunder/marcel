@@ -125,6 +125,8 @@ def test_a_job_run_cannot_change_notes_schedule_jobs_or_ask_the_phone(marcel: Ap
         'cancel_job',
         'phone_location',
         'phone_calendar',
+        'phone_contacts',
+        'phone_hand_off',
     } == HIDDEN_WHEN_UNATTENDED
 
 
