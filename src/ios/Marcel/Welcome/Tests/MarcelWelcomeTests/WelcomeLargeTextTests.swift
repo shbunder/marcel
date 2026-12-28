@@ -39,7 +39,7 @@ final class WelcomeLargeTextTests: XCTestCase {
     private static let refused = "This link no longer works. Ask for a new one."
 
     private let screens: [Screen] = [
-        Screen(name: "welcome", flow: { WelcomeFlow { _ in } }, buttons: ["Scan the code", "Paste the link"]),
+        Screen(name: "welcome", flow: { WelcomeFlow { _ in } }, buttons: ["Scan the code", "Paste", "Type the link"]),
         Screen(name: "camera", flow: {
             let flow = WelcomeFlow { _ in }
             flow.scan()
@@ -53,12 +53,12 @@ final class WelcomeLargeTextTests: XCTestCase {
         }, buttons: ["Back"]),
         Screen(name: "pasted link", flow: {
             let flow = WelcomeFlow { _ in }
-            flow.paste()
+            flow.type()
             return flow
         }, buttons: ["Link to your family's Marcel", "Connect", "Back"], typing: true),
         Screen(name: "pasted link refused", flow: {
             let flow = WelcomeFlow { _ in }
-            flow.paste()
+            flow.type()
             flow.pasted = "https://marcel.example/pair#a-long-code-that-runs-past-the-end-of-the-field"
             flow.problem = refused
             return flow
@@ -139,7 +139,7 @@ final class WelcomeLargeTextTests: XCTestCase {
     /// Reaching them is not enough: each button does what it says at every size.
     func testEachButtonDoesItsWorkAtEveryTextSize() throws {
         for size in DynamicTypeSize.allCases {
-            for (title, step) in [("Scan the code", WelcomeFlow.Step.scan), ("Paste the link", .paste)] {
+            for (title, step) in [("Scan the code", WelcomeFlow.Step.scan), ("Type the link", .paste)] {
                 let flow = WelcomeFlow { _ in }
                 let found = VoiceOverTree.elements(of: WelcomeView(flow: flow).environment(\.welcomeStill, true)
                     .dynamicTypeSize(size))
@@ -148,7 +148,7 @@ final class WelcomeLargeTextTests: XCTestCase {
             }
             var given: [String] = []
             let flow = WelcomeFlow { given.append($0) }
-            flow.paste()
+            flow.type()
             flow.pasted = "https://marcel.example/pair#abc"
             let found = VoiceOverTree.elements(of: WelcomeView(flow: flow).environment(\.welcomeStill, true)
                 .dynamicTypeSize(size))

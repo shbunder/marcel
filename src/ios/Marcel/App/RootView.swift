@@ -3,6 +3,7 @@ import MarcelCore
 import MarcelWelcome
 import PixelKit
 import SwiftUI
+import UIKit
 
 /// The welcome screen until the phone is paired, then "Create your Marcel" for a member who has no avatar yet, then the
 /// conversation. No tab bar. While paired, the Face ID lock

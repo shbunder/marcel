@@ -235,6 +235,14 @@ class TheApp(Steps):
             ],
         )
 
+    def test_copying_puts_the_words_on_the_simulators_clipboard_as_they_are(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.copy("Tap Paste: https://x/pair#c 'quoted'")
+        self.assertEqual(
+            phone.actions(),
+            [["sh", "-c", f"printf %s 'Tap Paste: https://x/pair#c '\"'\"'quoted'\"'\"'' | xcrun simctl pbcopy {UDID}"]],
+        )
+
     def test_a_restart_keeps_it_installed(self):
         phone, tester = self.phone_and_tester(WELCOME)
         tester.restart()

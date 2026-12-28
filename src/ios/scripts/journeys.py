@@ -20,6 +20,7 @@ import glob
 import os
 import re
 import shutil
+import shlex
 import signal
 import socket
 import subprocess
@@ -273,6 +274,11 @@ class Tester:
         self.phone.simctl("uninstall", self.phone.udid, hands.BUNDLE_ID)
         self.phone.simctl("install", self.phone.udid, hands.APP)
         self.phone.simctl("launch", self.phone.udid, hands.BUNDLE_ID, *APP_ARGUMENTS, *arguments)
+
+    def copy(self, text: str) -> None:
+        """Puts the words on the simulator's clipboard, as copying them in Messages does."""
+        udid = self.phone.udid
+        self.phone.run(["sh", "-c", f"printf %s {shlex.quote(text)} | xcrun simctl pbcopy {shlex.quote(udid)}"])
 
     def restart(self, *arguments: str) -> None:
         """The app closed and opened again, with these arguments."""
@@ -670,10 +676,9 @@ class Journey:
 def first_answer(t: Tester) -> None:
     backend = t.start_backend()
     t.fresh_install()
-    t.tap("Paste the link")
-    t.tap("Link to your family's Marcel")
-    t.type(backend.pairing_link)
-    t.tap("Connect")
+    # The whole message is copied, as a newcomer does in Messages; one tap on the system's Paste pairs (MAR-209).
+    t.copy(f"Welcome to our Marcel! Open the app and tap Paste: {backend.pairing_link}")
+    t.tap("Paste")
     t.see("Step 1 of 3")
     t.tap("This is my Marcel")
     t.tap("Continue")
@@ -691,7 +696,7 @@ def refused_links(t: Tester) -> None:
     backend = t.start_backend()
     used = backend.pairing_link.rsplit("#", 1)[0] + "#made-up-code"
     t.fresh_install()
-    t.tap("Paste the link")
+    t.tap("Type the link")
     t.tap("Link to your family's Marcel")
     t.type(used)
     t.tap("Connect")
@@ -814,7 +819,7 @@ def disconnect(t: Tester) -> None:
     t.tap("Disconnect")
     t.see("Welcome to Marcel")
     t.restart()
-    t.see("Paste the link")
+    t.see("Type the link")
     t.not_see("Message to")
 
 
@@ -1198,13 +1203,13 @@ def bounce_past_the_end(t: Tester) -> None:
 JOURNEYS = [
     Journey(
         "first-answer", "From a fresh install to a first answer", "The app never installed",
-        'Paste the link, "Create your Marcel" as offered, say "Hello from the tester"',
+        'Copy a message with the link, tap Paste once, "Create your Marcel" as offered, say "Hello from the tester"',
         'First Marcel\'s two lines, "Hi, I\'m Marcel, your own assistant. …" with a pointer to Connections, then '
         '"Heard 1. Last: Hello from the tester"', first_answer,
     ),
     Journey(
         "refused-links", "A link that does not work is explained", "The app never installed",
-        "Paste a link with a made-up code, then a plain-http link to another machine",
+        "Type a link with a made-up code, then a plain-http link to another machine",
         '"This link no longer works. Ask for a new one." with the link still in the field, then "This link '
         'starts with http://, which is not safe. …"', refused_links,
     ),

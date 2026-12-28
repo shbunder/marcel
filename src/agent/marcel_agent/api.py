@@ -122,6 +122,8 @@ class Answering:
     look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
+    # The one line the pairing page shows on how to get the app (MARCEL_GET_THE_APP). Empty: no line.
+    get_the_app: str = field(default='', kw_only=True)
     # How long after a restart the app has to load the line about a turn that was cut off, before the phone is
     # told, and how often what could not be told is tried again; None: not on its own (BE-7).
     cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
@@ -193,7 +195,7 @@ def create_app(
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
     app.add_middleware(_SignInBeforeBody, family=family)
-    app.include_router(_without_a_token(family, proofs))
+    app.include_router(_without_a_token(family, proofs, answering.get_the_app))
     app.include_router(_own_assistant(family))
     app.include_router(_introduction(family, conversations, main_turns, services[0] if services else None))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -369,7 +371,7 @@ def _took_too_long(_: RunCancelled) -> None:
     )
 
 
-def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
+def _without_a_token(family: FamilyFile, proofs: Proofs, get_the_app: str) -> APIRouter:
     """What answers a caller with no app token: the health check, pairing, and the public key."""
     door = APIRouter()
 
@@ -385,7 +387,7 @@ def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
     @door.get('/pair')
     async def pairing_link_in_a_browser() -> HTMLResponse:
         """What a member sees who taps the pairing link instead of pasting it in the app."""
-        return HTMLResponse(pairing_page.PAGE, headers=pairing_page.HEADERS)
+        return HTMLResponse(pairing_page.page(get_the_app), headers=pairing_page.HEADERS)
 
     @door.post('/pair')
     async def pair(request: _PairingRequest) -> dict[str, object]:
