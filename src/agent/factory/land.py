@@ -188,18 +188,19 @@ _OLD_LANDING = Path('.claude', 'worktrees', 'landing')
 
 
 def _landing_folder(home: Path) -> Path:
-    """Called with the lock held, so no landing is using the old folder. `home` is git's own folder."""
-    main = home.parent
-    old = main / _OLD_LANDING
+    """Called with the lock held, so no landing is using the old folder. `home` is git's own folder. It need not
+    stand in a copy of the repository: Kairos keeps it apart from the copy a landing starts in. So git runs in
+    `home` itself, never in the folder around it."""
+    old = home.parent / _OLD_LANDING
     if old.exists():
-        _git(main, 'worktree', 'remove', '--force', str(old))
+        _git(home, 'worktree', 'remove', '--force', str(old))
     for folder in (old.parent, old.parent.parent):
         if folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
-    _git(main, 'worktree', 'prune')
+    _git(home, 'worktree', 'prune')
     tree = home / 'marcel-landing'
     if not tree.exists():
-        _git(main, 'worktree', 'add', '--detach', str(tree))
+        _git(home, 'worktree', 'add', '--detach', str(tree))
     return tree
 
 
