@@ -13,6 +13,8 @@ struct AppStart {
     /// Changes the member's own assistant at the backend this phone is paired with.
     var assistant: (PairedBackend) -> any AssistantClient
     var unsent: any UnsentStore
+    /// Tells the backend this phone was paired with that it disconnected (MAR-261).
+    var disconnecting: (PairedBackend) -> any DisconnectTelling = { BackendDisconnect(address: $0.address) }
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
     var locks = true
     /// A message the app sends by itself once the conversation has loaded.
@@ -121,9 +123,15 @@ extension AppStart {
             connections: { _ in DemoConnections() },
             assistant: { _ in DemoAssistant() },
             unsent: MemoryUnsentStore(),
+            disconnecting: { _ in NobodyToTell() },
             locks: false,
             firstMessage: "What can you do?")
     }
+}
+
+/// The demo has no backend to tell that it disconnected.
+private struct NobodyToTell: DisconnectTelling {
+    func disconnect(token: String) async -> Bool { true }
 }
 
 /// The demo's connections: the kit's example service as it answers, kept in memory. Signing in to the vault works

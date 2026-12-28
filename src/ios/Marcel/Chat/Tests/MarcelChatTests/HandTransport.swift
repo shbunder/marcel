@@ -49,6 +49,34 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     private(set) var copyIsForgotten = false
 
     func held() -> Conversation? { copy }
+
+    /// While set, the transport has a live stream of changes (MAR-160), told by hand with `changed`.
+    var isLive = false
+    private var liveStreams: [AsyncThrowingStream<Int, Error>.Continuation] = []
+    private var liveOpen = 0
+    /// How often the live stream was opened.
+    var liveOpens: Int { lock.withLock { liveStreams.count } }
+    /// How many live streams are open now.
+    var liveOpenNow: Int { lock.withLock { liveOpen } }
+
+    func liveChanges() -> AsyncThrowingStream<Int, Error>? {
+        guard isLive else { return nil }
+        let (stream, continuation) = AsyncThrowingStream<Int, Error>.makeStream()
+        continuation.onTermination = { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { liveOpen -= 1 }
+        }
+        lock.withLock {
+            liveStreams.append(continuation)
+            liveOpen += 1
+        }
+        return stream
+    }
+
+    /// The backend tells the newest change number down the live stream that is open.
+    func changed(_ number: Int) { lock.withLock { liveStreams.last }?.yield(number) }
+    /// The live stream that is open ends: the connection dropped. With an error: it was refused.
+    func liveDrops(_ error: Error? = nil) { lock.withLock { liveStreams.last }?.finish(throwing: error) }
     func forget() { copyIsForgotten = true }
 
     /// While set, saying a reply was shown hangs, as on a weak connection, until `answerSeen()`.

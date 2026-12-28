@@ -738,6 +738,13 @@ class WhatThePhoneSaid(Steps):
             self.answers(['{"people":["Anna"]}\n{"opened":"message"}\n'], (('"opened"',), ()))
         self.assertIn('{"people":["Anna"]}, without "opened"', str(failed.exception))
 
+    def test_the_phones_the_backend_lets_in_are_counted_from_its_family_file(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            with open(os.path.join(backend.folder, "family.json"), "w") as family:
+                family.write('[{"id": "tess", "phones": [{"id": "1"}, {"id": "2"}]}, {"id": "cas", "phones": []}]')
+            self.assertEqual(backend.phones_paired(), 2)
+
     def test_is_read_once_from_the_backends_folder(self):
         backend = journeys.Backend.__new__(journeys.Backend)
         with tempfile.TemporaryDirectory() as backend.folder:

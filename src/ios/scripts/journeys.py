@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import json
 import os
 import re
 import shutil
@@ -210,6 +211,11 @@ class Backend:
         """From here on an answer stops after this many pieces (0: before the first), until `let_answers_go`."""
         with open(os.path.join(self.folder, HELD), "w") as held:
             held.write(str(after))
+
+    def phones_paired(self) -> int:
+        """How many phones the backend lets in: those in its family file."""
+        with open(os.path.join(self.folder, "family.json")) as family:
+            return sum(len(member.get("phones", [])) for member in json.load(family))
 
     def phone_said(self) -> Optional[str]:
         """What the phone answered since the last time this was asked; None while it has not."""
@@ -833,6 +839,14 @@ def disconnect(t: Tester) -> None:
     t.see("Disconnect this phone?")
     t.tap("Disconnect")
     t.see("Welcome to Marcel")
+    # The backend was told: it lets the phone's token in no longer (MAR-261).
+    waited = 0.0
+    while t.backend.phones_paired() and waited < 10.0:
+        time.sleep(0.5)
+        waited += 0.5
+    if t.backend.phones_paired():
+        raise Failed("The backend still lets the disconnected phone in.")
+    t.not_see("could not be told")
     t.restart()
     t.see("Type the link")
     t.not_see("Message to")
@@ -1325,7 +1339,8 @@ JOURNEYS = [
     Journey(
         "disconnect", "Disconnecting this phone", "Paired, in the conversation",
         "Avatar, check This phone, Disconnect this phone, Disconnect; close and open the app",
-        "The backend's address under This phone, then the welcome screen, also after opening again", disconnect,
+        "The backend's address under This phone, then the welcome screen, also after opening again; the backend lets the "
+        "phone in no longer", disconnect,
     ),
     Journey(
         "find-old", "Scrolling back to an old message", "Paired, in the conversation",

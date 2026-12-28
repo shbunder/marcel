@@ -10,6 +10,7 @@ import Foundation
 ///   answer, the phone is asked again and only that answer is posted (MAR-113).
 /// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107);
 ///   `changes` asks what came after a change number, with `after=` (MAR-141).
+/// - `liveChanges` keeps `GET /conversation/changes` open and gives each number it sends (MAR-160).
 public struct BackendTransport: ConversationServer {
     public let address: URL
     private let tokens: any TokenSource
@@ -84,6 +85,50 @@ public struct BackendTransport: ConversationServer {
         case 401: throw TransportError.signedOut
         case let status: throw TransportError.refused(status)
         }
+    }
+
+    // MARK: The live stream
+
+    public func liveChanges() -> AsyncThrowingStream<Int, Error>? {
+        let (stream, continuation) = AsyncThrowingStream<Int, Error>.makeStream()
+        let task = Task {
+            do {
+                for try await line in try await openChanges().lines {
+                    if let number = Self.changedNumber(in: line) { continuation.yield(number) }
+                }
+                continuation.finish()
+            } catch is URLError {
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    /// The stream, open. A connection that fails before it opens is out of reach; one that breaks once open, or is let
+    /// go of, only ends: the app connects again when it wants to.
+    private func openChanges() async throws -> URLSession.AsyncBytes {
+        // The backend sends a keep-alive every 15 seconds, so the quiet limit of a request holds here too.
+        let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+        do {
+            (bytes, response) = try await session.bytes(for: request("conversation/changes"))
+        } catch let error as URLError where error.code != .cancelled {
+            throw TransportError.unreachable
+        }
+        switch Self.status(response) {
+        case 200: return bytes
+        case 401: throw TransportError.signedOut
+        case let status: throw TransportError.refused(status)
+        }
+    }
+
+    /// The number in a `data:` line of the change stream; nil for any other line.
+    static func changedNumber(in line: String) -> Int? {
+        guard line.hasPrefix("data:") else { return nil }
+        struct Changed: Decodable { var number: Int }
+        return try? JSONDecoder().decode(Changed.self, from: Data(line.dropFirst(5).utf8)).number
     }
 
     // MARK: A turn

@@ -10,6 +10,8 @@ import Observation
 ///   is tried again while the app is in front, and after the next reply (MAR-102). So it is after a message that found
 ///   the home server out of reach (MAR-116).
 /// - It opens on the copy this phone keeps (MAR-141), so it can be read before the backend answers or without it.
+/// - While the app is in front it keeps the backend's live stream open (`watch`), and loads on each change it tells:
+///   what is said on another of the member's phones shows here by itself (MAR-160).
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
 ///   is arriving you can type the next message, but not send it. You can stop it instead (MAR-259): what was written
 ///   stays, marked as stopped, and the next message can go.
@@ -70,6 +72,8 @@ public final class ChatModel {
     @ObservationIgnored private var away = false
     /// A load was asked for and none has worked since: load once the reply that is arriving is over.
     @ObservationIgnored private var missedALoad = false
+    /// The backend's live stream of changes, kept open while the app is in front (MAR-160).
+    @ObservationIgnored private var watching: Task<Void, Never>?
     /// The wait before the next try of a load that failed.
     @ObservationIgnored private var nextTry: Task<Void, Never>?
     /// How many loads failed in a row, for how long to wait.
@@ -258,6 +262,7 @@ public final class ChatModel {
         nextTry?.cancel()
         attachments = []
         fetched.removeAllObjects()
+        stopWatching()
         store.save([])
         transport.forget()
     }
@@ -384,6 +389,7 @@ public final class ChatModel {
     public func wentAway() {
         away = true
         nextTry?.cancel()
+        stopWatching()
         guard answering else { return }
         if backendHasIt { listening?.cancel() } else { leaving = true }
     }
@@ -394,6 +400,7 @@ public final class ChatModel {
         guard away else { return }
         away = false
         failedLoads = 0
+        watch()
         // Back before the backend had the turn: keep listening to it.
         leaving = false
         // A reply still listened to goes on first. One let go of may not be tidied up yet: iOS can stop the app in
@@ -698,6 +705,7 @@ public final class ChatModel {
     public func reload() async {
         // The token may already be that of whoever paired after this member.
         guard !disconnected else { return }
+        watch()
         // Back before the backend had the turn: keep listening to it.
         leaving = false
         missedALoad = true
@@ -776,5 +784,51 @@ public final class ChatModel {
             // A task of its own: the next wait, or going away, cancels this one, and its requests with it.
             Task { await self?.reload() }
         }
+    }
+
+    // MARK: Live
+
+    /// Keeps the backend's live stream open while the app is in front (MAR-160, ADR-026 point 8). Each change it tells
+    /// loads the conversation, as coming back does, so what was said on another of the member's phones shows here,
+    /// and an answer still being written there is followed as it arrives. A stream that ends is opened again after a
+    /// wait, at the pace a load is tried again; on opening the backend tells its newest number, so what was said
+    /// meanwhile is loaded then. Not in the background, and not once disconnected. A transport without a live stream
+    /// opens nothing.
+    private func watch() {
+        guard watching == nil, !away, !disconnected else { return }
+        watching = Task { [weak self] in
+            var drops = 0
+            while let changes = self?.openTheLiveStream() {
+                do {
+                    for try await _ in changes {
+                        drops = 0
+                        // A task of its own: a load can follow a running answer for long, and this goes on listening.
+                        Task { await self?.reload() }
+                    }
+                } catch TransportError.signedOut {
+                    self?.signedOut = true
+                    return
+                } catch {
+                    // Out of reach or broken: opened again after the wait below.
+                }
+                let waits = BackendTransport.retryDelays
+                guard !Task.isCancelled, let pause = self?.pause else { return }
+                try? await pause(waits[min(drops, waits.count - 1)])
+                drops += 1
+            }
+        }
+    }
+
+    /// The live stream, opened now. Nil when it is not to be open: let go of, in the background, disconnected, or a
+    /// transport without one.
+    private func openTheLiveStream() -> AsyncThrowingStream<Int, Error>? {
+        guard !Task.isCancelled, !away, !disconnected else { return nil }
+        return transport.liveChanges()
+    }
+
+    /// Closes the live stream: the backend sees the connection end.
+    private func stopWatching() {
+        watching?.cancel()
+        watching = nil
     }
 }

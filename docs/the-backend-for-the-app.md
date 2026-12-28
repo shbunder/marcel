@@ -225,6 +225,12 @@ connection screens above), so the card never asks for a password; once the membe
 Apple's push service. `204`. The address is kept with the phone it came from, by its token: each phone of a member
 has its own, and a reply is announced on each phone that did not show it.
 
+## Disconnecting a phone
+
+`DELETE /phone` is the app's "Disconnect this phone" (MAR-261). `204`. The token it is sent with is let in no longer,
+and the push address that phone gave is forgotten, so nothing more goes to it. The member's other phones, and every
+other member, are untouched. A token the backend does not know gets `401`, as everywhere.
+
 ## Errors
 
 - `401`: no token, or an unknown one. The app returns to pairing.

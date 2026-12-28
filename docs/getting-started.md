@@ -92,6 +92,8 @@ If `make check` passes, your setup works. The checks never call a real model, so
      message, or send it under a new id to have it answered. When Marcel cannot read or write the
      file it knows this by, a message is refused with `503` and nothing is done; it can be sent again
      as it is.
+   - A phone's answer to a question Marcel no longer waits for, as when another phone of the member
+     answered it first, is refused with `409`. The first answer stays: load the conversation to see it.
    - A turn that is still not finished after 15 minutes is ended, and nothing from that turn
      is kept.
    - A turn that ends in an error ends with a `RUN_ERROR` event holding one plain sentence for
