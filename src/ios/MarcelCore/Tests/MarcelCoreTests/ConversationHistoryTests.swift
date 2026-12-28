@@ -22,7 +22,7 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertEqual(rows.map(\.text), [
             "Hello Marcel", "One, two, three, four, five, done.",
             "Use a tool for the weather", "It is sunny in Ghent, 12 degrees.",
-            "Send a mail to the plumber", Reply.approvalsComeLater,
+            "Send a mail to the plumber", "",
             "Count slowly", "One, two, three, four, five, done.",
         ])
         XCTAssertTrue(rows.allSatisfy { !$0.isArriving })
@@ -46,10 +46,38 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertNil(rows[0].work)
     }
 
-    func testAToolCallThatWaitsForTheMembersSayItShowsTheApprovalSentence() throws {
+    func testAQuestionInTheConversationIsItsCardWithWhatWasAnswered() throws {
         let rows = try recorded()
         XCTAssertEqual(rows[5].work?.steps, ["send_mail"])
-        XCTAssertEqual(rows[5].text, Reply.approvalsComeLater)
+        XCTAssertEqual(rows[5].approvals, [Approval(
+            id: "int-call_mail_1", sentence: [.words("Use "), .value("send_mail"), .words(" now?")],
+            details: [.init(name: "to", value: "the plumber")], answer: .no)])
+    }
+
+    /// MAR-10: an open question comes with the conversation, so it is still there after a restart and on another phone.
+    /// What Marcel said after a question it asked stands under the card, as a reply of its own.
+    func testAnOpenQuestionIsAnOpenCardAndWhatFollowsAnAnsweredOneIsAReplyOfItsOwn() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Mail Ann, and then Ben"},
+            {"id": "b", "role": "assistant", "content": "Here it is.", "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "mail_send", "arguments": "{}"}}]},
+            {"id": "c", "role": "tool", "toolCallId": "t1", "content": "sent"},
+            {"id": "d", "role": "assistant", "content": "Sent. And this one?", "toolCalls": [
+                {"id": "t2", "type": "function", "function": {"name": "mail_send", "arguments": "{}"}}]}
+        ], "times": {}, "questions": [
+            {"id": "int-t1", "says": [{"words": "Send it?"}], "button": "Send", "details": [], "answer": "yes"},
+            {"id": "int-t2", "says": [{"words": "Send it?"}], "button": "Send", "details": [], "answer": null},
+            {"id": "int-unreadable", "says": []}
+        ]}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.map(\.text), ["Mail Ann, and then Ben", "Here it is.", "Sent. And this one?"])
+        XCTAssertEqual(rows[1].approvals.map(\.answer), [.yes])
+        XCTAssertEqual(rows[2].approvals.map(\.id), ["int-t2"])
+        XCTAssertTrue(rows[2].approvals[0].isOpen)
+        XCTAssertEqual(rows[2].approvals[0].button, "Send")
     }
 
     func testEveryRowHasItsTime() throws {
@@ -256,20 +284,37 @@ final class ConversationHistoryTests: XCTestCase {
         XCTAssertEqual(rows.last?.text, "Let me look.\n\nMarcel was waiting for an answer from your phone.")
     }
 
-    /// MAR-121 review: a real approval that is open is what the member must answer, so its sentence alone shows,
-    /// even when the same reply also holds an unanswered question for the phone.
-    func testAnOpenApprovalShowsItsSentenceAloneNotThePhoneSentence() throws {
+    /// MAR-121 review: a real approval that is open is what the member must answer, so its card alone shows, even
+    /// when the same reply also holds an unanswered question for the phone.
+    func testAnOpenApprovalShowsItsCardNotThePhoneSentence() throws {
         let json = """
         {"messages": [
             {"id": "a", "role": "user", "content": "Mail the plumber and is it dry?"},
             {"id": "b", "role": "assistant", "content": "Let me look.", "toolCalls": [
                 {"id": "t1", "type": "function", "function": {"name": "send_mail", "arguments": "{}"}},
                 {"id": "t2", "type": "function", "function": {"name": "phone_location", "arguments": "{}"}}]}
-        ], "times": {}}
+        ], "times": {}, "questions": [{"id": "int-t1", "says": [{"words": "Send it?"}], "answer": null}]}
         """
         let rows = try ConversationHistory.messages(from: Data(json.utf8))
 
-        XCTAssertEqual(rows.last?.text, "Let me look.\n\n" + Reply.approvalsComeLater)
+        XCTAssertEqual(rows.last?.text, "Let me look.")
+        XCTAssertEqual(rows.last?.approvals.map(\.id), ["int-t1"])
+    }
+
+    /// SAFE-1: after a mail or a page, Marcel asks before it looks at the phone. That question is a card, not a wait.
+    func testAPhoneToolThatWasAskedAboutIsACardNotAWaitForThePhone() throws {
+        let json = """
+        {"messages": [
+            {"id": "a", "role": "user", "content": "Where am I?"},
+            {"id": "b", "role": "assistant", "content": "Let me look.", "toolCalls": [
+                {"id": "t1", "type": "function", "function": {"name": "phone_location", "arguments": "{}"}}]}
+        ], "times": {}, "questions": [
+            {"id": "int-t1", "says": [{"words": "Look where this phone is?"}], "button": "Look", "answer": null}]}
+        """
+        let rows = try ConversationHistory.messages(from: Data(json.utf8))
+
+        XCTAssertEqual(rows.last?.text, "Let me look.")
+        XCTAssertEqual(rows.last?.approvals.first?.button, "Look")
     }
 
     func testAStepThatWaitsForTheMembersYesDoesNotWaitForThePhone() throws {

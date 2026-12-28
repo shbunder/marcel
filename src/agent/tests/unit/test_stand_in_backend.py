@@ -204,14 +204,14 @@ def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None
                 assert not asked.done()
                 assert client.get('/conversation', headers=headers).json()['running'] is True
                 held.unlink() if pieces is None else held.write_text(pieces)
-            answer = asked.result(timeout=5)
+            answer = asked.result(timeout=PATIENCE)
     assert reply_text(answer.text) == 'Heard 1. Last: Hello'
 
 
 def _wait_until_running(client: TestClient, headers: dict[str, str]) -> None:
     """Waits until the backend shows the turn as running: the phone's request has reached the turn, however long
-    that took on a busy machine. Fails after ten seconds, when it never does."""
-    deadline = time.monotonic() + 10
+    that took on a busy machine. Fails after the patience (`PATIENCE`), when it never does."""
+    deadline = time.monotonic() + PATIENCE
     while not client.get('/conversation', headers=headers).json()['running']:
         assert time.monotonic() < deadline, 'the turn never showed as running'
         time.sleep(0.01)

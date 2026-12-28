@@ -18,14 +18,15 @@ OUTSIDE_CONTENT = 'marcel/outside'
 that took the place of one."""
 
 
+def is_outside(part: object) -> bool:
+    """Whether this part of a message holds content from outside the family."""
+    return isinstance(part, ToolReturnPart | CompactionPart) and (part.metadata or {}).get(OUTSIDE_CONTENT) is True
+
+
 def read_outside_this_turn(messages: Sequence[ModelMessage]) -> bool:
     """Whether this turn read content from outside the family. The turn starts at the member's last message, which a
     resumed turn carries too, so a question answered by the member does not end the rule."""
-    return any(
-        isinstance(part, ToolReturnPart | CompactionPart) and (part.metadata or {}).get(OUTSIDE_CONTENT) is True
-        for message in this_turn(messages)
-        for part in message.parts
-    )
+    return any(is_outside(part) for message in this_turn(messages) for part in message.parts)
 
 
 def this_turn(messages: Sequence[ModelMessage]) -> list[ModelMessage]:

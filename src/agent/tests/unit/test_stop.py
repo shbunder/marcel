@@ -5,8 +5,10 @@ Marcel wrote so far is kept, marked as stopped, and the model is asked for nothi
 """
 
 import time
+from collections.abc import AsyncIterator
 
-from pydantic_ai.messages import ModelResponse
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from tests.support.app_driver import AppDriver, events_in, reply_text, turn_body
 
@@ -135,3 +137,34 @@ def test_a_stop_after_the_reply_ended_leaves_its_announcement_alone(marcel: AppD
     marcel.wait_for_the_reply('ann')
 
     assert len(marcel.pushed) == 1
+
+
+async def _mail_the_plumber(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+    """Marcel wants to send a mail, whatever came before in the conversation."""
+    del info
+    if any(isinstance(part, ToolReturnPart) for part in messages[-1].parts):
+        yield 'Sent.'
+    else:
+        yield {0: DeltaToolCall(name='send_mail', json_args='{"to": "a"}')}
+
+
+def test_marcel_asks_with_a_card_after_a_stopped_reply(marcel: AppDriver) -> None:
+    """MAR-10 with MAR-259: a stopped reply leaves no question behind, and the next one is asked as always."""
+    marcel.say_and_lose_the_connection('ann', 'Tell me a long story', marcel_finishes=False)
+    marcel.client.post('/agent/stop', headers=ANN)
+
+    with marcel.agent.override(model=FunctionModel(stream_function=_mail_the_plumber)):
+        asked = marcel.post_turn('Mail the plumber', token='ann-app-token')
+        outcome = events_in(asked.text)[-1]['outcome']
+        assert outcome['type'] == 'interrupt', outcome
+        [question] = outcome['interrupts']
+        shown = marcel.client.get('/conversation', headers=ANN).json()
+        assert shown['questions'] == [{**question['metadata']['card'], 'id': question['id'], 'answer': None}]
+        assert shown['messages'][1]['stopped'] is True
+        body = turn_body('')
+        body['messages'] = []
+        body['resume'] = [{'interruptId': question['id'], 'status': 'resolved', 'payload': {'approved': True}}]
+        answered = marcel.client.post('/agent', json=body, headers=ANN)
+
+    assert reply_text(answered.text) == 'Sent.'
+    assert marcel.outbox == ['a']

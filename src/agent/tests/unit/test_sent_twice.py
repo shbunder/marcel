@@ -120,7 +120,8 @@ def test_the_latest_message_sent_again_gets_the_reply_there_already_is(
 
     again = _post(marcel, place, swimming)
 
-    assert (again.status_code, again.text) == (200, first.text)
+    # The same events: a sign of life that a starved server sent the first time between them is no part of the reply.
+    assert (again.status_code, events_in(again.text)) == (200, events_in(first.text))
     assert again.headers['content-type'] == first.headers['content-type']
     assert len(marcel.model.sent) == 1
     assert _said(marcel, place) == SWIMMING_AND_OTHER[:2]
@@ -172,7 +173,7 @@ def test_a_message_whose_turn_failed_is_not_run_again_by_the_same_id(marcel: App
     later = _post(marcel, place, swimming)
 
     assert events_in(failed.text)[-1]['type'] == 'RUN_ERROR'
-    assert at_once.text == failed.text
+    assert events_in(at_once.text) == events_in(failed.text)
     assert (later.status_code, later.json()) == ALREADY_HERE
     assert len(marcel.model.sent) == 2
     # What the app's "Try again" does: the same words as a new message.
@@ -227,7 +228,7 @@ def test_the_same_yes_twice_sends_one_mail(marcel: AppDriver) -> None:
         again = _post(marcel, MAIN, yes)
 
     assert len(marcel.outbox) == 1
-    assert again.text == first.text
+    assert events_in(again.text) == events_in(first.text)
 
 
 def test_the_same_no_twice_gets_the_reply_there_already_is(marcel: AppDriver) -> None:
@@ -238,7 +239,8 @@ def test_the_same_no_twice_gets_the_reply_there_already_is(marcel: AppDriver) ->
     again = _post(marcel, MAIN, no)
 
     assert events_in(first.text)[-1]['type'] == 'RUN_FINISHED'
-    assert (again.status_code, again.text) == (200, first.text)
+    # The same events: a sign of life that a starved server sent the first time between them is no part of the reply.
+    assert (again.status_code, events_in(again.text)) == (200, events_in(first.text))
     assert marcel.outbox == []
 
 
@@ -614,7 +616,7 @@ def test_after_a_failed_turn_such_a_client_gets_its_new_message_answered_too(mar
 
     assert reply_text(answered.text).startswith('Heard ')
     assert events_in(answered.text)[-1]['type'] == 'RUN_FINISHED'
-    assert again.text == answered.text
+    assert events_in(again.text) == events_in(answered.text)
     # The first of the two went along with an answered turn now, so it is not answered on its own either.
     _post(marcel, MAIN, turn_body('More'))
     assert _post(marcel, MAIN, swimming | {'runId': 'a-third-run'}).json() == ALREADY_HERE[1]

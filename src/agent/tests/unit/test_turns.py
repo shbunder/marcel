@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from marcel_agent.config import Settings
-from marcel_agent.turns import Turn
+from marcel_agent.turns import Turn, Turns
 from tests.support.app_driver import (
     PATIENCE,
     AppDriver,
@@ -37,7 +37,7 @@ def test_catching_up_replays_the_turn_exactly_as_it_was_first_sent(marcel: AppDr
     again = marcel.get_turn(token='ann-app-token')
 
     assert again.status_code == 200
-    assert again.text == first.text
+    assert events_in(again.text) == events_in(first.text)
     assert again.headers['content-type'] == first.headers['content-type']
 
 
@@ -489,3 +489,36 @@ def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
 
     asyncio.run(scenario())
     assert unheard == []
+
+
+def test_waiting_for_the_running_turns_ends_when_each_is_kept_and_not_before() -> None:
+    """What the server's stop waits for before it closes the phones' connections (MAR-333)."""
+
+    async def run() -> None:
+        go_on = asyncio.Event()
+
+        async def slow() -> AsyncIterator[str]:
+            yield 'a'
+            await go_on.wait()
+            yield 'b'
+
+        async def quick() -> AsyncIterator[str]:
+            yield 'c'
+
+        turns = Turns()
+        turns.start('ann', quick(), media_type=None, run_id='1', message_ids=frozenset())
+        await asyncio.sleep(0)
+        held = turns.start('ben', slow(), media_type=None, run_id='2', message_ids=frozenset())
+        waiting = asyncio.create_task(turns.all_recorded())
+        await nothing_else_moves()
+        assert not waiting.done()
+
+        go_on.set()
+        await asyncio.wait_for(waiting, PATIENCE)
+        assert not held.running
+
+    asyncio.run(run())
+
+
+def test_with_no_turn_running_there_is_nothing_to_wait_for() -> None:
+    asyncio.run(asyncio.wait_for(Turns().all_recorded(), PATIENCE))

@@ -19,11 +19,14 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var work: Work?
     /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
     public var jobLines: [String]
+    /// What Marcel asked the member's yes for in this reply, each a card under its words (MAR-10).
+    public var approvals: [Approval]
     /// The member stopped this reply while it was being written: it is only what was written by then (MAR-259).
     public var stopped: Bool
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], stopped: Bool = false) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
+                stopped: Bool = false) {
         self.id = id
         self.author = author
         self.text = text
@@ -31,10 +34,14 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.time = time
         self.work = work
         self.jobLines = jobLines
+        self.approvals = approvals
         self.stopped = stopped
     }
 
-    /// A copy kept on the phone before replies could be stopped has no `stopped`: none of its replies was.
+    private enum CodingKeys: String, CodingKey { case id, author, text, isArriving, time, work, jobLines, approvals, stopped }
+
+    /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
+    /// could be stopped has no `stopped`: none of its replies was.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -44,6 +51,7 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         time = try values.decodeIfPresent(Date.self, forKey: .time)
         work = try values.decodeIfPresent(Work.self, forKey: .work)
         jobLines = try values.decode([String].self, forKey: .jobLines)
+        approvals = try values.decodeIfPresent([Approval].self, forKey: .approvals) ?? []
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
     }
 

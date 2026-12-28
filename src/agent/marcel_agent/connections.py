@@ -23,7 +23,6 @@ import json
 import logging
 import re
 import time
-import unicodedata
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,17 +36,25 @@ from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.capabilities import AbstractCapability, Capability, CombinedCapability, DynamicCapability
 from pydantic_ai.mcp import MCPToolset
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset, ToolsetTool, WrapperToolset
 from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 
-from marcel_agent.agent import ASKS_BY_ITSELF, OWN_SOURCE, TAKEN_TOOL_NAMES, MemberDeps
+from marcel_agent.agent import (
+    ASKS_AFTER_OUTSIDE,
+    ASKS_BY_ITSELF,
+    MARCELS_OWN_TOOLS,
+    OWN_SOURCE,
+    TAKEN_TOOL_NAMES,
+    MemberDeps,
+)
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
 from marcel_agent.files import write_whole
 from marcel_agent.outside import read_outside_this_turn
 from marcel_agent.proofs import ISSUER, Proofs
+from marcel_agent.questions import QUOTES, Card, declared_card, own_card, written
 
 MANY_GROUPS = 15
 """Above this many groups for one member, the AI is shown only their names, and a tool to search them."""
@@ -114,6 +121,12 @@ class Declaration:
         question = _filled(self.asks, arguments)
         return None if question is None else {'question': question, 'button': self.button}
 
+    def card(self, arguments: dict[str, Any]) -> Card | None:
+        """The card of the declared question, None when there is none to fill."""
+        if self.asks is None or self.button is None:
+            return None
+        return declared_card(self.asks, self.button, arguments)
+
 
 def declared(tool: ToolDefinition) -> Declaration:
     """Read one tool's declaration, as the family's connection service describes it."""
@@ -179,35 +192,18 @@ def _filled(asks: str, arguments: dict[str, Any]) -> str | None:
         return None
 
     def blank(found: re.Match[str]) -> str:
-        value = _written(arguments[found[1]])
+        value = written(arguments[found[1]])
         # The connection's own words may have the quotes already.
         beside = kept[: found.start()][-1:] + kept[found.end() :][:1]
-        return value if len(beside) == 2 and all(mark in _QUOTES for mark in beside) else f'“{value}”'
+        return value if len(beside) == 2 and all(mark in QUOTES for mark in beside) else f'“{value}”'
 
     return _BLANK.sub(blank, kept)
-
-
-LONGEST_VALUE = 200
-"""Characters of one value the AI chose that a question shows, the … of a longer one included."""
-_QUOTES = '"“”„‟«»″‶〝〞〟\uff02˝ˮʺ'
-"""Every character that reads as a double quote: inside a value it could seem to end it."""
-_NO_QUOTES = str.maketrans(_QUOTES, "'" * len(_QUOTES))
-
-
-def _written(value: Any) -> str:
-    """A value the AI chose, as a question shows it: one plain line, cut short, with no double quotes of its own.
-    Characters nobody sees, such as line breaks and those that turn the direction of the text, become spaces."""
-    text = value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))
-    seen = ''.join(' ' if unicodedata.category(character).startswith('C') else character for character in text)
-    # `split` takes every kind of space and line end as one.
-    line = ' '.join(seen.split()).translate(_NO_QUOTES)
-    return line if len(line) <= LONGEST_VALUE else f'{line[: LONGEST_VALUE - 1].rstrip()}…'
 
 
 def _every_argument(tool: str, arguments: dict[str, Any]) -> str:
     """The question for a call that has none in the connection's own words: the tool's name and everything the AI
     chose, the names of the arguments too, as the AI may add one the tool does not have."""
-    chosen = ', '.join(f'“{_written(name)}”: “{_written(value)}”' for name, value in arguments.items())
+    chosen = ', '.join(f'“{written(name)}”: “{written(value)}”' for name, value in arguments.items())
     return f'Approve {tool}({chosen})?'
 
 
@@ -281,8 +277,14 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
         if not declaration.reads and not ctx.tool_call_approved:
-            asked = declaration.approval(tool_args) or {UNDECLARED: _every_argument(name, tool_args)}
-            raise ApprovalRequired(metadata=asked)
+            # With the card the app draws (MAR-10): the question with each value the AI chose kept apart.
+            card = declaration.card(tool_args)
+            approval = declaration.approval(tool_args)
+            if approval is None or card is None:
+                raise ApprovalRequired(
+                    metadata={UNDECLARED: _every_argument(name, tool_args), 'card': own_card(name, tool_args)}
+                )
+            raise ApprovalRequired(metadata={**approval, 'card': card})
 
 
 def _marked(tool: ToolsetTool[MemberDeps], declaration: Declaration) -> ToolsetTool[MemberDeps]:
@@ -328,13 +330,44 @@ def _reported(error: BaseException | None) -> str | None:
 CALLER_REFUSED = 'the service refused the sign-in it was called with'
 
 
+_NOT_KNOWN = 'so it is not known whether what was asked was done'
+"""What every sentence of `not_known_whether_done` says, by which a card tells the member so too (MAR-10)."""
+
+
 def not_known_whether_done(who: str, reported: str | None) -> str:
     """What the AI is told when a tool call went wrong after it may have reached the service."""
     said = (
-        f'The {who} did not answer this call as it should, so it is not known whether what was asked was done. '
+        f'The {who} did not answer this call as it should, {_NOT_KNOWN}. '
         'Do not ask for it again on your own: tell the person, who can decide whether to try again.'
     )
     return said if reported is None else f'{said} What was reported: {reported}'
+
+
+def says_not_known(result: ToolReturnPart) -> bool:
+    """Whether this result of a call told the AI that nobody knows whether it was done."""
+    return result.outcome == 'failed' and _NOT_KNOWN in str(result.content)
+
+
+def asked_card(services: Sequence['KitService'], call: ToolCallPart, after_outside: bool) -> Card | None:
+    """The card of a call in the conversation that may have been a question to the member, as it was asked; None
+    for one that is never asked about. `after_outside`: its turn had read a mail or a page before it (SAFE-1)."""
+    name, arguments = call.tool_name, call.args_as_dict()
+    if name in ASKS_AFTER_OUTSIDE or name in MARCELS_OWN_TOOLS:
+        return own_card(name, arguments) if after_outside and name in ASKS_AFTER_OUTSIDE else None
+    return _services_card(services, name, arguments, after_outside=after_outside)
+
+
+def _services_card(
+    services: Sequence['KitService'], name: str, arguments: dict[str, Any], *, after_outside: bool
+) -> Card | None:
+    declaration = next((found for service in services if (found := service.declaration_of(name))), None)
+    if declaration is None:
+        # A tool the service no longer has; asked about like any it never put in words.
+        return own_card(name, arguments)
+    if declaration.reads:
+        # A read of the member's own source is never asked about (MAR-322); any other read only after outside content.
+        return own_card(name, arguments) if after_outside and not declaration.own_source else None
+    return declaration.card(arguments) or own_card(name, arguments)
 
 
 def call_not_sent(who: str) -> str:
@@ -599,6 +632,12 @@ class KitService:
     def _latest(self) -> Copy | None:
         """What was read since the start, or else what an earlier start kept."""
         return self.copy or self._from_before
+
+    def declaration_of(self, tool: str) -> Declaration | None:
+        """What the service declares of this tool, from the latest copy; None when it has no such tool."""
+        latest = self._latest()
+        found = next((listed for listed in latest.tools if listed.name == tool), None) if latest else None
+        return None if found is None else _declared_now(found)
 
     def _proof(self, member: str, role: str) -> 'SignedProof':
         return SignedProof(self._proofs, member=member, role=role, audience=self.service)
