@@ -136,12 +136,14 @@ public struct BackendTransport: ConversationServer {
 
     // MARK: A turn
 
-    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    public func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         stream { yield in
             if !earlier.isEmpty, let waiting = try await lookUp(earlier, yield) {
                 try await answerThePhonesQuestions(in: waiting.reply, yield)
             } else {
-                let reply = try await post([["id": id, "role": "user", "content": text]], runId: id, after: Reply(), yield)
+                let content = MemberContent.sent(text, attachments)
+                let reply = try await post([["id": id, "role": "user", "content": content]], runId: id, after: Reply(), yield)
                 try await answerThePhonesQuestions(in: reply, yield)
             }
         }
@@ -264,6 +266,7 @@ public struct BackendTransport: ConversationServer {
                 if heard == .ended { return reply }
             case 401: throw TransportError.signedOut
             case 409: throw TransportError.busy
+            case 413, 415, 422: throw await Self.notTaken(bytes, status: Self.status(response))
             case let status?: throw TransportError.refused(status)
             }
         } catch let error as URLError where error.code != .cancelled {
@@ -322,6 +325,39 @@ public struct BackendTransport: ConversationServer {
             return (.broken, reply)
         }
         return (.broken, reply)
+    }
+
+    /// The backend's own sentence for a message it did not take (`{"detail": "…"}`), or the plain status without one.
+    private static func notTaken(_ bytes: URLSession.AsyncBytes, status: Int) async -> TransportError {
+        var data = Data()
+        do {
+            for try await byte in bytes where data.count < 4096 { data.append(byte) }
+        } catch {
+            return .refused(status)
+        }
+        let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+        return detail.map(TransportError.notTaken) ?? .refused(status)
+    }
+
+    // MARK: A photo or file
+
+    public func attachment(at address: String) async throws -> Data {
+        // Only an address in the member's own inbox, as the backend gives it: never another place, nor another server.
+        guard address.hasPrefix("/files/inbox/"), !address.contains(".."), !address.contains("?") else {
+            throw TransportError.refused(404)
+        }
+        let request = try request(String(address.dropFirst()))
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code != .cancelled {
+            throw TransportError.unreachable
+        }
+        switch Self.status(response) {
+        case 200: return data
+        case 401: throw TransportError.signedOut
+        case let status: throw TransportError.refused(status)
+        }
     }
 
     // MARK: Requests

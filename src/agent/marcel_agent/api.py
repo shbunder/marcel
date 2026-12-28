@@ -8,18 +8,19 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, NotRequired, TypedDict
 
-from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, UserMessage
+from ag_ui.core import AssistantMessage, RunAgentInput, TextInputContent, ToolMessage, UserMessage
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import CancellationToken, UsageLimits
 from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
-from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from marcel_agent import history, pairing_page
+from marcel_agent import attachments, history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
 from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
@@ -38,6 +39,7 @@ from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
 from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
 from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
 from marcel_agent.family import FamilyFile, Member, hash_token
+from marcel_agent.files import folder_of
 from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
@@ -52,9 +54,13 @@ from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
 
-LARGEST_BODY = 4 * 1024 * 1024
-"""The most bytes one request may bring (MAR-203). The app sets no limit to a message, so this is what the largest
-model window holds: a million tokens, about four million letters. A longer message could not be answered."""
+LARGEST_WORDS = 4 * 1024 * 1024
+"""The most bytes the words of one request may bring (MAR-203). The app sets no limit to a message, so this is what the
+largest model window holds: a million tokens, about four million letters. A longer message could not be answered."""
+
+LARGEST_BODY = 40 * 1024 * 1024
+"""The most bytes one request may bring (MAR-203): the words, and the photos and files a message may carry (MAR-242),
+which come written as text, a third larger than they are. Together about 37 MB."""
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
@@ -223,6 +229,7 @@ def create_app(
     app.include_router(_side_chats(conversations, side))
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
     app.include_router(_connection_screens(family, services[0] if services else None))
+    app.include_router(_inbox(family, conversations))
     return app
 
 
@@ -360,19 +367,31 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
 def _stopped_or_took_too_long(
     store: ConversationStore, member_id: str
 ) -> Callable[[RunCancelled], Coroutine[Any, Any, None]]:
-    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), whose turn keeps
-    what was written so far, or by its time limit."""
+    """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), or by its time limit
+    (MAR-226). Either keeps what was done and written so far."""
 
     async def cut_short(cancelled: RunCancelled) -> None:
+        hung = await keep_what_was_written(store, member_id, cancelled, hung=isinstance(cancelled, RunTimedOut))
         if isinstance(cancelled, RunTimedOut):
-            _took_too_long(cancelled)
-        await keep_what_was_written(store, member_id, cancelled)
+            raise TookTooLongError(_KEPT_AFTER_TOO_LONG + _broken_off(hung))
 
     return cut_short
 
 
+_KEPT_AFTER_TOO_LONG = 'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.'
+
+
+def _broken_off(steps: Sequence[ToolCallPart]) -> str:
+    """The steps that hung, named as not finished."""
+    if not steps:
+        return ''
+    names = list(dict.fromkeys(step.tool_name.replace('_', ' ') for step in steps))
+    these = 'This step' if len(names) == 1 else 'These steps'
+    return f' {these} did not finish, so it is not known whether they were done: {", ".join(names)}.'
+
+
 def _took_too_long(_: RunCancelled) -> None:
-    """What the app is told when a turn is ended for running out of time.
+    """What the app is told when a side chat's turn is ended for running out of time.
 
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
@@ -492,6 +511,7 @@ _HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it,
 _ANSWER_HAD_BEFORE = (
     'Marcel already acted on a yes to this, and what it was for may have been done. This answer was not carried out.'
 )
+_NOT_WAITED_FOR = 'Marcel no longer waits for this answer. Load the conversation to see what was answered.'
 _CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
 
 
@@ -538,6 +558,7 @@ class _Conversation:
         own = {run.run_id, *new_ids[:1], *asked}
         # Any of them, not only the newest: the library goes back to the first one the conversation holds.
         answered = await self.sent_before.answered(self.member_id, self.id, ids)
+        waited_for = await self._waited_for(run)
         # Nothing waits from here to the start below, so two messages cannot both pass these checks.
         latest = self.turns.latest(self.id)
         if latest is not None and not latest.ids.isdisjoint(own):
@@ -547,6 +568,8 @@ class _Conversation:
                 raise HTTPException(status_code=409, detail=_ANSWER_HAD_BEFORE if answers else _HAD_BEFORE)
             if self.turns.running(self.id):
                 raise HTTPException(status_code=409, detail=self.still_answering)
+            if not waited_for:
+                raise HTTPException(status_code=409, detail=_NOT_WAITED_FOR)
             self._begin(run.run_id, ids, new, yes=bool(asked))
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
@@ -567,6 +590,18 @@ class _Conversation:
         response.body_iterator = turn.follow()
         return response
 
+    async def _waited_for(self, run: RunAgentInput) -> bool:
+        """False for a phone's answer to a question that is no longer open, as when another phone of the member
+        answered it first (MAR-162). The model library drops such an answer, and the turn then fails."""
+        answers = _phones_answers(run)
+        while answers:
+            before = self.turns.latest(self.id), self.turns.running(self.id)
+            waiting = await self.sent_before.waiting_for(self.member_id, self.id)
+            # A turn that began or ended meanwhile may have answered the question: look again.
+            if before == (self.turns.latest(self.id), self.turns.running(self.id)):
+                return not answers.isdisjoint(waiting)
+        return True
+
     def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage], *, yes: bool) -> None:
         """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept. `yes`: it carries out
         a yes to a question."""
@@ -581,6 +616,37 @@ class _Conversation:
             raise
 
 
+async def _take_in(request: Request, conversations: MemberConversations, member: Member) -> None:
+    """Checks the photos and files the member's message carries, and keeps them in their inbox/ (MAR-242). Raises the
+    refusal, said plainly, of one Marcel does not take: then nothing is kept and no turn begins."""
+    try:
+        taken = attachments.taken_from(await request.body())
+    except attachments.RefusedError as refused:
+        raise HTTPException(status_code=refused.status, detail=str(refused)) from None
+    await asyncio.to_thread(attachments.keep, folder_of(conversations.members_dir, member.id), taken)
+
+
+def _inbox(family: FamilyFile, conversations: MemberConversations) -> APIRouter:
+    """The photos and files the member sent with their messages, for the app to show them again (MAR-242)."""
+    door = APIRouter()
+
+    @door.get(attachments.ADDRESS + '{name}')
+    async def sent_file(name: str, credentials: _Credentials) -> Response:
+        """One photo or file of the member's own inbox, by the address `GET /conversation` gives it. Another member's
+        is not there: the same answer as for none at all."""
+        member = _member_for(family, credentials)
+        found = attachments.kept(folder_of(conversations.members_dir, member.id), name)
+        if found is None:
+            raise HTTPException(status_code=404, detail='There is no such photo or file.')
+        path, media_type = found
+        # Named by its checksum, so it never changes; kept by the phone, and by nobody between.
+        return FileResponse(
+            path, media_type=media_type, headers={'Cache-Control': 'private, max-age=31536000, immutable'}
+        )
+
+    return door
+
+
 def _new_messages(run: RunAgentInput) -> list[UserMessage]:
     """The member's messages a turn answers, the newest first: those after Marcel's last words. An answer without
     words does not count: the model library passes over it too."""
@@ -591,6 +657,13 @@ def _new_messages(run: RunAgentInput) -> list[UserMessage]:
         if isinstance(message, UserMessage):
             new.append(message)
     return new
+
+
+def _phones_answers(run: RunAgentInput) -> set[str]:
+    """The calls a turn answers for the phone, when that is all it brings: no message and no yes or no."""
+    if run.resume or _new_messages(run):
+        return set()
+    return {message.tool_call_id for message in run.messages if isinstance(message, ToolMessage)}
 
 
 def _typed(newest_first: Sequence[UserMessage]) -> list[Said]:
@@ -801,6 +874,7 @@ def _conversation(
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
+        await _take_in(request, conversations, member)
         store = conversations.for_the_model(member.id)
         # What the member's stop fires (MAR-259).
         stopping = CancellationToken()
@@ -1066,6 +1140,7 @@ def _side_chat_turns(
     async def run_side_chat(side_chat_id: str, request: Request, credentials: _Credentials) -> Response:
         """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
         member, record = await found(credentials, side_chat_id)
+        await _take_in(request, conversations, member)
         response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
             request,
             agent=answering.agent,

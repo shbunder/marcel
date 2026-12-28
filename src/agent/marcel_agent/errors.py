@@ -108,9 +108,9 @@ class _PlainEventStream(AGUIEventStream):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         code, sentence = plainly(error)
-        # A yes to a question may have been carried out before the turn failed (MAR-200). The time limit says so
-        # itself. Whatever else stopped the turn is said, and then that; but not to try the yes again.
-        if code != 'took_too_long' and questions_said_yes(self.run_input):
+        # A yes to a question may have been carried out before the turn failed (MAR-200). Whatever stopped the turn
+        # is said, and then that; but not to try the yes again.
+        if questions_said_yes(self.run_input):
             sentence = f'{_NOT_FINISHED if sentence == _WENT_WRONG else sentence} {_MAY_HAVE_BEEN_DONE}'
         if code == 'failed':
             _log.error('A turn ended with an error', exc_info=error)

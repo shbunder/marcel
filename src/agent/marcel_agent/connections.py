@@ -50,6 +50,7 @@ from marcel_agent.agent import (
     TAKEN_TOOL_NAMES,
     MemberDeps,
 )
+from marcel_agent.at_the_limit import GO_ON
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
 from marcel_agent.files import write_whole
@@ -353,6 +354,9 @@ def asked_card(services: Sequence['KitService'], call: ToolCallPart, after_outsi
     """The card of a call in the conversation that may have been a question to the member, as it was asked; None
     for one that is never asked about. `after_outside`: its turn had read a mail or a page before it (SAFE-1)."""
     name, arguments = call.tool_name, call.args_as_dict()
+    if name == GO_ON:
+        # Always asked: whether to go on at a message's limit (MAR-226).
+        return own_card(name, arguments)
     if name in ASKS_AFTER_OUTSIDE or name in MARCELS_OWN_TOOLS:
         return own_card(name, arguments) if after_outside and name in ASKS_AFTER_OUTSIDE else None
     return _services_card(services, name, arguments, after_outside=after_outside)

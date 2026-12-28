@@ -39,6 +39,8 @@ public struct ChatScreen: View {
     /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
     @State private var grown: Growth?
     @State private var earlierAnchor: Growth?
+    /// The picker the plus asked for (MAR-242).
+    @State private var picking: AttachmentSource?
     @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
@@ -130,13 +132,19 @@ public struct ChatScreen: View {
         (showsSheet, place, opens) = (false, nil, nil)
     }
 
-    /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259).
+    /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259). The plus adds a photo or
+    /// file, which waits above the field with a cross until it is sent (MAR-242).
     private var composer: some View {
         ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
                           focused: $typing, sendEnabled: model.canSend, look: look,
-                          stop: model.canStop ? { model.stop() } : nil) {
+                          stop: model.canStop ? { model.stop() } : nil,
+                          plus: AnyView(PlusMenu(look: look) { picking = $0 }),
+                          hasAttachments: !model.attachments.isEmpty) {
             if model.send() != nil { following.sent() }
+        } accessory: {
+            AttachmentTray(attachments: model.attachments, problem: model.attachmentProblem) { model.remove($0) }
         }
+        .modifier(AttachmentPickers(source: $picking, model: model))
     }
 
     /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
@@ -156,7 +164,8 @@ public struct ChatScreen: View {
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
                         case .message(let message):
-                            FeedRow(message: message, look: look, assistant: model.assistantName,
+                            FeedRow(message: message, look: look, bytes: { await model.bytes(of: $0) },
+                                    assistant: model.assistantName,
                                     answering: model.answeringQuestion, canAnswer: model.canAnswer,
                                     answer: { question, yes in
                                         if model.answer(question, yes: yes) != nil { following.sent() }

@@ -25,10 +25,12 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var stopped: Bool
     /// The connections Marcel offered in this reply, each a card under its words (MAR-8).
     public var offers: [ConnectionOffer]
+    /// The photos and files the member sent with it (MAR-242). Empty for Marcel's messages.
+    public var attachments: [Attachment]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
                 time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
-                stopped: Bool = false, offers: [ConnectionOffer] = []) {
+                stopped: Bool = false, offers: [ConnectionOffer] = [], attachments: [Attachment] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -39,14 +41,16 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.approvals = approvals
         self.stopped = stopped
         self.offers = offers
+        self.attachments = attachments
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers
+        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, attachments
     }
 
     /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
-    /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8).
+    /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8). One kept
+    /// before photos and files could be sent has no `attachments` (MAR-242).
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -59,6 +63,7 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         approvals = try values.decodeIfPresent([Approval].self, forKey: .approvals) ?? []
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         offers = try values.decodeIfPresent([ConnectionOffer].self, forKey: .offers) ?? []
+        attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     }
 
     /// The small grey line under a reply the member stopped.

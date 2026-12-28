@@ -155,7 +155,8 @@ def test_a_turn_that_fails_after_cancelling_a_job_puts_it_back_as_it_was(marcel:
 
 
 @pytest.mark.parametrize('first', ['add', 'cancel'])
-def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> None:
+def test_a_turn_that_runs_out_of_time_keeps_its_job_changes(first: str) -> None:
+    """What the turn did is kept, as its steps are (MAR-226)."""
     # The test says when the ten minutes are over, and only once the job has been changed, so the computer's
     # speed decides nothing.
     ten_minutes = 600
@@ -174,8 +175,8 @@ def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> 
         stuck = marcel.get_turn(token='ann-app-token')
 
         assert events_in(stuck.text)[-1]['code'] == 'took_too_long'
-        assert marcel.jobs.of('ann') == [kept]
-        assert lines_kept(marcel) == []
+        assert [job.instruction for job in marcel.jobs.of('ann')] == changed
+        assert len(lines_kept(marcel)) == 1
 
 
 def test_another_tools_line_for_the_app_is_not_taken_for_a_job_line() -> None:

@@ -43,7 +43,8 @@ from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 from pydantic_ai_harness.deny_unanswered import DenyUnanswered
 
-from marcel_agent.agent import MarcelAgent, MemberDeps, spent_its_own_limit
+from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.at_the_limit import stopped_at
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member
 from marcel_agent.jobs import FAMILY, Job, Jobs, UnreadableJobsError
@@ -63,7 +64,7 @@ JOB_FAILED = 'Something you asked for could not be done.'
 
 JOB_UNSURE = 'Something you asked for may not have been done.'
 """What the member's phone says when a job was started, and the server stopped before its answer was kept, or the
-job was stopped at the most one job may spend."""
+job was stopped at its limit."""
 
 LATEST = timedelta(hours=3)
 """How late a job may run. Later, after the server was down or a backup was put back, it is noted as missed."""
@@ -81,7 +82,7 @@ _PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 _REFUSED = 'Nobody was there to give the yes this step needs, so it did not run.'
 _UNANSWERED = 'Nobody was there to answer this question, so it was not answered.'
 _FAILED = 'This job could not be done this time: {instruction}'
-_TOO_MUCH = 'This job reached the most that one job may spend, so it stopped before it was done: {instruction}'
+_UNFINISHED = 'The job was: {instruction}'
 _MISSED = 'This job was missed: it was due on {due}. {instruction}'
 # Nothing tells whether the server stopped before the job was done or just after, so it says neither.
 _NOT_KEPT = 'This job was started, but its answer could not be kept, so it may or may not have been done: {instruction}'
@@ -283,13 +284,13 @@ class JobRuns:
                     # Streamed, like a member's own turn.
                     event_stream_handler=_ignore,
                 )
-        except Exception as error:
-            if spent_its_own_limit(error):
-                _log.warning('A job was stopped at the most one job may spend')
-                # The steps before the last one were done, so the phone is not told that nothing was.
-                return _TOO_MUCH.format(instruction=job.instruction), JOB_UNSURE
+        except Exception:
             _log.exception('A job could not be done')
             return _FAILED.format(instruction=job.instruction), JOB_FAILED
+        if stopped_at(result.new_messages()) is not None:
+            # It says how far it came (MAR-226). The steps it did were done, so the phone is not told that nothing was.
+            _log.warning('A job was stopped at its limit')
+            return f'{result.output} {_UNFINISHED.format(instruction=job.instruction)}', JOB_UNSURE
         # What it found, and what it could not do without a yes, is its answer; the phone is told it needs the member.
         return result.output, NEEDS_YOU if refusal.refused else JOB_DONE
 
