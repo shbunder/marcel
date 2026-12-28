@@ -277,6 +277,7 @@ def _group_problems(groups: list[dict[str, Any]]) -> list[str]:
             + rules.one_line_problems('description', group.get('description'))
             + rules.flag_problems(group, 'main')
             + rules.flag_problems(group, 'optIn')
+            + (rules.helper_problems(group['helper']) if 'helper' in group else [])
         )
         problems += [f'connector {group.get("id")!r}: {problem}' for problem in found]
     if sum(group.get('main') is True for group in groups) > 1:

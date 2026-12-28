@@ -29,6 +29,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
+from pydantic_ai_harness.spend_limits import InMemorySpendStore
 
 from marcel_agent.agent import Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
@@ -461,6 +462,11 @@ def members_folder() -> Path:
     return folder
 
 
+type _Connections = (
+    Sequence[AbstractCapability[MemberDeps]] | Callable[[InMemorySpendStore], Sequence[AbstractCapability[MemberDeps]]]
+)
+
+
 @contextmanager
 def start_marcel(
     settings: Settings | None = None,
@@ -468,14 +474,15 @@ def start_marcel(
     kit: Callable[[Proofs], KitService] | None = None,
     run_jobs_every: float | None = None,
     window: int | None = None,
-    connections: Sequence[AbstractCapability[MemberDeps]] = (),
+    connections: _Connections = (),
     seen_within: float = SEEN_WITHIN,
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
     given the proofs marcel-agent signs with. Left out, the family has none.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
-    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does.
+    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does,
+    or what makes them, given where the members' spending is counted.
     `seen_within`: seconds the server waits for the app's word that a reply was shown (`SEEN_WITHIN`)."""
     settings = settings or Settings()
     outbox: list[str] = []
@@ -500,12 +507,13 @@ def start_marcel(
     members = members_folder()
     jobs = Jobs(members, settings.timezone, now=clock)
     conversations = MemberConversations(members, two_copies=writes_its_own(settings.model))
+    spending = InMemorySpendStore()
     agent = build_agent(
         settings,
         memory_store=InMemoryMemoryStore(),
         toolsets=[tools],
-        connections=connections,
-        kept=Kept(jobs=jobs, conversations=conversations),
+        connections=connections(spending) if callable(connections) else connections,
+        kept=Kept(jobs=jobs, conversations=conversations, spending=spending),
     )
     model = ScriptedModel()
     # The agent's own model, not an override: an override would also replace the model a side

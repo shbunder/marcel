@@ -68,7 +68,7 @@ def test_a_turn_must_be_given_some_time(monkeypatch: pytest.MonkeyPatch, seconds
 
 
 @pytest.mark.parametrize('amount', ['0', '-1'])
-@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB', 'MARCEL_MAX_USD_PER_TASK'])
 def test_a_message_and_a_job_must_be_allowed_to_cost_something(
     monkeypatch: pytest.MonkeyPatch, setting: str, amount: str
 ) -> None:
@@ -280,3 +280,16 @@ def test_marcel_agent_keeps_its_data_in_a_folder_on_the_server_that_docker_does_
     ) in compose
     assert 'marcel-data' not in compose
     assert '\nvolumes:' not in compose
+
+
+def test_a_helpers_task_may_take_five_dollars_or_twenty_minutes_unless_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner's answers to questions 33 and 34 (MAR-278)."""
+    unset = Settings()
+    monkeypatch.setenv('MARCEL_MAX_USD_PER_TASK', '2')
+    monkeypatch.setenv('MARCEL_MAX_SECONDS_PER_TASK', '60')
+    monkeypatch.setenv('MARCEL_HELPER_MODEL', 'anthropic:claude-haiku-5-5')
+    told = Settings()
+
+    assert (unset.max_usd_per_task, unset.max_seconds_per_task, unset.helper_model) == (Decimal('5'), 1200, '')
+    assert (told.max_usd_per_task, told.max_seconds_per_task) == (Decimal('2'), 60)
+    assert told.helper_model == 'anthropic:claude-haiku-5-5'
