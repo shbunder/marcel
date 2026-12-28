@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 
 from marcel_agent.config import Settings
-from marcel_agent.turns import Turn, Unheard
+from marcel_agent.turns import Turn, Turns, Unheard
 from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -195,8 +195,6 @@ def test_a_turn_that_takes_too_long_is_ended_and_the_member_can_carry_on() -> No
     # only once Marcel's first words are out. Less than the standard limit, so a turn that kept to that one fails.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         marcel.say('ann', 'Hello')
         first_words = marcel.say_and_lose_the_connection('ann', 'This one never finishes', marcel_finishes=False)
         assert first_words == 'Heard 2. '
@@ -468,3 +466,36 @@ def test_a_turn_stopped_with_the_server_is_not_announced() -> None:
 
     asyncio.run(scenario())
     assert unheard == []
+
+
+def test_waiting_for_the_running_turns_ends_when_each_is_kept_and_not_before() -> None:
+    """What the server's stop waits for before it closes the phones' connections (MAR-333)."""
+
+    async def run() -> None:
+        go_on = asyncio.Event()
+
+        async def slow() -> AsyncIterator[str]:
+            yield 'a'
+            await go_on.wait()
+            yield 'b'
+
+        async def quick() -> AsyncIterator[str]:
+            yield 'c'
+
+        turns = Turns()
+        turns.start('ann', quick(), media_type=None, run_id='1')
+        await asyncio.sleep(0)
+        held = turns.start('ben', slow(), media_type=None, run_id='2')
+        waiting = asyncio.create_task(turns.all_recorded())
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+
+        go_on.set()
+        await asyncio.wait_for(waiting, 5)
+        assert not held.running
+
+    asyncio.run(run())
+
+
+def test_with_no_turn_running_there_is_nothing_to_wait_for() -> None:
+    asyncio.run(asyncio.wait_for(Turns().all_recorded(), 5))
