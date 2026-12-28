@@ -18,9 +18,10 @@ public struct ChatScreen: View {
     var inbox: AskInbox
     var disconnect: () -> Void
 
-    /// The full screens behind the sheet.
-    private enum Place: String, Identifiable {
+    /// The full screens behind the sheet, and the sign-in a connection card opens (MAR-8).
+    private enum Place: Hashable, Identifiable {
         case connections, settings
+        case connect(ConnectionRoute)
         var id: Self { self }
     }
 
@@ -103,6 +104,11 @@ public struct ChatScreen: View {
                         }
                     case .settings:
                         SettingsScreen(model: yours) { place = nil }
+                    case .connect(let route):
+                        // The same screens as Connections, opened at the offered connection's sign-in.
+                        if let connections {
+                            ConnectionsScreen(model: connections, path: [route]) { place = nil }.memberAvatar(avatar)
+                        }
                     }
                 }
                 .onOpenURL(perform: openedFromWidget)
@@ -158,7 +164,12 @@ public struct ChatScreen: View {
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
                         case .message(let message):
-                            FeedRow(message: message, look: look) { await model.bytes(of: $0) }
+                            FeedRow(message: message, look: look, bytes: { await model.bytes(of: $0) },
+                                    assistant: model.assistantName,
+                                    answering: model.answeringQuestion, canAnswer: model.canAnswer,
+                                    answer: { question, yes in
+                                        if model.answer(question, yes: yes) != nil { following.sent() }
+                                    }, connections: connections, connect: { place = .connect($0) })
                         }
                     }
                     ForEach(model.unsent) { message in

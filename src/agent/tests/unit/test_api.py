@@ -151,6 +151,28 @@ def test_the_page_at_the_pairing_link_is_readable_on_a_phone_in_light_and_dark(m
     assert 'color-scheme: light dark;' in page
 
 
+def test_the_pairing_page_says_how_to_get_the_app_in_the_line_the_owner_sets() -> None:
+    with start_marcel(Settings(get_the_app='Get Marcel from TestFlight: https://testflight.example/marcel')) as driver:
+        page = driver.client.get('/pair').text
+
+    assert '<p>Get Marcel from TestFlight: https://testflight.example/marcel</p>' in page
+    assert 'It is the link you tapped to get here.' in page
+
+
+def test_the_pairing_page_escapes_the_line_the_owner_sets() -> None:
+    with start_marcel(Settings(get_the_app='<script>alert(1)</script>')) as driver:
+        page = driver.client.get('/pair').text
+
+    assert '<script>' not in page
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page
+
+
+def test_the_pairing_page_has_no_line_on_getting_the_app_until_the_owner_sets_one(marcel: AppDriver) -> None:
+    page = marcel.client.get('/pair').text
+
+    assert page.count('<p>') == 1
+
+
 def test_the_page_at_the_pairing_link_is_the_same_for_everyone(marcel: AppDriver) -> None:
     before = marcel.client.get('/pair')
     link = marcel.add_member('Cas')
@@ -178,7 +200,8 @@ def test_a_tool_that_declared_its_question_is_asked_in_those_words_with_its_butt
     question = marcel.ask_marcel_to_book_the_plumber('ann')
 
     assert question['message'] == 'Book the plumber for a?'
-    assert question['metadata'] == {'question': 'Book the plumber for a?', 'button': 'Book'}
+    assert question['metadata']['question'] == 'Book the plumber for a?'
+    assert question['metadata']['button'] == 'Book'
     assert marcel.outbox == []
 
 
@@ -200,7 +223,74 @@ def test_a_question_without_declared_words_keeps_the_libraries_message(marcel: A
 
     [question] = events_in(response.text)[-1]['outcome']['interrupts']
     assert question['message'] == 'Approve send_mail({"to":"a"})?'
-    assert 'metadata' not in question
+    # MAR-10: the card names the tool as a value, with what it would be given, and has no button of its own.
+    assert question['metadata'] == {
+        'card': {
+            'says': [{'words': 'Use '}, {'value': 'send_mail'}, {'words': ' now?'}],
+            'button': None,
+            'details': [{'name': 'to', 'value': 'a'}],
+        }
+    }
+
+
+def _questions(marcel: AppDriver, member: str = 'ann') -> list[dict[str, object]]:
+    """The questions in the member's conversation as the app loads it."""
+    response = marcel.client.get('/conversation', headers={'Authorization': f'Bearer {member}-app-token'})
+    return response.json()['questions']
+
+
+SEND_MAIL_CARD = {
+    'says': [{'words': 'Use '}, {'value': 'send_mail'}, {'words': ' now?'}],
+    'button': None,
+    'details': [{'name': 'to', 'value': 'a'}],
+}
+
+
+def test_an_open_question_is_in_the_conversation_with_its_card(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    # After a restart, or on a second phone, the app loads it from here (MAR-10).
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': None}]
+    assert _questions(marcel, 'ben') == []
+
+
+def test_a_question_answered_no_is_shown_as_answered_no(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.answer('ann', question, approve=False)
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+
+
+def test_a_question_answered_yes_is_shown_as_answered_yes(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.answer('ann', question, approve=True)
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'yes'}]
+    assert marcel.outbox == ['a']
+
+
+def test_typing_instead_of_answering_counts_as_a_no(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    marcel.say('ann', 'No, send it to Ben instead')
+
+    assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+    assert marcel.outbox == []
+
+
+def test_a_question_on_an_older_page_is_never_open(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+    marcel.say('ann', 'Hello')
+    newest = marcel.client.get('/conversation?limit=2', headers={'Authorization': 'Bearer ann-app-token'}).json()
+
+    older = marcel.client.get(
+        f'/conversation?limit=50&before={newest["older"]}', headers={'Authorization': 'Bearer ann-app-token'}
+    ).json()
+
+    assert newest['questions'] == []
+    assert older['questions'] == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
 
 
 def test_the_public_key_connection_services_check_proofs_with_is_published(marcel: AppDriver) -> None:

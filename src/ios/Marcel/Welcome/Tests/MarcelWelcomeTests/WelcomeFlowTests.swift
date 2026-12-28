@@ -30,15 +30,73 @@ final class WelcomeFlowTests: XCTestCase {
         flow.back()
         XCTAssertEqual(flow.step, .choose)
 
-        flow.paste()
+        flow.type()
         XCTAssertEqual(flow.step, .paste)
+        XCTAssertNil(flow.problem)
         flow.back()
         XCTAssertEqual(flow.step, .choose)
     }
 
-    func testThePasteButtonSaysConnectAndWaitsForALink() {
+    func testThePasteFieldStillTakesALinkTypedIn() {
         let flow = WelcomeFlow { _ in }
-        flow.paste()
+        flow.type()
+        flow.pasted = "https://marcel.example/pair#abc"
+        XCTAssertEqual(flow.buttonTitle, "Connect")
+        XCTAssertTrue(flow.canConnect)
+    }
+
+    func testThePasteButtonConnectsAtOnceWithWhatItPasted() async {
+        let pairing = Pairing()
+        let flow = WelcomeFlow(pair: pairing.pair)
+        await flow.paste(["  https://marcel.example/pair#abc\n"])
+        XCTAssertEqual(pairing.given, ["https://marcel.example/pair#abc"], "one tap pairs, with no second tap")
+        XCTAssertNil(flow.problem)
+        XCTAssertFalse(flow.working)
+    }
+
+    func testPasteWithNothingPastedSendsNothingAndAsksForTheLink() async {
+        let pairing = Pairing()
+        let flow = WelcomeFlow(pair: pairing.pair)
+        await flow.paste(["   "])
+        await flow.paste([])
+        XCTAssertEqual(pairing.given, [], "nothing to pair with")
+        XCTAssertEqual(flow.step, .paste, "the field is there to type the link in")
+        XCTAssertEqual(flow.problem, "Nothing is copied. Copy the link you were sent, then tap Paste.")
+    }
+
+    func testARefusedPastedLinkShowsWhyAndKeepsTheLinkInTheField() async {
+        let pairing = Pairing()
+        pairing.fails = true
+        let flow = WelcomeFlow(pair: pairing.pair)
+        await flow.paste(["https://marcel.example/pair#old"])
+        XCTAssertEqual(flow.step, .paste)
+        XCTAssertEqual(flow.problem, "This link no longer works. Ask for a new one.")
+        XCTAssertEqual(flow.pasted, "https://marcel.example/pair#old", "kept, to fix or try again")
+    }
+
+    func testPastedTextThatIsNoLinkIsNeverShown() async {
+        let pairing = Pairing()
+        pairing.fails = true
+        let flow = WelcomeFlow(pair: pairing.pair)
+        for copied in ["my secret password", "https://shop.example/basket#1", "marcel.example/pair#abc"] {
+            await flow.paste([copied])
+            XCTAssertEqual(flow.step, .paste)
+            XCTAssertEqual(flow.problem, "This link no longer works. Ask for a new one.", "the reason pairing gave")
+            XCTAssertEqual(flow.pasted, "", "\(copied) is not a pairing link, so it is not put on screen")
+        }
+    }
+
+    func testTheLinkInACopiedMessageIsTheOneThatPairs() async {
+        let pairing = Pairing()
+        let flow = WelcomeFlow(pair: pairing.pair)
+        await flow.paste(["Hi! Here is your link:\nhttps://marcel.example/pair#abc Tap it, then open the app."])
+        await flow.paste(["Two things were copied", "https://marcel.example/pair#xyz"])
+        XCTAssertEqual(pairing.given, ["https://marcel.example/pair#abc", "https://marcel.example/pair#xyz"])
+    }
+
+    func testThePasteFieldSaysConnectAndWaitsForALink() {
+        let flow = WelcomeFlow { _ in }
+        flow.type()
         XCTAssertEqual(flow.buttonTitle, "Connect")
         XCTAssertFalse(flow.canConnect, "nothing pasted yet")
         flow.pasted = "   "
@@ -50,7 +108,7 @@ final class WelcomeFlowTests: XCTestCase {
     func testConnectSendsThePastedLinkTrimmed() async {
         let pairing = Pairing()
         let flow = WelcomeFlow(pair: pairing.pair)
-        flow.paste()
+        flow.type()
         flow.pasted = "  https://marcel.example/pair#abc\n"
         await flow.connect()
         XCTAssertEqual(pairing.given, ["https://marcel.example/pair#abc"])
@@ -62,7 +120,7 @@ final class WelcomeFlowTests: XCTestCase {
         let pairing = Pairing()
         pairing.fails = true
         let flow = WelcomeFlow(pair: pairing.pair)
-        flow.paste()
+        flow.type()
         flow.pasted = "https://marcel.example/pair#old"
         await flow.connect()
         XCTAssertEqual(flow.problem, "This link no longer works. Ask for a new one.")
@@ -97,7 +155,7 @@ final class WelcomeFlowTests: XCTestCase {
     func testNothingIsSentTwiceWhileWorkingNorWhenEmpty() async {
         let pairing = Pairing()
         let flow = WelcomeFlow(pair: pairing.pair)
-        flow.paste()
+        flow.type()
         await flow.connect()
         XCTAssertEqual(pairing.given, [], "an empty field sends nothing")
 

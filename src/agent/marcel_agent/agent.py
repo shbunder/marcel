@@ -601,12 +601,16 @@ class KeepJobs(AbstractCapability[MemberDeps]):
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
 
 
+OFFER_CONNECTION = 'offer_connection'
+"""The tool with which Marcel puts a card in the conversation to switch on one of the member's connections (MAR-8).
+It comes with the family's connection service (connections.py), not with Marcel itself."""
+
 HIDDEN_WHEN_UNATTENDED = frozenset(
     {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', *(tool.name for tool in PHONE_TOOLS)}
 )
 """Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
 it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; and it cannot wait for the
-phone, which nobody is holding."""
+phone, which nobody is holding. Nor is it offered OFFER_CONNECTION, which hides itself (connections.py)."""
 
 
 @dataclass(kw_only=True)
@@ -777,9 +781,10 @@ MARCELS_OWN_TOOLS = frozenset(
 """The names of the tools Marcel has of its own. A connection service's tool by one of these names is
 left out: two tools of one name would stop every message (KIT-8b). A test keeps this list exact."""
 
-TAKEN_TOOL_NAMES = MARCELS_OWN_TOOLS | {READ_TOOL_NAME, GREP_TOOL_NAME}
-"""Marcel's own tool names, and the model library's two for long results: those stay hidden behind
-read_file, yet still take their names (WS-1c). A connection's tool by any of these is left out."""
+TAKEN_TOOL_NAMES = MARCELS_OWN_TOOLS | {READ_TOOL_NAME, GREP_TOOL_NAME, OFFER_CONNECTION}
+"""Marcel's own tool names, the model library's two for long results: those stay hidden behind
+read_file, yet still take their names (WS-1c), and the offer of a connection (MAR-8). A connection's tool by any of
+these is left out."""
 
 
 TURN_BUDGET = 'turn'

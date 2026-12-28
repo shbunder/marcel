@@ -2,19 +2,47 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left.
+/// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left, with a card under it
+/// for each thing it asks the member's yes for (MAR-10), and for each connection it offered (MAR-8).
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
     /// Gives the bytes of a photo of the member's message: its own, or fetched from the backend (MAR-242).
     var bytes: (Attachment) async -> Data? = { $0.data }
+    var assistant = Assistant.marcel.name
+    /// The question whose answer is on its way; nil when none is.
+    var answering: String?
+    /// Whether a card's buttons work now.
+    var canAnswer = true
+    var answer: (String, Bool) -> Void = { _, _ in }
+    /// The member's connections, for the cards of connections Marcel offered (MAR-8). Nil: the app has none.
+    var connections: ConnectionsModel?
+    /// Opens the app's own sign-in for an offered connection.
+    var connect: (ConnectionRoute) -> Void = { _ in }
 
     var body: some View {
         switch message.author {
         case .member: UserBubble(text: message.text, look: look, attachments: message.attachments, bytes: bytes)
         case .marcel:
-            MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
-                        stopped: message.stopped, isArriving: message.isArriving)
+            VStack(alignment: .leading, spacing: 12) {
+                if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
+                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
+                                stopped: message.stopped, isArriving: message.isArriving)
+                }
+                ForEach(message.approvals) { approval in
+                    ApprovalCard(approval: approval, look: look, assistant: assistant,
+                                 isSending: answering == approval.id || !canAnswer,
+                                 answer: { yes in answer(approval.id, yes) })
+                }
+                ForEach(message.offers) { offer in
+                    let card = OfferCard(offer, connection: connections?.connection(offer.connection),
+                                         assistant: assistant)
+                    ConnectionOfferCard(card: card, look: look,
+                                        connect: connections == nil ? nil : card.route.map { route in { connect(route) } })
+                        // Whether it is on already, and the sign-in "Connect" opens, come from the member's list.
+                        .task { if let connections, connections.phase != .loaded { await connections.load() } }
+                }
+            }
         }
     }
 }

@@ -21,7 +21,7 @@ from marcel_agent.agent import MEMORY, Kept, MarcelAgent, MemberDeps, build_agen
 from marcel_agent.api import Answering, create_app
 from marcel_agent.backup_watch import BackupWatch
 from marcel_agent.config import NoSpendingAllowedError, OneServiceOnlyError, Settings
-from marcel_agent.connections import KitService
+from marcel_agent.connections import KitService, OfferConnections
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
@@ -206,7 +206,11 @@ def assemble(
         settings,
         memory_store=memory_store(data / MEMBERS),
         toolsets=toolsets,
-        connections=[service.capability() for service in services],
+        connections=[
+            *(service.capability() for service in services),
+            # Marcel offers one of the member's connections with a card (MAR-8), only where there is a service.
+            *([OfferConnections(services)] if services else []),
+        ],
         kept=Kept(jobs=jobs, conversations=conversations, spending=SqliteSpendStore(data / 'spending.sqlite')),
     )
     push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
@@ -226,6 +230,7 @@ def assemble(
             jobs=jobs,
             backups=backups,
             tasks_told=data / TASKS_TOLD,
+            get_the_app=settings.get_the_app,
         ),
         family=family,
         proofs=proofs,

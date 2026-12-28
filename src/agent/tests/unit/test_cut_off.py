@@ -18,7 +18,7 @@ from marcel_agent.config import Settings
 from marcel_agent.cut_off import CUT_OFF, RUNNING, cut_off_in
 from marcel_agent.history import for_the_app, with_waiting_cut_offs
 from tests.support import app_driver
-from tests.support.app_driver import AppDriver, events_in, start_marcel, turn_body
+from tests.support.app_driver import PATIENCE, AppDriver, events_in, start_marcel, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
 PHONE = 'a1' * 32
@@ -228,16 +228,18 @@ def test_the_phone_is_told_only_after_an_open_app_had_its_time(marcel: AppDriver
         phone(restarted)
         portal = restarted.client.portal
         assert portal is not None
-        restarted.server.state.cut_off.shown_within = 1000
+        # The time is counted on the server's clock from its start, which real time moves on too. Half of it is
+        # left after the first wait: far more than a busy machine takes for the rest of the test (MAR-301).
+        restarted.server.state.cut_off.shown_within = 3600
         looking = portal.start_task_soon(restarted.server.state.cut_off.look)
         try:
             restarted.say('ben', 'Hello')
             assert (looking.done(), restarted.pushed) == (False, [])
-            restarted.let_the_server_wait(990)
+            restarted.let_the_server_wait(1800)
             restarted.say('ben', 'Hello')
             assert (looking.done(), restarted.pushed) == (False, [])
-            restarted.let_the_server_wait(11)
-            looking.result(timeout=5)
+            restarted.let_the_server_wait(1801)
+            looking.result(timeout=PATIENCE)
         finally:
             # One that still waits would keep the server from stopping.
             looking.cancel()
@@ -278,6 +280,9 @@ def test_a_yes_that_was_cut_off_is_told_at_once_and_added_once_no_question_is_op
         assert (told(restarted), stored(restarted)) == ([CUT_OFF], [])
         [line] = lines(restarted)
         assert LINE_AFTER_A_YES.fullmatch(line)
+        # The card says so too, and offers no yes again (MAR-10).
+        [card] = loaded(restarted)['questions']
+        assert (card['id'], card['answer']) == (question, 'not_known')
 
         restarted.say('ann', 'Never mind')
         restarted.look_at_the_cut_offs()

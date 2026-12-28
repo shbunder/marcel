@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -73,7 +74,13 @@ class Steps(OwnSimulator):
     def phone_and_tester(self, *screens):
         phone = Phone(*screens)
         self.backend = FakeBackend()
-        return phone, journeys.Tester(hands.Phone(phone.run, phone.sleep), lambda: self.backend)
+        self.backend_options = []
+
+        def new_backend(*options):
+            self.backend_options.append(options)
+            return self.backend
+
+        return phone, journeys.Tester(hands.Phone(phone.run, phone.sleep), new_backend)
 
 
 class Tapping(Steps):
@@ -82,6 +89,13 @@ class Tapping(Steps):
         phone, tester = self.phone_and_tester(*sliding)
         tester.tap("Settings")
         self.assertEqual(taps(phone), [["-x", "201", "-y", "500"]])
+
+    def test_twice_taps_the_same_spot_twice_once_it_stands_still(self):
+        """MAR-10: an impatient finger on the card's yes."""
+        sliding = [screen(button("Send, yes", y=y)) for y in (600, 500, 500)]
+        phone, tester = self.phone_and_tester(*sliding)
+        tester.tap_twice("Send, yes")
+        self.assertEqual(taps(phone), [["-x", "201", "-y", "500"]] * 2)
 
     def test_fails_with_the_screen_when_it_never_comes(self):
         phone, tester = self.phone_and_tester(WELCOME)
@@ -233,6 +247,14 @@ class TheApp(Steps):
                 ["xcrun", "simctl", "launch", UDID, hands.BUNDLE_ID, "-MarcelNoLock", "-MarcelPairingLink",
                  "http://x/pair#c"],
             ],
+        )
+
+    def test_copying_puts_the_words_on_the_simulators_clipboard_as_they_are(self):
+        phone, tester = self.phone_and_tester(WELCOME)
+        tester.copy("Tap Paste: https://x/pair#c 'quoted'")
+        self.assertEqual(
+            phone.actions(),
+            [["sh", "-c", f"printf %s 'Tap Paste: https://x/pair#c '\"'\"'quoted'\"'\"'' | xcrun simctl pbcopy {UDID}"]],
         )
 
     def test_a_restart_keeps_it_installed(self):
@@ -392,7 +414,7 @@ class Runs(OwnSimulator):
 
     backend = FakeBackend
 
-    def new_backend(self):
+    def new_backend(self, *_options):
         self.backends.append(self.backend())
         return self.backends[-1]
 
@@ -636,6 +658,39 @@ class ABackendThatIsStillStarting(unittest.TestCase):
         self.assertFalse(os.path.exists(data), "its folder is still there")
 
 
+class ABackendWithOptions(unittest.TestCase):
+    def test_starts_the_stand_in_with_them(self):
+        """MAR-10: the journey of the question card needs the made-up family's connection."""
+        commands = []
+
+        def recorded(command, **_):
+            commands.append(command)
+            raise OSError("not started")
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        with mock.patch.object(subprocess, "Popen", recorded), \
+                mock.patch.object(tempfile, "mkdtemp", lambda **_: folder):
+            with self.assertRaises(OSError):
+                journeys.Backend(os.path.join(folder, "backend.log"), "--made-up-family")
+        self.assertEqual(commands[0][-1], "--made-up-family")
+
+    def test_says_the_mails_its_connection_sent(self):
+        backend = journeys.Backend.__new__(journeys.Backend)
+        with tempfile.TemporaryDirectory() as backend.folder:
+            self.assertEqual(backend.sent(), [])
+            with open(os.path.join(backend.folder, journeys.SENT), "w") as sent:
+                sent.write("to ann\nto bob\n")
+            self.assertEqual(backend.sent(), ["to ann", "to bob"])
+
+
+class PairedWithOptions(Steps):
+    def test_hands_them_to_the_new_backend(self):
+        _, tester = self.phone_and_tester(WELCOME)
+        tester.start_backend("--made-up-family")
+        self.assertEqual(self.backend_options, [("--made-up-family",)])
+
+
 class WhatThePhoneSaid(Steps):
     def expect(self, clock, *said):
         """Looks at what the phone says at these moments, expecting that it could not tell where it is."""
@@ -781,10 +836,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheNineteen(unittest.TestCase):
-    def test_are_nineteen_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 19)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 19)
+class TheTwenty(unittest.TestCase):
+    def test_are_twenty_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 20)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 20)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

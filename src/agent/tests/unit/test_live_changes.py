@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Coroutine, Generator, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +23,7 @@ import httpx2
 import pytest
 
 from marcel_agent.live import Live
-from tests.support.app_driver import FAMILY, AppDriver, family_file, start_marcel
+from tests.support.app_driver import FAMILY, PATIENCE, AppDriver, family_file, start_marcel
 from tests.support.held_port import address_of, hold_a_port
 
 ANN_TOKEN = 'ann-app-token'
@@ -33,8 +33,9 @@ DOCKERFILE = REPO / 'src/agent/Dockerfile'
 ANN = {'Authorization': f'Bearer {ANN_TOKEN}'}
 BEN = {'Authorization': 'Bearer ben-app-token'}
 
-WAIT_SECONDS = 5.0
-"""Longest a test waits for the server to tell a phone something. The server looks once a second."""
+WAIT_SECONDS = PATIENCE
+"""Longest a test waits for the server to tell a phone something: only a guard against a hang, as a busy machine may
+take long though the server looks once a second (MAR-301)."""
 
 
 class Phone:
@@ -109,8 +110,6 @@ def _silence(phone: Phone, seconds: float) -> None:
 @pytest.fixture
 def marcel() -> Iterator[AppDriver]:
     with start_marcel() as driver:
-        # A connection stays open for longer than the five seconds every other request is given.
-        driver.patience.seconds = 60
         yield driver
 
 
@@ -194,23 +193,27 @@ def test_a_connection_that_drops_leaves_nothing_behind_on_the_server(marcel: App
     assert marcel.server.state.live.open_count == 0
 
 
-def test_the_server_stops_without_waiting_for_open_phones() -> None:
-    """A real server, started the way the image starts it, with a phone still connected: its stop returns on its own.
+def test_the_server_stops_without_waiting_for_open_phones(tmp_path: Path) -> None:
+    """A real server, started the way the image starts it, with a phone still connected: its stop ends the phone's
+    connection itself, before uvicorn's graceful wait (`--timeout-graceful-shutdown`) runs out and cancels it.
 
     In-process, a test's own shutdown would cancel the phone's connection and prove nothing. So this runs uvicorn as
-    its own program with the image's `CMD`, and sends it the stop signal (SIGTERM) as the server manager does.
+    its own program with the image's `CMD`, and sends it the stop signal (SIGTERM) as the server manager does. What
+    decides is what came first, as uvicorn's log tells it, not a number of seconds: a busy machine is slower, but it
+    does not change the order (MAR-333).
     """
     folder = Path(family_file(FAMILY)).parent
     held = hold_a_port()
     held.listen()
     command = [sys.executable, '-m', 'uvicorn', *_the_image_arguments(), '--fd', str(held.fileno())]
     env = {**os.environ, 'MARCEL_DATA_DIR': str(folder), 'MARCEL_MODEL': 'test'}
+    log = tmp_path / 'server.log'
     server = subprocess.Popen(
-        command, env=env, pass_fds=[held.fileno()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        command, env=env, pass_fds=[held.fileno()], stdout=subprocess.DEVNULL, stderr=log.open('wb')
     )
     try:
         address = address_of(held)
-        _wait_until_answering(address)
+        _wait_until_answering(address, server)
         with httpx2.stream('GET', f'{address}/conversation/changes', headers=ANN, timeout=30) as phone:
             ended = threading.Event()
 
@@ -226,13 +229,71 @@ def test_the_server_stops_without_waiting_for_open_phones() -> None:
             server.send_signal(signal.SIGTERM)
 
             # uvicorn ends by sending the signal to itself again once it has stopped, so that is its exit.
-            assert server.wait(timeout=WAIT_SECONDS * 4) in (0, -signal.SIGTERM)
+            assert server.wait(timeout=PATIENCE) in (0, -signal.SIGTERM)
             assert ended.wait(WAIT_SECONDS), 'the phone was left open after the server stopped'
+        said = log.read_text()
+        assert 'Shutting down' in said, said
+        # uvicorn writes this when its graceful wait ran out and it had to cancel the phone's connection itself.
+        assert 'timeout graceful shutdown exceeded' not in said, said
     finally:
         held.close()
         if server.poll() is None:
             server.kill()
             server.wait()
+
+
+def test_a_stop_signal_closes_the_connections_once_the_running_turns_are_kept() -> None:
+    """On the signal, before uvicorn waits for connections, and handled by uvicorn as before (MAR-333)."""
+    handled: list[int] = []
+
+    def uvicorns(sig: int, _: object) -> None:
+        handled.append(sig)
+
+    async def run() -> None:
+        live = Live(SimpleNamespace(), SimpleNamespace())  # type: ignore[arg-type]
+        waiting = asyncio.Event()
+        turns_kept = asyncio.Event()
+
+        async def after() -> None:
+            waiting.set()
+            await turns_kept.wait()
+
+        with live.closed_at_the_stop_signal(after=after):
+            signal.raise_signal(signal.SIGTERM)
+            await asyncio.wait_for(waiting.wait(), WAIT_SECONDS)
+            assert handled == [signal.SIGTERM]
+            assert not live._closing.is_set(), 'closed while a turn was still running'
+
+            turns_kept.set()
+            await asyncio.wait_for(live._closing.wait(), WAIT_SECONDS)
+            signal.raise_signal(signal.SIGTERM)
+            await asyncio.sleep(0)
+        assert handled == [signal.SIGTERM, signal.SIGTERM]
+        assert signal.getsignal(signal.SIGTERM) is uvicorns
+
+    before = signal.signal(signal.SIGTERM, uvicorns)
+    try:
+        asyncio.run(run())
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_off_the_main_thread_no_signal_is_listened_to() -> None:
+    """Signals reach only the main thread, so a server in another thread, as in a test, keeps its handlers."""
+    before = signal.getsignal(signal.SIGTERM)
+    seen: list[object] = []
+
+    async def run() -> None:
+        async def after() -> None:
+            pass
+
+        with Live(SimpleNamespace(), SimpleNamespace()).closed_at_the_stop_signal(after=after):  # type: ignore[arg-type]
+            seen.append(signal.getsignal(signal.SIGTERM))
+
+    thread = threading.Thread(target=asyncio.run, args=(run(),))
+    thread.start()
+    thread.join(WAIT_SECONDS)
+    assert seen == [before]
 
 
 def _the_image_arguments() -> list[str]:
@@ -246,9 +307,13 @@ def _the_image_arguments() -> list[str]:
     return arguments
 
 
-def _wait_until_answering(address: str) -> None:
-    deadline = time.monotonic() + WAIT_SECONDS * 4
+def _wait_until_answering(address: str, server: subprocess.Popen[bytes]) -> None:
+    """Until the server answers. On a busy machine its start can take long, so the limit only guards against a hang;
+    a server that has died fails at once."""
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
+        if (code := server.poll()) is not None:
+            raise AssertionError(f'the server stopped before it answered, with exit code {code}')
         with suppress(httpx2.HTTPError):
             if httpx2.get(f'{address}/health').status_code == 200:
                 return
@@ -268,14 +333,13 @@ def test_a_quiet_connection_is_kept_alive_with_a_comment(marcel: AppDriver) -> N
         assert phone.kept_alive >= 2, phone.events
 
 
-def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long(
-    marcel: AppDriver, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long(marcel: AppDriver) -> None:
     live = Live(marcel.conversations, marcel.family, tick=0, keep_alive=15)
-    clock = SimpleNamespace(now=100.0, time=lambda: clock.now)
+    clock = SimpleNamespace(now=100.0)
 
     async def heard() -> list[str]:
-        monkeypatch.setattr(asyncio, 'get_running_loop', lambda: clock)
+        # Only this loop's clock is the test's: the server's loop and the guard keep their own (MAR-301).
+        asyncio.get_running_loop().time = lambda: clock.now
         told = live.stream(FAMILY[0], ANN_TOKEN)
         first = await anext(told)
         clock.now += 15
@@ -283,10 +347,32 @@ def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long
         live.close()
         return [first, second, *[more async for more in told]]
 
-    assert asyncio.run(asyncio.wait_for(heard(), WAIT_SECONDS)) == [
+    assert _on_a_loop_of_its_own(heard) == [
         'event: changed\ndata: {"number": 0}\n\n',
         ': keep-alive\n\n',
     ]
+
+
+def _on_a_loop_of_its_own(run: Callable[[], Coroutine[Any, Any, list[str]]]) -> list[str]:
+    """What `run` gives, run on an event loop of its own in a thread of its own. The guard waits here, on the real
+    clock, whatever that loop's clock says or however it hangs: a run that never ends fails after the patience."""
+    given: list[list[str]] = []
+    failed: list[BaseException] = []
+
+    def on_its_own() -> None:
+        try:
+            given.append(asyncio.run(run()))
+        except BaseException as error:  # handed to the test's own thread
+            failed.append(error)
+
+    # A daemon, so that one that hangs keeps no test process from ending.
+    thread = threading.Thread(target=on_its_own, daemon=True)
+    thread.start()
+    thread.join(PATIENCE)
+    assert not thread.is_alive(), f'the run did not end within {PATIENCE} seconds'
+    if failed:
+        raise failed[0]
+    return given[0]
 
 
 def test_a_token_that_is_now_another_members_ends_the_connection(marcel: AppDriver) -> None:

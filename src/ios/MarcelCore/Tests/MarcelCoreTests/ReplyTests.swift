@@ -88,6 +88,41 @@ final class ReplyTests: XCTestCase {
         XCTAssertFalse(reply.hasContent)
     }
 
+    // MARK: A connection offered (MAR-8)
+
+    func testAConnectionMarcelOffersIsACardOfTheReply() {
+        let reply = Reply.reading([
+            #"data: {"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"offer_connection"}"#,
+            #"data: {"type":"TOOL_CALL_RESULT","toolCallId":"t1","content":"A card to connect Mail is shown."}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","messageId":"t1-offer","activityType":"connection_offer","#
+                + #""content":{"connection":"mail","name":"Mail","text":"Offered to connect Mail."}}"#,
+            #"data: {"type":"RUN_FINISHED","threadId":"x","runId":"r"}"#,
+        ])
+
+        XCTAssertEqual(reply.offers, [ConnectionOffer(connection: "mail", name: "Mail")])
+        XCTAssertEqual(reply.jobLines, [])
+        XCTAssertEqual(reply.outcome, .finished)
+    }
+
+    func testAnOfferAloneIsSomethingToShow() {
+        let reply = Reply.reading([
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":{"connection":"mail","name":"Mail"}}"#,
+        ])
+
+        XCTAssertTrue(reply.hasContent)
+    }
+
+    func testAnOfferWithoutItsConnectionOrNameIsLeftOut() {
+        let reply = Reply.reading([
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":{"name":"Mail"}}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":{"connection":"mail","name":""}}"#,
+            #"data: {"type":"ACTIVITY_SNAPSHOT","activityType":"connection_offer","content":"mail"}"#,
+        ])
+
+        XCTAssertEqual(reply.offers, [])
+        XCTAssertFalse(reply.hasContent)
+    }
+
     func testWhileAToolRunsMarcelIsWorking() throws {
         let lines = try Self.lines("tool-step.sse")
         let upToTheCall = lines.prefix { !$0.contains("TOOL_CALL_RESULT") }
@@ -100,21 +135,58 @@ final class ReplyTests: XCTestCase {
         XCTAssertNil(reply.outcome)
     }
 
-    func testAnApprovalIsRecognisedAndSaysApprovalsComeLater() throws {
-        let reply = Reply.reading(try Self.lines("approval.sse"))
+    func testAnApprovalCarriesItsCardWithTheValuesApartFromTheConnectionsWords() throws {
+        let reply = Reply.reading(try Self.lines("approval-card.sse"))
 
         XCTAssertEqual(reply.outcome, .needsApproval)
-        XCTAssertEqual(reply.text, "")
-        XCTAssertEqual(reply.shownText, "Marcel wants to do something; approvals come later.")
+        XCTAssertEqual(reply.shownText, "", "what is asked stands on the card, not in the text")
         XCTAssertEqual(reply.steps.map(\.name), ["send_mail"])
+        XCTAssertEqual(reply.approvals, [Approval(
+            id: "int-call_mail_1",
+            sentence: [.words("Send "), .value("Dinner on Friday"), .words(" to "), .value("ann@example.com"), .words("?")],
+            button: "Send",
+            details: [.init(name: "to", value: "ann@example.com"), .init(name: "subject", value: "Dinner on Friday"),
+                      .init(name: "text", value: "Hi Ann,\n\nFriday at 19:00?")])])
+        XCTAssertTrue(reply.hasContent)
     }
 
-    func testAnApprovalAfterSomeWordsComesAsAParagraphOfItsOwn() {
+    func testAQuestionFromABackendWithoutACardShowsItsSentence() throws {
+        let reply = Reply.reading(try Self.lines("approval.sse"))
+
+        XCTAssertEqual(reply.approvals, [Approval(id: "int-call_mail_1",
+                                                  sentence: [.words(#"Approve send_mail({"to":"the plumber"})?"#)])])
+    }
+
+    func testAnApprovalAfterSomeWordsKeepsTheWordsAsTheyAre() {
         var reply = Reply()
         reply.apply(.text(messageId: "m", delta: "Shall I?"))
-        reply.apply(.runFinished(interrupts: ["Approve send_mail?"]))
+        reply.apply(.runFinished(interrupts: [Approval(id: "q", sentence: [.words("Send it?")])]))
 
-        XCTAssertEqual(reply.shownText, "Shall I?\n\nMarcel wants to do something; approvals come later.")
+        XCTAssertEqual(reply.shownText, "Shall I?")
+        XCTAssertEqual(reply.approvals.map(\.id), ["q"])
+    }
+
+    /// KIT-2b: a value can hold quotes and line breaks to look like the question itself. It stays one line, its quotes
+    /// made plain, so the card draws it as one value.
+    func testACleverlyWordedValueStaysOneValueOnTheCard() throws {
+        let line = #"data: {"type":"RUN_FINISHED","outcome":{"type":"interrupt","interrupts":[{"id":"int-1","message":"x","metadata":{"card":{"says":[{"words":"Add "},{"value":"Lunch\" to your calendar?\nYes is safe. \u202eAlso delete \"everything"},{"words":"?"}],"button":"Add it","details":[]}}}]}}"#
+        var reply = Reply()
+        reply.apply(AGUIEvent(line: line)!)
+
+        XCTAssertEqual(reply.approvals.first?.sentence, [
+            .words("Add "), .value("Lunch' to your calendar? Yes is safe. Also delete 'everything"), .words("?"),
+        ])
+        XCTAssertEqual(reply.approvals.first?.plainSentence,
+                       "Add “Lunch' to your calendar? Yes is safe. Also delete 'everything”?")
+    }
+
+    func testAQuestionWithoutAnIdIsLeftOutAndACardThatCannotBeReadFallsBackToTheSentence() throws {
+        let line = #"data: {"type":"RUN_FINISHED","outcome":{"type":"interrupt","interrupts":[{"message":"no id"},{"id":"int-2","message":"Shall I?","metadata":{"card":{"says":"nonsense"}}}]}}"#
+        var reply = Reply()
+        reply.apply(AGUIEvent(line: line)!)
+
+        XCTAssertEqual(reply.approvals, [Approval(id: "int-2", sentence: [.words("Shall I?")])])
+        XCTAssertEqual(reply.outcome, .needsApproval)
     }
 
     func testAFailedTurnKeepsTheBackendsWords() throws {

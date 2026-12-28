@@ -15,7 +15,7 @@ from pathlib import Path
 
 from factory import image
 from factory.land import MAIN, _landing_folder, _one_at_a_time, _try_git, home_of, newest
-from factory.prove import read_proven
+from factory.prove import UnreadableProofsError, read_proven, remember
 
 _COMMIT = re.compile(r'[0-9a-f]{7,40}')
 
@@ -23,6 +23,10 @@ _COMMIT = re.compile(r'[0-9a-f]{7,40}')
 def promote(start: Path, asked: str | None = None) -> int:
     home = home_of(start)
     with _one_at_a_time(home):
+        try:
+            remember(home)
+        except UnreadableProofsError as error:
+            print(f'{error} make deploy-prod will refuse every version until it is repaired.')  # noqa: T201
         tree = _landing_folder(home)
         record = read_proven(home)
         if record is None:

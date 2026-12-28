@@ -16,7 +16,8 @@ import pytest
 
 from factory import deploy_dev, deploy_prod, deploying, marcel_test
 from factory.deploying import DeployError, health, one_at_a_time, run
-from factory.prove import _write_proven, all_proven
+from factory.prove import PROVEN, _write_proven, all_proven, proofs_file, remember, repository_of
+from factory.prove import prove as run_prove
 from marcel_agent.config import Settings
 from marcel_agent.family import FamilyFile
 from tests.support.stand_in_docker import StandInDocker
@@ -337,6 +338,15 @@ def test_a_cause_outside_the_change_asks_for_another_try(
 # make deploy-prod and make rollback
 
 
+def another_copy(folder: Path, origin: str = 'origin.git') -> Path:
+    """Another copy of a repository on this computer, as the one Kairos lands and proves in. Gives its git folder."""
+    copy = folder / f'kairos-{origin}'
+    if not (folder / origin).exists():
+        git(folder, 'init', '--bare', '-b', 'main', str(folder / origin))
+    git(folder, 'clone', '-q', str(folder / origin), str(copy))
+    return copy / '.git'
+
+
 class Family:
     """The live Marcel of a family, first with an image built by hand, as it was before OPS-6."""
 
@@ -346,13 +356,19 @@ class Family:
         live = docker.container(image, repo.old, '127.0.0.1:7420:7420', folder=str(repo.folder))
         live['Config']['Env'] = ['PATH=/bin', f'MARCEL_COMMIT={repo.old}', 'ANTHROPIC_API_KEY=a $key', 'OLD=1']
         docker.containers['marcel-agent'] = live
+        self.kairos = another_copy(repo.folder.parent)
 
-    def proven(self, commit: str) -> str:
-        """As `make prove` and `make promote` leave it: proven, on main, and with an image."""
-        _write_proven(self.repo.folder / '.git', commit, [])
+    def built(self, commit: str) -> str:
+        """As `make promote` leaves it: on main, and with an image."""
         self.docker.add_image(f'marcel-agent:{commit[:8]}', commit)
         self.docker.images['marcel-agent:main'] = self.docker.images[f'marcel-agent:{commit[:8]}']
         return commit
+
+    def proven(self, commit: str) -> str:
+        """As `make prove` and `make promote` leave it: proven in the copy Kairos proves in, not in the folder the
+        live Marcel is started from, on main, and with an image."""
+        _write_proven(self.kairos, commit, [])
+        return self.built(commit)
 
     def new(self, path: str = 'src/agent/code.py', text: str = 'more\n') -> str:
         return self.proven(self.repo.commit(path, text))
@@ -461,7 +477,7 @@ def test_what_is_live_but_does_not_answer_is_started_again(family: Family) -> No
 def test_a_main_with_only_words_changed_has_the_image_of_the_same_code(family: Family) -> None:
     code = family.new()
     words = family.repo.commit('docs/guide.md')
-    _write_proven(family.repo.folder / '.git', words, [])
+    _write_proven(family.kairos, words, [])
 
     assert family.deploy() == 0
     assert family.live == code
@@ -494,7 +510,7 @@ def test_any_other_commit_is_refused(family: Family, capsys: pytest.CaptureFixtu
         case 'an option':
             words = ('--', '--all')
         case 'no image':
-            _write_proven(folder / '.git', family.repo.commit('src/agent/code.py'), [])
+            _write_proven(family.kairos, family.repo.commit('src/agent/code.py'), [])
         case _:
             words = (family.proven(family.repo.old),)
 
@@ -510,6 +526,89 @@ def test_an_earlier_proven_commit_can_go_live_too(family: Family) -> None:
 
     assert family.deploy(earlier[:8]) == 0
     assert family.live == earlier
+
+
+@pytest.mark.parametrize('proof', ['by make prove', 'as before MAR-337'])
+def test_a_commit_proven_in_another_copy_on_this_computer_goes_live(family: Family, proof: str) -> None:
+    commit = family.built(family.repo.commit('src/agent/code.py'))
+    assert family.deploy() == 1
+    if proof == 'by make prove':
+        _write_proven(family.kairos, commit, [])
+    else:
+        # Written in that copy's own git folder only, as `make prove` did before MAR-337. Any later run of
+        # `make prove` there, also one with nothing to prove, makes it count.
+        record = {'commit': commit, 'proved': 'x', 'planted_in': [], 'earlier': []}
+        (family.kairos / PROVEN).write_text(json.dumps(record))
+        assert family.deploy() == 1
+        assert run_prove(family.kairos.parent) == 0
+
+    assert family.deploy() == 0
+    assert family.live == commit
+    assert not (family.repo.folder / '.git' / PROVEN).exists()
+
+
+@pytest.mark.parametrize('why', ['never proven', 'another repository', 'unreadable', 'not a record'])
+def test_a_commit_not_proven_for_this_repository_on_this_computer_is_refused(
+    family: Family, tmp_path: Path, capsys: pytest.CaptureFixture[str], why: str
+) -> None:
+    family.new()
+    commit = family.built(family.repo.commit('src/agent/code.py'))
+    says = 'did not pass `make prove` for this repository on this computer'
+    match why:
+        case 'another repository':
+            _write_proven(another_copy(tmp_path, 'other.git'), commit, [])
+        case 'unreadable':
+            _write_proven(family.kairos, commit, [])
+            proofs_file().write_text('{not json')
+            says = 'cannot be read'
+        case 'not a record':
+            _write_proven(family.kairos, commit, [])
+            proofs_file().write_text('[]')
+            says = 'is not one'
+
+    assert family.deploy(commit[:8]) == 1
+    assert says in capsys.readouterr().err
+    assert family.live == family.repo.old
+    assert not family.docker.did(' up ')
+
+
+def test_a_record_that_cannot_be_read_is_not_written_over_and_nothing_is_proven(
+    family: Family, capsys: pytest.CaptureFixture[str]
+) -> None:
+    proofs_file().write_text('{not json')
+
+    assert run_prove(family.kairos.parent) == 1
+    assert 'cannot be read' in capsys.readouterr().out
+    assert proofs_file().read_text() == '{not json'
+
+
+@pytest.mark.parametrize(
+    ('address', 'name'),
+    [
+        ('git@github.com:Ann/Marcel.git', 'github.com/ann/marcel'),
+        ('https://ann:token@github.com/ann/marcel.git', 'github.com/ann/marcel'),
+        ('https://github.com/ann/marcel/', 'github.com/ann/marcel'),
+        ('ssh://git@github.com/ann/marcel', 'github.com/ann/marcel'),
+        ('/srv/git/marcel.git', '/srv/git/marcel'),
+    ],
+)
+def test_a_repository_is_named_by_its_origin_however_it_is_reached(tmp_path: Path, address: str, name: str) -> None:
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', address)
+    assert repository_of(tmp_path / '.git') == name
+
+
+def test_a_copy_without_an_origin_is_a_repository_of_its_own(tmp_path: Path) -> None:
+    git(tmp_path, 'init', '-q')
+    assert repository_of(tmp_path / '.git') == str((tmp_path / '.git').resolve())
+
+
+def test_the_record_of_proofs_is_in_the_home_folder_unless_named(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    monkeypatch.delenv('MARCEL_PROOFS')
+    monkeypatch.delenv('XDG_STATE_HOME', raising=False)
+    assert proofs_file() == home / '.local/state/marcel/proofs.json'
+    monkeypatch.setenv('XDG_STATE_HOME', '/state')
+    assert proofs_file() == Path('/state/marcel/proofs.json')
 
 
 def test_a_version_that_does_not_start_goes_back_by_itself(family: Family, capsys: pytest.CaptureFixture[str]) -> None:
@@ -759,6 +858,24 @@ def test_every_commit_that_was_ever_proven_is_kept(tmp_path: Path) -> None:
     _write_proven(tmp_path, 'b', [])
     _write_proven(tmp_path, 'c', [])
     assert all_proven(tmp_path) == ['c', 'b', 'a']
+
+
+def test_the_record_of_the_computer_keeps_each_proof_and_each_copy_once(tmp_path: Path) -> None:
+    kairos = another_copy(tmp_path)
+    (kairos / PROVEN).write_text(json.dumps({'commit': 'a', 'earlier': ['z']}))
+    remember(kairos)
+    _write_proven(kairos, 'b', [])
+    _write_proven(kairos, 'c', [])
+    remember(kairos)
+    live = tmp_path / 'live'
+    git(tmp_path, 'clone', '-q', str(tmp_path / 'origin.git'), str(live))
+
+    assert all_proven(live / '.git') == ['c', 'b', 'a', 'z']
+    record = json.loads(proofs_file().read_text())
+    assert record == {
+        'repositories': {repository_of(kairos): {'commits': ['c', 'b', 'a', 'z'], 'copies': [str(kairos)]}}
+    }
+    assert [file.name for file in proofs_file().parent.iterdir()] == [proofs_file().name]
 
 
 def test_the_changes_to_the_data_are_one_line_each() -> None:

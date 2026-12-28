@@ -3,6 +3,7 @@ import MarcelCore
 import MarcelWelcome
 import PixelKit
 import SwiftUI
+import UIKit
 
 /// The welcome screen until the phone is paired, then "Create your Marcel" for a member who has no avatar yet, then the
 /// conversation. No tab bar. While paired, the Face ID lock
@@ -73,7 +74,7 @@ struct RootView: View {
         // iOS's question about notifications comes after the first message Marcel answers, and holds nothing up
         // (MAR-208).
         if let push = start.push, let notifications {
-            notifications.use(push(member.backend))
+            notifications.use(push(member.backend), standIn: start.pushAddress)
             chat.ask(notifications)
         }
     }

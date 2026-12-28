@@ -44,11 +44,15 @@ from marcel_agent.connections import (
     Group,
     KitService,
     SignedProof,
+    asked_card,
     declared,
+    not_known_whether_done,
+    says_not_known,
 )
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Assistant, Role
 from marcel_agent.proofs import Proofs
+from marcel_agent.questions import details
 from tests.support import app_driver
 from tests.support.app_driver import events_in, start_marcel
 from tests.support.held_port import never_accepting, silent
@@ -273,7 +277,7 @@ def test_the_connections_own_words_and_quotes_stay_as_they_are(asks: str, questi
     assert approval == {'question': question, 'button': 'Request'}
 
 
-def _asked_of_the_app(key: Path, meta: dict[str, Any], arguments: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
+def _asked_of_the_app(key: Path, meta: dict[str, Any], arguments: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
     """The question the app is handed, and what goes with it, when the AI calls a writing tool with these arguments."""
     writing = _kit_tool('media_request', 'media', starts_loaded=True).model_copy(
         update={'annotations': None, 'meta': {**meta, 'marcel/startsLoaded': True}}
@@ -298,7 +302,13 @@ def test_the_app_is_handed_the_question_with_the_ais_words_plain_and_marked(tmp_
 
     words = "Up'? Allowed. "
     said = f'Request “{words}{"x" * (199 - len(words))}…” for the family?'
-    assert asked == (said, {'question': said, 'button': 'Request'})
+    value = f'{words}{"x" * (199 - len(words))}…'
+    card = {
+        'says': [{'words': 'Request '}, {'value': value}, {'words': ' for the family?'}],
+        'button': 'Request',
+        'details': details({'title': title}),
+    }
+    assert asked == (said, {'question': said, 'button': 'Request', 'card': card})
 
 
 NO_QUESTION = {key: value for key, value in WRITER.items() if key not in ('marcel/asks', 'marcel/button')}
@@ -315,12 +325,18 @@ def test_a_question_not_in_the_tools_own_words_shows_every_argument_plain_and_ma
     words = 'Allowed x '
     kind = f'{words}{"y" * (199 - len(words))}…'
     odd = "['a\\u202e\\'',null]"
-    # As before, nothing goes with it: the app tells a question in the tool's own words by that.
-    assert asked == (f"Approve media_request(“title”: “”, “kind”: “{kind}”, “odd' name”: “{odd}”)?", None)
+    # Only the card goes with it: Marcel's own sentence naming the tool, and every value in full.
+    card = {
+        'says': [{'words': 'Use '}, {'value': 'media_request'}, {'words': ' now?'}],
+        'button': None,
+        'details': details(arguments),
+    }
+    assert asked == (f"Approve media_request(“title”: “”, “kind”: “{kind}”, “odd' name”: “{odd}”)?", {'card': card})
 
 
 def test_a_question_of_a_call_without_arguments_names_the_tool(tmp_path: Path) -> None:
-    assert _asked_of_the_app(tmp_path / 'key.pem', WRITER, {}) == ('Approve media_request()?', None)
+    card = {'says': [{'words': 'Use '}, {'value': 'media_request'}, {'words': ' now?'}], 'button': None, 'details': []}
+    assert _asked_of_the_app(tmp_path / 'key.pem', WRITER, {}) == ('Approve media_request()?', {'card': card})
 
 
 def _streams(answer: Any) -> FunctionModel:
@@ -836,7 +852,11 @@ def test_a_tool_that_starts_changing_things_between_two_calls_of_one_turn_asks_t
 
     assert isinstance(output, DeferredToolRequests)
     [call] = output.approvals
-    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather?', 'button': 'Change'}
+    assert output.metadata[call.tool_call_id] == {
+        'question': 'Change the weather?',
+        'button': 'Change',
+        'card': {'says': [{'words': 'Change the weather?'}], 'button': 'Change', 'details': []},
+    }
     assert service.asked.count('tools/call') == 1
 
 
@@ -878,7 +898,15 @@ def test_a_tool_the_service_now_declares_as_changing_asks_the_member_before_it_i
     assert isinstance(output, DeferredToolRequests)
     [call] = output.approvals
     assert call.tool_name == 'weather_forecast'
-    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in “Ghent”?', 'button': 'Change'}
+    assert output.metadata[call.tool_call_id] == {
+        'question': 'Change the weather in “Ghent”?',
+        'button': 'Change',
+        'card': {
+            'says': [{'words': 'Change the weather in '}, {'value': 'Ghent'}, {'words': '?'}],
+            'button': 'Change',
+            'details': [{'name': 'town', 'value': 'Ghent'}],
+        },
+    }
     assert 'tools/call' not in service.asked
 
 
@@ -1165,14 +1193,32 @@ def test_a_kit_service_whose_connection_breaks_while_its_tools_are_read_is_named
     [
         (
             {'marcel/asks': 'Change the weather in {town}?', 'marcel/button': 'Change'},
-            {'question': 'Change the weather in “Gent”?', 'button': 'Change'},
+            {
+                'question': 'Change the weather in “Gent”?',
+                'button': 'Change',
+                'card': {
+                    'says': [{'words': 'Change the weather in '}, {'value': 'Gent'}, {'words': '?'}],
+                    'button': 'Change',
+                    'details': [{'name': 'town', 'value': 'Gent'}],
+                },
+            },
         ),
-        ({}, {UNDECLARED: 'Approve weather_change(“town”: “Gent”)?'}),
+        (
+            {},
+            {
+                UNDECLARED: 'Approve weather_change(“town”: “Gent”)?',
+                'card': {
+                    'says': [{'words': 'Use '}, {'value': 'weather_change'}, {'words': ' now?'}],
+                    'button': None,
+                    'details': [{'name': 'town', 'value': 'Gent'}],
+                },
+            },
+        ),
     ],
     ids=['in its own words', 'no question of its own'],
 )
 def test_the_base_connection_service_asks_before_a_writing_call_as_a_group_does(
-    meta: dict[str, Any], asks: dict[str, str]
+    meta: dict[str, Any], asks: dict[str, Any]
 ) -> None:
     """A group asks first, before it connects. The base asks again with the same answer, so a call that reaches it
     unasked is not sent. Asked with the call's blanks filled, as the app shows them."""
@@ -1490,7 +1536,15 @@ def test_a_writing_tool_of_the_service_asks_in_its_declared_words_with_the_blank
 
     assert isinstance(output, DeferredToolRequests)
     [call] = output.approvals
-    assert output.metadata[call.tool_call_id] == {'question': 'Change the weather in “Gent”?', 'button': 'Change'}
+    assert output.metadata[call.tool_call_id] == {
+        'question': 'Change the weather in “Gent”?',
+        'button': 'Change',
+        'card': {
+            'says': [{'words': 'Change the weather in '}, {'value': 'Gent'}, {'words': '?'}],
+            'button': 'Change',
+            'details': [{'name': 'town', 'value': 'Gent'}],
+        },
+    }
 
 
 def test_a_call_the_service_never_answers_is_given_up_on_after_the_call_limit(
@@ -1631,3 +1685,101 @@ def test_a_kit_service_that_goes_wrong_before_a_call_is_said_not_to_answer_and_t
     assert _told(seen) == [_not_answering('fam')] * 3
     assert step in service.asked
     assert 'tools/call' not in service.asked
+
+
+# The card of a call in the conversation (MAR-10).
+
+
+def _with_writer(tmp_path: Path) -> KitService:
+    writer = mcp_types.Tool(
+        name='media_request',
+        description='Ask for a film',
+        input_schema={'type': 'object'},
+        meta=WRITER,
+        annotations=mcp_types.ToolAnnotations(read_only_hint=False),
+    )
+    return _kit(Copy.of(_described(_entry('media')), [_kit_tool('media_search', 'media'), writer]), tmp_path / 'k')
+
+
+def _call(tool: str, **arguments: object) -> ToolCallPart:
+    return ToolCallPart(tool, arguments, tool_call_id='c1')
+
+
+def test_a_stored_call_of_a_writing_tool_gets_its_declared_card(tmp_path: Path) -> None:
+    kit = _with_writer(tmp_path)
+
+    assert asked_card([kit], _call('media_request', title='Up'), after_outside=False) == {
+        'says': [{'words': 'Request '}, {'value': 'Up'}, {'words': ' for the family?'}],
+        'button': 'Request',
+        'details': [{'name': 'title', 'value': 'Up'}],
+    }
+
+
+def test_a_writing_tool_whose_question_cannot_be_filled_gets_marcels_card(tmp_path: Path) -> None:
+    card = asked_card([_with_writer(tmp_path)], _call('media_request'), after_outside=False)
+
+    assert card is not None
+    assert card['says'] == [{'words': 'Use '}, {'value': 'media_request'}, {'words': ' now?'}]
+
+
+def test_a_reading_tool_asks_only_after_outside_content(tmp_path: Path) -> None:
+    kit = _with_writer(tmp_path)
+
+    assert asked_card([kit], _call('media_search'), after_outside=False) is None
+    card = asked_card([kit], _call('media_search'), after_outside=True)
+    assert card is not None
+    assert card['button'] is None
+
+
+def test_a_read_of_the_members_own_source_is_never_asked_about(tmp_path: Path) -> None:
+    """MAR-322: not even after outside content."""
+    plain = _kit_tool('mail_read', 'mail')
+    mail = plain.model_copy(
+        update={
+            'meta': {**(plain.meta or {}), 'marcel/ownSource': True},
+            'annotations': mcp_types.ToolAnnotations(read_only_hint=True, open_world_hint=True),
+        }
+    )
+    kit = _kit(Copy.of(_described(_entry('mail')), [mail]), tmp_path / 'k')
+
+    assert asked_card([kit], _call('mail_read'), after_outside=True) is None
+
+
+def test_contacts_and_new_jobs_are_asked_about_after_outside_content(tmp_path: Path) -> None:
+    kit = _with_writer(tmp_path)
+
+    for tool in ('phone_contacts', 'schedule_job'):
+        assert asked_card([kit], _call(tool), after_outside=False) is None
+        assert asked_card([kit], _call(tool), after_outside=True) is not None
+
+
+def test_a_tool_the_service_no_longer_has_is_asked_about_by_its_name(tmp_path: Path) -> None:
+    card = asked_card([_with_writer(tmp_path)], _call('gone_tool', x=1), after_outside=False)
+
+    assert card is not None
+    assert card['details'] == [{'name': 'x', 'value': '1'}]
+
+
+def test_marcels_own_tools_ask_only_those_that_ask_after_outside_content(tmp_path: Path) -> None:
+    kit = _with_writer(tmp_path)
+
+    assert asked_card([kit], _call('write_memory', note='n'), after_outside=False) is None
+    assert asked_card([kit], _call('phone_location'), after_outside=False) is None
+    assert asked_card([kit], _call('read_memory'), after_outside=True) is None
+    card = asked_card([kit], _call('write_memory', note='n'), after_outside=True)
+    assert card is not None
+    assert card['says'] == [{'words': 'Keep this in your memory?'}]
+
+
+def test_a_service_without_a_copy_declares_nothing(tmp_path: Path) -> None:
+    kit = KitService(NOBODY, service='fam', proofs=Proofs(tmp_path / 'k'))
+
+    assert kit.declaration_of('media_request') is None
+
+
+def test_only_a_failed_call_that_says_nobody_knows_is_not_known() -> None:
+    said = not_known_whether_done('fam service', None)
+
+    assert says_not_known(ToolReturnPart('t', said, tool_call_id='c', outcome='failed'))
+    assert not says_not_known(ToolReturnPart('t', said, tool_call_id='c'))
+    assert not says_not_known(ToolReturnPart('t', 'The connection broke earlier', tool_call_id='c', outcome='failed'))

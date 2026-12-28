@@ -184,6 +184,34 @@ final class KeptConversationTests: XCTestCase {
         XCTAssertFalse(server.requests.contains("before 5"), "what the phone still had is not asked again")
     }
 
+    func testWhenTheQuestionForChangesFailsTheNewestPageIsShownAndTheCopyFilledAgain() async throws {
+        server.say(1...6)
+        try await loaded(opened())
+        server.say(7...8)
+        server.replace(from: "5", with: ["5b", "6b", "7b", "8b"])
+        server.changesFail = .unreachable
+
+        let phone = opened()
+        let now = try await phone.conversation()
+
+        XCTAssertEqual(now.messages.map(\.id), ["6b", "7b", "8b"], "what did arrive is shown")
+        await phone.filled()
+        let ids = try await onThePhone()
+        XCTAssertEqual(ids, ["1", "2", "3", "4", "5b", "6b", "7b", "8b"], "nothing of the old copy is left")
+    }
+
+    func testWhenThePhoneIsSignedOutTheLoadStillFails() async throws {
+        server.say(1...6)
+        try await loaded(opened())
+        server.say(7...8)
+        server.changesFail = .signedOut
+
+        do {
+            _ = try await opened().conversation()
+            XCTFail("the app is told the phone is signed out")
+        } catch { XCTAssertEqual(error as? TransportError, .signedOut) }
+    }
+
     func testAnAnswerTriedAgainOnTheServerReplacesTheOldOne() async throws {
         server.say(1...6)
         try await loaded(opened())
@@ -332,7 +360,7 @@ final class KeptConversationTests: XCTestCase {
 }
 
 /// A pretend home server with one conversation: pages, change numbers and a restore, as marcel-agent gives them.
-private final class PagingServer: ConversationServer, @unchecked Sendable {
+final class PagingServer: ConversationServer, @unchecked Sendable {
     private struct Change { var add: Bool; var ids: [String]; var entry: String }
 
     private let lock = NSRecursiveLock()
@@ -345,6 +373,10 @@ private final class PagingServer: ConversationServer, @unchecked Sendable {
     var pagesBeforeItBreaks: Int?
     var waiting: WaitingForThePhone?
     var saysWhenSent: ClosedRange<Int>?
+    /// The text of each message said from now on.
+    var text: (String) -> String = { "Text \($0)" }
+    /// The question for what changed fails with this.
+    var changesFail: TransportError?
 
     init(pageSize: Int) { self.pageSize = pageSize }
 
@@ -352,7 +384,7 @@ private final class PagingServer: ConversationServer, @unchecked Sendable {
     func forgetRequests() { lock.withLock { asked = [] } }
 
     private func row(_ id: String) -> ChatMessage {
-        ChatMessage(id: id, author: .marcel, text: "Text \(id)", time: Date(timeIntervalSince1970: 1_234.5),
+        ChatMessage(id: id, author: .marcel, text: text(id), time: Date(timeIntervalSince1970: 1_234.5),
                     work: Work(steps: ["weather"], started: Date(timeIntervalSince1970: 1_230)), jobLines: ["Job \(id)"])
     }
 
@@ -420,6 +452,7 @@ private final class PagingServer: ConversationServer, @unchecked Sendable {
 
     func changes(after mark: ConversationMark) async throws -> ConversationChanges {
         try ask("after \(mark.number) \(mark.entry ?? "-")")
+        if let changesFail { throw changesFail }
         return lock.withLock {
             guard mark.number == 0 || (mark.number <= log.count && log[mark.number - 1].entry == mark.entry) else {
                 return ConversationChanges(fits: false)

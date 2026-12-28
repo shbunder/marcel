@@ -147,14 +147,157 @@ final class ChatModelTests: XCTestCase {
         XCTAssertEqual(model.messages[1].jobLines, ["Job added: every Monday at 08:00. Put the bins out."])
     }
 
-    func testAnApprovalIsShownAsTheSentenceThatStandsInForIt() async {
+    func testAConnectionMarcelOffersIsItsCardUnderWhatMarcelSaid() async {
+        let turn = await send("Read my mail")
+        let mail = ConnectionOffer(connection: "mail", name: "Mail")
+
+        transport.useTool("offer_connection")
+        transport.toolDone("offer_connection")
+        transport.offer(mail)
+        await until("the card shows") { model.messages.count == 2 && !model.messages[1].offers.isEmpty }
+        transport.say("Connect Mail on the card, then ask me again.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(model.messages[1].text, "Connect Mail on the card, then ask me again.")
+        XCTAssertEqual(model.messages[1].offers, [mail])
+        XCTAssertEqual(model.status, .here)
+    }
+
+    func testAnApprovalIsShownAsItsCardUnderWhatMarcelSaid() async {
         let turn = await send("Mail the plumber")
+        transport.say("Here it is.")
         transport.useTool("send_mail")
         transport.askApproval()
         await turn?.value
 
-        XCTAssertEqual(model.messages.last?.text, "Marcel wants to do something; approvals come later.")
+        XCTAssertEqual(model.messages.last?.text, "Here it is.")
+        XCTAssertEqual(model.messages.last?.approvals, [HandTransport.mailCard])
         XCTAssertEqual(model.status, .here)
+    }
+
+    // MARK: Answering a question (MAR-10)
+
+    /// The conversation with an open card, as the backend gives it after a restart.
+    private func withAnOpenQuestion() async {
+        transport.conversationIs([
+            ChatMessage(id: "a", author: .member, text: "Mail Ann"),
+            ChatMessage(id: "b.0", author: .marcel, text: "Here it is.", approvals: [HandTransport.mailCard]),
+        ])
+        await model.reload()
+    }
+
+    func testAnOpenQuestionLoadedFromTheBackendIsAnOpenCard() async {
+        await withAnOpenQuestion()
+
+        XCTAssertEqual(model.messages.last?.approvals.first?.isOpen, true)
+        XCTAssertTrue(model.canAnswer)
+    }
+
+    func testYesIsSentOnceAndTheCardShowsItWithoutButtons() async {
+        await withAnOpenQuestion()
+
+        let turn = model.answer("int-send_mail", yes: true)
+        XCTAssertNotNil(turn)
+        XCTAssertEqual(model.answeringQuestion, "int-send_mail")
+        XCTAssertFalse(model.canAnswer)
+        // A second tap while the first is on its way sends nothing.
+        XCTAssertNil(model.answer("int-send_mail", yes: true))
+        XCTAssertNil(model.answer("int-send_mail", yes: false))
+        await until("the answer was sent") { self.transport.answers.count == 1 }
+        transport.start()
+        await until("the card is answered") { self.model.messages.first { $0.id == "b.0" }?.approvals.first?.answer == .yes }
+        transport.say("Sent.")
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(transport.answers.map(\.question), ["int-send_mail"])
+        XCTAssertEqual(transport.answers.map(\.yes), [true])
+        XCTAssertNil(model.answeringQuestion)
+        XCTAssertEqual(model.status, .here)
+        XCTAssertGreaterThanOrEqual(transport.conversationLoads, 2, "loaded again, to show what the backend did")
+    }
+
+    func testNoIsSentAndMarcelsAnswerOnItShows() async {
+        await withAnOpenQuestion()
+        transport.conversationIs([])
+        // The load after the turn keeps what is shown when it gives nothing new; here it is held off to look first.
+        let turn = model.answer("int-send_mail", yes: false)
+        await until("the answer was sent") { self.transport.answers.count == 1 }
+        transport.start()
+        transport.say("All right, I will not send it.")
+        await until("Marcel answers") { self.model.messages.contains { $0.text == "All right, I will not send it." } }
+        XCTAssertEqual(model.messages.first { $0.id == "b.0" }?.approvals.first?.answer, .no)
+        transport.finish()
+        await turn?.value
+
+        XCTAssertEqual(transport.answers.map(\.yes), [false])
+    }
+
+    func testAQuestionThatIsNotOpenIsNotAnswered() async {
+        transport.conversationIs([
+            ChatMessage(id: "b.0", author: .marcel, text: "Done.",
+                        approvals: [Approval(id: "int-x", sentence: [.words("Send it?")], answer: .yes)]),
+        ])
+        await model.reload()
+
+        XCTAssertNil(model.answer("int-x", yes: true))
+        XCTAssertNil(model.answer("int-unknown", yes: true))
+        XCTAssertTrue(transport.answers.isEmpty)
+    }
+
+    /// The card as the backend gives it once it has this answer.
+    private func theCard(answered answer: Approval.Answer) -> Approval {
+        var card = HandTransport.mailCard
+        card.answer = answer
+        return card
+    }
+
+    func testAnAnswerTheBackendHadBeforeLoadsTheConversationAndIsNotSentAgain() async {
+        await withAnOpenQuestion()
+        // Answered on another phone meanwhile: the backend refuses the second answer, and its copy shows the first.
+        transport.conversationIs([
+            ChatMessage(id: "a", author: .member, text: "Mail Ann"),
+            ChatMessage(id: "b.0", author: .marcel, text: "Here it is.", approvals: [theCard(answered: .yes)]),
+        ])
+
+        let turn = model.answer("int-send_mail", yes: true)
+        await until("the answer was sent") { self.transport.answers.count == 1 }
+        transport.breakOff(TransportError.busy)
+        await turn?.value
+
+        XCTAssertEqual(transport.answers.count, 1)
+        XCTAssertGreaterThanOrEqual(transport.conversationLoads, 2)
+        XCTAssertEqual(model.messages.first { $0.id == "b.0" }?.approvals.first?.answer, .yes)
+        XCTAssertNil(model.answer("int-send_mail", yes: true), "the card shows the answer, with no buttons")
+        XCTAssertTrue(model.canAnswer)
+    }
+
+    func testAYesWhoseTurnFailedSaysWhyAndTheCardThatItIsNotKnownWhetherItWasDone() async {
+        await withAnOpenQuestion()
+        let sentence = "Something went wrong. What you said yes to may have been done, and it will not be done again."
+        // The backend keeps nothing of a failed turn (ADR-015); its card says it is not known whether it was done.
+        transport.conversationIs([
+            ChatMessage(id: "a", author: .member, text: "Mail Ann"),
+            ChatMessage(id: "b.0", author: .marcel, text: "Here it is.", approvals: [theCard(answered: .notKnown)]),
+        ])
+        let arrives = slowLoad()
+
+        let turn = model.answer("int-send_mail", yes: true)
+        await until("the answer was sent") { self.transport.answers.count == 1 }
+        transport.start()
+        transport.fail(sentence)
+        await until("the load after the turn is asked") { self.transport.conversationLoads == 2 }
+        // Until the backend's copy is in, the sentence stands under the card.
+        XCTAssertTrue(model.messages.contains { $0.text == sentence })
+        XCTAssertEqual(model.status, .problem)
+        transport.whileLoading = nil
+        arrives()
+        await turn?.value
+
+        XCTAssertEqual(model.messages.first { $0.id == "b.0" }?.approvals.first?.answer, .notKnown)
+        XCTAssertNil(model.answer("int-send_mail", yes: true), "not done again")
+        XCTAssertEqual(transport.answers.count, 1)
     }
 
     // MARK: One reply at a time
@@ -230,6 +373,66 @@ final class ChatModelTests: XCTestCase {
         XCTAssertNil(model.stop())
         XCTAssertEqual(transport.stops, 0)
         XCTAssertEqual(model.messages.map(\.stopped), [false, false])
+    }
+
+    // MARK: Stopping and cards together (MAR-259 with MAR-10)
+
+    func testStoppingTheReplyToAYesKeepsTheCardAnsweredAndSendsTheYesNoMore() async {
+        await withAnOpenQuestion()
+        // As the backend gives it after the stop: the card answered yes, and what was written of the reply, stopped.
+        let answered = Approval(id: "int-send_mail", sentence: HandTransport.mailCard.sentence, button: "Send",
+                                details: HandTransport.mailCard.details, answer: .yes)
+        transport.conversationIs([
+            ChatMessage(id: "a", author: .member, text: "Mail Ann"),
+            ChatMessage(id: "b.0", author: .marcel, text: "Here it is.", approvals: [answered]),
+            ChatMessage(id: "c.0", author: .marcel, text: "Sending ", stopped: true),
+        ])
+        XCTAssertFalse(model.canStop, "an open card is no running reply: there is nothing to stop")
+
+        let turn = model.answer("int-send_mail", yes: true)
+        await until("the yes was sent") { self.transport.answers.count == 1 }
+        transport.start()
+        transport.say("Sending ")
+        await until("the card is answered") { self.model.messages.first { $0.id == "b.0" }?.approvals.first?.answer == .yes }
+        XCTAssertTrue(model.canStop)
+        await model.stop()?.value
+        await turn?.value
+
+        XCTAssertEqual(transport.stops, 1)
+        XCTAssertEqual(model.messages.first { $0.id == "b.0" }?.approvals.first?.answer, .yes)
+        XCTAssertEqual(model.messages.last?.text, "Sending ")
+        XCTAssertEqual(model.messages.last?.stopped, true)
+        XCTAssertNil(model.answer("int-send_mail", yes: true), "an answered card has no buttons")
+        XCTAssertEqual(transport.answers.count, 1)
+        XCTAssertEqual(model.status, .here)
+        XCTAssertFalse(model.canStop)
+    }
+
+    func testACardAfterAStoppedReplyIsOpenAndAnsweredOnce() async {
+        let first = await send("Tell me a long story")
+        transport.say("Once upon ")
+        await until("the reply shows") { model.messages.count == 2 }
+        await model.stop()?.value
+        await first?.value
+
+        let second = await send("Mail the plumber")
+        transport.say("Here it is.", message: "m2")
+        transport.useTool("send_mail")
+        transport.askApproval()
+        await second?.value
+
+        XCTAssertEqual(model.messages.map(\.stopped), [false, true, false, false])
+        XCTAssertEqual(model.messages.last?.approvals, [HandTransport.mailCard])
+        XCTAssertTrue(model.canAnswer)
+        XCTAssertFalse(model.canStop)
+        let yes = model.answer(HandTransport.mailCard.id, yes: true)
+        XCTAssertNil(model.answer(HandTransport.mailCard.id, yes: true))
+        await until("the yes was sent") { self.transport.answers.count == 1 }
+        transport.start()
+        transport.say("Sent.")
+        transport.finish()
+        await yes?.value
+        XCTAssertEqual(transport.answers.count, 1)
     }
 
     // MARK: A dropped connection

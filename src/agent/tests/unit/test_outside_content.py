@@ -645,6 +645,11 @@ async def test_a_tool_that_asks_by_itself_keeps_its_own_question_and_button_afte
             assert asked.output.metadata[call.tool_call_id] == {
                 'question': 'Change the weather in “Ghent”?',
                 'button': 'Change',
+                'card': {
+                    'says': [{'words': 'Change the weather in '}, {'value': 'Ghent'}, {'words': '?'}],
+                    'button': 'Change',
+                    'details': [{'name': 'town', 'value': 'Ghent'}],
+                },
             }
             assert 'tools/call' not in service.asked
 

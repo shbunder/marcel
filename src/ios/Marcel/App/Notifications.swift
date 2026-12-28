@@ -11,6 +11,8 @@ import UserNotifications
 final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, NotificationQuestion {
     /// Where the address goes once iOS has given it.
     private var push: BackendPush?
+    /// Given instead of Apple's address: a development switch, for a simulator (`AppStart.pushAddress`).
+    private var standIn: Data?
     /// What to do when a notification arrives while the app is open.
     var arrived: (() -> Void)?
 
@@ -30,8 +32,9 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
     }
 
     /// Where the address goes, before the conversation asks (`ChatModel.ask`).
-    func use(_ push: BackendPush) {
+    func use(_ push: BackendPush, standIn: Data? = nil) {
         self.push = push
+        self.standIn = standIn
     }
 
     func answeredBefore() async -> Bool {
@@ -43,6 +46,10 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         guard push != nil else { return }
         let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]))
         guard allowed == true else { return }
+        if let standIn, let push {
+            try? await push.give(standIn, sandbox: Self.sandbox)
+            return
+        }
         UIApplication.shared.registerForRemoteNotifications()
     }
 

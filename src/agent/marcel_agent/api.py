@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import CancellationToken, UsageLimits
-from pydantic_ai.conversation_store import ConversationRecord, ConversationStore
+from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut
 from pydantic_ai.models import Model
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -29,13 +29,15 @@ from marcel_agent.connections import (
     Relayed,
     a_connection_id,
     a_list_and_entry,
+    asked_card,
+    says_not_known,
 )
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
 from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
 from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
-from marcel_agent.family import FamilyFile, Member
+from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.files import folder_of
 from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
@@ -43,11 +45,12 @@ from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.live import Live
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress
+from marcel_agent.questions import Card, asked_in
 from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.stopped import keep_what_was_written
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
-from marcel_agent.turns import SEEN_WITHIN, Turns, cannot_be_stopped
+from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
 
 LARGEST_WORDS = 4 * 1024 * 1024
@@ -92,6 +95,8 @@ class _Latest(TypedDict):
 class _ConversationSoFar(history.SoFar):
     # The member's own assistant as it is now, which the app shows wherever it speaks of it.
     assistant: _AssistantShown
+    # The cards of Marcel's questions among these messages, each with what was answered (MAR-10).
+    questions: list[Card]
     # Where the next older part begins (its `before`), or None when this is the very first message (MAR-107).
     older: str | None
     # The newest page says it (MAR-161); the older pages leave it out.
@@ -127,6 +132,8 @@ class Answering:
     look_at_tasks_every: float | None = field(default=LOOK_EVERY, kw_only=True)
     # How long after a reply's end the app has to say it showed it, before the phone is told (PUSH-3).
     seen_within: float = field(default=SEEN_WITHIN, kw_only=True)
+    # The one line the pairing page shows on how to get the app (MARCEL_GET_THE_APP). Empty: no line.
+    get_the_app: str = field(default='', kw_only=True)
     # How long after a restart the app has to load the line about a turn that was cut off, before the phone is
     # told, and how often what could not be told is tried again; None: not on its own (BE-7).
     cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
@@ -186,19 +193,24 @@ def create_app(
         for service in services:
             await service.refresh()
         await cut_off.start()
-        async with (
-            running_every(runs, answering.run_jobs_every),
-            watching(answering.backups),
-            watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
-            watching(cut_off, answering.look_at_cut_offs_every, at='the turns that were cut off'),
-        ):
-            yield
+
+        async def turns_kept() -> None:
+            await asyncio.gather(main_turns.all_recorded(), cut_off.side_turns.all_recorded())
+
+        with live.closed_at_the_stop_signal(after=turns_kept):
+            async with (
+                running_every(runs, answering.run_jobs_every),
+                watching(answering.backups),
+                watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
+                watching(cut_off, answering.look_at_cut_offs_every, at='the turns that were cut off'),
+            ):
+                yield
         live.close()
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
     app.add_middleware(_SignInBeforeBody, family=family)
-    app.include_router(_without_a_token(family, proofs))
+    app.include_router(_without_a_token(family, proofs, answering.get_the_app))
     app.include_router(_own_assistant(family))
     app.include_router(_introduction(family, conversations, main_turns, services[0] if services else None))
     # Reachable from outside, so a test can wait for a turn the app no longer follows, run due jobs, or
@@ -208,7 +220,7 @@ def create_app(
     app.state.tasks = tasks
     app.state.live = live
     app.state.cut_off = cut_off
-    app.include_router(_conversation(answering, family, conversations, main_turns, cut_off))
+    app.include_router(_conversation(answering, family, conversations, main_turns, cut_off, services))
     app.include_router(_stopping(family, main_turns))
     app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations, cut_off)
@@ -375,7 +387,7 @@ def _took_too_long(_: RunCancelled) -> None:
     )
 
 
-def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
+def _without_a_token(family: FamilyFile, proofs: Proofs, get_the_app: str) -> APIRouter:
     """What answers a caller with no app token: the health check, pairing, and the public key."""
     door = APIRouter()
 
@@ -391,7 +403,7 @@ def _without_a_token(family: FamilyFile, proofs: Proofs) -> APIRouter:
     @door.get('/pair')
     async def pairing_link_in_a_browser() -> HTMLResponse:
         """What a member sees who taps the pairing link instead of pasting it in the app."""
-        return HTMLResponse(pairing_page.PAGE, headers=pairing_page.HEADERS)
+        return HTMLResponse(pairing_page.page(get_the_app), headers=pairing_page.HEADERS)
 
     @door.post('/pair')
     async def pair(request: _PairingRequest) -> dict[str, object]:
@@ -510,12 +522,13 @@ class _Conversation:
         request: Request,
         response: StreamingResponse,
         *,
-        when_unheard: Callable[[], Coroutine[Any, Any, None]] | None = None,
+        when_unheard: Unheard | None = None,
         stop: Callable[[], None] = cannot_be_stopped,
+        phone: str | None = None,
     ) -> Response:
         """Start the turn that `response` would stream, and listen to it. One that was had before is not started
         again (MAR-110): of the latest turn the reply there already is is given, any other is refused. `stop` ends
-        it early (MAR-259)."""
+        it early (MAR-259). `phone`: the token hash of the phone that asks, which has seen the turn before it."""
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
@@ -551,9 +564,10 @@ class _Conversation:
             reply,
             media_type=response.media_type,
             run_id=run.run_id,
-            message_ids=frozenset({*new_ids, *asked}),
             when_unheard=when_unheard,
+            phone=phone,
         )
+        turn.ids |= {*new_ids, *asked}
         turn.stopping = stop
         response.body_iterator = turn.follow()
         return response
@@ -633,10 +647,46 @@ class _PushAddressGiven(BaseModel):
     sandbox: bool
 
 
+@dataclass(frozen=True)
+class _Questions:
+    """Marcel's questions in a member's conversation, as the app draws them (MAR-10)."""
+
+    services: Sequence[KitService]
+    sent_before: SentBefore
+
+    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool, newest: bool) -> list[Card]:
+        """The cards of the questions among these stored messages. On an older page nothing is still open: the member
+        said something after it."""
+
+        def said_yes(question: str) -> bool:
+            try:
+                return self.sent_before.begun(member.id, member.id, {question})
+            except CannotKeepError:
+                # Shown as open; a yes is refused there all the same.
+                return False
+
+        cards = asked_in(
+            [entry.message for entry in entries],
+            card_of=lambda call, after_outside: asked_card(self.services, call, after_outside),
+            said_yes=said_yes,
+            not_known=says_not_known,
+            running=running,
+        )
+        return cards if newest else [{**card, 'answer': card.get('answer') or 'no'} for card in cards]
+
+
+@dataclass(frozen=True)
+class _Pages:
+    """Where the pages of a member's conversation come from, and the questions on them."""
+
+    conversations: MemberConversations
+    questions: _Questions
+
+
 async def _so_far(
     answering: Answering,
-    conversations: MemberConversations,
     cut_off: CutOffTurns,
+    pages: _Pages,
     member: Member,
     *,
     limit: int,
@@ -645,23 +695,24 @@ async def _so_far(
     """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107).
     The newest ends with the lines about turns that were cut off, and counts as shown to the member (BE-7)."""
     if before is not None:
-        return await _earlier_so_far(conversations, member, limit=limit, before=before)
+        return await _earlier_so_far(pages.conversations, pages.questions, member, limit=limit, before=before)
     # Before the conversation, as with a job's note: a line that moves into it meanwhile is then never in neither.
     waiting = cut_off.waiting(member.id)
-    so_far = await _newest_so_far(answering, conversations, cut_off.turns, member, limit=limit)
+    so_far = await _newest_so_far(answering, pages, cut_off.turns, member, limit=limit)
     cut_off.shown(member.id, waiting_too=True)
     return {**so_far, **history.with_waiting_cut_offs(so_far, waiting)}
 
 
 async def _newest_so_far(
     answering: Answering,
-    conversations: MemberConversations,
+    pages: _Pages,
     turns: Turns,
     member: Member,
     *,
     limit: int,
 ) -> _ConversationSoFar:
     """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
+    conversations = pages.conversations
     # Before the conversation: a job's note that moves into it meanwhile is then in one of the two or in
     # both, never in neither (JOB-2b).
     waiting = _waiting(answering.jobs, member)
@@ -676,18 +727,26 @@ async def _newest_so_far(
     )
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
+    asked = pages.questions.among(member, entries, running=running, newest=True)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
-    return {**so_far, 'older': older, 'assistant': _assistant(member), 'latest': _latest_shown(latest)}
+    return {
+        **so_far,
+        'older': older,
+        'assistant': _assistant(member),
+        'questions': asked,
+        'latest': _latest_shown(latest),
+    }
 
 
 async def _earlier_so_far(
-    conversations: MemberConversations, member: Member, *, limit: int, before: str
+    conversations: MemberConversations, questions: _Questions, member: Member, *, limit: int, before: str
 ) -> _ConversationSoFar:
     """The page of messages just before `before`, as `GET /conversation` gives the newest one (MAR-107)."""
     page, older = await conversations_page(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
-    return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member)}
+    asked = questions.among(member, page, running=False, newest=False)
+    return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member), 'questions': asked}
 
 
 def _latest_shown(change: Change | None) -> _Latest:
@@ -743,11 +802,20 @@ def _waiting(jobs: Jobs, member: Member) -> list[Outcome]:
         return []
 
 
-async def _announce(push: Push, conversations: MemberConversations, member: Member) -> None:
-    """A reply that ended while nobody watched. One that waits for the phone or the member's yes says to
-    open the app (PUSH-2): until then nothing goes on."""
+async def _announce(
+    push: Push, conversations: MemberConversations, member: Member, shown_on: frozenset[str] = frozenset()
+) -> None:
+    """A reply that ended while not every phone watched: told on each phone but those it was `shown_on` (MAR-306).
+    One that waits for the phone or the member's yes says to open the app (PUSH-2): until then nothing goes on."""
     waits = await owes_an_answer(conversations, member.id)
-    await push.answered(member, body=GO_ON if waits else ANSWERED)
+    await push.answered(member, body=GO_ON if waits else ANSWERED, not_to=shown_on)
+
+
+def _phone(credentials: HTTPAuthorizationCredentials | None) -> str:
+    """Which phone asks: the hash of its app token, as the family file and the push addresses know it (MAR-306).
+    Only after `_member_for` let the request in."""
+    assert credentials is not None
+    return hash_token(credentials.credentials)
 
 
 def _conversation(
@@ -756,9 +824,11 @@ def _conversation(
     conversations: MemberConversations,
     turns: Turns,
     cut_off: CutOffTurns,
+    services: Sequence[KitService],
 ) -> APIRouter:
     door = APIRouter()
     sent_before = SentBefore(conversations)
+    pages = _Pages(conversations, _Questions(services, sent_before))
 
     def member_for(credentials: HTTPAuthorizationCredentials | None) -> Member:
         return _member_for(family, credentials)
@@ -793,26 +863,31 @@ def _conversation(
             # The request was refused before a turn began; the answer says why.
             return response
         here = _Conversation(member.id, member.id, turns, sent_before, _STILL_ANSWERING, cut_off)
-        # A reply that ends after the app hung up is announced on the phone (PUSH-1).
+        # A reply that ends after the app hung up is announced on the phone, and on each other phone of the member
+        # that did not show it (PUSH-1, MAR-306).
         return await here.answer(
             request,
             response,
-            when_unheard=lambda: _announce(cut_off.push, conversations, member),
+            when_unheard=Unheard(
+                lambda shown_on: _announce(cut_off.push, conversations, member, shown_on),
+                lambda: family.phones_of(member.id),
+            ),
             stop=stopping.cancel,
+            phone=_phone(credentials),
         )
 
     @door.post('/agent/seen', status_code=204)
     async def saw(seen: _Seen, credentials: _Credentials) -> Response:
         """The app has shown the end of the member's turn by this id, so it is not announced (PUSH-3)."""
-        turns.seen(member_for(credentials).id, seen.run_id)
+        turns.seen(member_for(credentials).id, seen.run_id, _phone(credentials))
         return Response(status_code=204)
 
     @door.put('/push', status_code=204)
     async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
-        """Where Apple reaches this member's phone, kept with the phone it came from."""
+        """Where Apple reaches this phone of the member, kept with the phone it came from (MAR-306)."""
         member = member_for(credentials)
         cut_off.push.addresses.keep(
-            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=member.token_sha256
+            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=_phone(credentials)
         )
         return Response(status_code=204)
 
@@ -852,7 +927,7 @@ def _conversation(
             since = await _changes_since(conversations, member, after=after, after_entry=after_entry)
             cut_off.shown(member.id, waiting_too=False)
             return since
-        return await _so_far(answering, conversations, cut_off, member, limit=limit, before=before)
+        return await _so_far(answering, cut_off, pages, member, limit=limit, before=before)
 
     return door
 

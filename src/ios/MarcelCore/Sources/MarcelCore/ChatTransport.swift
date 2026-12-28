@@ -32,6 +32,11 @@ public protocol ChatTransport: Sendable {
         -> AsyncThrowingStream<TurnUpdate, Error>
     /// The bytes of a photo or file the backend keeps, by the address the conversation gave it (MAR-242).
     func attachment(at address: String) async throws -> Data
+    /// Sends the member's yes or no to the question by this id (MAR-10), and follows the turn that carries it out, or
+    /// in which Marcel answers on a no. The backend carries out a yes once, however often it is sent: the same yes again
+    /// gets the turn it started, which throws `notDelivered` here, and an answer to a question answered otherwise before
+    /// throws `busy` or ends the turn as failed. The conversation, loaded after it, shows what was answered.
+    func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
@@ -54,6 +59,12 @@ extension ChatTransport {
     }
 
     public func attachment(at address: String) async throws -> Data { throw TransportError.refused(404) }
+
+    /// A transport without questions has nothing to answer.
+    public func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
     public func held() -> Conversation? { nil }
     public func forget() {}
     public func stopTurn() async {}

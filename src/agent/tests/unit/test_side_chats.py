@@ -328,8 +328,6 @@ def test_a_side_chat_turn_that_takes_too_long_is_ended() -> None:
     # speed decides nothing. Less than the standard limit, so a turn that kept to that one fails.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         side = marcel.start_side_chat('ann')
         assert say_on_the_side_and_hang_up(marcel, side, 'This one never finishes') == 'Heard 1. '
         assert not marcel.model.stopped_mid_reply

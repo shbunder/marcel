@@ -160,6 +160,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_JOB_MODEL` | The model jobs run on: what a member asked Marcel to do later or on a schedule. Empty: `anthropic:claude-sonnet-5-5` when the main model is a Claude model, the main model for any other provider |
 | `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`]. On the home server the image sets it to `/data`, which is `~/.marcel` on the server (`MARCEL_DATA_FOLDER`; see [The data folder](running-on-a-home-server.md#the-data-folder)) |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
+| `MARCEL_GET_THE_APP` | The one line the pairing page shows a member who taps the link in Messages, on how to get the app, for example where to install it. Plain text; the page escapes it. Empty: no such line [none] |
 | `MARCEL_TIMEZONE` | Where the family lives, as a time zone name such as `Europe/Brussels`. Marcel is told the day and the hour in this zone, and can look up the minute with its `current_time` tool [`UTC`] |
 | `MARCEL_MAX_SECONDS_PER_TURN` | A turn still not finished after this many seconds is ended, and the app is told so [`900`] |
 | `MARCEL_BACKUP_DIR` | Where `python -m marcel_agent.backup` puts its dated copies [`backups`] |

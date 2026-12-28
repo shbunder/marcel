@@ -9,7 +9,8 @@ The code is the authority: `src/agent/marcel_agent/api.py` and the tests in `src
 
 Every address below except the four under "Without a token" needs the member's app token. A missing or
 unknown token gets `401`, before anything of the request's body is read. An app token is
-given once, by pairing, and is kept only as a hash on the server.
+given once, by pairing, and is kept only as a hash on the server. Each phone or iPad of a member pairs on its own
+and has its own token; they are all signed in at the same time, and all reach the same conversation.
 
 marcel-agent answers each member from their own conversation, memory and files. The token decides
 whose data is read: a request cannot name another member. The token is sent as `Authorization: Bearer <token>`.
@@ -20,7 +21,7 @@ whose data is read: a request cannot name another member. The token is sent as `
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
 | `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed proofs with |
-| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app |
+| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, and gives the one line `MARCEL_GET_THE_APP` sets on how to get the app |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
 A pairing code is good for 24 hours and works once. It is made by the owner's command (see
@@ -38,7 +39,7 @@ One continuous conversation per member, kept on the server. The phone is shown a
 | `GET /conversation/changes` | A stream of server-sent events that stays open while the app is open. Sends `changed` with `{"number": <the newest change>}` at once, and again each time that number moves. Nothing else is sent: the app then asks `GET /conversation?after=` for what it has not shown. Ends when the app's token is taken back or the server stops |
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
-| `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
+| `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on this phone. The member's other phones that did not say so are told. `204` |
 | `POST /agent/stop` | Stops the member's running turn, and answers `204` once it is over. What Marcel wrote so far is kept, marked as stopped, and the model is asked for nothing more. When no turn runs, nothing happens. Only the member's own turn |
 
 `GET /conversation` answers with:
@@ -48,8 +49,31 @@ One continuous conversation per member, kept on the server. The phone is shown a
 - `running`: `true` while Marcel is still answering. The app then follows the reply with `GET /agent`;
 - `assistant`: the member's assistant as it is now (`name`, `tone`, `avatar`);
 - `older`: where the next older part begins, or `null` when this is the very first message;
+- `questions`: the card of each question Marcel asked among these messages (see "Marcel asks first" below), with
+  its `id` and `answer`: `null` while it is open, `"yes"`, `"no"` (also when the member typed something else instead)
+  or `"not_known"` (a yes whose result nobody knows). On an older page nothing is open;
 - `latest`: the number of the newest change to the conversation and the entry it put in (`{"number": 0,
   "entry": null}` when there has been no change yet).
+
+### Marcel asks first
+
+A turn that needs the member's yes ends with AG-UI's interrupt (`RUN_FINISHED` with `outcome.type` `"interrupt"`).
+Each interrupt's `message` is the question as one sentence; its `metadata.card` is what the app draws (MAR-10):
+
+```json
+{"says": [{"words": "Send "}, {"value": "Dinner"}, {"words": " to "}, {"value": "ann@example.com"}, {"words": "?"}],
+ "button": "Send",
+ "details": [{"name": "to", "value": "ann@example.com"}, {"name": "subject", "value": "Dinner"},
+             {"name": "text", "value": "Hi Ann,\n\nFriday?"}]}
+```
+
+`says` is the connection's own words, with each value the AI chose apart from them, on one line and cut at 200
+characters, so the app can draw it as a value and a cleverly worded one cannot pass for the question. `details` holds
+every value whole (lines kept, cut at 4000 characters). `button` is the connection's word for the yes button, or
+`null`. A question no connection put in words (Marcel's own tools after a mail or a page, SAFE-1) gets Marcel's own
+words. The app answers with `POST /agent` without messages and with `"resume": [{"interruptId": "<id>", "status":
+"resolved", "payload": {"approved": true}}]`. A yes is carried out once: the same yes again gets that turn again,
+replayed, and an answer to a question answered otherwise before is refused (`409`, or an error event).
 
 The changes are numbered in order. An app keeps the number of the last change it has shown, and asks with
 `after` (and `after_entry`, the entry that number put in its copy) for what came after it. That answer is:
@@ -147,10 +171,31 @@ checked first; the service gets a new signed proof for that member, never the ap
 - Any other status from the service, its own `401` included: `503` with a sentence saying the answer
   could not be used. Both are logged, without the body.
 
+### Marcel offers a connection
+
+Where the family has a connection service, Marcel has the tool `offer_connection` (MAR-8). It asks the service's
+`GET /connections` for the member, and offers the connection only when it is listed there as `on`, `off`, `stopped` or
+`waiting-for-owner`. Any other connection, one that is `owner-only` or `not-for-children`, one in a state this
+version does not know, or no answer, is refused: the AI is told so and no card is shown. A job running on its own
+does not have the tool.
+
+An offer comes to the app with the tool's result, as an AG-UI activity, and stays in the conversation the same way
+(an `activity` message in `GET /conversation`):
+
+```json
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "<call id>-offer", "activityType": "connection_offer",
+ "content": {"connection": "mail", "name": "Mail", "text": "Offered to connect Mail."}}
+```
+
+The app draws it as a card that names the connection. Its Connect button opens the app's own sign-in for it (the
+connection screens above), so the card never asks for a password; once the member's list says the connection is
+`on`, the card says so. `text` is for readers that do not know the card, such as the export.
+
 ## Push
 
-`PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives the member's phone address for
-Apple's push service. `204`. The address is kept with the phone it came from.
+`PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives this phone's address for
+Apple's push service. `204`. The address is kept with the phone it came from, by its token: each phone of a member
+has its own, and a reply is announced on each phone that did not show it.
 
 ## Errors
 
