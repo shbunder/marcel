@@ -183,13 +183,18 @@ def create_app(
         for service in services:
             await service.refresh()
         await cut_off.start()
-        async with (
-            running_every(runs, answering.run_jobs_every),
-            watching(answering.backups),
-            watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
-            watching(cut_off, answering.look_at_cut_offs_every, at='the turns that were cut off'),
-        ):
-            yield
+
+        async def turns_kept() -> None:
+            await asyncio.gather(main_turns.all_recorded(), cut_off.side_turns.all_recorded())
+
+        with live.closed_at_the_stop_signal(after=turns_kept):
+            async with (
+                running_every(runs, answering.run_jobs_every),
+                watching(answering.backups),
+                watching(tasks, answering.look_at_tasks_every, at="the connection services' tasks"),
+                watching(cut_off, answering.look_at_cut_offs_every, at='the turns that were cut off'),
+            ):
+                yield
         live.close()
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
