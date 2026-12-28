@@ -1783,3 +1783,51 @@ def test_only_a_failed_call_that_says_nobody_knows_is_not_known() -> None:
     assert says_not_known(ToolReturnPart('t', said, tool_call_id='c', outcome='failed'))
     assert not says_not_known(ToolReturnPart('t', said, tool_call_id='c'))
     assert not says_not_known(ToolReturnPart('t', 'The connection broke earlier', tool_call_id='c', outcome='failed'))
+
+
+# A group whose tools are steps for a helper (MAR-278). What a task does with it is in test_helper_tasks.py.
+
+FOR_A_HELPER = {'tool': 'watch', 'description': 'Watch the sky.', 'how': 'Look up.', 'ends': 'weather_slowly'}
+
+
+def _with_a_helper(url: str, key: Path) -> KitService:
+    kit = _with_weather(url, key, lists_within=AMPLY)
+    kit.copy = Copy.of(_described({**_entry('weather'), 'helper': FOR_A_HELPER}), kit.copy.tools if kit.copy else [])
+    return kit
+
+
+def test_a_helpers_group_is_not_offered_to_the_conversation(tmp_path: Path) -> None:
+    seen = _offered(_with_a_helper(NOBODY, tmp_path / 'key.pem'), 'owner')
+
+    assert not any('weather' in str(shown) for shown in [*seen.offered, *seen.instructions])
+
+
+def test_the_helper_gets_every_step_but_the_one_that_ends_a_task_and_marcel_calls_that(tmp_path: Path) -> None:
+    with listing_service() as service:
+        kit = _with_a_helper(service.url, tmp_path / 'key.pem')
+        [group] = kit.helpers()
+
+        offered: list[str] = []
+
+        def model(_: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            offered.extend(tool.name for tool in info.function_tools)
+            return ModelResponse(parts=[TextPart('ok')])
+
+        helper = Agent(FunctionModel(model), deps_type=MemberDeps, toolsets=[group.steps(_ctx().deps)])
+        helper.run_sync('hello', deps=_ctx().deps)
+
+        assert offered == ['weather_forecast']
+        assert 'tools/call' not in service.asked
+        asyncio.run(group.end(_ctx().deps))
+
+        assert 'tools/call' in service.asked
+
+
+def test_a_service_that_does_not_answer_when_a_task_ends_is_only_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    [group] = _with_a_helper(NOBODY, tmp_path / 'key.pem').helpers()
+
+    asyncio.run(group.end(_ctx().deps))
+
+    assert f'A task could not be ended at {NOBODY}/weather' in caplog.text

@@ -16,13 +16,14 @@ a call of the tool `go_on`, which asks the member first.
 """
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, Literal, Protocol
 
-from pydantic_ai import RunContext, Tool
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai import AgentRunResult, RunContext, Tool
+from pydantic_ai.capabilities import AbstractCapability, WrapRunHandler
 from pydantic_ai.exceptions import SkipModelRequest
 from pydantic_ai.messages import (
     SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
@@ -41,6 +42,10 @@ from marcel_agent.outside import this_turn
 
 GO_ON = 'go_on'
 """The tool with which Marcel asks whether to go on with a message that reached its limit."""
+
+GO_ON_WITH_TASK = 'go_on_with_task'
+"""The tool with which Marcel asks what a helper's task waits for (helper_tasks.py): whether to go on at the task's
+limit, or a step that asks first."""
 
 ASKED = 'This is taking more than usual. Shall I go on?'
 """The question on the card."""
@@ -64,8 +69,8 @@ NOT_FINISHED = (
 Limit = Literal['turn', 'time', 'daily']
 
 _ASKS: dict[Limit, str] = {
-    'turn': 'This is taking more than usual: I have done what I may do for one message at once.',
-    'time': 'This is taking more than usual: I have taken the time I may take for one message at once.',
+    'turn': 'This is taking more than usual: I have done what I may do for one {what} at once.',
+    'time': 'This is taking more than usual: I have taken the time I may take for one {what} at once.',
     'daily': "You have reached today's spending limit, so I stopped here.",
 }
 _JOB: dict[Limit, str] = {
@@ -76,7 +81,7 @@ _JOB: dict[Limit, str] = {
 _KEPT = 'What I found is kept here.'
 _RAISE = 'A parent can raise the limit; then say yes, and I go on.'
 _NO_MORE = (
-    'I stopped here: I have gone on three times for this message, the most I may without a daily limit. '
+    'I stopped here: I have gone on three times for this {what}, the most I may without a daily limit. '
     'Send a new message to go on with it.'
 )
 SAID_NO = 'Then I stop here. What I did so far stays in our conversation.'
@@ -90,6 +95,9 @@ class _Deps(Protocol):
     @property
     def daily_budget_usd(self) -> Decimal | None: ...
 
+    @property
+    def clock(self) -> 'WorkClock': ...
+
 
 def go_on() -> str:
     """Only Marcel's server calls this, to ask the person whether to go on with a message that reached its limit.
@@ -100,6 +108,64 @@ def go_on() -> str:
 def _now() -> float:
     """The event loop's time, by which the turn's time limit is kept too."""
     return asyncio.get_running_loop().time()
+
+
+def _nothing() -> None:
+    """What a clock without an end does at its end."""
+
+
+class WorkClock:
+    """How long has been worked on a message, a job or a helper's task (MAR-278). A message's stands still while a task
+    with a limit of its own runs, or the message would end the task; a task's while the member is asked something.
+
+    `max_seconds`: after so much work `on_end` is called, once, to break off what hangs. Left out, never."""
+
+    def __init__(self, max_seconds: float | None = None, on_end: Callable[[], object] = _nothing) -> None:
+        self.on_end = on_end
+        self.ran_out = False
+        self._max_seconds = max_seconds
+        self._worked = 0.0
+        self._since: float | None = None
+        self._end: asyncio.TimerHandle | None = None
+
+    def elapsed(self) -> float:
+        return self._worked if self._since is None else self._worked + _now() - self._since
+
+    @contextmanager
+    def running(self) -> Generator[None]:
+        """Counts this. Inside a stretch that is counted already, as a helper's in a job, nothing changes."""
+        if self._since is not None:
+            yield
+            return
+        self._go()
+        try:
+            yield
+        finally:
+            self._stand()
+
+    @contextmanager
+    def standing_still(self) -> Generator[None]:
+        """Does not count this, in a stretch that is counted."""
+        self._stand()
+        try:
+            yield
+        finally:
+            self._go()
+
+    def _go(self) -> None:
+        self._since = _now()
+        if self._max_seconds is not None:
+            left = max(0.0, self._max_seconds - self._worked)
+            self._end = asyncio.get_running_loop().call_later(left, self._ended)
+
+    def _stand(self) -> None:
+        self._worked, self._since = self.elapsed(), None
+        if self._end is not None:
+            self._end.cancel()
+
+    def _ended(self) -> None:
+        self.ran_out = True
+        self.on_end()
 
 
 @dataclass(kw_only=True)
@@ -113,18 +179,21 @@ class StopAtTheLimit(AbstractCapability[Any]):
     turn: str
     """The names of the daily budget and of a run's own."""
     max_seconds: float
-    """How long one run may take."""
+    """How long one run may take, by its clock."""
+    what: Literal['message', 'task'] = 'message'
+    """What the limit is of, in the words to the member."""
     # A fixed id: the tool is sent with it, and one that changed per turn would break the prompt cache.
     id: str | None = 'at_the_limit'
-    _started: float = field(default=0.0, init=False)
     _last: float | None = field(default=None, init=False)
     _longest_step: float = field(default=0.0, init=False)
 
     async def for_run(self, ctx: RunContext[Any]) -> 'StopAtTheLimit':
-        """Its own clock for each run: turns of different members run at once."""
-        fresh = replace(self)
-        fresh._started = _now()
-        return fresh
+        """Its own longest step for each run: turns of different members run at once."""
+        return replace(self)
+
+    async def wrap_run(self, ctx: RunContext[Any], *, handler: WrapRunHandler) -> AgentRunResult[Any]:
+        with ctx.deps.clock.running():
+            return await handler()
 
     def get_toolset(self) -> FunctionToolset[Any]:
         return FunctionToolset([Tool(go_on, requires_approval=True)])
@@ -133,7 +202,7 @@ class StopAtTheLimit(AbstractCapability[Any]):
         self, ctx: RunContext[Any], request_context: ModelRequestContext
     ) -> ModelRequestContext:
         turn = this_turn(request_context.messages)
-        time_up = self._time_up()
+        time_up = self._time_up(ctx.deps.clock.elapsed())
         if _said_no(turn[-1]):
             raise SkipModelRequest(_written(SAID_NO, None, ask=False))
         if not any(isinstance(message, ModelResponse) for message in turn):
@@ -142,15 +211,14 @@ class StopAtTheLimit(AbstractCapability[Any]):
         limit = await self._reached(ctx, time_up=time_up)
         if limit is None:
             return request_context
-        raise SkipModelRequest(_stop(ctx.deps, limit, turn))
+        raise SkipModelRequest(_stop(ctx.deps, limit, turn, self.what))
 
-    def _time_up(self) -> bool:
+    def _time_up(self, now: float) -> bool:
         """Whether a step as long as the longest so far would end after the run's time."""
-        now = _now()
         if self._last is not None:
             self._longest_step = max(self._longest_step, now - self._last)
         self._last = now
-        return now - self._started + self._longest_step > self.max_seconds
+        return now + self._longest_step > self.max_seconds
 
     async def _reached(self, ctx: RunContext[Any], *, time_up: bool) -> Limit | None:
         spent = {status.budget.name for status in await self.limits.status(ctx) if status.exhausted}
@@ -161,7 +229,7 @@ class StopAtTheLimit(AbstractCapability[Any]):
         return 'time' if time_up else None
 
 
-def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage]) -> ModelResponse:
+def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage], what: str) -> ModelResponse:
     if deps.unattended:
         # Only its answer is kept, so that says how far it came.
         return _written(f'{_JOB[limit]} {how_far(turn)}', limit, ask=False)
@@ -169,8 +237,8 @@ def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage]) -> ModelRespo
     if limit == 'daily':
         return _written(f'{_ASKS[limit]} {far} {_RAISE}', limit, ask=True)
     if deps.daily_budget_usd is None and _yeses(turn) >= MOST_YESES:
-        return _written(f'{_NO_MORE} {far}', limit, ask=False)
-    return _written(f'{_ASKS[limit]} {far}', limit, ask=True)
+        return _written(f'{_NO_MORE.format(what=what)} {far}', limit, ask=False)
+    return _written(f'{_ASKS[limit].format(what=what)} {far}', limit, ask=True)
 
 
 def _written(text: str, limit: Limit | None, *, ask: bool) -> ModelResponse:
@@ -180,10 +248,13 @@ def _written(text: str, limit: Limit | None, *, ask: bool) -> ModelResponse:
     return ModelResponse(parts=parts, metadata={STOPPED: limit or 'no'})
 
 
+_GOING_ON = (GO_ON, GO_ON_WITH_TASK)
+
+
 def how_far(turn: Sequence[ModelMessage]) -> str:
     """How far this message is, in the steps it finished, by the names of their tools."""
     done = _answered(turn)
-    steps = [call.tool_name for call in _calls(turn) if call.tool_call_id in done and call.tool_name != GO_ON]
+    steps = [call.tool_name for call in _calls(turn) if call.tool_call_id in done and call.tool_name not in _GOING_ON]
     names = ', '.join(dict.fromkeys(name.replace('_', ' ') for name in steps))
     counted = '1 step' if len(steps) == 1 else f'{len(steps)} steps'
     return f'So far I have done {counted} for this ({names}).'

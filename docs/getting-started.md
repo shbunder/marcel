@@ -160,6 +160,7 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_MODEL` | The model, as provider and model name: `anthropic:claude-opus-5-5`, `openai:gpt-6.1-sol`, `google:gemini-3.8-flash`, `mistral:mistral-large-latest` [`anthropic:claude-opus-5-5`] |
 | `MARCEL_FALLBACK_MODEL` | Answers when the main model cannot: it is down, overloaded, rate limited, too slow or no longer exists. Not tried when the request itself is refused, for example as too long. After a refused key or an empty account, tried only when it is at another provider. Empty: `anthropic:claude-opus-4-8` when the main model is a Claude model, none for any other provider. `none` turns it off. The repository's `.env` sets `anthropic:claude-opus-4-8`: on another provider, set this to `none` or to a model of that provider |
 | `MARCEL_JOB_MODEL` | The model jobs run on: what a member asked Marcel to do later or on a schedule. Empty: `anthropic:claude-sonnet-5-5` when the main model is a Claude model, the main model for any other provider |
+| `MARCEL_HELPER_MODEL` | The model a helper uses that does a task in the browser. Empty: the model of the conversation, or of the job, that asked for it |
 | `MARCEL_DATA_DIR` | Where the family file, conversations, memory and each member's files live. Each member's files are in `members/<member id>/` inside it, with `inbox/`, `work/` and `outputs/` [`data`]. On the home server the image sets it to `/data`, which is `~/.marcel` on the server (`MARCEL_DATA_FOLDER`; see [The data folder](running-on-a-home-server.md#the-data-folder)) |
 | `MARCEL_PUBLIC_URL` | The address phones reach this backend at. Needed to add a member, because the pairing link is built from it [none] |
 | `MARCEL_GET_THE_APP` | The one line the pairing page shows a member who taps the link in Messages, on how to get the app, for example where to install it. Plain text; the page escapes it. Empty: no such line [none] |
@@ -172,12 +173,14 @@ load `.env` there, because its connection address, `host.docker.internal`, only 
 | `MARCEL_COMPACTION_TOKEN_THRESHOLD` | Size at which old history is summarised [150000] |
 | `MARCEL_MAX_USD_PER_TURN` | Stops one runaway message: the most, in US dollars, that one message may cost in model calls, at the model library's prices. Each call costs what its input, cached input and output cost, so a long conversation whose history is read from the prompt cache costs about a tenth of what it would unread. At it, Marcel finishes the step it is in, keeps what it did, and asks the member whether to go on; a yes gives the same amount again. A member without a daily limit may say yes three times per message. Not the daily limit, which is per member and per day, and which a yes never gets past. Must be more than 0, or Marcel does not start [5] |
 | `MARCEL_MAX_USD_PER_JOB` | The same for one run of a job. A job that reaches it stops, and its message in the conversation says so. What a job spends also counts in the daily limit of the member who asked for it. Must be more than 0, or Marcel does not start [0.50] |
+| `MARCEL_MAX_USD_PER_TASK` | The most, in US dollars, that one task in the browser may cost before Marcel asks the member whether to go on. A yes gives the same amount again. It counts in the member's daily limit, not in the limit of the message that asked for it. A task in a job is held to the job's limit. Must be more than 0, or Marcel does not start [5] |
+| `MARCEL_MAX_SECONDS_PER_TASK` | The same in time. The message's own time stands still while the task runs, and the task's while the member is asked something [`1200`] |
 
 `MARCEL_CONNECTIONS` is no longer read: marcel-agent has one connection service. A settings file
 that still has it stops the start with one sentence saying what to change. Remove the line and start again.
 
-Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL`, `MARCEL_SIDE_CHAT_MODEL`
-and `MARCEL_JOB_MODEL` when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
+Marcel checks every model in `MARCEL_MODEL`, `MARCEL_FALLBACK_MODEL`, `MARCEL_SIDE_CHAT_MODEL`,
+`MARCEL_JOB_MODEL` and `MARCEL_HELPER_MODEL` when it starts. If the provider's key is missing, Marcel does not start and the log names the key, for
 example `OPENAI_API_KEY is empty, and MARCEL_MODEL ('openai:gpt-6.1-sol') needs it`. Every such model must
 also be in the model library's price list. If one is missing, Marcel does not start and the log names
 the setting, because the daily dollar limits would count that model's replies as free. Updating

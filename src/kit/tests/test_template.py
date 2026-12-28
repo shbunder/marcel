@@ -15,11 +15,22 @@ import sys
 import tomllib
 from pathlib import Path
 
-from marcel_kit import caller, clock, kept
+import pytest
+
+from marcel_kit import browser, caller, clock, gate, kept
 
 KIT = Path(__file__).resolve().parents[1]
 TEMPLATE = KIT / 'template'
-SETTINGS = {caller.AGENT_KEYS, caller.PERSONAL_TOKENS, kept.SECRET_KEY, kept.DATA, clock.TIME_ZONE}
+SETTINGS = {
+    caller.AGENT_KEYS,
+    caller.PERSONAL_TOKENS,
+    kept.SECRET_KEY,
+    kept.DATA,
+    clock.TIME_ZONE,
+    browser.BROWSER,
+    browser.GATE,
+    gate.HOME,
+}
 SECRETS = {caller.PERSONAL_TOKENS, kept.SECRET_KEY}
 MARCEL = 'https://github.com/shbunder/marcel'
 
@@ -81,6 +92,10 @@ def test_settings_env_names_every_setting_the_kit_reads_with_a_safe_default() ->
     assert settings[kept.DATA] == '/data'
     # Empty is UTC: the family sets its own time zone.
     assert settings[clock.TIME_ZONE] == ''
+    # Where compose.yml puts the browser and its gate; the gate finds the home's own address itself.
+    assert settings[browser.BROWSER] == browser.BROWSER_ADDRESS
+    assert settings[browser.GATE] == browser.GATE_ADDRESS
+    assert settings[gate.HOME] == ''
     # Empty is no one: no token is let in, and without the key the service refuses to start.
     assert {settings[name] for name in SECRETS} == {''}
     # The door refuses to start on an empty key set, so it stays commented out until it is given.
@@ -110,9 +125,64 @@ def test_the_image_takes_the_connectors_icons_along() -> None:
     assert 'COPY service.py *.png ./\n' in written('Dockerfile')
 
 
+def test_the_image_holds_what_the_browsers_library_does_not_start_without() -> None:
+    assert ' libatomic1 ' in written('Dockerfile')
+
+
 def test_compose_reads_env_local_after_env_and_joins_marcels_network() -> None:
     compose = written('compose.yml')
 
     assert compose.index('path: settings.env\n') < compose.index('path: .env.local')
     assert 'name: marcel_default' in compose
     assert 'external: true' in compose
+
+
+def services() -> dict[str, str]:
+    """What compose.yml says of each of its services."""
+    told = written('compose.yml').split('\nservices:\n')[1].split('\nnetworks:\n')[0]
+    names = re.split(r'^  (\S+):$', told, flags=re.MULTILINE)
+    return dict(zip(names[1::2], names[2::2], strict=True))
+
+
+def networks(service: str) -> set[str]:
+    return set(re.findall(r'^      - (\S+)$', services()[service].split('    networks:\n')[1], flags=re.MULTILINE))
+
+
+def test_the_browser_stands_only_on_networks_that_lead_nowhere() -> None:
+    told = written('compose.yml').split('\nnetworks:\n')[1]
+
+    assert networks('browser') == {'to-browser', 'to-gate'}
+    for name in networks('browser'):
+        assert (
+            f'  {name}:\n    internal: true\n    driver_opts:\n'
+            '      com.docker.network.bridge.gateway_mode_ipv4: isolated\n'
+        ) in told
+
+
+def test_the_gate_is_the_way_out_and_has_no_secret_and_no_way_to_marcel() -> None:
+    gate_service = services()['gate']
+
+    assert networks('gate') == {'to-gate', 'way-out'}
+    assert 'marcel_kit.gate' in gate_service
+    assert '.env.local' not in re.sub('#.*', '', gate_service)
+    assert networks('family-kit') == {'marcel', 'to-browser'}
+
+
+@pytest.mark.parametrize('service', ['browser', 'gate'])
+def test_the_browser_and_its_gate_start_only_when_asked_for_and_may_do_little(service: str) -> None:
+    told = services()[service]
+
+    assert 'profiles: ["browser"]' in told
+    assert 'read_only: true' in told
+    assert 'cap_drop: [ALL]' in told
+    assert '"no-new-privileges:true"' in told
+
+
+def test_the_browsers_image_holds_the_playwright_the_kit_asks_for() -> None:
+    asked = re.search(r'"playwright==([\d.]+)"', (TEMPLATE.parent / 'pyproject.toml').read_text())
+    image = written('browser/Dockerfile')
+
+    assert asked is not None
+    assert f'FROM mcr.microsoft.com/playwright/python:v{asked[1]}-noble\n' in image
+    assert f'playwright=={asked[1]}\n' in image
+    assert 'USER pwuser\n' in image

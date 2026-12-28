@@ -361,6 +361,42 @@ The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted
 family's key. What the connectors' tasks fetch is kept there too, not encrypted. Back up the volume
 and the key, as below.
 
+### A browser for web pages
+
+The kit has a browser that Marcel can use on public web pages, without signing in. It comes after kit-0.5.0, so it
+needs the next version of the kit. It takes about 2 GB of disk for its image, and 300 MB of memory for each task (at
+most two run at once).
+
+It is made of three parts. Your service has the steps, such as opening a page and clicking. Chromium runs in a
+container of its own, `browser`, which only your service can reach. Its only way out is the third, `gate`, which opens
+public web addresses and refuses every address at home. The template's `compose.yml` has both containers; they start
+only when you ask for them.
+
+1. In `pyproject.toml`, ask for the kit with its browser, `"marcel-kit[browser]"`, and run `uv lock`.
+2. In `service.py`, add it to your connectors:
+
+   ```python
+   from marcel_kit.browser import browser
+
+   service = serve('our-family', notes, library, browser(), kit=1)
+   ```
+
+   It is for the adults of the family. `browser(for_='everyone')` is for everyone.
+3. If your service does not come from the newest template, copy the services `browser` and `gate`, the networks
+   `to-browser`, `to-gate` and `way-out`, and the folder `browser/` from it. Add `to-browser` to the networks of
+   `family-kit`. In the `Dockerfile`, add `libatomic1` to the packages: the browser's library needs it.
+4. Start it with the profile, now and at every update:
+
+   ```sh
+   docker compose --profile browser up -d --build
+   ```
+
+The gate also refuses your home's own public address, because your router answers there. It asks for that address at
+`https://checkip.amazonaws.com`, every hour, and opens nothing until it knows it. If your address never changes, write
+it in `settings.env` as `MARCEL_KIT_HOME`, and it asks nobody.
+
+Docker 28 or newer is needed, for networks the server itself has no address on.
+
 ### A nightly backup
 
 The kit has a backup command. It copies the service's data folder

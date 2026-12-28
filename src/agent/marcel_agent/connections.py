@@ -50,7 +50,7 @@ from marcel_agent.agent import (
     TAKEN_TOOL_NAMES,
     MemberDeps,
 )
-from marcel_agent.at_the_limit import GO_ON
+from marcel_agent.at_the_limit import ASKED, GO_ON, GO_ON_WITH_TASK
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Role
 from marcel_agent.files import write_whole
@@ -144,8 +144,11 @@ def _declared_now(tool: mcp_types.Tool) -> Declaration:
 
 def _no_own_source(tool: mcp_types.Tool) -> bool:
     """Whether the service, as it lists the tool now, says that it reaches outside and not only to the member's own."""
-    reaches_outside = tool.annotations is not None and tool.annotations.open_world_hint is True
-    return reaches_outside and not _declared_now(tool).own_source
+    return _reaches_outside(tool) and not _declared_now(tool).own_source
+
+
+def _reaches_outside(tool: mcp_types.Tool) -> bool:
+    return tool.annotations is not None and tool.annotations.open_world_hint is True
 
 
 def _declaration(read_only: bool, meta: dict[str, Any]) -> Declaration:
@@ -279,14 +282,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
         if not declaration.reads and not ctx.tool_call_approved:
-            # With the card the app draws (MAR-10): the question with each value the AI chose kept apart.
-            card = declaration.card(tool_args)
-            approval = declaration.approval(tool_args)
-            if approval is None or card is None:
-                raise ApprovalRequired(
-                    metadata={UNDECLARED: _every_argument(name, tool_args), 'card': own_card(name, tool_args)}
-                )
-            raise ApprovalRequired(metadata={**approval, 'card': card})
+            raise ApprovalRequired(metadata=_question(declaration, name, tool_args))
 
 
 def _marked(tool: ToolsetTool[MemberDeps], declaration: Declaration) -> ToolsetTool[MemberDeps]:
@@ -357,9 +353,35 @@ def asked_card(services: Sequence['KitService'], call: ToolCallPart, after_outsi
     if name == GO_ON:
         # Always asked: whether to go on at a message's limit (MAR-226).
         return own_card(name, arguments)
+    if name == GO_ON_WITH_TASK:
+        return tasks_question(services, arguments)['card']
+    if any(name == group.helper.tool for service in services for group in service.helpers()):
+        # A goal for a helper goes outside, so it is asked about like another look on the web (SAFE-1).
+        return own_card(name, arguments) if after_outside else None
     if name in ASKS_AFTER_OUTSIDE or name in MARCELS_OWN_TOOLS:
         return own_card(name, arguments) if after_outside and name in ASKS_AFTER_OUTSIDE else None
     return _services_card(services, name, arguments, after_outside=after_outside)
+
+
+def tasks_question(services: Sequence['KitService'], arguments: dict[str, Any]) -> dict[str, Any]:
+    """What the app is handed to ask what a helper's task waits for (MAR-278): the question of the step that asks
+    first, exactly as its connection puts it, or whether to go on at the task's limit."""
+    step, given = arguments.get('step'), arguments.get('arguments')
+    if not isinstance(step, str) or not isinstance(given, dict):
+        return {UNDECLARED: ASKED, 'card': own_card(GO_ON, {})}
+    declaration = next((found for service in services if (found := service.declaration_of(step))), None)
+    return _undeclared(step, given) if declaration is None else _question(declaration, step, given)
+
+
+def _question(declaration: Declaration, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The question of this call with the card the app draws (MAR-10), in the tool's own words if it has them, with
+    each value the AI chose kept apart."""
+    card, approval = declaration.card(arguments), declaration.approval(arguments)
+    return _undeclared(name, arguments) if approval is None or card is None else {**approval, 'card': card}
+
+
+def _undeclared(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    return {UNDECLARED: _every_argument(name, arguments), 'card': own_card(name, arguments)}
 
 
 def _services_card(
@@ -435,13 +457,25 @@ class SignedProof(_Caller):
 
 
 @dataclass(frozen=True)
+class ForHelper:
+    """How a group is used whose tools are small steps, for a helper with a goal (MAR-278): the one tool Marcel sees
+    in their place and its description, what the helper is told of the steps, and the step that ends a task."""
+
+    tool: str
+    description: str
+    how: str
+    ends: str
+
+
+@dataclass(frozen=True)
 class Group:
     """One group of the service, as the service describes it: its id, its one line for the AI,
-    and who may have it."""
+    who may have it, and whether it is for a helper."""
 
     id: str
     description: str | None
     audience: str
+    helper: ForHelper | None = None
 
     def offered_to(self, role: Role) -> bool:
         return role in _OFFERED_TO[self.audience]
@@ -488,7 +522,20 @@ KIT = 'marcel/kit'
 def _group(entry: object) -> Group | None:
     if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not _GROUP_ID.fullmatch(entry['id']):
         return None
-    return Group(id=entry['id'], description=_text(entry.get('description')), audience=_audience(entry.get('for')))
+    helper = _for_helper(entry['helper']) if 'helper' in entry else None
+    if 'helper' in entry and helper is None:
+        # Its steps are not for Marcel's own conversation, and how to use them cannot be read.
+        return None
+    return Group(entry['id'], _text(entry.get('description')), _audience(entry.get('for')), helper)
+
+
+def _for_helper(said: object) -> ForHelper | None:
+    if not isinstance(said, dict):
+        return None
+    parts = [part for key in ('tool', 'description', 'how', 'ends') if (part := _text(said.get(key))) is not None]
+    if len(parts) != len(dataclasses.fields(ForHelper)) or not _GROUP_ID.fullmatch(parts[0]):
+        return None
+    return ForHelper(*parts)
 
 
 def _starts_loaded(tool: mcp_types.Tool) -> bool:
@@ -692,7 +739,7 @@ class KitService:
     def _offered(self, copy: Copy, member: MemberDeps) -> AbstractCapability[MemberDeps]:
         """The member's groups, one deferred capability each, and the tools that start loaded."""
         proof = self._proof(member.member_id, member.role)
-        groups = [group for group in copy.groups if group.offered_to(member.role)]
+        groups = [group for group in copy.groups if group.offered_to(member.role) and group.helper is None]
         many = len(groups) > MANY_GROUPS
         for name in self.names() & TAKEN_TOOL_NAMES:
             _tell_marcels_own(self._told, name, f'The connection service {self.service}')
@@ -724,16 +771,51 @@ class KitService:
         return f'{self.service}/{group}'
 
     def _toolset(self, group: str, tools: list[mcp_types.Tool], proof: 'SignedProof', *, starting: bool) -> _Group:
-        """The group's tools that start loaded, or the others, at the group's own address."""
+        """The group's tools that start loaded, or the others."""
+        return self._steps(group, [tool for tool in tools if _starts_loaded(tool) is starting], proof)
+
+    def _steps(self, group: str, tools: list[mcp_types.Tool], proof: 'SignedProof') -> _Group:
+        """These tools of the group, at the group's own address."""
         return _Group(
             f'{self.url}/{group}',
             service=self.service,
             auth=proof,
-            tools=[tool for tool in tools if _starts_loaded(tool) is starting],
+            tools=tools,
             tool_error_behavior='failed',
             init_timeout=self._answers_within,
             lists_within=self.lists_within,
         )
+
+    # The groups for a helper (MAR-278), which are never offered to Marcel's own conversation.
+
+    def helpers(self) -> list['HelpersGroup']:
+        """The groups whose steps are for a helper, whoever may have them. One whose tool has a name that is taken is
+        left out."""
+        copy = self._latest()
+        if copy is None:
+            return []
+        taken = TAKEN_TOOL_NAMES | self.names()
+        return [
+            HelpersGroup(self, group, group.helper, outside=any(map(_reaches_outside, copy.tools_of(group.id))))
+            for group in copy.groups
+            if group.helper is not None and group.helper.tool not in taken
+        ]
+
+    def steps_of(self, group: 'HelpersGroup', member: MemberDeps) -> AbstractToolset[MemberDeps]:
+        """The steps of this group for the member, besides the one that ends a task: that is for Marcel's code."""
+        copy = self._latest()
+        steps = [tool for tool in (copy.tools_of(group.id) if copy else []) if tool.name != group.helper.ends]
+        return self._steps(group.id, steps, self._proof(member.member_id, member.role))
+
+    async def end_task(self, group: 'HelpersGroup', member: MemberDeps) -> None:
+        """Ends what the member's last task in this group left open. A service that does not answer ends it itself."""
+        address = f'{self.url}/{group.id}'
+        reader = self._reader(address, self._proof(member.member_id, member.role))
+        try:
+            async with asyncio.timeout(CALL_ANSWERS_WITHIN), reader:
+                await reader.direct_call_tool(group.helper.ends, {})
+        except Exception as error:
+            _log.warning('A task could not be ended at %s', address, exc_info=error)
 
     async def loaded(self, capability: object, ctx: RunContext[MemberDeps]) -> str | None:
         """Called when the AI loaded a capability. What to tell it instead of the library's words, if anything."""
@@ -791,6 +873,36 @@ class KitService:
         address, which the kit serves both from."""
         address = urlsplit(self.url)
         return f'{address.scheme}://{address.netloc}'
+
+
+@dataclass(frozen=True)
+class HelpersGroup:
+    """A group of this service whose steps are for a helper."""
+
+    service: KitService
+    group: Group
+    helper: ForHelper
+    outside: bool
+    """Whether any of its steps reaches outside the family."""
+
+    @property
+    def id(self) -> str:
+        return self.group.id
+
+    def offered_to(self, member: MemberDeps) -> bool:
+        """Whether this member may have it: not what reaches outside, for one with the web switched off (WEB-1)."""
+        return self.group.offered_to(member.role) and (member.web or not self.outside)
+
+    def steps(self, member: MemberDeps) -> AbstractToolset[MemberDeps]:
+        return self.service.steps_of(self, member)
+
+    async def end(self, member: MemberDeps) -> None:
+        await self.service.end_task(self, member)
+
+    async def not_answering(self, ctx: RunContext[MemberDeps]) -> str | None:
+        """What to tell the AI when the service does not answer; None when it does. Its tools are read again if they
+        changed."""
+        return await self.service.loaded(f'{self.service.service}/{self.id}', ctx)
 
 
 SCREENS_WAIT = 20.0

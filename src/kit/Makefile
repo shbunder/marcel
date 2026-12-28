@@ -7,10 +7,11 @@ FACTORY := ../agent/factory
 # Four at a time: several sessions share one computer, and a check of one must leave room for the others.
 TESTS_AT_ONCE ?= 4
 
-.PHONY: install fmt lint types test crap arch check mutation mutation-changed check-all run-example
+.PHONY: check-browser install fmt lint types test crap arch check mutation mutation-changed check-all run-example
 
-install:  ## Install the pinned libraries
+install:  ## Install the pinned libraries, and the browser the tests of browser.py open (MAR-278)
 	uv sync
+	uv run playwright install chromium-headless-shell
 
 fmt:  ## Format and auto-fix
 	uv run ruff format .
@@ -54,3 +55,6 @@ check-all: check mutation  ## Everything. Run before calling a story done.
 
 run-example:  ## Serve the example service on this machine, at http://127.0.0.1:7430/mcp
 	uv run uvicorn --factory example.service:service.app --host 127.0.0.1 --port 7430
+
+check-browser:  ## The wall around the browser, for real, in Docker. Opens https://example.com. Not in `make check`
+	uv run pytest tests/browser_in_docker.py

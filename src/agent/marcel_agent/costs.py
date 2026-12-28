@@ -5,7 +5,7 @@
 
 Reads the usage line logged for every model answer (`LogUsage` in agent.py: counts only, never
 content) and prints one line per member and day (UTC), and one more for that member's jobs (JOB-4)
-and for what was looked up on the web (WEB-1):
+for what was looked up on the web (WEB-1) and for a helper's tasks, such as `browse` (MAR-278):
 the answers, the tokens by how they are billed, the dollars, how often the cache had gone cold, the pauses
 longer than the cache lives, and the largest prompt. Below it, the gaps between each member's messages over
 the whole log, sorted by which cache lives through them (AUDIT-3). These numbers set when to compact and how
@@ -57,6 +57,8 @@ class Answer:
     calls_tool: bool = False
     # Looked up on the web for a message or a job (WEB-1), in a call apart from the conversation.
     web: bool = False
+    # The tool whose helper it was, such as `browse` (MAR-278), in a conversation of its own. Empty: none.
+    helper: str = ''
     # Searches of the web, which cost money of their own.
     searches: int = 0
 
@@ -112,10 +114,15 @@ def answers_in(lines: Iterable[str]) -> list[Answer]:
                 job=found['run'] == 'job',
                 calls_tool=found['finish'] == 'tool_call',
                 web=found['run'] == 'web',
+                helper=_helper(found['run']),
                 searches=int(found['searches'] or 0),
             )
         )
     return answers
+
+
+def _helper(run: str | None) -> str:
+    return '' if run in (None, 'message', 'job', 'web') else run
 
 
 def _provider(logged: str | None) -> str | None:
@@ -130,6 +137,7 @@ class DayReport:
     member: str
     job: bool
     web: bool
+    helper: str
     answers: int
     new: int
     cache_write: int
@@ -143,28 +151,33 @@ class DayReport:
 
     @property
     def made_for(self) -> str:
+        if self.helper:
+            return self.helper
         if self.web:
             return 'web'
         return 'jobs' if self.job else 'messages'
 
 
 def day_reports(answers: Iterable[Answer]) -> list[DayReport]:
-    """One report per day and member, by day and then by member: their messages, their jobs, then the web."""
-    ordered = sorted(answers, key=lambda answer: (answer.day, answer.member, answer.web, answer.job, answer.at))
-    return [
-        _day_report(day, member, web, job, list(group))
-        for (day, member, web, job), group in groupby(
-            ordered, key=lambda answer: (answer.day, answer.member, answer.web, answer.job)
-        )
-    ]
+    """One report per day and member, by day and then by member: their messages, their jobs, the web, then each
+    helper's tasks."""
+    ordered = sorted(answers, key=lambda answer: (*_line_of(answer), answer.at))
+    return [_day_report(line, list(group)) for line, group in groupby(ordered, key=_line_of)]
 
 
-def _day_report(day: str, member: str, web: bool, job: bool, those: list[Answer]) -> DayReport:
+def _line_of(answer: Answer) -> tuple[str, str, str, bool, bool]:
+    """What the answers on one line of the report have in common."""
+    return answer.day, answer.member, answer.helper, answer.web, answer.job
+
+
+def _day_report(line: tuple[str, str, str, bool, bool], those: list[Answer]) -> DayReport:
+    day, member, helper, web, job = line
     return DayReport(
         day=day,
         member=member,
         job=job,
         web=web,
+        helper=helper,
         answers=len(those),
         new=sum(answer.new for answer in those),
         cache_write=sum(answer.cache_write for answer in those),
@@ -193,9 +206,10 @@ class Gaps:
 def gaps_of(answers: Iterable[Answer]) -> dict[str, Gaps]:
     """Each member's gaps over the whole log, so a night counts too; the day reports stop at midnight.
     A job runs apart from the conversation and leaves its cache alone, so jobs are left out (JOB-4),
-    and so is what was looked up on the web (WEB-1)."""
+    and so are what was looked up on the web (WEB-1) and a helper's tasks (MAR-278)."""
     ordered = sorted(
-        (answer for answer in answers if not (answer.job or answer.web)), key=lambda answer: (answer.member, answer.at)
+        (answer for answer in answers if not (answer.job or answer.web or answer.helper)),
+        key=lambda answer: (answer.member, answer.at),
     )
     return {
         member: _sorted_gaps(list(pairwise(those)))
