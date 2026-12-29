@@ -71,6 +71,7 @@ from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
 from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
+from marcel_agent.replaced_notes import ShowWhatWasTakenOut
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 from marcel_agent.web import WEB_TOOLS, UseTheWeb
 
@@ -950,6 +951,8 @@ def build_agent(
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
+        # A fact written over with another is shown to Marcel, who can write it back (MAR-350).
+        ShowWhatWasTakenOut(),
         limits,
         at_the_limit,
         *_summaries(settings),
