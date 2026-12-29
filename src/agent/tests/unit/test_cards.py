@@ -7,6 +7,7 @@ shown, and the turn goes on. A card holds only A2UI's basic parts, so never a fi
 password or a code, and never looks like a question that asks the member's yes.
 """
 
+import itertools
 import json
 from datetime import datetime
 from typing import Any
@@ -149,71 +150,152 @@ def with_button(**props: object) -> list[dict[str, Any]]:
     return [column('root', 'b'), {'id': 'b', 'component': 'Button', 'child': 'l', **props}, text('l', 'Go')]
 
 
+FIELD = 'button\'s action is {"event": {"name": "...", "userMessage": "<what it puts in the message>"}}.'
+SECRET = 'A card never asks for a password or a code: the person signs in in the app itself. Leave out "{}".'
+YES = (
+    'b: "{}" would make the card look like a question asking the person\'s yes, which a card never is. '
+    'Name what the button puts in their message instead.'
+)
+KINDS = 'Text, Image, Row, Column, List, Button'
+PLAIN = '{}: {} is plain words: a card has no data to bind to and calls no function.'
+
+
+def row(key: str, *children: str, **props: object) -> dict[str, Any]:
+    return {'id': key, 'component': 'Row', 'children': list(children), **props}
+
+
+def a_list(key: str, *children: str, **props: object) -> dict[str, Any]:
+    return {'id': key, 'component': 'List', 'children': list(children), **props}
+
+
+def nested(depth: int) -> list[dict[str, Any]]:
+    """A card of this many components inside each other."""
+    keys = ['root', *(f'c{n}' for n in range(1, depth))]
+    return [*(column(outer, inner) for outer, inner in itertools.pairwise(keys)), text(keys[-1], 'deep')]
+
+
 @pytest.mark.parametrize(
-    ('card', 'reason'),
+    ('card', 'refused'),
     [
-        ([], 'at least one component'),
-        ('root', 'a list of components'),
-        ([text('a', 'Hi')], 'no component with the id root'),
-        ([text('root', 'Hi'), text('root', 'Again')], 'two components have the id root'),
-        ([{'id': 'root'}], 'root: a component is'),
-        ([{'id': 'root', 'component': {'Text': {}}}], 'root: a component is'),
-        (['root'], 'an id'),
-        ([{'id': '', 'component': 'Text', 'text': 'x'}], 'an id'),
-        ([{'id': 'root', 'component': 'TextField'}], 'TextField is not one of'),
-        ([text('root', {'@path': '/name'})], 'plain words'),
-        ([text('root', {'@call': 'formatDate'})], 'plain words'),
-        ([{**text('root', 'x'), 'color': 'red'}], 'color'),
-        ([text('root', 'x', variant='h9')], 'variant'),
-        ([{'id': 'root', 'component': 'Text'}], 'text is missing'),
-        ([column('root', 'missing')], 'missing'),
-        ([column('root', 'a'), column('a', 'root')], 'more than once'),
-        ([column('root', 'a', 'a'), text('a', 'x')], 'more than once'),
-        ([text('root', 'x'), text('stray', 'y')], 'stray'),
-        ([{'id': 'root', 'component': 'Column', 'children': {'componentId': 'a', 'path': '/x'}}], 'list of ids'),
-        ([{'id': 'root', 'component': 'Row', 'children': ['a'], 'justify': 'wide'}, text('a', 'x')], 'justify'),
-        ([{'id': 'root', 'component': 'List', 'children': ['a'], 'direction': 'up'}, text('a', 'x')], 'direction'),
-        ([image('root', 'http://a.b/c.png')], 'https'),
-        ([image('root', 'file:///etc')], 'https'),
-        ([{**image('root', 'https://a.b/c.png'), 'fit': 'stretch'}], 'fit'),
-        ([button('root', 'l')], 'no component l'),
-        ([button('root', 'l'), column('l')], 'a Text'),
-        ([column('root', 'b'), {'id': 'b', 'component': 'Button', 'child': 'l'}, text('l', 'x')], 'action'),
-        (with_button(action={'event': {'name': 'go'}}, variant='loud'), 'variant'),
-        (with_button(action='go'), "button's action is"),
-        (with_button(action={'functionCall': {'@call': 'openUrl', 'args': {'url': 'https://x'}}}), "button's action"),
-        (with_button(action={'event': {'name': 'go'}, 'functionCall': {}}), "button's action is"),
-        (with_button(action={'event': {'name': 3}}), "button's action is"),
-        (with_button(action={'event': {'name': 'go', 'url': 'https://x'}}), "button's action is"),
-        (with_button(action={'event': {'name': 'go', 'userMessage': {'@path': '/x'}}}), "button's action is"),
-        (with_button(action={'event': {'name': 'go', 'context': ['x']}}), "button's action is"),
-        (with_button(action={'event': {'name': 'go', 'context': {'a': {'@path': '/x'}}}}), "button's action is"),
-        (label_is('Approve'), 'a question'),
-        (label_is('yes'), 'a question'),
-        (label_is('Ja!'), 'a question'),
-        (label_is('Allow'), 'a question'),
-        ([text('root', 'Type your password below')], 'password'),
-        ([text('root', 'What is the code we sent you?')], 'password'),
-        ([text('root', 'Je pincode alsjeblieft')], 'password'),
-        ([column('root', 'b'), button('b', 'l', fills='My password is'), text('l', 'Go')], 'password'),
-        ([text('root', 'x' * 5000)], 'too long'),
-        ([column('root', *(f'c{n}' for n in range(80))), *(text(f'c{n}', 'x') for n in range(80))], 'at most'),
+        ([], 'A card needs at least one component.'),
+        ('root', '`components` must be a list of components.'),
+        ([text('a', 'Hi')], 'There is no component with the id root: the card starts there.'),
+        ([text('root', 'Hi'), text('root', 'Again')], 'two components have the id root.'),
+        ([{'id': 'root'}], 'root: a component is {"id": "...", "component": "<Kind>", ...its properties}.'),
+        (
+            [{'id': 'root', 'component': {'Text': {}}}],
+            'root: a component is {"id": "...", "component": "<Kind>", ...its properties}.',
+        ),
+        (['root'], 'Each component needs an id, a word of its own.'),
+        ([{'id': '', 'component': 'Text', 'text': 'x'}], 'Each component needs an id, a word of its own.'),
+        (
+            [{'id': 'root', 'component': 'TextField'}],
+            f'root: TextField is not one of the parts a card can have: {KINDS}.',
+        ),
+        ([text('root', {'@path': '/name'})], PLAIN.format('root', 'text')),
+        ([text('root', {'@call': 'formatDate'})], PLAIN.format('root', 'text')),
+        ([{**text('root', 'x'), 'color': 'red', 'size': 3}], 'root: color, size is not taken here.'),
+        ([text('root', 'x', variant='h9')], 'root: variant is one of body, caption, h1, h2, h3, h4, h5.'),
+        ([{'id': 'root', 'component': 'Text'}], 'root: text is missing.'),
+        ([{'id': 'root', 'component': 'Button'}], 'root: action, child is missing.'),
+        ([column('root', 'missing')], 'There is no component missing.'),
+        (
+            [column('root', 'a'), column('a', 'root')],
+            'root is used more than once: each component has one place in the card.',
+        ),
+        (
+            [column('root', 'a', 'a'), text('a', 'x')],
+            'a is used more than once: each component has one place in the card.',
+        ),
+        (
+            [text('root', 'x'), text('stray', 'y'), text('lost', 'z')],
+            'Every component must be under the root; these are not: stray, lost.',
+        ),
+        (
+            [{'id': 'root', 'component': 'Column', 'children': {'componentId': 'a', 'path': '/x'}}],
+            'root: children is a list of ids, ["<id>", ...]: a card has no data to repeat.',
+        ),
+        (
+            [column('root', 'l'), {'id': 'l', 'component': 'List', 'children': {'componentId': 'a', 'path': '/x'}}],
+            'l: children is a list of ids, ["<id>", ...]: a card has no data to repeat.',
+        ),
+        (
+            [column('root', 'r'), row('r', 'a', justify='wide'), text('a', 'x')],
+            'r: justify is one of center, end, spaceAround, spaceBetween, spaceEvenly, start, stretch.',
+        ),
+        (
+            [column('root', 'r'), row('r', 'a', align='top'), text('a', 'x')],
+            'r: align is one of center, end, start, stretch.',
+        ),
+        ([column('root', 'r'), row('r', 'a', direction='up'), text('a', 'x')], 'r: direction is not taken here.'),
+        ([column('root', 'l'), {'id': 'l', 'component': 'List'}], 'l: children is missing.'),
+        (
+            [column('root', 'l'), a_list('l', 'a', direction='up'), text('a', 'x')],
+            'l: direction is one of horizontal, vertical.',
+        ),
+        (
+            [column('root', 'l'), a_list('l', 'a', align='top'), text('a', 'x')],
+            'l: align is one of center, end, start, stretch.',
+        ),
+        ([column('root', 'l'), a_list('l', 'a', justify='start'), text('a', 'x')], 'l: justify is not taken here.'),
+        ([column('root', 'l'), a_list('l', 'a', children2=1), text('a', 'x')], 'l: children2 is not taken here.'),
+        (
+            [column('root', 'l'), a_list('l', 'a', 'b'), text('a', 'x'), image('b', 'http://a.b/c.png')],
+            'b: an image is shown from an https:// address only.',
+        ),
+        ([column('root', 'i'), image('i', 'file:///etc')], 'i: an image is shown from an https:// address only.'),
+        ([column('root', 'i'), image('i', 7)], PLAIN.format('i', 'url')),
+        (
+            [column('root', 'i'), {**image('i', 'https://a.b/c.png'), 'fit': 'stretch'}],
+            'i: fit is one of contain, cover, fill, none, scaleDown.',
+        ),
+        (
+            [column('root', 'i'), {**image('i', 'https://a.b/c.png'), 'variant': 'huge'}],
+            'i: variant is one of avatar, header, icon, largeFeature, mediumFeature, smallFeature.',
+        ),
+        ([column('root', 'i'), {**image('i', 'https://a.b/c.png'), 'alt': 'x'}], 'i: alt is not taken here.'),
+        ([button('root', 'l')], "root: there is no component l for the button's words."),
+        ([button('root', 'l'), column('l')], "root: a button's child is a Text, its words."),
+        ([column('root', 'b'), button('b', 'l'), text('l', {'@path': '/x'})], PLAIN.format('l', 'text')),
+        (
+            with_button(action={'event': {'name': 'go'}}, variant='loud'),
+            'b: variant is one of borderless, default, primary.',
+        ),
+        (with_button(action={'event': {'name': 'go'}}, size='big'), 'b: size is not taken here.'),
+        (with_button(action='go'), f'b: a {FIELD}'),
+        (with_button(action={'functionCall': {'@call': 'openUrl', 'args': {'url': 'https://x'}}}), f'b: a {FIELD}'),
+        (with_button(action={'event': {'name': 'go'}, 'functionCall': {}}), f'b: a {FIELD}'),
+        (with_button(action={'event': {'name': 3}}), f'b: a {FIELD}'),
+        (with_button(action={'event': {'name': 'go', 'url': 'https://x'}}), f'b: a {FIELD}'),
+        (with_button(action={'event': {'name': 'go', 'userMessage': {'@path': '/x'}}}), f'b: a {FIELD}'),
+        (with_button(action={'event': {'name': 'go', 'context': ['x']}}), f'b: a {FIELD}'),
+        (with_button(action={'event': {'name': 'go', 'context': {'a': {'@path': '/x'}}}}), f'b: a {FIELD}'),
+        (label_is('Approve'), YES.format('Approve')),
+        (label_is(' yes '), YES.format(' yes ')),
+        (label_is('Ja!'), YES.format('Ja!')),
+        (label_is('OK.'), YES.format('OK.')),
+        (label_is('Allow?'), YES.format('Allow?')),
+        ([text('root', 'Type your password below')], SECRET.format('Type your password below')),
+        ([text('root', 'What is the code we sent you?')], SECRET.format('What is the code we sent you?')),
+        ([text('root', 'Je pincode alsjeblieft')], SECRET.format('Je pincode alsjeblieft')),
+        (
+            [column('root', 'b'), button('b', 'l', fills='My password is'), text('l', 'Go')],
+            SECRET.format('My password is'),
+        ),
+        ([text('root', 'x' * 4001)], 'The card is too long: at most 4000 characters of words.'),
+        (
+            [column('root', 'a', 'b'), text('a', 'x' * 2000), text('b', 'y' * 2001)],
+            'The card is too long: at most 4000 characters of words.',
+        ),
+        (
+            [column('root', *(f'c{n}' for n in range(60))), *(text(f'c{n}', 'x') for n in range(60))],
+            'A card has at most 60 components.',
+        ),
+        (nested(9), 'The card is too deep: at most 8 components inside each other.'),
     ],
 )
-def test_a_card_that_is_not_valid_says_why(card: object, reason: str) -> None:
-    refused = check_card(card)
-
-    assert refused is not None
-    assert reason in refused
-
-
-def test_a_card_too_deep_is_refused() -> None:
-    nested = [column('root', 'c1'), *(column(f'c{n}', f'c{n + 1}') for n in range(1, 12)), text('c12', 'deep')]
-
-    refused = check_card(nested)
-
-    assert refused is not None
-    assert 'too deep' in refused
+def test_a_card_that_is_not_valid_says_why(card: object, refused: str) -> None:
+    assert check_card(card) == refused
 
 
 @pytest.mark.parametrize(
@@ -221,6 +303,13 @@ def test_a_card_too_deep_is_refused() -> None:
     [
         TRAINS,
         [text('root', 'Just words')],
+        # At the limits.
+        [text('root', 'x' * 4000)],
+        [column('root', *(f'c{n}' for n in range(59))), *(text(f'c{n}', 'x') for n in range(59))],
+        nested(8),
+        [column('root', 'l'), a_list('l', 'a', align='center'), text('a', 'x')],
+        [column('root', 'b'), button('b', 'l', fills=''), text('l', 'Go on')],
+        [text('root', 'x', variant='caption')],
         [{**image('root', 'https://example.org/a.png'), 'fit': 'cover', 'variant': 'header'}],
         [
             {'id': 'root', 'component': 'Row', 'children': ['a'], 'justify': 'spaceBetween', 'align': 'center'},

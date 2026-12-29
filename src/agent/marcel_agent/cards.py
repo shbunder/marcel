@@ -168,7 +168,8 @@ class _Check:
         if self.by_id[label]['component'] != 'Text':
             raise _RefusedError(f"{key}: a button's child is a Text, its words.")
         words = _plain(label, self.by_id[label], 'text')
-        if words.strip().strip('!.?').lower() in _YES_OR_NO:
+        # Extra letters among those stripped change nothing a label can say.
+        if words.strip().strip('!.?').lower() in _YES_OR_NO:  # pragma: no mutate
             raise _RefusedError(
                 f'{key}: "{words}" would make the card look like a question asking the person\'s yes, which a card '
                 'never is. Name what the button puts in their message instead.'
@@ -262,7 +263,8 @@ class ShowCards(AbstractCapability[Any]):
         self.id = SHOW
 
     def get_toolset(self) -> FunctionToolset[Any]:
-        return FunctionToolset([Tool(show, name=SHOW)])
+        # Named on purpose, though the function's own name is the same: so leaving it out changes nothing.
+        return FunctionToolset([Tool(show, name=SHOW)])  # pragma: no mutate
 
 
 async def show(ctx: RunContext[Any], components: list[dict[str, Any]]) -> ToolReturn:
