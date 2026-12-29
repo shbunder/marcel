@@ -39,6 +39,7 @@ from marcel_agent.proofs import Proofs
 from marcel_agent.push import PushAddress, PushAddresses
 from tests.support import app_driver
 from tests.support.app_driver import AppDriver, events_in, start_marcel, turn_body
+from tests.unit.test_attachments import ZIP, body, media
 from tests.unit.test_backup_watch import Home
 from tests.unit.test_files import streaming
 from tests.unit.test_task_watch import Harry, phone_of, row
@@ -327,6 +328,18 @@ def test_a_message_sent_twice_is_refused_in_dutch(marcel: AppDriver) -> None:
     again = marcel.client.post('/agent', json=hello, headers=ANN | DUTCH)
 
     assert (again.status_code, again.json()) == (409, {'detail': api._HAD_BEFORE.nl})
+
+
+@pytest.mark.parametrize('in_a_side_chat', [False, True])
+def test_a_file_marcel_does_not_take_is_refused_in_the_language_asked_for(
+    marcel: AppDriver, in_a_side_chat: bool
+) -> None:
+    path = f'/side-chats/{marcel.start_side_chat("ann")}/agent' if in_a_side_chat else '/agent'
+    archive = media('document', ZIP, 'application/zip')
+
+    for language, sentence in ((DUTCH, attachments.UNKNOWN_KIND.nl), (ENGLISH, attachments.UNKNOWN_KIND.en)):
+        refused = marcel.client.post(path, json=body(archive), headers=ANN | language)
+        assert (refused.status_code, refused.json()) == (415, {'detail': sentence})
 
 
 # Job lines, in both languages.

@@ -1364,8 +1364,8 @@ def test_without_kept_tools_loading_a_group_known_from_before_is_answered_in_wor
     group: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def loads(messages: list[ModelMessage], _: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
-        answers = [str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
-        told = [answer for answer in answers if 'not answering' in answer]
+        # Says whatever it is told, right or wrong: asking on until the words are right would never end.
+        told = [str(part.content) for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         if told:
             yield f'I heard: {told[0]}'
         else:
