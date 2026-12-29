@@ -49,7 +49,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from marcel_kit.sending import READS, SOCKET, Sending, only_reads
+from marcel_kit.sending import READS, SOCKET, Sending, is_what_it_says, only_reads
 
 HOME = 'MARCEL_KIT_HOME'
 ORDERS = 'MARCEL_KIT_GATE_ORDERS'
@@ -381,8 +381,8 @@ class Gate:
         method = asked.method.decode()
         body, whole = await line.body()
         if not only_reads(method, path, headers):
-            # A GET that is more than it says cannot be shown for what it is, so nobody can say yes to it.
-            whole = whole and method not in READS
+            # What is more than it says cannot be shown for what it is, so nobody can say yes to it.
+            whole = whole and is_what_it_says(method, headers)
             what = SOCKET if 'upgrade' in headers else method
             sending = Sending(what, f'{way.scheme}://{way.named}{path}', headers.get('content-type', ''), body, whole)
             if not kept.lets_go(sending):

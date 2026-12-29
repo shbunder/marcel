@@ -633,24 +633,34 @@ async def _to_ask(task: _Task, click: _Click | None, held: Sequence[Sending]) ->
     if click is None or not found:
         return []
     await _close_empty(task, click)
-    try:
-        there = not click.page.is_closed() and await click.element.count() > 0
-    except Error:
-        there = False
+    if not await _can_be_done_again(click):
+        for sending in found:
+            task.tell(sending, 'not sent, and the page went on without it')
+        return []
     questions: list[_Question] = []
     for sending in found:
-        if not there:
-            task.tell(sending, 'not sent, and the page went on without it')
-        elif await _shows_money(click.page, sending.address, sending.shown() or ''):
-            task.tell(sending, _NO_ORDER)
-        elif task.differed[sending.where] >= _DIFFERS_AT_MOST:
-            task.tell(sending, _THEMSELVES)
-        else:
-            try:
-                questions.append(_question(click, sending))
-            except ToolError as cannot:
-                task.tell(sending, str(cannot))
+        try:
+            questions.append(await _about_a_sending(task, click, sending))
+        except ToolError as cannot:
+            task.tell(sending, str(cannot))
     return questions
+
+
+async def _can_be_done_again(click: _Click) -> bool:
+    """Whether what was clicked is still there. A page that is on its way to another has it no more."""
+    try:
+        return await click.element.count() > 0
+    except Error:
+        return False
+
+
+async def _about_a_sending(task: _Task, click: _Click, sending: Sending) -> _Question:
+    """What to ask about something the gate held back. Refused when the member is not to be asked."""
+    if await _shows_money(click.page, sending.address, sending.shown() or ''):
+        raise ToolError(_NO_ORDER)
+    if task.differed[sending.where] >= _DIFFERS_AT_MOST:
+        raise ToolError(_THEMSELVES)
+    return _question(click, sending)
 
 
 def _is_the_clicks(task: _Task, click: _Click | None, sending: Sending) -> bool:
@@ -688,13 +698,19 @@ async def _act(task: _Task, on: str, again: _Acts, *, enter: bool | None = False
     await _look_what_was_sent(task)
 
 
+def _asked_about(task: _Task, said: dict[str, str]) -> _Question:
+    """The question the member said yes to, if it is one."""
+    for question in task.questions:
+        if question.said == said:
+            return question
+    raise _ask(task, task.questions, _CHANGED) if task.questions else ToolError(_NOT_ASKED)
+
+
 async def _send(task: _Task, said: dict[str, str]) -> None:
     """Do again what the member said yes to, and let that one sending go."""
-    question = next((question for question in task.questions if question.said == said), None)
-    if question is None:
-        raise ToolError(_NOT_ASKED) if not task.questions else _ask(task, task.questions, _CHANGED)
+    question = _asked_about(task, said)
     click = question.click
-    if click.page is not task.page or not await click.element.count():
+    if click.page is not task.page or not await _can_be_done_again(click):
         raise ToolError(_NOT_THERE)
     task.click = None
     await _look_what_was_sent(task)

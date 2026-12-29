@@ -17,6 +17,7 @@ from fastmcp.exceptions import ToolError
 from marcel_kit import Caller, serve
 from marcel_kit import browser as the_browser
 from marcel_kit.browser import browser
+from marcel_kit.orders import Orders
 from marcel_kit.testing import connect
 from tests.a_browser import a_browser_server, browsers_on
 from tests.test_browser import Step, browsing, exactly, ref
@@ -303,7 +304,11 @@ async def test_a_click_that_sends_two_things_lets_the_helper_choose(server: str)
         shown = await step('open', address='http://shop.test/')
         with pytest.raises(ToolError, match='More than one thing is sent') as refused:
             await step('click', on=ref(shown, 'button "Keep me posted"'))
-        seen, wanted = [json.loads(line[line.index('{') :]) for line in str(refused.value).splitlines()]
+        # In whichever order they came to the gate.
+        seen, wanted = sorted(
+            (json.loads(line[line.index('{') :]) for line in str(refused.value).splitlines()),
+            key=lambda said: said['sends'] == 'anna',
+        )
         assert (seen['sends'], wanted['sends']) == ('button 3', 'anna')
         after = await step('send', **wanted)
 
@@ -323,6 +328,50 @@ async def test_a_form_in_a_new_window_is_asked_about_on_the_page_it_is_on(server
 
     assert after['title'] == 'Welcome'
     assert site.sent == [('/in', 'who=anna')]
+
+
+async def test_a_window_that_opened_for_what_was_held_back_is_closed_again(server: str) -> None:
+    pages = {
+        '/': """<title>One</title><form action="/in" method="post" target="own"><input name="who" value="anna"></form>
+        <div role="button" tabindex="0" onclick="window.open('/two'); window.open('', 'own');
+          document.forms[0].submit()">Join</div>""",
+        '/two': '<title>Two</title>',
+        '/in': '<title>Welcome</title>',
+    }
+    async with browsers_on(server, pages) as (site, browsers), steps_of(browsers) as step:
+        said = await asked(step, what='button "Join"')
+        async with browsers.step('anna') as task:
+            # Only the empty one: the other has something to read.
+            assert [page.url for page in task.context.pages] == ['http://shop.test/', 'http://shop.test/two']
+            await task.context.pages[1].close()
+        after = await step('send', **said)
+
+    assert after['title'] == 'Welcome'
+    assert site.sent == [('/in', 'who=anna')]
+
+
+async def test_what_was_asked_about_on_a_page_that_is_gone_is_not_sent(server: str) -> None:
+    async with browsing(server, {'/': SUBSCRIBE, '/next': '<title>Next</title>'}) as (site, step):
+        said = await asked(step)
+        await step('open', address='http://shop.test/next')
+        with pytest.raises(ToolError, match='That is not on the page now'):
+            await step('send', **said)
+
+    assert site.sent == []
+
+
+async def test_a_search_that_changed_since_the_question_is_asked_about_again(server: str) -> None:
+    pages = {
+        '/': """<form action="/find"><input name="q" value="1"></form><div role="button" tabindex="0"
+        onclick="q = document.forms[0].elements.q; q.value = q.value + '1'; document.forms[0].submit()">Find</div>"""
+    }
+    async with browsing(server, pages) as (site, step):
+        said = await asked(step, what='button "Find"')
+        with pytest.raises(ToolError, match='What would be sent now is not that') as changed:
+            await step('send', **said)
+
+    assert (said['sends'], exactly(changed)['sends']) == ('q: 11', 'q: 111')
+    assert site.heard == ['GET shop.test/']
 
 
 async def test_what_cannot_be_shown_is_not_asked_about(server: str) -> None:
@@ -486,6 +535,39 @@ async def test_a_gate_that_stopped_ends_the_task_and_says_so(server: str) -> Non
         with pytest.raises(ToolError, match='The browser stopped, and its pages are gone'):
             await step('read')
         assert (await step('open', address='http://shop.test/'))['title'] == 'Shop'
+
+
+async def test_a_gate_that_goes_during_a_step_is_said_in_words(server: str) -> None:
+    async with browsers_on(server, {'/': SUBSCRIBE}) as (_, browsers), steps_of(browsers) as step:
+        shown = await step('open', address='http://shop.test/')
+
+        async def gone() -> Any:
+            raise ConnectionResetError
+
+        async with browsers.step('anna') as task:
+            task.orders.held = gone  # type: ignore[method-assign]
+        with pytest.raises(ToolError, match='The browser stopped, and its pages are gone'):
+            await step('click', on=ref(shown, 'button "Keep me posted"'))
+
+
+async def test_a_browser_that_cannot_open_a_page_leaves_nothing_at_the_gate(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun: list[Orders] = []
+
+    class Watched(Orders):
+        @classmethod
+        async def to(cls, gate: str) -> Orders:
+            begun.append(await Orders.to(gate))
+            return begun[-1]
+
+    monkeypatch.setattr(the_browser, 'Orders', Watched)
+    monkeypatch.setattr(the_browser, '_HOLDS_BACK', None)
+    async with browsers_on(server, {}) as (_, browsers), steps_of(browsers) as step:
+        with pytest.raises(ToolError, match='The browser is not running just now'):
+            await step('open', address='http://shop.test/')
+
+    assert [orders.closed for orders in begun] == [True]
 
 
 def test_what_is_told_is_short() -> None:

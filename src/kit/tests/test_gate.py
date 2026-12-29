@@ -361,6 +361,7 @@ async def test_a_page_that_would_open_with_a_sending_stays_as_it_is(says: str) -
         (get('http://shop.test/', 'X-HTTP-Method-Override: POST'), 'GET'),
         (get('http://shop.test/?_method=put'), 'GET'),
         (get('http://shop.test/', 'Content-Length: 1') + b'x', 'GET'),
+        (post('http://shop.test/', b'a', 'X-HTTP-Method-Override: DELETE'), 'POST'),
         (get('http://shop.test/', method='DELETE'), 'DELETE'),
     ],
 )

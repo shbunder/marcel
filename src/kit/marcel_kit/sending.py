@@ -145,6 +145,12 @@ def only_reads(method: str, address: str, headers: Mapping[str, str]) -> bool:
     )
 
 
+def is_what_it_says(method: str, headers: Mapping[str, str]) -> bool:
+    """Whether a sending can be told by its method, so a person can say yes to it. A GET that is held back is more than
+    a GET, and a POST can ask the server, in a header, to be taken for something else."""
+    return method not in READS and not any(name in headers for name in _ANOTHER_METHOD)
+
+
 def may_order(texts: Iterable[str]) -> bool:
     """Whether one of these shows an amount of money or a choice of payment. It does not know every way to say so."""
     return any(_AMOUNT.search(text) or _PAYING.search(_BETWEEN_WORDS.sub(' ', text)) for text in texts)
