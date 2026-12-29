@@ -52,7 +52,7 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
     }
 }
 
-/// "Create your Marcel" and the same three choices in Settings (AVATAR-3).
+/// "Create your Marcel" and the same three choices on "Your Marcel" (AVATAR-3, PROFILE-1).
 @MainActor
 final class YourMarcelTests: XCTestCase {
     private let frog = AvatarLook(code: "frog")!
@@ -220,7 +220,7 @@ final class YourMarcelTests: XCTestCase {
         XCTAssertTrue(model.signedOut)
     }
 
-    /// Leaving a screen in Settings without saving: the next time it opens it shows what is saved.
+    /// Leaving a page of "Your Marcel" without saving: the next time it opens it shows what is saved.
     func testStartingOverShowsWhatIsSaved() async {
         let model = model(Assistant(name: "Juno", tone: "warm", avatar: frog.code))
         client.fails(.outOfReach)
@@ -386,20 +386,8 @@ final class YourMarcelTests: XCTestCase {
         XCTAssertEqual(YourMarcelModel.Part.name.title(model), "What do you call it?")
     }
 
-    func testTheSettingsRows() {
-        let rows = SettingsRow.rows(Assistant(name: "Juno", tone: "warm", avatar: "frog"))
-        XCTAssertEqual(rows.map(\.title), ["Look", "Name", "Tone"])
-        XCTAssertEqual(rows.map(\.value), ["Frog", "Juno", "Warm"])
-        XCTAssertEqual(SettingsRow.rows(Assistant(name: "Marcel", avatar: "giraffe")).map(\.value), ["Giraffe", "Marcel", "Plain"])
-        XCTAssertEqual(rows.map(\.part), [.avatar, .name, .tone])
-    }
-
-    /// Settings shows how to put your Marcel on the Home Screen (APP-WIDGET).
-    func testSettingsHasARowForTheHomeScreenWidget() {
-        let row = WidgetHowTo.row(Assistant(name: "Juno", avatar: "frog"))
-        XCTAssertEqual(row.title, "Home Screen widget")
-        XCTAssertEqual(row.line, "Ask Juno from your Home Screen")
-        XCTAssertTrue(row.opens)
+    /// "This phone" leads to how to put your Marcel on the Home Screen (APP-WIDGET).
+    func testTheWidgetHowTo() {
         XCTAssertEqual(WidgetHowTo.steps.count, 3)
         XCTAssertTrue(WidgetHowTo.steps[2].contains("Ask your Marcel"), "the name the widget has in the gallery")
         XCTAssertTrue(WidgetHowTo.after(Assistant(name: "Juno")).contains("Juno's name or avatar"))

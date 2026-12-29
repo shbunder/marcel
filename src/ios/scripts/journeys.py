@@ -481,15 +481,16 @@ class Tester:
         )
         return found.label[len(start):]
 
-    def open_sheet(self, name: str = "Marcel") -> None:
-        """Taps the avatar at the top of the conversation: the button with the assistant's name."""
+    def open_your_marcel(self, name: str = "Marcel") -> None:
+        """Taps the avatar at the top of the conversation, the button with the assistant's name, which opens "Your
+        Marcel" (PROFILE-1)."""
 
         def avatar(elements: list[hands.Element]) -> Optional[hands.Element]:
             buttons = (element for element in elements if element.kind == "Button")
             return next((button for button in buttons if button.label.split(",")[0] == name), None)
 
         self._tap(avatar, f'"{name}", the avatar,', 10.0)
-        self.see("Disconnect this phone")
+        self.see("Look and name")
 
     def type(self, text: str) -> None:
         self.phone.axe("type", text)
@@ -777,11 +778,10 @@ def your_own_marcel(t: Tester) -> None:
     t.tap("Start talking")
     t.see("Message to Juno")
     t.see("Hi, I'm Juno, your own assistant.")
-    t.open_sheet("Juno")
-    t.tap("Settings, Look, name and tone")
-    t.see("Look, Duck")
-    t.see("Name, Juno")
-    t.see("Tone, Playful")
+    t.open_your_marcel("Juno")
+    t.see("Juno")
+    t.see("Look and name, Duck")
+    t.see("Behaviour, Playful")
 
 
 def comes_back(t: Tester) -> None:
@@ -829,16 +829,17 @@ def kept_after_restart(t: Tester) -> None:
     t.see("Try again")
 
 
-def rename_in_settings(t: Tester) -> None:
+def rename(t: Tester) -> None:
     t.paired()
-    t.open_sheet()
-    t.tap("Settings, Look, name and tone")
-    t.tap("Name, Marcel")
+    t.open_your_marcel()
+    t.tap_first("Look and name")
     t.tap("Name of your Marcel")
     t.clear()
     t.type("Pip")
     t.tap("Save")
-    t.see("Name, Pip")
+    # Saved, the page closes by itself: back on "Your Marcel", under the new name.
+    t.see("Behaviour")
+    t.see("Pip")
     t.tap("Back")
     t.see("Message to Pip")
     t.restart()
@@ -849,12 +850,17 @@ def rename_in_settings(t: Tester) -> None:
 
 def connections(t: Tester) -> None:
     t.paired()
-    t.open_sheet()
-    t.see("Connections, Your sign-ins")
-    t.tap("Connections, Your sign-ins")
+    t.open_your_marcel()
+    t.tap("Connections")
     t.see("Only your Marcel uses your sign-ins.")
     t.see("No connections yet. The person who runs Marcel at home adds them.")
+    # Back from Connections comes back to "Your Marcel", not to the conversation (MAR-217).
     t.tap("Back")
+    t.see("Behaviour")
+    # AXe also lists the conversation under the full page, so what tells is that Connections is gone.
+    t.not_see("Only your Marcel uses your sign-ins.")
+    t.tap("Back")
+    t.gone("Behaviour")
     t.see("Message to Marcel")
 
 
@@ -867,9 +873,10 @@ def disconnect(t: Tester) -> None:
     assert t.backend is not None
     t.send(SAID_BEFORE_DISCONNECTING)
     t.see(f"Heard 1. Last: {SAID_BEFORE_DISCONNECTING}")
-    t.open_sheet()
-    t.see(f"This phone, http://127.0.0.1:{t.backend.gate.port}")
-    t.tap("Disconnect this phone, You need a new link to connect again")
+    t.open_your_marcel()
+    t.tap("This phone")
+    t.see(f"Home server, http://127.0.0.1:{t.backend.gate.port}")
+    t.tap("Disconnect this phone")
     t.see("Disconnect this phone?")
     t.tap("Disconnect")
     t.see("Welcome to Marcel")
@@ -1342,9 +1349,9 @@ JOURNEYS = [
     ),
     Journey(
         "your-own-marcel", "Create your Marcel: animal, name and tone", "Just paired",
-        'Tap the yellow duck in the grid, name it Juno, choose Playful, then open Settings',
-        '"Message Juno…" in the field and "Hi, I\'m Juno, …" as the first message; Settings shows Duck, Juno and '
-        'Playful', your_own_marcel,
+        'Tap the yellow duck in the grid, name it Juno, choose Playful, then tap the avatar',
+        '"Message Juno…" in the field and "Hi, I\'m Juno, …" as the first message; "Your Marcel" shows Juno, '
+        '"Look and name, Duck" and "Behaviour, Playful"', your_own_marcel,
     ),
     Journey(
         "comes-back", "The conversation is there, and up to date, on coming back", "Paired, in the conversation",
@@ -1365,19 +1372,21 @@ JOURNEYS = [
         'The message, "That didn\'t work…" and "Try again"', kept_after_restart,
     ),
     Journey(
-        "rename-in-settings", "Renaming your Marcel in Settings", "Paired, in the conversation",
-        "Avatar, Settings, Name: Pip, Save, Back; close and open the app; say something",
-        '"Name, Pip", "Message Pip…" before and after closing the app, then an answer', rename_in_settings,
+        "rename", "Renaming your Marcel under Look and name", "Paired, in the conversation",
+        "Avatar, Look and name, Name: Pip, Save, Back; close and open the app; say something",
+        '"Your Marcel" under the name Pip, "Message Pip…" before and after closing the app, then an answer', rename,
     ),
     Journey(
-        "connections", "The connections screen opens", "Paired, in the conversation",
-        "Avatar, Connections, Back",
-        '"No connections yet. The person who runs Marcel at home adds them." (the stand-in has none)', connections,
+        "connections", "Connections opens from Your Marcel, and Back returns there", "Paired, in the conversation",
+        "Avatar, Connections, Back, Back",
+        '"No connections yet. The person who runs Marcel at home adds them." (the stand-in has none); the first Back '
+        'shows "Your Marcel" again, the second the conversation', connections,
     ),
     Journey(
         "disconnect", "Disconnecting this phone", "Paired, in the conversation",
-        "Say something, then avatar, check This phone, Disconnect this phone, Disconnect; close and open the app",
-        "The backend's address under This phone, then the welcome screen, also after opening again; the backend lets the "
+        "Say something, then avatar, This phone, check the home server, Disconnect this phone, Disconnect; close and "
+        "open the app",
+        "The backend's address beside Home server, then the welcome screen, also after opening again; the backend lets the "
         "phone in no longer, and the app's Caches folder holds nothing of what was said or of the token", disconnect,
     ),
     Journey(

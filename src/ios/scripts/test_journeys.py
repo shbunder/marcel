@@ -128,9 +128,9 @@ class Tapping(Steps):
         tester.see_animal("tiger")
 
     def test_the_avatar_is_the_button_with_the_name_not_the_app_around_it(self):
-        chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Disconnect this phone"))
+        chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Look and name"))
         phone, tester = self.phone_and_tester(chat)
-        tester.open_sheet()
+        tester.open_your_marcel()
         self.assertEqual(taps(phone), [["-x", "201", "-y", "110"]])
 
 
