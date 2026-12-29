@@ -46,6 +46,23 @@ final class ChatScreensTests: XCTestCase {
         XCTAssertEqual(onScreen.leading, ChatScreenMetrics.inset, "on the screen it stays as it was")
     }
 
+    /// MAR-346, the owner on question 84: in a sheet the Send and Stop button follows the rules of the sheet's own buttons
+    /// (the way back, the bin): iOS's glass, as large as theirs, and concentric with the sheet's corner as they are with theirs.
+    func testInASheetTheRoundButtonIsLikeTheSheetsOwnButtons() {
+        let inSheet = ChatComposerField(text: .constant("Hi"), placeholder: "", fieldLabel: "Message", place: .sheet,
+                                        send: {}) { EmptyView() }
+        XCTAssertTrue(inSheet.wearsSystemGlass, "iOS's glass, as the bin and the way back")
+        let room = ChatComposerField<EmptyView>.padding(in: .sheet)
+        XCTAssertEqual(room.trailing + ChatComposerField<EmptyView>.buttonSize / 2, ChatScreenMetrics.sheetCorner,
+                       "the button's centre is the centre of the sheet's corner, right and below")
+        XCTAssertEqual(room.bottom + ChatComposerField<EmptyView>.buttonSize / 2, ChatScreenMetrics.sheetCorner)
+        XCTAssertEqual(ChatComposerField<EmptyView>.buttonSize, PixelMetrics.minTapTarget, "as large as iOS's own")
+
+        let onScreen = ChatComposerField(text: .constant("Hi"), placeholder: "", fieldLabel: "Message",
+                                         send: {}) { EmptyView() }
+        XCTAssertFalse(onScreen.wearsSystemGlass, "on the screen it stays in the member's colour")
+    }
+
     func testTheComposerCanBeToldNotToSendYet() {
         // While a reply is arriving the field stays open for typing, but nothing can be sent.
         let waiting = ChatComposerField(text: .constant("Also check Safari"), placeholder: "Tell Marcel…",

@@ -327,6 +327,14 @@ public struct ChatComposerField<Accessory: View>: View {
     /// How round the field and the round button are: half their height, 44 points.
     public static var fieldRadius: CGFloat { PixelMetrics.minTapTarget / 2 }
 
+    /// The round button's width and height: as large as the buttons iOS puts in a sheet's bar.
+    public static var buttonSize: CGFloat { PixelMetrics.minTapTarget }
+
+    /// In a sheet the round button follows the rules of the sheet's own buttons, the way back and the bin (MAR-346, the
+    /// owner on question 84): iOS's glass, tinted in the member's colour as iOS tints a bar's main action, and concentric
+    /// with the sheet's corner. iOS before 26 has no glass and keeps the plain circle.
+    var wearsSystemGlass: Bool { place == .sheet }
+
     /// The room around the box. In a sheet: the same left, right and below, the sheet's corner radius less the box's,
     /// so that the box's round ends are concentric with the sheet's corners.
     public static func padding(in place: ComposerPlace) -> EdgeInsets {
@@ -382,20 +390,37 @@ public struct ChatComposerField<Accessory: View>: View {
         }
     }
 
-    private func roundButton(_ palette: ChatPalette) -> some View {
-        Button(action: stop ?? send) {
-            Image(systemName: stop == nil ? "arrow.up" : "stop.fill")
-                .font(.body.weight(.bold))
-                // It grows with the text until the circle is full.
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .foregroundStyle(sendInk(palette).color)
-                .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
-                .background(sendFill(palette).color, in: Circle())
-                .overlay(Circle().strokeBorder(lit ? Color.clear : fieldBorder, lineWidth: 1))
+    @ViewBuilder private func roundButton(_ palette: ChatPalette) -> some View {
+        if wearsSystemGlass, #available(iOS 26, *) {
+            Button(action: stop ?? send) {
+                roundButtonSign(palette)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(lit ? .regular.tint(sendFill(palette).color).interactive() : .regular, in: Circle())
+            .disabled(!lit)
+            .accessibilityLabel(roundButtonLabel)
+        } else {
+            Button(action: stop ?? send) {
+                roundButtonSign(palette)
+                    .background(sendFill(palette).color, in: Circle())
+                    .overlay(Circle().strokeBorder(lit ? Color.clear : fieldBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .disabled(!lit)
+            .accessibilityLabel(roundButtonLabel)
         }
-        .buttonStyle(.plain)
-        .disabled(!lit)
-        .accessibilityLabel(stop == nil ? sendLabel : String(localized: "Stop", bundle: .module))
+    }
+
+    private var roundButtonLabel: String { stop == nil ? sendLabel : String(localized: "Stop", bundle: .module) }
+
+    private func roundButtonSign(_ palette: ChatPalette) -> some View {
+        Image(systemName: stop == nil ? "arrow.up" : "stop.fill")
+            .font(.body.weight(.bold))
+            // It grows with the text until the circle is full.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .foregroundStyle(sendInk(palette).color)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
+            .contentShape(Circle())
     }
 
     @ViewBuilder private func field(_ palette: ChatPalette) -> some View {
