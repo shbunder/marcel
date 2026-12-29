@@ -424,8 +424,10 @@ class Browsers:
         orders = await Orders.to(self.orders)
         try:
             launch = {'args': [f'--ignore-certificate-errors-spki-list={orders.key}']}
+            # Equivalent in capitals: header names are the same in any letter case (RFC 9110). MAR-363.
+            header = 'x-playwright-launch-options'  # pragma: no mutate
             browser = await self._library.chromium.connect(
-                self.server, timeout=_OPENS_WITHIN, headers={'x-playwright-launch-options': json.dumps(launch)}
+                self.server, timeout=_OPENS_WITHIN, headers={header: json.dumps(launch)}
             )
         except BaseException:
             orders.close()

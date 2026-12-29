@@ -878,5 +878,13 @@ def test_what_is_told_is_short() -> None:
     assert task.tells() == []
 
 
+def test_as_many_as_one_answer_tells_are_told_without_a_line_for_more() -> None:
+    task: Any = the_browser._Task(browser=None, context=None, orders=None)  # type: ignore[arg-type]
+    for number in range(the_browser._MOST_TOLD):
+        task.tell(the_browser.Sending('POST', f'https://shop.test/{number}'), 'no')
+
+    assert task.tells() == [f'POST shop.test/{number}: no' for number in range(the_browser._MOST_TOLD)]
+
+
 def test_an_answer_never_holds_what_stands_after_the_question_mark() -> None:
     assert not re.search('anna', the_browser.Sending('POST', 'https://shop.test/in?who=anna').where)
