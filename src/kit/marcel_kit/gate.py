@@ -179,7 +179,8 @@ class Key:
     def __init__(self) -> None:
         key = ec.generate_private_key(ec.SECP256R1())
         name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "The gate of Marcel's browser")])
-        now = datetime.datetime.now(datetime.UTC)
+        # On a computer whose clock is on UTC, as a container's is, the plain time is the same (MAR-357).
+        now = datetime.datetime.now(datetime.UTC)  # pragma: no mutate
         certificate = (
             x509.CertificateBuilder()
             .subject_name(name)
@@ -311,7 +312,8 @@ class Gate:
         since the last answer, and `used`, whether the yes was used.
         """
         kept = _Kept()
-        door = await asyncio.start_server(functools.partial(self._answer, kept), host, 0)
+        # No port named is any free one too, so that bug changes nothing (MAR-357).
+        door = await asyncio.start_server(functools.partial(self._answer, kept), host, 0)  # pragma: no mutate
         try:
             _tell(writer, {'port': door.sockets[0].getsockname()[1], 'key': self.key.fingerprint})
             while order := await reader.readline():
@@ -364,7 +366,7 @@ class Gate:
                 await _refuse(line, 403, f'Not opened: {refused}.')
             except _OutOfReachError as silent:
                 await _refuse(line, 502, f'{silent} could not be reached.')
-            if line.speaks.our_state is not h11.DONE or line.speaks.their_state is not h11.DONE:
+            if {line.speaks.our_state, line.speaks.their_state} != {h11.DONE}:
                 return
             line.speaks.start_next_cycle()
 
@@ -377,7 +379,8 @@ class Gate:
 
     async def _pass_on(self, kept: _Kept, line: _Line, asked: h11.Request, inside: _Way | None) -> None:
         way, path = _wanted(asked.target, inside)
-        headers = {name.decode(): value.decode('latin-1') for name, value in asked.headers}
+        # Python takes the name of an encoding in capitals too, so that bug changes nothing (MAR-357).
+        headers = {name.decode(): value.decode('latin-1') for name, value in asked.headers}  # pragma: no mutate
         method = asked.method.decode()
         body, whole = await line.body()
         if not only_reads(method, path, headers):

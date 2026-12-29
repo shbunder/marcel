@@ -5,6 +5,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import datetime
 import hashlib
 import io
 import logging
@@ -21,6 +22,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 from marcel_kit import gate as the_gate
+from marcel_kit import orders as the_orders
 from marcel_kit.gate import Gate, Home, HomeNotKnownError, Key, ask_outside, look_up, not_public
 from marcel_kit.orders import Orders
 from marcel_kit.sending import FORM, Sending
@@ -179,6 +181,24 @@ class Standing:
             writer.close()
 
 
+async def test_the_gates_certificate_says_what_it_is_and_lasts() -> None:
+    async with standing() as gate:
+        reader, writer = await gate.line()
+        writer.write(tunnel('shop.test:443'))
+        await reader.readuntil(b'\r\n\r\n')
+        trusts = ssl.create_default_context()
+        trusts.check_hostname, trusts.verify_mode = False, ssl.CERT_NONE
+        await writer.start_tls(trusts)
+        shown = x509.load_der_x509_certificate(writer.get_extra_info('ssl_object').getpeercert(binary_form=True))
+        writer.close()
+
+    assert shown.subject.rfc4514_string() == "CN=The gate of Marcel's browser" == shown.issuer.rfc4514_string()
+    # A clock that is a little behind does no harm, and a gate that stands for years does none either.
+    since = datetime.datetime.now(datetime.UTC) - shown.not_valid_before_utc
+    assert datetime.timedelta(days=1) <= since < datetime.timedelta(days=1, minutes=5)
+    assert (shown.not_valid_after_utc - shown.not_valid_before_utc).days == 3651
+
+
 def fingerprint(certificate: bytes) -> str:
     public = x509.load_der_x509_certificate(certificate).public_key()
     whole = public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -207,7 +227,7 @@ async def standing(
     site = Site()
     shows, checks = certificates()
     async with (
-        await asyncio.start_server(site.answers, '127.0.0.1', 0) as served,
+        await asyncio.start_server(site.answers, '127.0.0.1', 0, limit=2**20) as served,
         await asyncio.start_server(site.answers, '127.0.0.1', 0, ssl=shows) as secure,
         nothing_left_hanging(),
     ):
@@ -251,6 +271,15 @@ async def test_a_public_page_is_fetched_from_the_address_that_was_checked() -> N
     assert gate.site.dialled == [(SHOP, 80)]
     # Sent as a web server expects it, for one request, and nothing of the gate in it.
     assert gate.site.heard == [b'GET /a?b=c HTTP/1.1\r\nHost: shop.test\r\nAccept: */*\r\nConnection: close\r\n\r\n']
+
+
+async def test_a_site_may_have_kept_a_lot_in_the_browser() -> None:
+    cookie = f'Cookie: Zo\xeb={"x" * 100_000}'
+    async with standing() as gate:
+        answer = await gate.send(get('http://shop.test/', cookie))
+
+    assert answer.endswith(b'hello')
+    assert cookie.encode() in gate.site.heard[0]
 
 
 async def test_an_address_without_a_path_asks_for_the_front_page() -> None:
@@ -509,6 +538,21 @@ async def test_when_a_task_ends_its_door_is_shut_and_its_connections_end() -> No
         writer.close()
 
 
+async def test_a_gate_that_says_nothing_is_not_waited_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(the_orders, '_BEGINS_WITHIN', 0.1)
+    left = asyncio.Event()
+
+    async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()
+        left.set()
+        writer.close()
+
+    async with await asyncio.start_unix_server(silent, tmp_path / 'a'):
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(Orders.to(str(tmp_path / 'a')), 5)
+        await asyncio.wait_for(left.wait(), 5)
+
+
 async def test_a_gate_that_goes_is_noticed(tmp_path: Path) -> None:
     async def goes(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.write(b'{"port": 1, "key": "k"}\n')
@@ -525,7 +569,7 @@ async def test_a_gate_that_goes_is_noticed(tmp_path: Path) -> None:
         assert orders.closed
         orders.close()
     async with await asyncio.start_unix_server(says_nothing, tmp_path / 'b'):
-        with pytest.raises(ConnectionError, match='the gate has gone'):
+        with pytest.raises(ConnectionError, match=r'^the gate has gone$'):
             await Orders.to(str(tmp_path / 'b'))
 
 

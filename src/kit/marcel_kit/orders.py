@@ -7,6 +7,9 @@ from typing import Any
 from marcel_kit.gate import LARGEST_ORDER
 from marcel_kit.sending import Sending
 
+_BEGINS_WITHIN = 5.0
+"""Seconds the gate has to open a door for a browser."""
+
 
 class Orders:
     """What the service asks and tells the gate about one browser. The gate forgets the browser when this closes."""
@@ -21,10 +24,11 @@ class Orders:
 
     @classmethod
     async def to(cls, gate: str) -> 'Orders':
-        """Begin a task. Raises OSError when no gate stands there."""
+        """Begin a task. Raises OSError when no gate stands there, or it says nothing."""
         reader, writer = await asyncio.open_unix_connection(gate, limit=LARGEST_ORDER)
         try:
-            return cls(reader, writer, **_told(await reader.readline()))
+            async with asyncio.timeout(_BEGINS_WITHIN):
+                return cls(reader, writer, **_told(await reader.readline()))
         except BaseException:
             writer.close()
             raise
