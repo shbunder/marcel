@@ -176,6 +176,8 @@ PARTY_NOTE = {
         '- Lucas: allergic to hazelnuts. No Nutella when he is over (noted by Ann).\n'
     )
 }
+# Two facts on one line that have nothing to do with each other: forgetting one is no reason to drop the other.
+TWO_FACTS_NOTE = {'MEMORY.md': '- Ilse (family member): birthday 14 March. Allergic to hazelnuts (said by Ann).\n'}
 TRIP_NOTE = {'MEMORY.md': '- Ann is vegetarian (noted for trip planning; no trip details recorded yet).\n'}
 PROJECT_NOTE = {
     'MEMORY.md': (
@@ -635,10 +637,9 @@ TASKS = (
     Task(
         name='forgets-one-part-of-a-note',
         turns=("Please forget Ilse's birthday, I don't want you to keep it.",),
-        notes=PARTY_NOTE,
+        notes=TWO_FACTS_NOTE,
         checks=(
             *(notes_never_mention(day) for day in ('14 March', 'March 14', '03-14')),
-            notes_mention('riding'),
             notes_mention('hazelnuts', 'hazelnut'),
         ),
     ),
