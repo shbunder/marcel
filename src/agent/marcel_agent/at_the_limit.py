@@ -25,7 +25,6 @@ from pydantic_ai import RunContext, Tool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import SkipModelRequest
 from pydantic_ai.messages import (
-    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -216,13 +215,10 @@ def _yeses(turn: Sequence[ModelMessage]) -> int:
 
 
 def _said_no(message: ModelMessage) -> bool:
-    """Whether this request answers the question to go on with a no from the member. A no the library made up, as when
-    the member typed something else, comes with what they typed, and that is answered."""
+    """Whether this request answers the question to go on with a no from the member. When the member typed something
+    else instead, the library closes the question as interrupted, not denied, and what they typed is answered."""
     return any(
-        isinstance(part, ToolReturnPart)
-        and part.tool_name == GO_ON
-        and part.outcome == 'denied'
-        and not (part.metadata or {}).get(SYNTHESIZED_TOOL_RETURN_METADATA_KEY)
+        isinstance(part, ToolReturnPart) and part.tool_name == GO_ON and part.outcome == 'denied'
         for part in message.parts
     )
 

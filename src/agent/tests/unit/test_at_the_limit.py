@@ -7,16 +7,18 @@ from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from httpx2 import Response
+from pydantic_ai import RunContext
 from pydantic_ai.capabilities import Toolset
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai_harness.spend_limits import SpendLimits
 
-from marcel_agent.at_the_limit import ASKED, GO_ON, NOT_FINISHED, SAID_NO, WENT_ON, stopped_at
+from marcel_agent.at_the_limit import ASKED, GO_ON, NOT_FINISHED, SAID_NO, WENT_ON, StopAtTheLimit, stopped_at
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_UNSURE
 from tests.support.app_driver import (
@@ -388,3 +390,28 @@ def test_a_job_without_anybody_there_stops_at_its_limit_keeps_what_it_has_and_sa
     assert shown['questions'] == []
     assert pushed in ([], [JOB_UNSURE])
     assert [record.getMessage() for record in caplog.records] == ['A job was stopped at its limit']
+
+
+def test_a_member_who_types_something_else_instead_of_answering_is_answered() -> None:
+    work = Work()
+    with working(work, Settings(max_usd_per_turn=TINY)) as marcel:
+        asked(say(marcel, 'ann', 'Find it all'))
+        # Not the card's No: the model hears what was typed, and goes on from there.
+        typed = say(marcel, 'ann', 'And look up the weather too')
+
+    assert reply_text(typed.text) != SAID_NO
+    assert work.requests == 2
+
+
+@pytest.mark.anyio
+async def test_a_step_that_would_end_just_at_the_time_limit_may_still_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter([0.0, 0.0, 5.0])
+    monkeypatch.setattr('marcel_agent.at_the_limit._now', lambda: next(clock))
+    limits = SpendLimits[Any]([])
+    stop = await StopAtTheLimit(limits=limits, daily='daily', turn='turn', max_seconds=10).for_run(
+        cast(RunContext[Any], None)
+    )
+
+    # The run started at 0. A step of 5 seconds ended at 5: another as long ends at 10, just at the limit.
+    assert stop._time_up() is False
+    assert stop._time_up() is False

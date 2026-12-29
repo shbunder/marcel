@@ -375,6 +375,9 @@ def test_the_familys_new_day_is_their_next_midnight_also_across_a_change_of_the_
     assert new_day(brussels, late) == datetime(2026, 3, 30, tzinfo=brussels)
     assert as_the_app_reads_it(new_day(brussels, late)) == '2026-03-29T22:00:00Z'
     assert as_the_app_reads_it(new_day(UTC, late)) == '2026-03-30T00:00:00Z'
+    # Far from this computer's own zone: already the 30th there.
+    kiritimati = ZoneInfo('Pacific/Kiritimati')
+    assert new_day(kiritimati, late) == datetime(2026, 3, 31, tzinfo=kiritimati)
 
 
 def test_any_other_error_says_no_time_to_try_again(marcel: AppDriver) -> None:

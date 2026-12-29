@@ -14,7 +14,7 @@ draws (`metadata.card`, questions.py): the connection's words with each value th
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, time, timedelta, tzinfo
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome
 from pydantic_ai.exceptions import UserError
@@ -118,7 +118,7 @@ class _PlainEventStream(AGUIEventStream):
         # At the daily limit the app says "Try again" from the family's next midnight on (MAR-205).
         update: dict[str, str] = {'code': code}
         if code == 'daily_limit':
-            update['tryAgainAt'] = as_the_app_reads_it(new_day(self.zone, datetime.now(UTC)))
+            update['tryAgainAt'] = as_the_app_reads_it(new_day(self.zone, datetime.now().astimezone()))
         async for event in super().on_error(Exception(sentence)):
             yield event.model_copy(update=update)
 
@@ -188,6 +188,6 @@ class PlainAdapter(AGUIAdapter):
         # The library's own stream, exactly as it was set up, made to answer errors plainly. A
         # subclass that only adds a method, so swapping the class changes nothing else.
         built.__class__ = _PlainEventStream
-        plain = cast(_PlainEventStream, built)
-        plain.zone = self.zone
-        return plain
+        assert isinstance(built, _PlainEventStream)
+        built.zone = self.zone
+        return built
