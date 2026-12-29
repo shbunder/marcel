@@ -790,6 +790,20 @@ async def test_a_browser_that_stopped_says_so_and_the_next_page_opens_in_a_new_o
         assert (await step('open', address='http://shop.test/'))['title'] == 'Shop'
 
 
+async def test_a_page_that_takes_too_long_is_said_to_in_the_log(
+    server: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger='marcel_kit.browser')
+    async with browsing(server, {'/': ORDER}) as (_, step):
+        await step('open', address='http://shop.test/')
+        monkeypatch.setattr(the_browser, '_OPENS_WITHIN', 1)
+        with pytest.raises(ToolError, match='This page could not be opened'):
+            await step('open', address='http://shop.test/?name=Anna')
+
+    said = [line.getMessage() for line in caplog.records if line.name == 'marcel_kit.browser']
+    assert said == ['A page of shop.test was not opened: it took too long']
+
+
 async def test_a_step_that_takes_too_long_is_broken_off(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async with browsers_on(server, {}) as (_, browsers):
         async with browsers.step('anna', opens=True):

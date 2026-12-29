@@ -340,6 +340,19 @@ async def test_after_a_yes_what_was_sent_elsewhere_instead_is_said(server: str) 
     assert site.sent == []
 
 
+async def test_a_window_that_a_click_opened_stays_when_there_is_nothing_to_ask(server: str) -> None:
+    pages = {
+        '/': """<div role="button" tabindex="0" onclick="window.open('').document.write('<h1>Our help</h1>');
+        navigator.sendBeacon('http://other.test/seen', 'x')">Help</div>"""
+    }
+    async with browsing(server, pages) as (_, step):
+        shown = await step('open', address='http://shop.test/')
+        after = await step('click', on=ref(shown, 'button "Help"'))
+
+    assert after['held'] == ['POST other.test/seen: not sent, because it is for another site']
+    assert 'Our help' in after['outline']
+
+
 async def test_a_frame_that_goes_away_shows_no_money() -> None:
     class Gone:
         async def evaluate(self, _: str) -> str:
