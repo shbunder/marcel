@@ -5,14 +5,25 @@ import XCTest
 
 @testable import MarcelChat
 
-/// The side chats come as a sheet over the conversation (SIDE-1b, ADR-025): the conversation stays on screen under it,
-/// where it was, and has every message when the sheet goes, also those that came meanwhile. The avatar stays in view.
+/// The side chats are a place of the bar (ADR-030): a page under the avatar, with the conversation kept where it was
+/// behind it, and has every message when the member goes back, also those that came meanwhile. One side chat comes as
+/// a sheet, under the avatar.
 @MainActor
 final class SideSheetTests: XCTestCase {
-    /// A side chats backend with no chats: the list is only needed to be shown.
+    /// A side chats backend that names a side chat after its first message, as marcel-agent does.
     final class NoSideChats: SideChatsClient, @unchecked Sendable {
-        func list() async throws -> [SideChat] { [] }
-        func start() async throws -> SideChat { SideChat(id: "new", title: nil) }
+        var chats: [SideChat] = []
+        /// The name the next side chat gets once something is said in it.
+        var nameGiven: String?
+        func list() async throws -> [SideChat] {
+            if let nameGiven, !chats.isEmpty { chats[0].title = nameGiven }
+            return chats
+        }
+        func start() async throws -> SideChat {
+            let chat = SideChat(id: "new", title: nil)
+            chats.insert(chat, at: 0)
+            return chat
+        }
         func delete(_ id: String) async throws {}
         func sendToConversation(_ text: String, from id: String) async throws {}
         func sentToConversation(from id: String) async throws -> [String] { [] }
@@ -22,6 +33,7 @@ final class SideSheetTests: XCTestCase {
     private var model: ChatModel!
     private var window: UIWindow!
     private var feed: UIScrollView!
+    private var sides: SideChatsModel!
 
     private let old = (1...12).map {
         ChatMessage(id: "old\($0)", author: $0.isMultiple(of: 2) ? .marcel : .member,
@@ -40,7 +52,7 @@ final class SideSheetTests: XCTestCase {
         transport.conversationIs(old)
         model = ChatModel(transport: transport)
         let yours = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
-        let sides = SideChatsModel(client: NoSideChats()) { _ in
+        sides = SideChatsModel(client: NoSideChats()) { _ in
             ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
         }
         let host = UIHostingController(rootView: ChatScreen(model: model, yours: yours, sides: sides))
@@ -61,7 +73,8 @@ final class SideSheetTests: XCTestCase {
 
     /// Taps a button by its VoiceOver name, wherever it is on screen, and waits for the sheet to move.
     private func tap(_ name: String) async throws {
-        let button = try XCTUnwrap(element(name), "no \(name) on screen: \(labels())")
+        let button = try XCTUnwrap(VoiceOverTree.elements(in: window).first { $0.label == name && $0.isButton },
+                                   "no button \(name) on screen: \(labels())")
         XCTAssertEqual(button.activate(), true)
         for _ in 0..<5 { await settle() }
     }
@@ -77,7 +90,7 @@ final class SideSheetTests: XCTestCase {
     // The test runner has no window scene, so a sheet is asked for but never drawn: what is in it, and where it stands
     // on a phone, the side-chats journeys check (scripts/journeys.py).
 
-    func testTheBarOpensASheetOverTheConversationWhichStaysOnScreenWhereItWas() async throws {
+    func testTheBarOpensThePageAndGoingBackFindsTheConversationWhereItWas() async throws {
         try await open()
         feed.setContentOffset(CGPoint(x: 0, y: feed.contentOffset.y - 300), animated: false)
         await settle()
@@ -85,66 +98,80 @@ final class SideSheetTests: XCTestCase {
 
         try await tap("Side chats")
 
-        XCTAssertNotNil(window.rootViewController?.presentedViewController, "the list is not a sheet over the conversation")
-        XCTAssertNotNil(feed.window, "the conversation left the screen")
-        XCTAssertFalse(feed.isHidden)
+        XCTAssertNil(window.rootViewController?.presentedViewController, "the page is a place, not a sheet")
+        XCTAssertNotNil(element("New side chat"), "not on the page Side chats: \(labels())")
+        let place = VoiceOverTree.elements(in: window).first { $0.label == "Side chats" && $0.isButton }
+        XCTAssertEqual(place?.isSelected, true, "the bar does not show the side chats as the place")
+        XCTAssertFalse(labels().contains { $0.hasPrefix("Message 12.") }, "VoiceOver still reads the conversation")
+        XCTAssertNil(element("Message to Marcel"), "the message box is still there")
+
+        try await tap("Conversation")
+
         XCTAssertEqual(feed.alpha, 1)
-        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1)
-        XCTAssertEqual(element("Side chats")?.isSelected, true, "the bar does not show the side chats as the place")
+        XCTAssertEqual(feed.contentOffset.y, reading, accuracy: 1, "the conversation moved")
+        XCTAssertEqual(element("Conversation")?.isSelected, true)
     }
 
-    func testAMessageThatComesWhileTheSheetIsUpIsReadWhenItGoes() async throws {
+    /// The animal stands on top of the page Side chats too, and a tap on it opens "Your Marcel" (ADR-030).
+    func testTheAnimalIsOnTopOfThePageSideChatsAndOpensYourMarcel() async throws {
+        try await open()
+        try await tap("Side chats")
+
+        let animal = try XCTUnwrap(element("Marcel"), "no animal on the page: \(labels())")
+        let heading = try XCTUnwrap(element("Side chats", heading: true), "no heading Side chats: \(labels())")
+        XCTAssertEqual(animal.hint, ChatAvatarButton.hint)
+        XCTAssertLessThan(frame(of: animal).midY, frame(of: heading).midY, "the animal is not on top")
+
+        XCTAssertEqual(animal.activate(), true)
+        for _ in 0..<5 { await settle() }
+        XCTAssertNotNil(window.rootViewController?.presentedViewController, "Your Marcel did not open")
+    }
+
+    func testAMessageThatComesWhileThePageShowsIsReadWhenTheMemberGoesBack() async throws {
         try await open()
         try await tap("Side chats")
 
         transport.conversationIs(old + [ChatMessage(id: "note", author: .marcel, text: "The bins go out tonight.")])
         await model.reload()
         await settle()
-        // Gone from UIKit, as a drag down takes it away; the sheet's own button closes it the same way on a phone.
-        window.rootViewController?.presentedViewController?.dismiss(animated: false)
-        for _ in 0..<3 { await settle() }
+        try await tap("Conversation")
 
         XCTAssertTrue(labels().contains { $0.hasPrefix("The bins go out tonight.") }, "the note is not read by VoiceOver")
     }
 
-    /// The sheet reaches up to just under the avatar, and never lower than half the screen (a very tall avatar line at
-    /// the largest text size).
+    /// A side chat's sheet reaches up to just under the avatar, and never lower than half the screen (a very tall avatar
+    /// line at the largest text size).
     func testTheSheetStandsUnderTheAvatar() {
-        XCTAssertEqual(SideChatsSheet.height(screen: 852, avatarEnd: 160), 692)
-        XCTAssertEqual(SideChatsSheet.height(screen: 852, avatarEnd: 600), 426)
+        XCTAssertEqual(SideChatSheet.height(screen: 852, avatarEnd: 160), 692)
+        XCTAssertEqual(SideChatSheet.height(screen: 852, avatarEnd: 600), 426)
     }
 
-    /// Opening a side chat from the list shows it, with its own way back, and the screen keeps answering: in a
-    /// navigation stack inside the sheet, iOS laid the side chat out for ever and the app hung (SIDE-1b).
-    func testANewSideChatOpensOverTheListWithoutTheScreenFreezing() async throws {
+    /// "New side chat" opens the new side chat as a sheet over the page, and the screen keeps answering (SIDE-1b).
+    func testANewSideChatOpensAsASheetWithoutTheScreenFreezing() async throws {
         let freezeGuard = FreezeGuard(name)
         defer { freezeGuard.stop() }
-        let sides = SideChatsModel(client: NoSideChats()) { _ in
-            ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
-        }
-        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
-        let shown = SheetPath()
-        window.rootViewController = UIHostingController(rootView: SheetHost(sides: sides, shown: shown))
-        window.makeKeyAndVisible()
-        await settle()
+        try await open()
+        try await tap("Side chats")
 
         try await tap("New side chat")
 
-        // In the test runner iOS's bar gives its buttons no names: the side chat is known by its title in the bar.
-        XCTAssertEqual(barTitles(), ["New side chat"], "the side chat did not open")
-        // What its back button does (in the runner iOS's bar does not act on a tap; the journeys tap it).
-        shown.path = []
-        for _ in 0..<5 { await settle() }
-        XCTAssertEqual(barTitles(), ["Side chats"], "not back on the list")
-        XCTAssertNotNil(element("New side chat"), "not back on the list: \(labels())")
+        XCTAssertNotNil(window.rootViewController?.presentedViewController, "the side chat did not open as a sheet")
     }
 }
 
 extension SideSheetTests {
-    // The top of the list and of a side chat is iOS's own navigation bar, which draws a sheet's top as Apple's rule
-    // has it: its buttons round and sharing the centre of the sheet's rounded corners, the title in the middle
-    // (design/sheets; the owner, question 66). The test runner draws no sheet, and its bar is laid out for a whole
-    // screen instead: that the circles follow the corners, the side chats journeys measure in the running app.
+    // The top of a side chat is iOS's own navigation bar, which draws a sheet's top as Apple's rule has it: its buttons
+    // round and sharing the centre of the sheet's rounded corners, the title in the middle (design/sheets; the owner,
+    // question 66). The test runner draws no sheet, and its bar is laid out for a whole screen instead: that the circles
+    // follow the corners, the side chats journeys measure in the running app.
+
+    private func element(_ name: String, heading: Bool) -> VoiceOverTree.Element? {
+        VoiceOverTree.elements(in: window).first { $0.label == name && $0.isHeader == heading }
+    }
+
+    private func frame(of element: VoiceOverTree.Element) -> CGRect {
+        element.object.accessibilityFrame
+    }
 
     private func barViews() -> [UIView] {
         func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
@@ -168,50 +195,43 @@ extension SideSheetTests {
                        file: file, line: line)
     }
 
-    private func showSheet(_ open: SideChat? = nil, size: DynamicTypeSize = .large) async {
-        let sides = SideChatsModel(client: NoSideChats()) { _ in
-            ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
-        }
+    /// One side chat's sheet content, in a window of its own as the sheet holds it.
+    private func showSheet(_ chat: SideChat, client: NoSideChats = NoSideChats(), size: DynamicTypeSize = .large,
+                           transport: any ChatTransport = CannedTransport(thinking: .zero, between: .zero)) async -> SideChatsModel {
+        let sides = SideChatsModel(client: client) { _ in ChatModel(transport: transport, unsent: MemoryUnsentStore()) }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
         window.rootViewController = UIHostingController(
-            rootView: SheetHost(sides: sides, start: open.map { [$0] } ?? []).dynamicTypeSize(size))
+            rootView: SideChatSheet(chat: chat, model: sides.chat(chat), sides: sides, back: {}, deleted: {})
+                .dynamicTypeSize(size))
         window.makeKeyAndVisible()
         await settle()
-    }
-
-    func testTheListsTitleStandsInTheMiddleOfIOSsOwnBar() async throws {
-        for size in [DynamicTypeSize.large, .accessibility5] {
-            await showSheet(size: size)
-            try assertTitleInTheMiddleOfIOSsBar("Side chats")
-        }
+        return sides
     }
 
     func testASideChatsNameStandsInTheMiddleOfIOSsOwnBar() async throws {
         for size in [DynamicTypeSize.large, .accessibility5] {
-            await showSheet(SideChat(id: "a", title: "Plan the week"), size: size)
+            _ = await showSheet(SideChat(id: "a", title: "Plan the week"), size: size)
             try assertTitleInTheMiddleOfIOSsBar("Plan the week")
         }
     }
-}
 
-/// Which side chat the sheet shows, for a test to change as the back button does.
-@Observable @MainActor private final class SheetPath {
-    var path: [SideChat]
-    init(_ path: [SideChat] = []) { self.path = path }
-}
+    /// MAR-346 (was MAR-353): after the first answer in a new side chat its header shows the name the backend gave it,
+    /// the one the list shows, without leaving the side chat.
+    func testANewSideChatsHeaderTakesItsNameAfterTheFirstAnswer() async throws {
+        let client = NoSideChats()
+        let started = try await client.start()
+        let sides = await showSheet(started, client: client)
+        await sides.reload()
+        await settle()
+        XCTAssertEqual(barTitles(), ["New side chat"])
 
-/// The side chats sheet's content with a place of its own, as the sheet holds it.
-private struct SheetHost: View {
-    var sides: SideChatsModel
-    @State private var shown: SheetPath
+        client.nameGiven = "Plan the week"
+        let chat = sides.chat(started)
+        chat.draft = "Plan the week"
+        _ = chat.send()
+        for _ in 0..<40 where barTitles() != ["Plan the week"] { await settle() }
 
-    init(sides: SideChatsModel, start: [SideChat] = [], shown: SheetPath? = nil) {
-        self.sides = sides
-        _shown = State(initialValue: shown ?? SheetPath(start))
-    }
-
-    var body: some View {
-        @Bindable var shown = shown
-        SideChatsSheet(sides: sides, path: $shown.path) {}
+        XCTAssertEqual(barTitles(), ["Plan the week"], "the header still says what it said when it was opened")
+        XCTAssertEqual(sides.chats.first?.title, "Plan the week", "the list shows the same name")
     }
 }

@@ -497,6 +497,22 @@ class Tester:
         self._tap(avatar, f'"{name}", the avatar,', 10.0)
         self.see(sees)
 
+    def heading(self, words: str, timeout: float = 10.0) -> None:
+        """Waits until a heading called exactly this is on screen."""
+        found = self.look_for(lambda elements: next((e for e in elements if e.kind == "Heading" and e.called(words)), None),
+                              timeout)
+        if found is None:
+            raise Failed(f'No heading "{words}" after {timeout:g} s.\n{self.on_screen()}')
+
+    def animal_on_top(self, heading: str, name: str = "Marcel") -> None:
+        """The avatar, the button with the assistant's name that opens "Your Marcel", stands above the page's heading
+        (ADR-030: the animal is on top in every place of the bar)."""
+        elements, _ = self.phone.screen()
+        animal = next((e for e in elements if e.kind == "Button" and e.label.split(",")[0] == name), None)
+        title = next((e for e in elements if e.kind == "Heading" and e.called(heading)), None)
+        if animal is None or title is None or animal.y >= title.y:
+            raise Failed(f'The avatar "{name}" does not stand above the heading "{heading}".\n{self.on_screen()}')
+
     def no_english(self, where: str) -> None:
         """Fails when a text of the app, in the English its catalogs translate, is on screen; keeps a picture of it
         under .build/journeys/in-dutch for whoever reads the Dutch."""
@@ -981,13 +997,14 @@ def side_chats(t: Tester) -> None:
     t.location_is(allowed=False)
     t.phone.simctl("privacy", t.phone.udid, "revoke", "calendar", hands.BUNDLE_ID)
     t.paired()
-    # The bar under the message box: Side chats is the list, and a new side chat opens as a sheet over the conversation.
+    # The bar under the message box: Side chats is a place of its own, a page under the animal (ADR-030), and a new
+    # side chat opens as a sheet over it.
     t.tap("Side chats")
     t.see("No side chats yet")
-    # Its top as iOS draws a sheet's: the close button round in the corner, sharing the corner's centre, and the title
-    # in the middle (design/sheets). A side chat's back and bin the same.
-    t.round_in_the_corners("Side chats", right="Back to the conversation")
+    t.animal_on_top("Side chats")
     t.tap("New side chat")
+    # Its top as iOS draws a sheet's: back and the bin round in the corners, sharing the corners' centres, and the name
+    # in the middle (design/sheets).
     t.round_in_the_corners("New side chat", left="Back to side chats", right="Delete side chat")
     t.send("Side note")
     # The answer may ask the phone for its location and calendar; iOS asks the member first, and the member says no.
@@ -996,24 +1013,26 @@ def side_chats(t: Tester) -> None:
             break
         t.tap("Don’t Allow")
     t.see("Heard 1. Last: Side note")
-    # Back to the list (the side chat's own back button), where the side chat is listed under the words it was started
-    # with.
+    # After the first answer the header has the name the list shows, without leaving the side chat (MAR-346).
+    t.heading("Side note")
+    # Back to the page (the side chat's own back button), where the side chat is listed under the words it was started
+    # with, and its day.
     t.tap("Back to side chats")
     t.see("Side note")
-    # Back to the conversation (the sheet's own button): it has none of what was said in the side chat.
-    t.tap("Back to the conversation")
+    t.see("Today")
+    # Back to the conversation (the bar): it has none of what was said in the side chat.
+    t.tap("Conversation")
     t.see("Message to Marcel")
-    t.gone("Back to the conversation")  # the sheet has slid away, so what is seen now is the conversation alone
     t.not_see("Side note")
     t.not_see("Heard 1. Last: Side note")
     # The side chat, as it was left: its answer is there.
     t.tap("Side chats")
     t.tap("Side note")
     t.see("Heard 1. Last: Side note")
-    # Pulling up past the end of the conversation opens the same list (BAR-1, ADR-025). Not while a reply is arriving:
-    # the pull does nothing then, and the list opens once the reply is in.
+    # Pulling up past the end of the conversation opens the same page (ADR-027). Not while a reply is arriving: the
+    # pull does nothing then, and the page opens once the reply is in.
     t.tap("Back to side chats")
-    t.tap("Back to the conversation")
+    t.tap("Conversation")
     t.backend.hold_answers(after=0)
     t.send("Think about Saturday")
     t.see("Marcel, answering")
@@ -1025,15 +1044,22 @@ def side_chats(t: Tester) -> None:
     t.pull_up_past_the_end()
     t.see("New side chat")
     t.see("Side note")
-    # The conversation stayed under the sheet, where it was: not blank, and not moved by the sheet coming and going.
-    t.tap("Back to the conversation")
+    t.animal_on_top("Side chats")
+    # The conversation stayed behind the page, where it was: not blank, and not moved by going there and back.
+    t.tap("Conversation")
     reply_at_rest = t.see("Heard 1. Last: Think about Saturday").y
     t.tap("Side chats")
     t.see("New side chat")
-    t.tap("Back to the conversation")
+    t.tap("Conversation")
     back_at = t.see("Heard 1. Last: Think about Saturday").y
     if abs(back_at - reply_at_rest) > 2:
-        raise Failed(f"The conversation moved under the side chats: its reply rested at {reply_at_rest}, now {back_at}.")
+        raise Failed(f"The conversation moved behind the side chats: its reply rested at {reply_at_rest}, now {back_at}.")
+    # A tap on the animal opens Your Marcel from the page Side chats too (ADR-030).
+    t.tap("Side chats")
+    t.open_your_marcel()
+    t.tap("Back")
+    t.see("New side chat")
+    t.tap("Conversation")
     # The bar goes while the keyboard is up (ADR-025). A downward drag puts the keyboard away, also on this short
     # conversation: the bar comes back, and the conversation has not moved.
     t.tap("Message to Marcel")
@@ -1051,17 +1077,17 @@ def side_chats(t: Tester) -> None:
     tapped = t.see("Heard 1. Last: Think about Saturday").y
     if abs(tapped - reply_after) > 2:
         raise Failed(f"A tap moved the conversation: its reply rested at {reply_after}, now {tapped}.")
-    # At the largest text size the bar, the list and a side chat still work, and the way back is there.
+    # At the largest text size the bar, the page and a side chat still work, and the way back is there.
     t.text_size("accessibility-extra-extra-extra-large")
     try:
         t.tap("Side chats")
         t.see("New side chat")
-        t.round_in_the_corners("Side chats", right="Back to the conversation")
+        t.animal_on_top("Side chats")
         t.tap("Side note")
         t.see("Heard 1. Last: Side note")
         t.round_in_the_corners("Side note", left="Back to side chats", right="Delete side chat")
         t.tap("Back to side chats")
-        t.tap("Back to the conversation")
+        t.tap("Conversation")
         t.see("Heard 1. Last: Think about Saturday")
     finally:
         t.text_size("large")
@@ -1089,14 +1115,14 @@ def side_chat_delete_and_send(t: Tester) -> None:
     t.tap("Try again")
     t.see("Sent to the conversation")
     t.tap("Back to side chats")
-    t.tap("Back to the conversation")
+    t.tap("Conversation")
     t.see("From your side chat · Plan note")
     t.see_once_above("From your side chat · Plan note", "Message to Marcel")
-    # A tap on the note opens its side chat, over the conversation.
+    # A tap on the note opens its side chat, over the conversation, and its way back goes back there.
     t.tap("From your side chat · Plan note")
     t.see("Heard 1. Last: Plan note")
-    t.tap("Back to side chats")
     t.tap("Back to the conversation")
+    t.see("Message to Marcel")
     # Deleted with the bin, and "Undo" brings it back whole: the same answer is there when it is opened.
     t.tap("Side chats")
     t.tap("Plan note")
@@ -1115,23 +1141,23 @@ def side_chat_delete_and_send(t: Tester) -> None:
     t.backend.add_note("The bins go out tonight.")
     t.tap_the_icon()
     t.see("Plan note")
-    t.tap("Back to the conversation")
+    t.tap("Conversation")
     t.see("The bins go out tonight.")
     t.tap("Side chats")
     # Deleted for good: the undo window ends, and the list lets it go. The restart keeps it gone.
     t.tap("Plan note")
     t.tap("Delete side chat")
-    # Gone from the list, which is empty now; the note in the conversation under the sheet keeps its title.
+    # Gone from the list, which is empty now; the note in the conversation behind the page keeps its title.
     t.see("No side chats yet")
     t.gone("Side chat deleted", timeout=20.0)
     t.restart()
     t.tap("Side chats")
     t.see("No side chats yet")
     # The note stays in the conversation, and opens nothing now.
-    t.tap("Back to the conversation")
+    t.tap("Conversation")
     t.see("From your side chat · Plan note")
     t.tap("From your side chat · Plan note")
-    t.not_see("Back to side chats")
+    t.not_see("Back to the conversation")
     t.see("Message to Marcel")
 
 
@@ -1408,7 +1434,9 @@ def stop_a_reply(t: Tester) -> None:
     t.tap("Stop")
     t.see(STOPPED)
     t.gone("answering")
-    t.see("Send")
+    # The box is empty again: no button on its right, neither Stop nor Send (ADR-030, MAR-346).
+    t.gone("Stop")
+    t.not_see("Send")
     t.see_once_above(question, STOPPED)
     t.backend.let_answers_go()
     t.send("A short one then")
@@ -1695,14 +1723,15 @@ JOURNEYS = [
     Journey(
         "side-chats", "A side chat is started from the bar, answered, and kept apart from the conversation",
         "Paired, in the conversation",
-        'Tap Side chats, start a new side chat, say "Side note"; go back to the list, then to the conversation, '
-        'then open the side chat again. Then a message is sent and, while it is answered, the conversation is pulled up '
-        'past its end (the list must not open); once answered, pulled up again (the list opens), and back. The message '
-        'box is tapped, then the conversation is dragged down: the keyboard goes and the bar comes back. Last, the same '
-        'at the largest text size',
-        '"Heard 1. Last: Side note" in the side chat; the list holds it, as a sheet with the avatar above it; the '
-        'conversation does not show it; the list opens by the pull once the answer is in, and the conversation is where '
-        'it was after it; the bar goes with the keyboard and comes back by a drag down, the reply does not move; all of '
+        'Tap Side chats (a page under the animal), start a new side chat, say "Side note"; go back to the page, then '
+        'to the conversation by the bar, then open the side chat again. Then a message is sent and, while it is '
+        'answered, the conversation is pulled up past its end (the page must not open); once answered, pulled up again '
+        '(the page opens), and back; the animal on the page opens Your Marcel. The message box is tapped, then the '
+        'conversation is dragged down: the keyboard goes and the bar comes back. Last, the same at the largest text size',
+        '"Heard 1. Last: Side note" in the side chat, whose header says "Side note" after that first answer; the page '
+        'lists it with "Today", under the animal; the conversation does not show it; the page opens by the pull once '
+        'the answer is in, and the conversation is where it was after it; the bar goes with the keyboard and comes back '
+        'by a drag down, the reply does not move; all of '
         'it works at the largest text size', side_chats,
     ),
     Journey(
@@ -1778,7 +1807,7 @@ JOURNEYS = [
         "stop-a-reply", "Stopping a reply while it is written", "Paired, in the conversation",
         'Say "Tell me a long story" while the answer is held after its first words; tap "Stop"; say "A short one then"; '
         "close and open the app",
-        f'Stop in place of Send while it answers; "Heard 1." with "{STOPPED}" under it, Send again, then "Heard 2. Last: '
+        f'Stop in place of Send while it answers; "Heard 1." with "{STOPPED}" under it, then neither Stop nor Send in the empty box, then "Heard 2. Last: '
         'A short one then"; after opening again the stopped reply is still there, and never its rest', stop_a_reply,
     ),
     Journey(

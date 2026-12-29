@@ -2,92 +2,109 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// The member's side chats, in a sheet over the conversation (ADR-025): its name and the way back to the conversation,
-/// a button to start one, then the list, the one changed last first. Tapping a side chat opens it over the list.
+/// The page Side chats, a place of the bar (ADR-030): under the member's animal its name, one line for each side chat
+/// (its name and its day, the one changed last first), and "New side chat" at the bottom. A tap on a line opens that side
+/// chat as a sheet over the page.
 struct SideChatsList: View {
     var sides: SideChatsModel
     var open: (SideChat) -> Void
-    /// Back to the conversation.
-    var close: () -> Void = {}
+    /// What "today" is, for the day on each line.
+    var now: () -> Date = Date.init
     @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        // A navigation stack that never pushes, for its bar: the title in the middle and the close button in a circle that
-        // follows the sheet's rounded corner, as iOS draws them (design/sheets; the owner, question 66). A side chat is
-        // shown instead of the list, not pushed onto it: pushing kept iOS laying it out for ever (SIDE-1b).
-        NavigationStack {
-            content
-                .navigationTitle(String(localized: "Side chats", bundle: .module))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { closeButton }
-                }
-        }
-    }
-
-    /// The system's own close button where there is one (iOS 26 on), a cross before it.
-    @ViewBuilder private var closeButton: some View {
-        if #available(iOS 26.0, *) {
-            Button(role: .close, action: close)
-                .accessibilityLabel(String(localized: "Back to the conversation", bundle: .module))
-        } else {
-            Button(String(localized: "Back to the conversation", bundle: .module), systemImage: "xmark", action: close)
-        }
-    }
-
-    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                Task { if let chat = await sides.start() { open(chat) } }
-            } label: {
-                Label(String(localized: "New side chat", bundle: .module), systemImage: "plus")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(look.buttonText.color)
-                    .padding(.vertical, PixelMetrics.steps(2))
-                    .padding(.horizontal, PixelMetrics.steps(3))
-                    .background(look.button.color, in: Capsule())
+            Text("Side chats", bundle: .module)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Neutral.text(scheme).color)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, FeedMetrics.inset)
+                .padding(.bottom, PixelMetrics.steps(2))
+            list
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                undoBar
+                newButton
             }
-            .buttonStyle(.plain)
-            .accessibilityHint(String(localized: "Starts a new side chat and opens it", bundle: .module))
-            .padding(.horizontal, PixelMetrics.steps(3))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            List {
-                ForEach(sides.chats) { chat in
-                    Button { open(chat) } label: {
-                        Text(chat.title ?? String(localized: "New side chat", bundle: .module))
-                            .font(.body)
-                            .foregroundStyle(Neutral.text(scheme).color)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, PixelMetrics.steps(2))
-                            .contentShape(Rectangle())
-                    }
+        }
+        .background(Neutral.background(scheme).color.ignoresSafeArea())
+    }
+
+    private var list: some View {
+        List {
+            ForEach(sides.chats) { chat in
+                Button { open(chat) } label: { line(chat) }
                     .buttonStyle(.plain)
                     .accessibilityHint(String(localized: "Opens the side chat", bundle: .module))
+                    .listRowInsets(EdgeInsets(top: 0, leading: FeedMetrics.inset, bottom: 0, trailing: FeedMetrics.inset))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                }
-
-                if let problem = sides.problem {
-                    Text(problem)
-                        .font(.callout)
-                        .foregroundStyle(Neutral.quiet(scheme).color)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else if sides.chats.isEmpty {
-                    Text("No side chats yet. Start one, and it stays here until you delete it.", bundle: .module)
-                        .font(.callout)
-                        .foregroundStyle(Neutral.quiet(scheme).color)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .refreshable { await sides.reload() }
+
+            if let problem = sides.problem {
+                quiet(problem)
+            } else if sides.chats.isEmpty {
+                quiet(String(localized: "No side chats yet. Start one, and it stays here until you delete it.", bundle: .module))
+            }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { undoBar }
-        .background(Neutral.background(scheme).color.ignoresSafeArea())
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .refreshable { await sides.reload() }
+    }
+
+    /// One line: the side chat's name, and its day on the right. At the largest text sizes the day goes under the name.
+    private func line(_ chat: SideChat) -> some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PixelMetrics.steps(1)))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: PixelMetrics.steps(2)))
+        return layout {
+            Text(chat.title ?? String(localized: "New side chat", bundle: .module))
+                .font(.body)
+                .foregroundStyle(Neutral.text(scheme).color)
+                .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let updated = chat.updated {
+                Text(DayLine.short(for: updated, now: now(), calendar: .current))
+                    .font(.subheadline)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .fixedSize()
+            }
+        }
+        .frame(minHeight: PixelMetrics.minTapTarget)
+        .padding(.vertical, PixelMetrics.steps(1))
+        .contentShape(Rectangle())
+    }
+
+    private func quiet(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(Neutral.quiet(scheme).color)
+            .listRowInsets(EdgeInsets(top: PixelMetrics.steps(2), leading: FeedMetrics.inset, bottom: 0,
+                                      trailing: FeedMetrics.inset))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// The one coloured button of the page, at the bottom (ADR-030).
+    private var newButton: some View {
+        Button {
+            Task { if let chat = await sides.start() { open(chat) } }
+        } label: {
+            Label(String(localized: "New side chat", bundle: .module), systemImage: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(look.buttonText.color)
+                .frame(maxWidth: .infinity, minHeight: PixelMetrics.minTapTarget)
+                .padding(.vertical, PixelMetrics.steps(1))
+                .background(look.button.color, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(String(localized: "Starts a new side chat and opens it", bundle: .module))
+        .padding(.horizontal, FeedMetrics.inset)
+        .padding(.vertical, PixelMetrics.steps(2))
+        .background(Neutral.background(scheme).color)
     }
 
     /// "Side chat deleted" and "Undo", while a deletion waits to be sent to the backend (SIDE-1b).
@@ -105,8 +122,8 @@ struct SideChatsList: View {
                     .accessibilityHint(gone.title.map { String(localized: "Brings back \($0) as it was", bundle: .module) }
                                         ?? String(localized: "Brings back the side chat as it was", bundle: .module))
             }
-            .padding(.horizontal, PixelMetrics.steps(3))
-            .padding(.vertical, PixelMetrics.steps(2))
+            .padding(.horizontal, FeedMetrics.inset)
+            .padding(.vertical, PixelMetrics.steps(1))
             .background(Neutral.background(scheme).color)
         }
     }

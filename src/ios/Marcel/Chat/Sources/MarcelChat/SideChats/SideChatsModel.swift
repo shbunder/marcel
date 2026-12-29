@@ -55,7 +55,7 @@ public final class SideChatsModel {
     /// the backend is asked. Another deletion asked meanwhile sends the one before it at once.
     public func delete(_ chat: SideChat) async {
         await commitDeletion()
-        guard let at = chats.firstIndex(of: chat) else { return }
+        guard let at = chats.firstIndex(where: { $0.id == chat.id }) else { return }
         pendingIndex = at
         pendingDeletion = chats.remove(at: at)
         problem = nil
@@ -149,12 +149,20 @@ public final class SideChatsModel {
         return chats.first { $0.id == id }
     }
 
-    /// The conversation of one side chat, the same one every time it is asked for.
+    /// The conversation of one side chat, the same one every time it is asked for. Each answer in it loads the list
+    /// again: the backend names a new side chat after its first message, and its header shows that name (MAR-346).
     public func chat(_ side: SideChat) -> ChatModel {
         if let model = open[side.id] { return model }
         let model = makeChat(side)
+        model.answeredAMessage = { [weak self] in Task { await self?.reload() } }
         open[side.id] = model
         return model
+    }
+
+    /// The side chat as the list knows it now: with the title the backend gave it since it was opened. As it was
+    /// opened when the list no longer has it.
+    public func current(_ side: SideChat) -> SideChat {
+        chats.first { $0.id == side.id } ?? side
     }
 
     /// The phone is disconnected: the open side chats forget what they kept unsent (`forgetEverything`), as the conversation does.

@@ -36,6 +36,14 @@ final class FeedTests: XCTestCase {
                        "Tuesday, 30 December 2025", "another year says which (in the phone's own date format)")
     }
 
+    /// The day on a side chat's line (MAR-346): short, so name and day fit on one line.
+    func testAShortDayIsTodayYesterdayOrItsDayAndMonth() {
+        XCTAssertEqual(DayLine.short(for: at(13, 1), now: now, calendar: calendar), "Today")
+        XCTAssertEqual(DayLine.short(for: at(12, 23), now: now, calendar: calendar), "Yesterday")
+        XCTAssertEqual(DayLine.short(for: at(9, 10), now: now, calendar: calendar), "9 Dec")
+        XCTAssertEqual(DayLine.short(for: at(30, 10, month: 12, year: 2025), now: now, calendar: calendar), "30 Dec 2025")
+    }
+
     func testADayLineGoesAboveTheFirstMessageOfEachDay() {
         let messages = [
             message("a", at(9, 10)), message("b", at(9, 11)),

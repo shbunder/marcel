@@ -25,12 +25,16 @@ final class SideChatsTests: XCTestCase {
     func testTheListIsReadWithTheTokenAndKeepsTheOrderItCameIn() async throws {
         server.on("GET /side-chats", .status(200, """
             {"side_chats":[{"id":"b","title":"Trip to Ghent","updated":"2026-12-21T10:00:00+00:00"},\
-            {"id":"a","title":null,"updated":"2026-12-20T09:00:00+00:00"}]}
+            {"id":"a","title":null,"updated":"2026-12-20T09:00:00.123456+00:00"}]}
             """))
 
         let chats = try await clients.list()
 
-        XCTAssertEqual(chats, [SideChat(id: "b", title: "Trip to Ghent"), SideChat(id: "a", title: nil)])
+        XCTAssertEqual(chats.map(\.id), ["b", "a"])
+        XCTAssertEqual(chats.map(\.title), ["Trip to Ghent", nil])
+        // When each last changed, for the day on its line (MAR-346), with or without fractions of a second.
+        XCTAssertEqual(chats[0].updated, Date(timeIntervalSince1970: 1_797_847_200))
+        XCTAssertEqual(try XCTUnwrap(chats[1].updated).timeIntervalSince1970, 1_797_757_200.123, accuracy: 0.001)
         XCTAssertEqual(server.requests.first?.headers["Authorization"], "Bearer the-app-token")
     }
 
@@ -39,7 +43,7 @@ final class SideChatsTests: XCTestCase {
 
         let chat = try await clients.start()
 
-        XCTAssertEqual(chat, SideChat(id: "new-1", title: nil))
+        XCTAssertEqual(chat, SideChat(id: "new-1", title: nil, updated: Date(timeIntervalSince1970: 1_797_847_200)))
         XCTAssertEqual(server.requests.first?.method, "POST")
     }
 

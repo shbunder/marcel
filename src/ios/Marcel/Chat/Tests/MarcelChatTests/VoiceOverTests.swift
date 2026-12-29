@@ -76,6 +76,26 @@ final class VoiceOverTests: XCTestCase {
         XCTAssertFalse(found.contains { $0.label == "Stop" })
     }
 
+    /// MAR-346, ADR-030: the message box has one button on the right, never more: Send when there is something to send,
+    /// Stop while Marcel answers, and nothing while the box is empty (the microphone comes there with
+    /// design/spoken-conversation). The plus on the left is the only other button.
+    func testTheMessageBoxNeverShowsMoreThanOneButtonOnTheRight() {
+        let plus = AnyView(Button("Add a photo or file") {})
+        func right(_ text: String, answering: Bool = false, attached: Bool = false) -> [String] {
+            let field = ChatComposerField(text: .constant(text), placeholder: "Message Marcel…", fieldLabel: "Message",
+                                          still: true, sendEnabled: !answering, stop: answering ? {} : nil,
+                                          plus: plus, hasAttachments: attached, send: {}, accessory: { EmptyView() })
+            return VoiceOverTree.elements(of: field).filter(\.isButton).map(\.label).filter { $0 != "Add a photo or file" }
+        }
+
+        XCTAssertEqual(right(""), [], "an empty box has no button on the right until the microphone is built")
+        XCTAssertEqual(right("   "), [], "spaces are nothing to send")
+        XCTAssertEqual(right("Next"), ["Send"])
+        XCTAssertEqual(right("", attached: true), ["Send"], "a photo alone can be sent")
+        XCTAssertEqual(right("", answering: true), ["Stop"])
+        XCTAssertEqual(right("Next", answering: true), ["Stop"], "Stop, not Stop and Send")
+    }
+
     /// A stopped reply says so, after its words.
     func testAStoppedReplySaysItWasStopped() {
         let found = VoiceOverTree.elements(of: MarcelReply(text: "Once upon", work: nil, jobLines: [], stopped: true))

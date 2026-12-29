@@ -305,7 +305,14 @@ public struct ChatComposerField<Accessory: View>: View {
         self.accessory = accessory()
     }
 
-    var canSend: Bool { sendEnabled && (hasAttachments || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+    var canSend: Bool { sendEnabled && hasSomething }
+
+    /// Words or an attachment to send.
+    private var hasSomething: Bool { hasAttachments || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// One button on the right, or none (ADR-030, MAR-346): Stop while a reply arrives, Send when there is something to
+    /// send, and nothing while the box is empty. The microphone takes that place once talking to Marcel is built.
+    var showsButton: Bool { stop != nil || hasSomething }
 
     public var body: some View {
         let palette = ChatPalette(scheme)
@@ -347,20 +354,24 @@ public struct ChatComposerField<Accessory: View>: View {
                 .background(fieldFill.color, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .strokeBorder(fieldBorder, lineWidth: 1))
-            Button(action: stop ?? send) {
-                Image(systemName: stop == nil ? "arrow.up" : "stop.fill")
-                    .font(.body.weight(.bold))
-                    // It grows with the text until the circle is full.
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                    .foregroundStyle(sendInk(palette).color)
-                    .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
-                    .background(sendFill(palette).color, in: Circle())
-                    .overlay(Circle().strokeBorder(lit ? Color.clear : fieldBorder, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .disabled(!lit)
-            .accessibilityLabel(stop == nil ? sendLabel : String(localized: "Stop", bundle: .module))
+            if showsButton { roundButton(palette) }
         }
+    }
+
+    private func roundButton(_ palette: ChatPalette) -> some View {
+        Button(action: stop ?? send) {
+            Image(systemName: stop == nil ? "arrow.up" : "stop.fill")
+                .font(.body.weight(.bold))
+                // It grows with the text until the circle is full.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .foregroundStyle(sendInk(palette).color)
+                .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
+                .background(sendFill(palette).color, in: Circle())
+                .overlay(Circle().strokeBorder(lit ? Color.clear : fieldBorder, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!lit)
+        .accessibilityLabel(stop == nil ? sendLabel : String(localized: "Stop", bundle: .module))
     }
 
     @ViewBuilder private func field(_ palette: ChatPalette) -> some View {

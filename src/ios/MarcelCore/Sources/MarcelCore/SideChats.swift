@@ -5,10 +5,13 @@ public struct SideChat: Hashable, Identifiable, Sendable {
     public let id: String
     /// The first words of its first message. Nil until one is sent.
     public var title: String?
+    /// When it last changed, for the day on its line in the list. Nil when the backend did not say.
+    public var updated: Date?
 
-    public init(id: String, title: String?) {
+    public init(id: String, title: String?, updated: Date? = nil) {
         self.id = id
         self.title = title
+        self.updated = updated
     }
 }
 
@@ -109,7 +112,8 @@ public struct BackendSideChats: SideChatsClient {
 
     private static func chat(from object: [String: Any]) throws -> SideChat {
         guard let id = object["id"] as? String else { throw TransportError.refused(0) }
-        return SideChat(id: id, title: object["title"] as? String)
+        return SideChat(id: id, title: object["title"] as? String,
+                        updated: (object["updated"] as? String).flatMap(ConversationHistory.date))
     }
 }
 
@@ -126,7 +130,7 @@ public actor MemorySideChats: SideChatsClient {
 
     public func start() async throws -> SideChat {
         made += 1
-        let chat = SideChat(id: "demo-side-\(made)", title: nil)
+        let chat = SideChat(id: "demo-side-\(made)", title: nil, updated: .now)
         chats.insert(chat, at: 0)
         return chat
     }

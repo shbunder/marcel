@@ -117,6 +117,31 @@ final class SideChatsModelTests: XCTestCase {
         XCTAssertEqual(made, ["a", "b"], "each side chat is made once")
     }
 
+    /// MAR-346 (was MAR-353): the backend names a new side chat after its first message. Once the first answer is in,
+    /// the side chat as the app shows it has that name, without going back to the list first.
+    func testANewSideChatHasTheTitleTheBackendGaveItOnceTheFirstAnswerIsIn() async throws {
+        let begun = await sides.start()
+        let started = try XCTUnwrap(begun)
+        XCTAssertNil(sides.current(started).title)
+        // As the backend does it: named after the first words, while the first turn runs.
+        client.chats[0].title = "A quick question"
+        let side = sides.chat(started)
+
+        side.draft = "A quick question"
+        _ = side.send()
+        for _ in 0..<2000 where sides.current(started).title == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+
+        XCTAssertEqual(sides.current(started).title, "A quick question")
+        XCTAssertEqual(sides.chats.first?.title, "A quick question", "the list has learned it too")
+    }
+
+    func testASideChatNotInTheListIsShownAsItWasOpened() {
+        let gone = SideChat(id: "gone", title: "Old plan")
+        XCTAssertEqual(sides.current(gone), gone)
+    }
+
     // MARK: Deleting, with "Undo"
 
     func testDeletingHidesTheChatAndUndoBringsItBackWhereItWas() async {

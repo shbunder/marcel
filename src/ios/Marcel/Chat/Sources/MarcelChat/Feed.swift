@@ -78,6 +78,20 @@ enum DayLine {
         if !sameYear { style = style.year() }
         return date.formatted(style)
     }
+
+    /// The same, short, for one line of a list: "Today", "Yesterday", or "9 Dec", with the year when it is another year.
+    static func short(for date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return String(localized: "Today", bundle: .module) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return String(localized: "Yesterday", bundle: .module)
+        }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        var style = Date.FormatStyle(date: .omitted, time: .omitted, locale: calendar.locale ?? .current,
+                                     calendar: calendar, timeZone: calendar.timeZone)
+            .day().month(.abbreviated)
+        if !sameYear { style = style.year() }
+        return date.formatted(style)
+    }
 }
 
 /// What is said, on Marcel's side, under a message Marcel did not answer.

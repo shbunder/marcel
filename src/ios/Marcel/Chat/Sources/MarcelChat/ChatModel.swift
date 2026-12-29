@@ -98,6 +98,8 @@ public final class ChatModel {
     @ObservationIgnored private let remember: (Assistant) -> Void
     /// Told each time the assistant is heard of, so the app's other screens follow.
     @ObservationIgnored var assistantChanged: (Assistant) -> Void = { _ in }
+    /// Told each time Marcel has answered a message: a side chat's list learns the title the backend gave it then.
+    @ObservationIgnored var answeredAMessage: () -> Void = {}
     /// How often the assistant was heard of, to tell whether a load was overtaken by a change.
     @ObservationIgnored private var timesHeard = 0
     @ObservationIgnored private let now: () -> Date
@@ -615,6 +617,7 @@ public final class ChatModel {
 
     private func answered() {
         answeredOne = true
+        answeredAMessage()
         guard let question else { return }
         self.question = nil
         Task { await question.ask() }
