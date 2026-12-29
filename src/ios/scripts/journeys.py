@@ -844,6 +844,7 @@ def side_chats(t: Tester) -> None:
     # Back to the conversation (the sheet's own button): it has none of what was said in the side chat.
     t.tap("Back to the conversation")
     t.see("Message to Marcel")
+    t.gone("Back to the conversation")  # the sheet has slid away, so what is seen now is the conversation alone
     t.not_see("Side note")
     t.not_see("Heard 1. Last: Side note")
     # The side chat, as it was left: its answer is there.
