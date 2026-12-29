@@ -116,13 +116,32 @@ def choose(found: list[IPhone]) -> IPhone:
     return ready[0]
 
 
-def find_iphone(runner: Run = run) -> IPhone:
+WAKE_SECONDS = 30
+"""How long an iPhone on the home network gets to bring its connection up."""
+
+
+def listed(runner: Run) -> list[IPhone]:
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder) / 'devices.json'
         result = runner(['xcrun', 'devicectl', 'list', 'devices', '--json-output', str(out)])
         if result.returncode != 0 or not out.exists():
             raise Stop(NO_IPHONE)
-        return choose(iphones(json.loads(out.read_text())))
+        return iphones(json.loads(out.read_text()))
+
+
+def find_iphone(runner: Run = run) -> IPhone:
+    """The iPhone to install on. Over Wi-Fi devicectl lists a paired iPhone as disconnected until something asks for
+    it, so each one that is not connected is asked for its details first, which brings its connection up."""
+    found = listed(runner)
+    if found and not any(phone.reachable for phone in found):
+        woken = [
+            runner(['xcrun', 'devicectl', 'device', 'info', 'details', '--device', phone.id, '--quiet', '--timeout',
+                    str(WAKE_SECONDS)]).returncode == 0
+            for phone in found
+        ]
+        if any(woken):
+            found = listed(runner)
+    return choose(found)
 
 
 def identities(app: Path) -> list[str]:

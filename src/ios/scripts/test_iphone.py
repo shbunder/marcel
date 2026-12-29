@@ -83,6 +83,39 @@ class WhichIPhone(unittest.TestCase):
         self.assertEqual(iphone.find_iphone(devicectl).name, 'Mine')
 
 
+    def test_an_iphone_on_the_home_network_with_its_connection_asleep_is_woken_and_used(self):
+        """Over Wi-Fi devicectl lists a paired iPhone as "disconnected" until something asks for it; asking for its
+        details brings the connection up (seen on the owner's iPhone, 29 December 2026)."""
+        asked = []
+
+        def devicectl(command):
+            asked.append(list(command[:4]))
+            woken = ['xcrun', 'devicectl', 'device', 'info'] in asked
+            Path(command[-1]).write_text(json.dumps(listing(device('Mine', state='connected' if woken else
+                                                                    'disconnected'))))
+            return done()
+
+        def runner(command):
+            if command[2:4] == ['device', 'info']:
+                asked.append(list(command[:4]))
+                self.assertIn('id-Mine', command)
+                self.assertIn('--timeout', command)
+                return done()
+            return devicectl(command)
+
+        self.assertEqual(iphone.find_iphone(runner).name, 'Mine')
+
+    def test_an_iphone_that_does_not_wake_is_named_as_out_of_reach(self):
+        def runner(command):
+            if command[2:4] == ['device', 'info']:
+                return done(1, err='timed out')
+            Path(command[-1]).write_text(json.dumps(listing(device('Mine', state='disconnected'))))
+            return done()
+
+        with self.assertRaises(Stop) as stop:
+            iphone.find_iphone(runner)
+        self.assertIn('Mine is known to this Mac but cannot be reached now', str(stop.exception))
+
 def app(folder: Path, app_id: str, *extensions: str) -> Path:
     """A built app with its Info.plist, and one extension for each id."""
     bundle = folder / 'Marcel.app'
