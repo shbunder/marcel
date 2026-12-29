@@ -33,6 +33,7 @@ from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent import connections
 from marcel_agent.agent import MemberDeps, build_agent
+from marcel_agent.at_the_limit import ASKED
 from marcel_agent.config import Settings
 from marcel_agent.connections import (
     KIT,
@@ -48,6 +49,7 @@ from marcel_agent.connections import (
     declared,
     not_known_whether_done,
     says_not_known,
+    tasks_question,
 )
 from marcel_agent.errors import UNDECLARED
 from marcel_agent.family import Assistant, Role
@@ -1789,3 +1791,100 @@ def test_only_a_failed_call_that_says_nobody_knows_is_not_known() -> None:
     assert says_not_known(ToolReturnPart('t', said, tool_call_id='c', outcome='failed'))
     assert not says_not_known(ToolReturnPart('t', said, tool_call_id='c'))
     assert not says_not_known(ToolReturnPart('t', 'The connection broke earlier', tool_call_id='c', outcome='failed'))
+
+
+# A group whose tools are steps for a helper (MAR-278). What a task does with it is in test_helper_tasks.py.
+
+FOR_A_HELPER = {'tool': 'watch', 'description': 'Watch the sky.', 'how': 'Look up.', 'ends': 'weather_slowly'}
+
+
+def _with_a_helper(url: str, key: Path) -> KitService:
+    kit = _with_weather(url, key, lists_within=AMPLY)
+    kit.copy = Copy.of(_described({**_entry('weather'), 'helper': FOR_A_HELPER}), kit.copy.tools if kit.copy else [])
+    return kit
+
+
+def test_a_helpers_group_is_not_offered_to_the_conversation(tmp_path: Path) -> None:
+    seen = _offered(_with_a_helper(NOBODY, tmp_path / 'key.pem'), 'owner')
+
+    assert not any('weather' in str(shown) for shown in [*seen.offered, *seen.instructions])
+
+
+def test_the_helper_gets_every_step_but_the_one_that_ends_a_task_and_marcel_calls_that(tmp_path: Path) -> None:
+    with listing_service() as service:
+        kit = _with_a_helper(service.url, tmp_path / 'key.pem')
+        [group] = kit.helpers()
+
+        offered: list[str] = []
+
+        def model(_: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            offered.extend(tool.name for tool in info.function_tools)
+            return ModelResponse(parts=[TextPart('ok')])
+
+        helper = Agent(FunctionModel(model), deps_type=MemberDeps, toolsets=[group.steps(_ctx().deps)])
+        helper.run_sync('hello', deps=_ctx().deps)
+
+        assert offered == ['weather_forecast']
+        assert 'tools/call' not in service.asked
+        asyncio.run(group.end(_ctx().deps))
+
+        assert 'tools/call' in service.asked
+
+
+def test_a_service_that_does_not_answer_when_a_task_ends_is_only_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    [group] = _with_a_helper(NOBODY, tmp_path / 'key.pem').helpers()
+
+    asyncio.run(group.end(_ctx().deps))
+
+    [warned] = [line for line in caplog.records if line.name == 'marcel_agent.connections']
+    assert warned.getMessage() == f'A task could not be ended at {NOBODY}/weather'
+    assert warned.exc_info and warned.exc_info[1] is not None
+
+
+def test_a_service_that_hangs_when_a_task_ends_is_not_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(connections, 'CALL_ANSWERS_WITHIN', 0.3)
+    with listing_service() as service:
+        service.goes_wrong['tools/call'] = 'hangs'
+        [group] = _with_a_helper(service.url, tmp_path / 'key.pem').helpers()
+
+        async def ends() -> None:
+            # Far less than the minute a call may take.
+            async with asyncio.timeout(10):
+                await group.end(_ctx().deps)
+
+        asyncio.run(ends())
+
+    assert 'A task could not be ended at' in caplog.text
+
+
+def test_a_goal_for_a_helper_is_asked_about_only_after_outside_content_and_any_other_call_as_ever(
+    tmp_path: Path,
+) -> None:
+    kits = [_with_a_helper(NOBODY, tmp_path / 'key.pem'), _with_writer(tmp_path)]
+    goal, other = _call('watch', goal='the sky'), _call('media_request', title='Up')
+
+    assert asked_card(kits, goal, after_outside=False) is None
+    asked = asked_card(kits, goal, after_outside=True)
+    assert asked is not None and asked['details'] == [{'name': 'goal', 'value': 'the sky'}]
+    for after_outside in (False, True):
+        card = asked_card(kits, other, after_outside=after_outside)
+        assert card is not None and card['says'][0] == {'words': 'Request '}
+
+
+def test_a_task_that_waits_for_a_step_it_cannot_name_whole_asks_whether_to_go_on() -> None:
+    go_on = tasks_question([], {})
+
+    assert go_on['undeclared'] == ASKED
+    assert tasks_question([], {'step': 'media_request'}) == go_on
+    assert tasks_question([], {'arguments': {'title': 'Up'}}) == go_on
+
+
+def test_a_step_whose_own_question_cannot_be_filled_is_asked_about_by_its_name(tmp_path: Path) -> None:
+    question = tasks_question([_with_writer(tmp_path)], {'step': 'media_request', 'arguments': {'kind': 'film'}})
+
+    assert question['undeclared'] == 'Approve media_request(“kind”: “film”)?'
+    assert question['card']['details'] == [{'name': 'kind', 'value': 'film'}]

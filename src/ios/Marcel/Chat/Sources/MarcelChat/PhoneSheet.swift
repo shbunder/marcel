@@ -23,7 +23,7 @@ struct PhoneSheetRow: Identifiable, Equatable {
             rows.append(PhoneSheetRow(id: .connections, sign: "link", title: "Connections", line: connectionsLine,
                                       opens: true))
         }
-        rows.append(PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Avatar, name and tone",
+        rows.append(PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Look, name and tone",
                                   opens: true))
         rows.append(PhoneSheetRow(id: .thisPhone, sign: "iphone", title: "This phone",
                                   line: thisPhone(phone, locale: locale, timeZone: timeZone), opens: false))

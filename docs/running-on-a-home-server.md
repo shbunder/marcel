@@ -110,6 +110,34 @@ of the member's notes, files or conversation.
 - **Cost.** $10 per 1,000 searches, and the text at the model's normal price. Both count in the limit of one message
   and in the member's daily limit.
 
+## The browser
+
+If your family's connection service has the kit's browser (see
+[A browser for web pages](make-your-family-service.md#a-browser-for-web-pages)), Marcel can also click around on
+public web pages: follow links, use a site's filters, fill in a form. A helper does it: a second, short conversation
+that knows the goal and nothing else of the member. Marcel's own conversation gets the answer and the addresses of the
+pages, not the pages. It works with any provider's model.
+
+- **It does not sign in**, and never fills in a password. Every task begins with an empty browser, and nothing of it
+  is kept.
+- **It cannot reach your home.** Addresses on the home network, and your home's own public address, are refused.
+- **A form is sent only after a yes.** The card shows the site and what the form holds, read from the page by code.
+  A page can also send something without a form, on any click. Marcel is told to ask first there too, but code cannot
+  always tell, so nothing stops it.
+- **The limit of one task** is $5 or 20 minutes, whichever comes first. Then Marcel says how far it is and asks
+  whether to go on. A yes gives the same again. While it waits for an answer, the page stays open for half an hour.
+- **Cost.** Every step counts in the member's daily limit, which is checked before each step.
+- **A job** never asks. Its task stops at the job's own limit and says what it found.
+- `--web off` takes the browser away from that member too.
+
+To change the limits or the model, set them in `.env.local` and run `docker compose up -d`:
+
+```sh
+MARCEL_MAX_USD_PER_TASK=2
+MARCEL_MAX_SECONDS_PER_TASK=600
+MARCEL_HELPER_MODEL=anthropic:claude-sonnet-5-5
+```
+
 ## Side chats and their model
 
 marcel-agent supports side chats, separate from the main conversation, for quick questions (ADR-017).
@@ -711,7 +739,7 @@ repository:
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
 The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
-marked `jobs`, and what was looked up on the web on another, marked `web`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+marked `jobs`, what was looked up on the web on another, marked `web`, and tasks in the browser on one marked `browse`. It prints the number of answers, the tokens by how they are billed, how often the prompt
 cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
@@ -724,7 +752,7 @@ Below that it counts the gaps between each member's messages over the whole log:
 conversation is read in again at full price. A cache that lives an hour would also cover the middle
 column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
 not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
-approval. Jobs and looks on the web are left out. The log does not tell side chats from the main
+approval. Jobs, looks on the web and tasks in the browser are left out. The log does not tell side chats from the main
 conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command

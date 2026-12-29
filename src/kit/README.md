@@ -101,6 +101,51 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | `button` | at most 3 words and 24 characters; not a negation ("No", "Cancel", "Don't ...") |
 | Starts loaded | at most one reading tool in the whole service |
 | Own source | only a reading tool |
+| `helper` | `tool` lowercase letters, digits and `_`, starts with a letter, not the name of another tool; a description and a `how`; `ends` one of the connector's reading tools |
+
+### Steps for a helper
+
+A connector whose tools are small steps, such as clicking in a browser, is not for a conversation: its answers would
+fill it. Declare it with `helper=`, and Marcel sees one tool in place of the steps. When the AI calls that with a goal,
+marcel-agent starts a second, short conversation that has only these steps. Another MCP client sees ordinary tools.
+
+```python
+from marcel_kit import Connector, Helper
+
+browser = Connector(
+    'browser',
+    'A browser for public web pages',
+    for_='adults',
+    png=Path(__file__).with_name('browser.png'),
+    helper=Helper(
+        tool='browse',
+        description='Have a browser do something on public web pages. Give the goal in full.',
+        how='A page is given as its outline: act on something by its ref.',
+        ends='browser_close',
+    ),
+)
+```
+
+- `tool` and `description`: the one tool Marcel sees. Its name may not be that of another tool of the service.
+- `how`: what the helper is told of the steps.
+- `ends`: the reading tool of this connector, without arguments, that ends a task. marcel-agent calls it before and
+  after every task; the helper does not get it.
+
+A tool that returns a `Picture(address=..., png=...)` gives the AI the picture itself, with the address beside it.
+
+### The browser
+
+`marcel_kit.browser.browser()` is such a connector, ready to add to a service: it reads public web pages and clicks
+around in them, without signing in. It needs the extra `marcel-kit[browser]`, a Playwright server
+(`MARCEL_KIT_BROWSER`) and the gate (`python -m marcel_kit.gate`, `MARCEL_KIT_GATE`). The gate is a small web proxy
+that looks up each name itself and connects only to public addresses. The template's `compose.yml` puts both in place,
+on networks where the gate is Chromium's only way out. The guide says
+[how to add it](../../docs/make-your-family-service.md#a-browser-for-web-pages).
+
+Each member's task has a Chromium of its own with an empty profile. It is closed at the end of the task, or after 30
+minutes without a step, and nothing is kept. A click or Enter that would send a form is refused; `browser_send` sends
+it after the member's yes, and only when the form holds exactly what the member was shown. What a page's own code
+sends without a form is not stopped.
 
 ## Running a service
 
@@ -564,7 +609,8 @@ outside; it goes when they switch it off.
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
   `{"kit": 1, "groups": [{"id", "description", "for", "main", "optIn"}]}`. Each connector address
-  describes only its own connector.
+  describes only its own connector. A connector for a helper also has `"helper"`: `{"tool", "description", "how",
+  "ends"}`.
 
 ## Checking a service
 
@@ -597,9 +643,10 @@ on the way. Pass it as `running(service, keep=keep, clock=clock)` or `connect(..
 
 | Command | What it does |
 |---|---|
-| `make install` | Install the pinned libraries |
+| `make install` | Install the pinned libraries, and the Chromium the browser's tests open |
 | `make check` | Format, lint, types, tests with branch coverage (at least 95%) |
 | `make fmt` | Format and auto-fix |
+| `make check-browser` | Try the template's browser and gate in Docker: that Chromium reaches nothing but the gate. Not part of `make check`; opens `https://example.com` |
 | `make run-example` | Serve the example service at `http://127.0.0.1:7430/mcp` (set `MARCEL_KIT_AGENT_KEYS` or `MARCEL_KIT_PERSONAL_TOKENS` first, or it lets no one in, and `MARCEL_KIT_SECRET_KEY` and `MARCEL_KIT_DATA` for its vault) |
 
 `example/service.py` is a tiny family service (two connectors for the family, a reading and a

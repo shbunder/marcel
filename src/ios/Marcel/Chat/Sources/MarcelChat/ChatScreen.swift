@@ -65,7 +65,8 @@ public struct ChatScreen: View {
     public var body: some View {
         feed
             .safeAreaInset(edge: .top, spacing: 0) {
-                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
+                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord,
+                                 needsYou: connections?.needsYou ?? 0) { showsSheet = true }
                     // Under the avatar, over the messages: they blur as they scroll up behind it.
                     .background(alignment: .top) { BlurBand(statusBar: statusBar) }
             }
@@ -78,6 +79,8 @@ public struct ChatScreen: View {
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
+            // So the avatar's mark turns orange when a connection needs the member, before the menu is opened (MAR-210).
+            .task { await connections?.load() }
             .sheet(isPresented: $showsSheet, onDismiss: {
                 place = opens
                 opens = nil
@@ -114,11 +117,11 @@ public struct ChatScreen: View {
                 .onOpenURL(perform: openedFromWidget)
             }
             .onOpenURL(perform: openedFromWidget)
-            .onChange(of: inbox.asked, initial: true) { askedMarcel() }
+            .onChange(of: inbox.arrivals, initial: true) { askedMarcel() }
     }
 
-    /// "Ask Marcel" opened the app: the conversation comes to the front with what was said in the message box, the
-    /// keyboard up so it can be changed before it is sent.
+    /// "Ask Marcel" opened the app (Siri, or the share sheet): the conversation comes to the front with what was said or
+    /// shared in the message box, the keyboard up so it can be changed before it is sent.
     private func askedMarcel() {
         guard inbox.deliver(to: model) else { return }
         (showsSheet, place, opens) = (false, nil, nil)
@@ -309,11 +312,14 @@ enum FeedMetrics {
 }
 
 /// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
-/// here. It is the one button: it opens the sheet. The blur band behind it is see-through, not a backdrop.
+/// here. It is the one button: it opens the menu (the sheet), and a small mark on it says so (MAR-210). The blur band
+/// behind it is see-through, not a backdrop.
 struct ChatAvatarButton: View {
     var name: String
     var avatar: AvatarState
     var word: String?
+    /// How many connections need the member: the mark is orange when any do.
+    var needsYou = 0
     var open: () -> Void
     @Environment(\.memberAvatar) private var look
 
@@ -321,6 +327,7 @@ struct ChatAvatarButton: View {
         Button(action: open) {
             VStack(spacing: 0) {
                 LivingAvatarView(look: look, state: avatar, box: FeedMetrics.avatar, name: name)
+                    .menuMark(needsYou: needsYou > 0)
                 if let word { StatusWord(text: word) }
             }
             .contentShape(Rectangle())
@@ -331,9 +338,48 @@ struct ChatAvatarButton: View {
         // One button in words for VoiceOver. Without it, VoiceOver tools find the avatar's own "Marcel is free" and the
         // status word inside the button, as buttons of their own.
         .accessibilityRepresentation { Button(word.map { "\(name), \($0)" } ?? name, action: open) }
-        .accessibilityHint("Shows your connections, settings and this phone")
+        .accessibilityValue(Self.needsYouSentence(needsYou))
+        .accessibilityHint("Opens the menu: your connections, settings and this phone")
         .accessibilityAddTraits(.isHeader)
     }
+
+    static func needsYouSentence(_ count: Int) -> String {
+        switch count {
+        case ...0: ""
+        case 1: "1 connection needs you"
+        default: "\(count) connections need you"
+        }
+    }
+}
+
+extension View {
+    /// The menu mark on the avatar's lower right, close to its feet.
+    func menuMark(needsYou: Bool) -> some View {
+        overlay(alignment: .bottomTrailing) { AvatarMenuMark(needsYou: needsYou).offset(x: -10, y: -6) }
+    }
+}
+
+/// The small mark on the avatar that says it opens a menu: three pixel dots on a square plate. Quiet grey, or orange
+/// with dark dots when a connection needs the member. Square and wordless, so it is not taken for the orange speech
+/// bubble beside the avatar (MAR-165), which has a tail and a word.
+struct AvatarMenuMark: View {
+    var needsYou: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in Rectangle().fill(dots.color).frame(width: 4, height: 4) }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 5)
+        .background(plate.color)
+        .overlay(Rectangle().strokeBorder(edge.color, lineWidth: 2))
+        .accessibilityHidden(true)
+    }
+
+    private var plate: PixelColor { needsYou ? ConnectionColors.needsYou : Neutral.background(scheme) }
+    private var dots: PixelColor { needsYou ? Neutral.shadowGrey : Neutral.quiet(scheme) }
+    private var edge: PixelColor { needsYou ? Neutral.text(scheme) : Neutral.quiet(scheme) }
 }
 
 /// Out of reach, in plain words above the composer (MAR-208): readable text, not a small grey word, so a conversation

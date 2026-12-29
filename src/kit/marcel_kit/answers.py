@@ -24,12 +24,14 @@ names only the place that is wrong, never the value: the value may be a member's
 and the error is read by the AI and may be logged.
 """
 
+import base64
 import functools
 import inspect
 from collections.abc import Callable
 from typing import Any
 
 import anyio
+import mcp.types as mt
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from pydantic import TypeAdapter, ValidationError
@@ -37,7 +39,7 @@ from pydantic_core import PydanticSerializationError, to_json
 
 from marcel_kit.caller import calling
 from marcel_kit.connections import KEY_CHANGED, Look, folder, key_changed, look, meet, sentence, stop
-from marcel_kit.declare import Connector, Declared
+from marcel_kit.declare import Connector, Declared, Picture
 from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignInRefused
 
@@ -132,6 +134,8 @@ def _without_hidden(served: Callable[..., Any], tool: Declared) -> Callable[...,
 
 def _check(tool: Declared, shape: TypeAdapter[Any], answer: Any) -> Any:
     """Checked as JSON, strictly: what the client would receive must fit the shape as declared."""
+    if issubclass(tool.shape, Picture):
+        return _picture(tool, answer)
     try:
         shape.validate_json(to_json(answer), strict=True)
     except ValidationError as wrong:
@@ -142,6 +146,15 @@ def _check(tool: Declared, shape: TypeAdapter[Any], answer: Any) -> Any:
     except PydanticSerializationError:
         raise ToolError(_message(tool, 'the whole answer')) from None
     return answer
+
+
+def _picture(tool: Declared, answer: Any) -> ToolResult:
+    if not isinstance(answer, Picture):
+        raise ToolError(_message(tool, 'the whole answer'))
+    said = answer.model_dump()
+    picture = mt.ImageContent(data=base64.b64encode(answer.png).decode(), mime_type='image/png')
+    # In words too: a client that is given a picture may look at nothing but the content.
+    return ToolResult(content=[picture, mt.TextContent(text=to_json(said).decode())], structured_content=said)
 
 
 def _message(tool: Declared, places: str) -> str:

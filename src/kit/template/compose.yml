@@ -2,6 +2,8 @@
 #
 # It joins Marcel's own network (made by Marcel's `docker compose up`), so marcel-agent reaches it
 # by name at http://family-kit:7430/mcp. Start Marcel first.
+#
+# With a browser (see "A browser for web pages" in the guide):   docker compose --profile browser up -d --build
 
 name: our-family
 
@@ -24,13 +26,59 @@ services:
       - family-kit-data:/data
     networks:
       - marcel
+      - to-browser
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7430/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
 
+  # Chromium, for web pages. It stands on two networks that lead nowhere: one to the service, one to the gate.
+  # So nothing it opens can reach this server, the home network or Marcel, whatever a page makes it do.
+  browser:
+    profiles: ["browser"]
+    build: browser
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/pwuser
+    shm_size: 1gb
+    mem_limit: 2gb
+    pids_limit: 1000
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - to-browser
+      - to-gate
+
+  # The browser's only way out. It opens public web addresses, and refuses every one at home.
+  gate:
+    profiles: ["browser"]
+    build: .
+    command: ["/app/.venv/bin/python", "-m", "marcel_kit.gate"]
+    restart: unless-stopped
+    # Not .env.local: the gate needs no secret, so it gets none.
+    env_file: settings.env
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - to-gate
+      - way-out
+
 networks:
+  # "isolated": this server itself has no address on these two, so the browser cannot reach it either.
+  to-browser:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  to-gate:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  way-out:
   marcel:
     # Marcel's compose project is named "marcel", so its network is marcel_default.
     name: marcel_default

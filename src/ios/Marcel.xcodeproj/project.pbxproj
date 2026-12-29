@@ -15,6 +15,8 @@
 		4DE100000000000000000006 /* MarcelWidget in Frameworks */ = {isa = PBXBuildFile; productRef = 4DE200000000000000000006 /* MarcelWidget */; };
 		4DE100000000000000000007 /* MarcelCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4DE200000000000000000007 /* MarcelCore */; };
 		4DE100000000000000000008 /* MarcelWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4DA100000000000000000003 /* MarcelWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4DE100000000000000000009 /* MarcelShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4DA100000000000000000005 /* MarcelShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4DE10000000000000000000A /* MarcelCore in Frameworks */ = {isa = PBXBuildFile; productRef = 4DE200000000000000000008 /* MarcelCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -24,6 +26,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 4DA600000000000000000002;
 			remoteInfo = MarcelWidgetExtension;
+		};
+		4DAB00000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DA900000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4DA600000000000000000003;
+			remoteInfo = MarcelShareExtension;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -35,6 +44,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				4DE100000000000000000008 /* MarcelWidgetExtension.appex in Embed Foundation Extensions */,
+				4DE100000000000000000009 /* MarcelShareExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -52,6 +62,8 @@
 		4DA100000000000000000003 /* MarcelWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MarcelWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4DA100000000000000000004 /* Widget-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Widget-Info.plist"; sourceTree = "<group>"; };
 		4DE300000000000000000006 /* Widget */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = Widget; path = Marcel/Widget; sourceTree = "<group>"; };
+		4DA100000000000000000005 /* MarcelShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MarcelShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4DA100000000000000000006 /* Share-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Share-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -65,6 +77,12 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			name = WidgetExtension;
 			path = Marcel/WidgetExtension;
+			sourceTree = "<group>";
+		};
+		4DA200000000000000000003 /* ShareExtension */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = ShareExtension;
+			path = Marcel/ShareExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -91,6 +109,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4DA300000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4DE10000000000000000000A /* MarcelCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -99,6 +125,7 @@
 			children = (
 				4DA200000000000000000001 /* App */,
 				4DA200000000000000000002 /* WidgetExtension */,
+				4DA200000000000000000003 /* ShareExtension */,
 				4DE300000000000000000004 /* Chat */,
 				4DE300000000000000000005 /* Welcome */,
 				4DE300000000000000000006 /* Widget */,
@@ -115,6 +142,7 @@
 			children = (
 				4DA100000000000000000001 /* Marcel.app */,
 				4DA100000000000000000003 /* MarcelWidgetExtension.appex */,
+				4DA100000000000000000005 /* MarcelShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -124,6 +152,7 @@
 			children = (
 				4DA100000000000000000002 /* Marcel-Info.plist */,
 				4DA100000000000000000004 /* Widget-Info.plist */,
+				4DA100000000000000000006 /* Share-Info.plist */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -144,6 +173,7 @@
 			);
 			dependencies = (
 				4DAC00000000000000000001 /* PBXTargetDependency */,
+				4DAC00000000000000000002 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				4DA200000000000000000001 /* App */,
@@ -184,6 +214,29 @@
 			productReference = 4DA100000000000000000003 /* MarcelWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		4DA600000000000000000003 /* MarcelShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4DB100000000000000000004 /* Build configuration list for PBXNativeTarget "MarcelShareExtension" */;
+			buildPhases = (
+				4DA700000000000000000003 /* Sources */,
+				4DA300000000000000000003 /* Frameworks */,
+				4DA800000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4DA200000000000000000003 /* ShareExtension */,
+			);
+			name = MarcelShareExtension;
+			packageProductDependencies = (
+				4DE200000000000000000008 /* MarcelCore */,
+			);
+			productName = MarcelShareExtension;
+			productReference = 4DA100000000000000000005 /* MarcelShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -198,6 +251,9 @@
 						CreatedOnToolsVersion = 26.0;
 					};
 					4DA600000000000000000002 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					4DA600000000000000000003 = {
 						CreatedOnToolsVersion = 27.3;
 					};
 				};
@@ -226,6 +282,7 @@
 			targets = (
 				4DA600000000000000000001 /* Marcel */,
 				4DA600000000000000000002 /* MarcelWidgetExtension */,
+				4DA600000000000000000003 /* MarcelShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -239,6 +296,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4DA800000000000000000002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4DA800000000000000000003 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -262,6 +326,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4DA700000000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -269,6 +340,11 @@
 			isa = PBXTargetDependency;
 			target = 4DA600000000000000000002 /* MarcelWidgetExtension */;
 			targetProxy = 4DAB00000000000000000001 /* PBXContainerItemProxy */;
+		};
+		4DAC00000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4DA600000000000000000003 /* MarcelShareExtension */;
+			targetProxy = 4DAB00000000000000000002 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -448,6 +524,64 @@
 			};
 			name = Release;
 		};
+		4DC100000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Marcel/MarcelShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2J8S6TV93P;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ask Marcel";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shbunder.marcel.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		4DC100000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Marcel/MarcelShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 2J8S6TV93P;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ask Marcel";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shbunder.marcel.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -474,6 +608,15 @@
 			buildConfigurations = (
 				4DC100000000000000000005 /* Debug */,
 				4DC100000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4DB100000000000000000004 /* Build configuration list for PBXNativeTarget "MarcelShareExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4DC100000000000000000007 /* Debug */,
+				4DC100000000000000000008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -539,6 +682,11 @@
 			productName = MarcelWidget;
 		};
 		4DE200000000000000000007 /* MarcelCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4DE400000000000000000001 /* XCLocalSwiftPackageReference "MarcelCore" */;
+			productName = MarcelCore;
+		};
+		4DE200000000000000000008 /* MarcelCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 4DE400000000000000000001 /* XCLocalSwiftPackageReference "MarcelCore" */;
 			productName = MarcelCore;

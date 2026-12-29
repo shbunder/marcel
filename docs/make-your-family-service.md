@@ -20,7 +20,7 @@ The [kit's README](../src/kit/README.md) is the full reference.
 ## 1. Copy the template
 
 ```sh
-git clone --depth 1 --branch kit-0.5.0 https://github.com/shbunder/marcel /tmp/marcel
+git clone --depth 1 --branch kit-0.6.0 https://github.com/shbunder/marcel /tmp/marcel
 mkdir our-family && cp -R /tmp/marcel/src/kit/template/. our-family/
 cd our-family
 git init
@@ -46,11 +46,11 @@ version (a git tag):
 
 ```toml
 [tool.uv.sources]
-marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.5.0" }
+marcel-kit = { git = "https://github.com/shbunder/marcel", subdirectory = "src/kit", tag = "kit-0.6.0" }
 ```
 
 To upgrade the kit, change the tag, run `uv lock` and run the tests. What this version asks of you is
-under [Moving up to kit-0.5.0](#moving-up-to-kit-050).
+under [Moving up to kit-0.6.0](#moving-up-to-kit-060).
 
 Change the service's name in `service.py` (`serve('our-family', ...)`) to your family's.
 marcel-agent calls it by that name.
@@ -366,6 +366,41 @@ The members' sign-ins are kept in the Docker volume `family-kit-data`, encrypted
 family's key. What the connectors' tasks fetch is kept there too, not encrypted. Back up the volume
 and the key, as below.
 
+### A browser for web pages
+
+The kit has a browser that Marcel can use on public web pages, without signing in. It comes with kit-0.6.0.
+It takes about 2 GB of disk for its image, and 300 MB of memory for each task (at most two run at once).
+
+It is made of three parts. Your service has the steps, such as opening a page and clicking. Chromium runs in a
+container of its own, `browser`, which only your service can reach. Its only way out is the third, `gate`, which opens
+public web addresses and refuses every address at home. The template's `compose.yml` has both containers; they start
+only when you ask for them.
+
+1. In `pyproject.toml`, ask for the kit with its browser, `"marcel-kit[browser]"`, and run `uv lock`.
+2. In `service.py`, add it to your connectors:
+
+   ```python
+   from marcel_kit.browser import browser
+
+   service = serve('our-family', notes, library, browser(), kit=1)
+   ```
+
+   It is for the adults of the family. `browser(for_='everyone')` is for everyone.
+3. If your service does not come from the newest template, copy the services `browser` and `gate`, the networks
+   `to-browser`, `to-gate` and `way-out`, and the folder `browser/` from it. Add `to-browser` to the networks of
+   `family-kit`. In the `Dockerfile`, add `libatomic1` to the packages: the browser's library needs it.
+4. Start it with the profile, now and at every update:
+
+   ```sh
+   docker compose --profile browser up -d --build
+   ```
+
+The gate also refuses your home's own public address, because your router answers there. It asks for that address at
+`https://checkip.amazonaws.com`, every ten minutes while pages are opened, and opens nothing until it knows it. If your
+address never changes, write it in `settings.env` as `MARCEL_KIT_HOME`, and it asks nobody.
+
+Docker 28 or newer is needed, for networks the server itself has no address on.
+
 ### A nightly backup
 
 The kit has a backup command. It copies the service's data folder
@@ -510,6 +545,57 @@ too; you can go to 0.5.0 in one step):
    connection, open it inside the function.
 6. Run the tests, then start the service again with `docker compose up -d --build`. The members' sign-ins
    and lists stay.
+
+## Moving up to kit-0.6.0
+
+What is new:
+
+- A browser for public web pages, without signing in (see [A browser for web pages](#a-browser-for-web-pages)).
+  `marcel_kit.browser.browser()` is a connector you add to `serve`. Marcel sees one tool, `browse`, which takes a goal;
+  marcel-agent hands the steps (open, read, click, type, choose, back, a picture of the page, send a form) to a helper
+  with a short conversation of its own, and gets back what it found with the addresses it came from. Claude Code and
+  other MCP clients see the steps as ordinary tools. It is for the adults; `browser(for_='everyone')` is for everyone.
+  Each member's task has a Chromium of its own with an empty profile, closed at the end of the task or after 30
+  minutes without a step, and nothing is kept. At most two tasks run at once. A click or Enter that would send a form
+  is refused, and Marcel asks the member before it sends one. What a page's own code sends without a form is not
+  stopped.
+- What must run beside the service, for the browser only: the container `browser` (Chromium and Playwright's
+  server, from the template's `browser/Dockerfile`), which only the service reaches, and the container `gate`, the
+  browser's only way out. The gate (`python -m marcel_kit.gate`) opens only public web addresses, on ports 80 and 443,
+  and refuses localhost, 10/8, 172.16/12, 192.168/16, link-local addresses, a name that leads to one, a redirect to
+  one, and your home's own public address. Both are in the template's `compose.yml` under the profile `browser`, on
+  networks the server itself has no address on (Docker 28 or newer). They take about 2 GB of disk and 300 MB of memory
+  for each task.
+- The gate asks an outside address, `https://checkip.amazonaws.com`, for your home's own public address, every ten
+  minutes while pages are opened, and opens nothing until it knows it. It does not ask when `MARCEL_KIT_HOME` is set.
+- New settings, in `settings.env`. Only the browser and the gate read them:
+
+  | Setting | Default | What it is |
+  |---|---|---|
+  | `MARCEL_KIT_BROWSER` | `ws://browser:3000/` | Where the service finds the browser's Playwright server |
+  | `MARCEL_KIT_GATE` | `http://gate:3128` | The gate, which the browser opens every page through |
+  | `MARCEL_KIT_HOME` | empty: asked at `checkip.amazonaws.com` | Your home's public address or addresses, with commas between, which the browser may not open |
+
+  On Marcel's side, `MARCEL_HELPER_MODEL` (empty: the model of the conversation) chooses the helper's model; one task
+  stops at $5 or 20 minutes, whichever comes first, and Marcel then asks whether to go on. Every step counts in the
+  member's daily limit. See [Getting started](getting-started.md).
+- For your own connectors: `Helper(...)` makes a connector whose tools are steps for a helper, and a tool can answer
+  with a `Picture(address=..., png=...)`. See the [kit's README](../src/kit/README.md#steps-for-a-helper).
+- The kit's own dependencies did not change. The browser's library, Playwright, comes only with the extra
+  `marcel-kit[browser]`.
+
+What to do, for a service on 0.5.0 (on an older one, read the parts before this one too; you can go to 0.6.0 in one
+step):
+
+1. Change the tag in `pyproject.toml` to `kit-0.6.0`, run `uv lock` and run the tests.
+2. Start the service again with `docker compose up -d --build`. Without the browser, nothing else changes, and the
+   members' sign-ins and lists stay.
+
+Only if you add the browser: follow the steps of [A browser for web pages](#a-browser-for-web-pages). In short, ask for
+`"marcel-kit[browser]"`, add `browser()` to `serve`, copy `browser/`, the services `browser` and `gate` and the
+networks `to-browser`, `to-gate` and `way-out` from the template's `compose.yml`, add `to-browser` to `family-kit`'s
+networks, add `libatomic1` to the `Dockerfile`'s packages, add the three settings above to `settings.env`, and start
+with `docker compose --profile browser up -d --build`.
 
 ## What is not built yet
 
