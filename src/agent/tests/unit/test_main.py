@@ -729,6 +729,14 @@ def test_a_phones_push_address_is_kept_in_the_data_folder_even_before_the_key_is
     }
 
 
+def test_the_pairing_page_of_the_assembled_backend_shows_the_line_the_owner_set(data_dir: Path) -> None:
+    settings = Settings(fallback_model='none', data_dir=data_dir, get_the_app='Get Marcel from TestFlight')
+
+    page = TestClient(assemble(settings).app).get('/pair').text
+
+    assert '<p>Get Marcel from TestFlight</p>' in page
+
+
 def _old_notes(data_dir: Path, notes: dict[str, str]) -> None:
     """Notes as the database kept them before MEM-1, under the scope `<member>/main`."""
     store = SqliteMemoryStore(database=data_dir / 'memory.sqlite')

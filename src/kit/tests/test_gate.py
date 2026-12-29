@@ -144,18 +144,24 @@ async def standing(
     async with await asyncio.start_server(site.answers, '127.0.0.1', 0) as served:
         site.port = served.sockets[0].getsockname()[1]
         gate = Gate(home or Home(ask=its_own_address), look_up=look_up, connect=connect or site.dial)
-        async with await gate.serve('127.0.0.1', 0) as listening, nothing_left_hanging():
-            port = listening.sockets[0].getsockname()[1]
+        listening = await gate.serve('127.0.0.1', 0)
+        try:
+            async with nothing_left_hanging():
+                port = listening.sockets[0].getsockname()[1]
 
-            async def send(sent: bytes) -> bytes:
-                reader, writer = await asyncio.open_connection('127.0.0.1', port)
-                writer.write(sent)
-                try:
-                    return await asyncio.wait_for(reader.read(), 5)
-                finally:
-                    writer.close()
+                async def send(sent: bytes) -> bytes:
+                    reader, writer = await asyncio.open_connection('127.0.0.1', port)
+                    writer.write(sent)
+                    try:
+                        return await asyncio.wait_for(reader.read(), 5)
+                    finally:
+                        writer.close()
 
-            yield site, send
+                yield site, send
+        finally:
+            listening.close()
+            # The gate closes each of its connections. One it never answered would keep this waiting for ever.
+            await asyncio.wait_for(listening.wait_closed(), 5)
 
 
 def get(url: str) -> bytes:
@@ -343,7 +349,8 @@ async def test_the_gate_stands_at_the_port_it_is_given() -> None:
         held.bind(('127.0.0.1', 0))
         port = held.getsockname()[1]
     async with await Gate(Home(ask=its_own_address)).serve('127.0.0.1', port) as listening:
-        assert listening.sockets[0].getsockname()[1] == port
+        # At that address alone: not on every network of the computer.
+        assert [where.getsockname() for where in listening.sockets] == [('127.0.0.1', port)]
 
 
 async def test_the_log_says_what_was_not_opened_and_which_connections_ended_early(

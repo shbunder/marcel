@@ -22,6 +22,7 @@ from pydantic_ai import ApprovalRequired, RunContext, ToolFailed
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.spend_limits import InMemorySpendStore, SpendEntry, Spent
 
@@ -152,6 +153,7 @@ class Script:
         self.helper_offered: list[set[str]] = []
         self.marcel_offered: list[set[str]] = []
         self.described: dict[str, str | None] = {}
+        self.tools: dict[str, ToolDefinition] = {}
         """What Marcel's own model is told of its tools."""
 
     def model(self, name: str = PRICED_MODEL) -> FunctionModel:
@@ -166,6 +168,7 @@ class Script:
                 self.marcel_saw.append(list(messages))
                 self.marcel_offered.append(offered)
                 self.described = {tool.name: tool.description for tool in info.function_tools}
+                self.tools = {tool.name: tool for tool in info.function_tools}
                 said = next(self._marcel)
             if isinstance(said, Exception):
                 raise said
@@ -719,11 +722,14 @@ def test_a_late_yes_does_not_carry_out_what_a_newer_task_in_a_side_chat_waits_fo
 
 def test_marcel_cannot_ask_in_a_side_chat_what_a_task_of_the_conversation_waits_for() -> None:
     call: Reply = (GO_ON_WITH_TASK, {'task': 'made up'})
-    with digging(marcel=[DIG, call, 'Oh'], helper=[SEND]) as here:
-        asked(here.say())
+    with digging(marcel=[DIG, call, 'Oh', 'Sent'], helper=[SEND, 'It is sent']) as here:
+        question = asked(here.say())
         assert finished(here.say_on_the_side()) == 'Oh'
 
         assert here.told(GO_ON_WITH_TASK) == ['No task waits for an answer. Only the server calls this.']
+        # The side chat ended nothing: the task still waits for its answer in the conversation.
+        assert finished(here.answer(question, yes=True)) == 'Sent'
+        assert 'sent a letter to garden.test' in here.garden.did
 
 
 def test_two_members_each_have_their_own_task() -> None:
@@ -921,3 +927,17 @@ def test_a_step_the_service_no_longer_has_is_asked_about_with_every_value() -> N
 
     assert question['undeclared'] == 'Approve gone_send(“what”: “x”)?'
     assert question['card']['details'] == [{'name': 'what', 'value': 'x'}]
+
+
+def test_the_tools_for_tasks_are_sent_the_same_way_every_turn_and_what_they_bring_is_from_outside() -> None:
+    with digging(marcel=['Hello'], helper=[]) as here:
+        finished(here.say())
+        tools = here.script.tools
+
+    for name in ('dig', GO_ON_WITH_TASK):
+        # A fixed id: what the model is sent does not change, and the prompt cache holds.
+        assert tools[name].capability_id == 'helper_tasks'
+        # What a task found came from outside the family (SAFE-1), also when it goes on after a yes.
+        annotations = tools[name].annotations
+        assert annotations is not None
+        assert annotations.open_world is True
