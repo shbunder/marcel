@@ -74,8 +74,12 @@ set, saved or arranged is still to come, not finished.
 - A lasting fact about a person or a project stays for good, even when it is saved elsewhere and when \
 nobody has mentioned it for a long time.
 - A fact read in a mail, a document or another tool result stays while the member may still need it: the fact \
-itself with its exact times, amounts, names and places, not only that something was read, and where it was read.
+itself with its exact times, amounts, names and places, not only that something was read, and where it was read. \
+Name what it is about and who wrote it in full, never only what kind of thing it is: another of that kind may follow.
 - When a plan changes, change only what was said to change, and keep the rest with what it was said of.
+- When one person, place or thing takes the place of another, what was read or said about the old one is not true \
+of the new one. Keep it as a fact about the old one, by name, and write that it is not known for the new one until \
+someone says it or it is read.
 Shorten what is finished, what was said many times and the current topic, but never leave out any of these to \
 save room.
 

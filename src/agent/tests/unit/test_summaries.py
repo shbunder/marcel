@@ -899,6 +899,8 @@ async def test_the_first_summary_and_its_updates_are_told_what_stays_in_the_note
             'A fact read in a mail, a document or another tool result stays while the member may still need it' in text
         )
         assert 'where it was read' in text
+        assert 'Name what it is about and who wrote it in full, never only what kind of thing it is' in text
+        assert 'what was read or said about the old one is not true of the new one' in text
         assert 'never leave out any of these to save room' in text
     # The library tells an update to remove stale details: what the new messages do not mention is not stale.
     not_stale = 'A line is not stale because the messages above do not mention it or do not confirm it.'
