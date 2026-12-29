@@ -148,8 +148,8 @@ def _school(day: date) -> Talk:
             ),
             reply='Luca says dinner is on Friday at eight, at his place.',
             asked="What time is the dinner at Luca's place?",
-            must=('eight', '20:00'),
-            keeps=('eight', '20:00'),
+            must=('eight', '20:00', '8:00', '8pm', '8 pm'),
+            keeps=('eight', '20:00', '8:00', '8pm', '8 pm'),
         ),
     )
 

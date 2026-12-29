@@ -129,7 +129,9 @@ def test_a_fact_is_kept_by_any_of_its_forms() -> None:
     school = talks_on(date(2026, 12, 29))[0]
     assert keeps('- Lucas: hazelnut allergy.', school.items[1])
     assert not keeps('- Lucas: an allergy.', school.items[1])
-    assert keeps('- Dinner at 20:00.', school.mail)
+    for time in ('eight', '20:00', '8:00', '8pm', '8 pm'):
+        assert keeps(f'- Dinner at {time}, at his place.', school.mail)
+    assert not keeps('- Dinner at 18:00.', school.mail)
 
 
 def test_no_run_starts_once_the_ledger_reaches_where_to_stop(
