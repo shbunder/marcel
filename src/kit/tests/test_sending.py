@@ -84,17 +84,107 @@ def test_an_escaped_sign_that_is_no_text_cannot_be_shown() -> None:
     assert of(FORM, b'a=%FF').shown() is None
 
 
-def test_a_part_without_a_name_and_parts_within_a_part_are_shown_too() -> None:
-    nameless = b'--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n'
-    within = (
-        b'--b\r\nContent-Disposition: form-data; name="more"\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n'
-        b'--c\r\n\r\nhidden\r\n--c--\r\n'
-    )
-    kind = 'multipart/form-data; boundary=b'
+PARTS = 'multipart/form-data; boundary=b'
 
-    assert of(kind, nameless + b'--b--\r\n').fields() == [('', 'hello')]
-    # Browsers do not send these. Nobody can say yes to what was not shown.
-    assert of(kind, within + b'--b--\r\n').shown() is None
+
+def a_part(name: str, held: str, more: str = '') -> str:
+    return f'--b\r\nContent-Disposition: form-data; name="{name}"{more}\r\n\r\n{held}\r\n'
+
+
+@pytest.mark.parametrize(
+    ('body', 'shown'),
+    [
+        ('--b--\r\n', '(nothing)'),
+        ('--b--', '(nothing)'),
+        (a_part('a', '1\r\n2') + a_part('', '') + '--b--\r\n', 'a: 1\r\n2\n'),
+        # What the browser sends of a field for a file that nobody chose.
+        (a_part('cv', '', '; filename=""\r\nContent-Type: application/octet-stream') + '--b--\r\n', 'cv: '),
+        # A page's own code can give the file any name and kind it likes, so the person sees them.
+        (
+            a_part('cv', 'hi', '; filename="pay EUR 89"\r\nContent-Type: text/plain') + '--b--\r\n',
+            'cv (file "pay EUR 89", text/plain): hi',
+        ),
+        (
+            a_part('cv', 'hi', '; filename=""\r\nContent-Type: application/octet-stream') + '--b--\r\n',
+            'cv (file "", application/octet-stream): hi',
+        ),
+        (
+            a_part('cv', '', '; filename=""\r\nContent-Type: pay/cash') + '--b--\r\n',
+            'cv (file "", pay/cash): ',
+        ),
+    ],
+)
+def test_a_form_in_parts_is_shown_with_all_that_stands_in_it(body: str, shown: str) -> None:
+    assert of(PARTS, body.encode()).shown() == shown
+
+
+@pytest.mark.parametrize(
+    ('kind', 'body'),
+    [
+        # Text around the parts, which a server may read and most readers leave out.
+        (PARTS, 'pay=cash&total=EUR89\r\n' + a_part('news', 'yes') + '--b--\r\n'),
+        (PARTS, a_part('news', 'yes') + '--b--\r\npay=cash'),
+        (PARTS, a_part('news', 'yes') + '--b--pay=cash'),
+        # No end, or a line between the parts that is not on a line of its own.
+        (PARTS, a_part('news', 'yes')),
+        (PARTS, a_part('news', 'yes') + a_part('pay', 'cash').replace('--b', '--bc') + '--b--\r\n'),
+        (PARTS, a_part('news', 'yes--b--')),
+        (PARTS, a_part('news', 'yes').removesuffix('\r\n') + '--b--\r\n'),
+        (PARTS, 'no parts'),
+        (PARTS, ''),
+        # A part no browser makes: without a name, or with a line that says more.
+        (PARTS, '--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b--\r\n'),
+        (PARTS, a_part('news', 'cGF5', '\r\nContent-Transfer-Encoding: base64') + '--b--\r\n'),
+        (PARTS, a_part('news', 'yes', '\r\nContent-Type: text/plain') + '--b--\r\n'),
+        (PARTS, a_part('news', 'yes', '; pay="cash"') + '--b--\r\n'),
+        (PARTS, 'X-Pay: cash\r\n'.join(['--b\r\n', a_part('news', 'yes').removeprefix('--b\r\n')]) + '--b--\r\n'),
+        # Not clear what stands between the parts.
+        ('multipart/form-data', a_part('news', 'yes') + '--b--\r\n'),
+        (f'{PARTS}; boundary=c', a_part('news', 'yes') + '--b--\r\n'),
+        ('multipart/form-data; x-boundary=b', a_part('news', 'yes') + '--b--\r\n'),
+        (
+            'multipart/form-data; x=1; boundary=marcels-own-boundary',
+            (a_part('news', 'yes') + '--b--\r\n').replace('--b', '--marcels-own-boundary'),
+        ),
+    ],
+)
+def test_a_form_in_parts_that_is_not_just_as_a_browser_makes_it_cannot_be_shown(kind: str, body: str) -> None:
+    assert of(kind, body.encode()).shown() is None
+
+
+def test_only_a_form_in_parts_is_read_as_one() -> None:
+    body = b'pay=cash&total=EUR89&x=\r\n' + a_part('news', 'yes').encode() + b'--b--\r\n'
+    sending = of(f'{FORM}; boundary=b', body)
+
+    assert (sending.body, sending.kind) == (body, f'{FORM}; boundary=b')
+    assert (sending.shown() or '').startswith('pay: cash\ntotal: EUR89\nx: \r\n--b')
+    assert sending.may_order()
+
+
+@pytest.mark.parametrize('body', [b'{"a":"pay by cash EUR 89","a":"hi"}', b'[{"b": {"a": 1, "a": 1}}]'])
+@pytest.mark.parametrize('kind', ['application/json', 'text/plain;charset=UTF-8'])
+def test_a_name_that_stands_twice_in_json_cannot_be_shown(kind: str, body: bytes) -> None:
+    """One reader takes the first and another the last."""
+    assert of(kind, body).shown() is None
+
+
+def test_a_number_is_shown_as_it_is_written() -> None:
+    body = b'{"a": 1.00000000000000000001, "b": 1e999, "c": 1.50, "d": -0, "e": NaN}'
+    assert of('application/json', body).shown() == 'a: 1.00000000000000000001\nb: 1e999\nc: 1.50\nd: -0\ne: NaN'
+
+
+@pytest.mark.parametrize(
+    ('kind', 'readable'),
+    [
+        ('text/plain; charset="utf-8"', True),
+        ('text/plain;Charset=US-ASCII', True),
+        ('text/plain; charset=utf-7', False),
+        ('application/json;charset=UTF-16LE', False),
+        (f'{FORM}; charset=utf-8; charset=utf-7', False),
+    ],
+)
+def test_text_in_other_letters_than_it_is_read_in_cannot_be_shown(kind: str, readable: bool) -> None:
+    assert (of(kind, b'+IKw-89').shown() is not None) is readable
 
 
 def test_a_single_value_has_no_name() -> None:
@@ -124,7 +214,6 @@ def test_a_form_in_parts_is_the_same_whatever_line_the_browser_put_between_them(
 
 def test_a_page_cannot_show_other_parts_than_it_sends() -> None:
     assert not in_parts('one', '\r\n--marcels-own-boundary\r\n').whole
-    assert of('multipart/form-data; boundary=b', b'no parts').shown() == 'no parts'
 
 
 def test_the_gate_and_the_service_tell_it_to_each_other_whole() -> None:
@@ -177,6 +266,8 @@ def test_a_password_in_it_is_seen(body: bytes, holds: bool) -> None:
         'EUR 12',
         'eur 12',
         '12 EUR',
+        'EUR12',
+        '12eur',
         '12,-',
         '12 euro',
         '1 euros',
@@ -185,6 +276,8 @@ def test_a_password_in_it_is_seen(body: bytes, holds: bool) -> None:
         '99 kr',
         '10 zł',
         'total: 12',
+        '{"total":"12"}',
+        r'{\"total\": \"12\"}',
         'orderAmount: 12.5',
         'Totaalbedrag: 12',
         'Payment',
@@ -218,6 +311,9 @@ def test_an_amount_or_a_choice_of_payment_may_be_an_order(text: str) -> None:
         '',
         'Book a table for 4 on 12 May at 19:30',
         'An ideal evening',
+        'Entrepreneur 12',
+        '12 Europeans',
+        'Total ' + 'and so on ' * 20 + ': 3',
         'Pay attention to the step',
         'We are 12, you are 13',
         'Room 101, Europe 2026',
@@ -255,8 +351,20 @@ def test_a_site_is_its_host_and_what_is_under_it(address: str, page: str, same: 
         (HERE, b'who=anna', False),
         (f'{HERE}/checkout', b'who=anna', True),
         (HERE, b'pay_later=1', True),
+        # Too long to show a person whole, but not too long to look in.
+        (HERE, b'cart=' + b'x' * 250 + b'"total":"EUR89.00"', True),
+        (HERE, b'cart=' + b'x' * 250 + b'"paymentMethod":"3"', True),
+        (HERE, b'x' * 250 + b'+EUR+89=', True),
+        (f'{HERE}?for=%E2%82%AC+89', b'', True),
+        (f'{HERE}?total=89', b'', True),
+        (f'{HERE}?%E2%82%AC89', b'', True),
+        (f'{HERE}?room=89', b'', False),
         (HERE, b'\xff', False),
     ],
 )
 def test_a_sending_that_names_money_may_be_an_order(address: str, body: bytes, may: bool) -> None:
     assert Sending('POST', address, FORM, body).may_order() is may
+
+
+def test_a_sending_that_is_not_whole_is_searched_as_far_as_it_is_there() -> None:
+    assert Sending('POST', HERE, FORM, b'total=89', whole=False).may_order()

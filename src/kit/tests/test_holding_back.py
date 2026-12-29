@@ -578,6 +578,81 @@ async def test_a_guest_order_is_refused_without_a_question(server: str, shows: s
     assert site.sent == []
 
 
+BASKET = '{"items":[' + ','.join(f'{{"sku":"A{n:03}","n":1}}' for n in range(12)) + ']'
+
+
+async def test_a_guest_order_in_a_long_field_is_refused_without_a_question(server: str) -> None:
+    """The basket as one long piece of JSON, as many shops keep it in the page, on a page that shows no amount."""
+    cart = BASKET + ',"total":"EUR89.00","paymentMethod":"cash_on_collection"}'
+    pages = {
+        '/': f"""<form action="/order" method="post"><input type="hidden" name="cart" value='{cart}'>
+        <button>Go on</button></form><div role="button" tabindex="0"
+        onclick="fetch('/order', {{method: 'POST', body: new FormData(document.forms[0])}})">Go on now</div>"""
+    }
+    assert len(cart) > 200 and ' ' not in cart
+    async with browsing(server, pages) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        with pytest.raises(ToolError, match='does not order or pay') as refused:
+            await step('click', on=ref(shown, 'button "Go on"'))
+        after = await step('click', on=ref(shown, 'button "Go on now"'))
+
+    assert '{' not in str(refused.value)
+    assert after['held'] == [f'POST shop.test/order: {the_browser._NO_ORDER}']
+    assert site.sent == []
+
+
+@pytest.mark.parametrize(
+    ('kind', 'body', 'why'),
+    [
+        (
+            'application/x-www-form-urlencoded; boundary=q',
+            'pay=cash&total=EUR89&x=\\r\\n--q\\r\\nContent-Disposition: form-data; name=\\x22news\\x22\\r\\n\\r\\nyes'
+            '\\r\\n--q--\\r\\n',
+            the_browser._NO_ORDER,
+        ),
+        (
+            'multipart/form-data; boundary=q',
+            'pay=cash&total=EUR89\\r\\n--q\\r\\nContent-Disposition: form-data; name=\\x22news\\x22\\r\\n\\r\\nyes'
+            '\\r\\n--q--\\r\\n',
+            the_browser._TOO_MUCH,
+        ),
+        (
+            'application/json',
+            '{\\x22a\\x22:\\x22pay by cash EUR 89\\x22,\\x22a\\x22:\\x22hi\\x22}',
+            the_browser._TOO_MUCH,
+        ),
+    ],
+)
+async def test_a_page_cannot_have_a_person_shown_less_than_it_sends(
+    server: str, kind: str, body: str, why: str
+) -> None:
+    pages = {
+        '/': f"""<div role="button" tabindex="0" onclick="fetch('/s', {{method: 'POST', body: '{body}',
+        headers: {{'Content-Type': '{kind}'}}}})">Keep me posted</div>"""
+    }
+    async with browsing(server, pages) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        after = await step('click', on=ref(shown, 'button "Keep me posted"'))
+
+    assert after['held'] == [f'POST shop.test/s: {why}']
+    assert site.sent == []
+
+
+async def test_what_a_page_adds_to_a_form_in_parts_is_shown_with_its_file_name(server: str) -> None:
+    pages = {
+        '/': """<form><input name="who" value="Zoë"><input type="file" name="photo"></form>
+        <div role="button" tabindex="0" onclick="const all = new FormData(document.forms[0]);
+        all.append('note', new File(['hello'], 'my &quot;note&quot;.txt', {type: 'text/plain'}));
+        fetch('/in', {method: 'POST', body: all})">Keep me posted</div>"""
+    }
+    async with browsing(server, pages) as (site, step):
+        said = await asked(step)
+        await step('send', **said)
+
+    assert said['sends'] == 'who: Zoë\nphoto: \nnote (file "my %22note%22.txt", text/plain): hello'
+    assert [path for path, _ in site.sent] == ['/in']
+
+
 async def test_a_guest_order_that_is_sent_as_a_plain_read_is_refused_and_a_search_beside_prices_is_not(
     server: str,
 ) -> None:

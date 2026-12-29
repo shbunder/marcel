@@ -15,11 +15,11 @@ import dataclasses
 import json
 import re
 from collections.abc import Iterable, Mapping
-from email import message_from_bytes
 from typing import Any
 from urllib.parse import parse_qsl, unquote_plus, urlsplit
 
 FORM = 'application/x-www-form-urlencoded'
+_IN_PARTS = 'multipart/form-data'
 
 READS = ('GET', 'HEAD', 'OPTIONS')
 SOCKET = 'socket'
@@ -30,16 +30,26 @@ _METHOD_IN_ADDRESS = re.compile(r'[/?&;]_method([=&;]|$)', re.IGNORECASE)
 _BY_ITSELF = ('text/ping', 'application/csp-report', 'application/reports+json')
 """What a browser reports without anybody's click."""
 
-_BOUNDARY = re.compile(r'boundary="?([^";]+)"?', re.IGNORECASE)
+_BOUNDARY = re.compile(rf'{_IN_PARTS};\s*boundary=("?)([^";\s]+)\1', re.IGNORECASE)
 _OUR_BOUNDARY = 'marcels-own-boundary'
 """Stands for the line between the parts of a form, which the browser makes up anew each time."""
+_IN_OUR_PARTS = f'{_IN_PARTS}; boundary={_OUR_BOUNDARY}'
+_PART = re.compile(
+    r'\r\nContent-Disposition: form-data; name="([^"\r\n]*)"'
+    r'(?:; filename="([^"\r\n]*)"\r\nContent-Type: ([^\r\n]*))?\r\n\r\n(.*)\r\n',
+    re.DOTALL,
+)
+"""A part just as Chromium writes it, a field or a file."""
+_NO_FILE = ('', 'application/octet-stream', '')
+"""The name, kind and content of a file that nobody chose."""
+_LETTERS = re.compile(r';\s*charset="?([^";\s]*)', re.IGNORECASE)
 _LONGEST_CODE = 200
 """A longer value without a space in it is a page's own code, such as a token. It is said to be there, not shown."""
 
-_COIN = r'(?:[€$£¥₹₺₽₩₴₪]|\b(?:EUR|USD|GBP|CHF|SEK|NOK|DKK|PLN|CZK|HUF)\b)'
+_COIN = r'(?:[€$£¥₹₺₽₩₴₪]|(?<![a-z])(?:EUR|USD|GBP|CHF|SEK|NOK|DKK|PLN|CZK|HUF)(?![a-z]))'
 _AMOUNT = re.compile(
     rf'{_COIN}\s*-?\d|\d(?:[.,]-+)?\s*{_COIN}|\d,-|\d\s*(?:euros?|dollars?|cents?|kr|zł)\b'
-    r'|(?:price|amount|total|prijs|bedrag|totaal|prix|montant|preis|betrag)[^\n:]*:\s*\d',
+    r'|(?:price|amount|total|prijs|bedrag|totaal|prix|montant|preis|betrag)[^\n:]{0,200}:[\s"\'\\]*\d',
     re.IGNORECASE,
 )
 _PAYING = re.compile(
@@ -70,14 +80,14 @@ class Sending:
 
     def __post_init__(self) -> None:
         """The browser's own line between the parts of a form is left out: it is another one each time."""
-        found = _BOUNDARY.search(self.kind)
-        if found is None or found[1] == _OUR_BOUNDARY:
+        found = _BOUNDARY.fullmatch(self.kind)
+        if found is None or found[2] == _OUR_BOUNDARY:
             return
         ours = _OUR_BOUNDARY.encode()
         # A page that writes our line itself could show other parts than it sends.
         object.__setattr__(self, 'whole', self.whole and ours not in self.body)
-        object.__setattr__(self, 'body', self.body.replace(b'--' + found[1].encode(), b'--' + ours))
-        object.__setattr__(self, 'kind', f'multipart/form-data; boundary={_OUR_BOUNDARY}')
+        object.__setattr__(self, 'body', self.body.replace(b'--' + found[2].encode(), b'--' + ours))
+        object.__setattr__(self, 'kind', _IN_OUR_PARTS)
 
     @property
     def host(self) -> str:
@@ -95,20 +105,19 @@ class Sending:
         return self.method == SOCKET or self.kind.partition(';')[0].strip().lower() in _BY_ITSELF
 
     def fields(self) -> list[tuple[str, str]] | None:
-        """What stands in it, by name. None when it cannot be read as text."""
+        """What stands in it, by name. None when it cannot be read as text, or another reader could find more in it."""
+        if any(letters.lower() not in ('utf-8', 'us-ascii') for letters in _LETTERS.findall(self.kind)):
+            return None
         kind = self.kind.partition(';')[0].strip().lower()
         try:
-            if kind == FORM:
-                return parse_qsl(self.body.decode(), keep_blank_values=True, errors='strict')
-            if kind == 'multipart/form-data':
-                return _parts(self.kind, self.body)
             text = self.body.decode()
+            if kind == FORM:
+                return parse_qsl(text, keep_blank_values=True, errors='strict')
         except UnicodeDecodeError:
             return None
-        try:
-            return list(_flat('', json.loads(text)))
-        except (ValueError, RecursionError):
-            return [('', text)]
+        if kind == _IN_PARTS:
+            return _parts(text) if self.kind == _IN_OUR_PARTS else None
+        return _json(text)
 
     def shown(self) -> str | None:
         """What stands in it, for a person. None when it cannot be shown."""
@@ -129,8 +138,10 @@ class Sending:
         return self.host == own or self.host.endswith(f'.{own}')
 
     def may_order(self) -> bool:
-        """Whether its address or content names an amount of money or a choice of payment."""
-        return may_order(filter(None, [self.address, self.shown()]))
+        """Whether its address or content names an amount of money or a choice of payment. All of it is searched, also
+        what is too long to be shown whole."""
+        asks = parse_qsl(urlsplit(self.address).query, keep_blank_values=True)
+        return may_order([self.address, *(f'{name}: {value}' for name, value in [*asks, *(self.fields() or [])])])
 
     def told(self) -> dict[str, Any]:
         """As the gate and the service tell it to each other."""
@@ -174,22 +185,38 @@ def _short(value: str) -> str:
     return f"{value[:20]}… ({len(value)} characters of the page's own code)"
 
 
-def _parts(kind: str, body: bytes) -> list[tuple[str, str]] | None:
-    """The parts of a form. None when one of them has parts of its own, which no browser sends."""
-    message = message_from_bytes(f'Content-Type: {kind}\r\n\r\n'.encode() + body)
-    parts: Any = message.get_payload()
-    if not isinstance(parts, list):
-        return [('', body.decode())]
-    if any(part.is_multipart() for part in parts):
+def _parts(text: str) -> list[tuple[str, str]] | None:
+    """The parts of a form. None when it is not just as the browser makes one: what stands around the parts, or in a
+    line of its own above one, does reach the site, and would not be shown."""
+    before, *parts = text.split(f'--{_OUR_BOUNDARY}')
+    if before or not parts or parts.pop() not in ('--', '--\r\n'):
         return None
-    return [_part(part) for part in parts]
+    found = [_PART.fullmatch(part) for part in parts]
+    return None if None in found else [_part(*part.groups()) for part in found if part]
 
 
-def _part(part: Any) -> tuple[str, str]:
-    # Capitals make no difference in either, so that bug changes nothing (MAR-357).
-    name = str(part.get_param('name', '', 'content-disposition'))  # pragma: no mutate
-    content = part.get_payload(decode=True)
-    return name, content.decode()
+def _part(name: str, file: str | None, kind: str, content: str) -> tuple[str, str]:
+    if file is None or (file, kind, content) == _NO_FILE:
+        return name, content
+    return f'{name} (file "{file}", {kind})', content
+
+
+def _json(text: str) -> list[tuple[str, str]] | None:
+    """JSON as names with values, and other text as it is. None when a name stands twice in one piece of it: one reader
+    takes the first and another the last."""
+    left_out: list[int] = []
+
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        held = dict(pairs)
+        left_out.append(len(pairs) - len(held))
+        return held
+
+    try:
+        # Numbers stay as they are written: 1.00000000000000000001 is not 1.
+        fields = list(_flat('', json.loads(text, object_pairs_hook=once, parse_float=str, parse_int=str)))
+    except (ValueError, RecursionError):
+        return [('', text)]
+    return None if any(left_out) else fields
 
 
 def _flat(name: str, value: Any) -> Iterable[tuple[str, str]]:
