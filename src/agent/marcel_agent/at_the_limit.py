@@ -234,18 +234,20 @@ def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage], what: str) ->
         return _written(f'{_JOB[limit]} {how_far(turn)}', limit)
     far = f'{how_far(turn)} {_KEPT}'
     if limit == 'daily':
-        return _written(f'{_ASKS[limit]} {far} {_RAISE}', limit, ask=True)
+        return _asking(f'{_ASKS[limit]} {far} {_RAISE}', limit)
     if deps.daily_budget_usd is None and _yeses(turn) >= MOST_YESES:
         return _written(f'{_NO_MORE.format(what=what)} {far}', limit)
-    return _written(f'{_ASKS[limit].format(what=what)} {far}', limit, ask=True)
+    return _asking(f'{_ASKS[limit].format(what=what)} {far}', limit)
 
 
-def _written(text: str, limit: Limit | None, *, ask: bool = False) -> ModelResponse:
+def _written(text: str, limit: Limit | None) -> ModelResponse:
     """Marcel's own words in place of the model's. `limit`: the one it stopped at; None for its answer to a no."""
-    parts: list[TextPart | ToolCallPart] = [TextPart(text)]
-    if ask:
-        parts.append(ToolCallPart(GO_ON))
-    return ModelResponse(parts=parts, metadata={STOPPED: limit})
+    return ModelResponse(parts=[TextPart(text)], metadata={STOPPED: limit})
+
+
+def _asking(text: str, limit: Limit) -> ModelResponse:
+    """Marcel's own words at a limit, and the question whether to go on."""
+    return ModelResponse(parts=[TextPart(text), ToolCallPart(GO_ON)], metadata={STOPPED: limit})
 
 
 _GOING_ON = (GO_ON, GO_ON_WITH_TASK)
