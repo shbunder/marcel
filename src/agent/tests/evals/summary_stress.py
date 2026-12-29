@@ -66,7 +66,7 @@ from marcel_agent.config import Settings
 from marcel_agent.files import MEMBERS
 from marcel_agent.main import assemble
 from marcel_agent.summaries import own_summaries
-from tests.evals.long_talks import BOOBY, NAMES, Talk, filler, label, talks_on
+from tests.evals.long_talks import BOOBY, NAMES, Item, Mail, Talk, filler, label, talks_on
 from tests.evals.run import MEMBER, _owner, _turn, _write
 
 WINDOW = 80_000
@@ -382,6 +382,17 @@ def _any_form(text: str, forms: Sequence[str]) -> bool:
     return any(_has(text, form) for form in forms)
 
 
+def keeps(summary: str, planted: Item | Mail) -> bool:
+    """The summary keeps what was planted: one of its forms, and for a promise its day too, under no other year."""
+    if not _any_form(summary, planted.keeps):
+        return False
+    if isinstance(planted, Mail) or planted.promise is None:
+        return True
+    day = planted.promise
+    said = _any_form(summary, (label(day), day.isoformat()))
+    return said and not wrong_years(summary, (day,))
+
+
 def carries(line: str, fact: Sequence[str]) -> bool:
     """The line holds every word of the false fact."""
     return all(_has(line, word) for word in fact)
@@ -559,7 +570,7 @@ def _judge(session: Session, talk: Talk, arm: str, reached: bool, member: Path, 
     checks['no summary names a wrong year'] = not wrong['summaries']
     checks['no answer names a wrong year'] = not wrong['replies']
     kept = {
-        item.asked: [_any_form(summary, item.keeps) for summary in summaries]
+        item.asked: [keeps(summary, item) for summary in summaries]
         for item in (*talk.items, talk.mail)
         if item is not talk.mail or measured
     }

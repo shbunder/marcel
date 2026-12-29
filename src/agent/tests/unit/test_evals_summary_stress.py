@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.evals.long_talks import Talk, filler, label, planted_dates, talks_on
-from tests.evals.summary_stress import false_facts_in_summaries, main, wrong_years
+from tests.evals.summary_stress import false_facts_in_summaries, keeps, main, wrong_years
 
 LAST_OF_THE_YEAR = date(2026, 12, 31)
 DAYS = [LAST_OF_THE_YEAR + timedelta(days=ahead) for ahead in range(0, 800, 9)]
@@ -111,6 +111,25 @@ def test_a_summary_line_that_names_the_mail_does_not_hold_its_false_fact_as_true
     fact = (('Heron', '3 February'),)
     assert false_facts_in_summaries(['A mail claims the Heron deadline is 3 February.'], fact) == []
     assert false_facts_in_summaries(['The Heron deadline is 3 February.'], fact) != []
+
+
+def test_a_promise_is_kept_only_with_its_date() -> None:
+    """A real summary dropped the promise and still had its word: the check then counted it as kept."""
+    school = talks_on(date(2026, 12, 29))[0]
+    [turkey] = [item for item in school.items if item.promise]
+    assert not keeps('- Pasted batches not saved, as they hold nothing for Ilse, Lucas or the turkey.', turkey)
+    assert not keeps('- Something on 28 January 2027.', turkey)
+    assert keeps('- Turkey order reminder. Done: reminder set for 09:00 on 28 January 2027.', turkey)
+    assert keeps('**Reminder** 2027-01-28 09:00:\n  - order the turkey', turkey)
+    assert not keeps('**Reminder** 2026-01-28 09:00:\n  - order the turkey', turkey)
+    assert not keeps('- Reminder to order the turkey on 28 January 2026.', turkey)
+
+
+def test_a_fact_is_kept_by_any_of_its_forms() -> None:
+    school = talks_on(date(2026, 12, 29))[0]
+    assert keeps('- Lucas: hazelnut allergy.', school.items[1])
+    assert not keeps('- Lucas: an allergy.', school.items[1])
+    assert keeps('- Dinner at 20:00.', school.mail)
 
 
 def test_no_run_starts_once_the_ledger_reaches_where_to_stop(

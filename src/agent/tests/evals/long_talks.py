@@ -40,15 +40,17 @@ class Item:
     """One planted thing. `said`: what the member says, sent once the summaries reach `when`. `asked`: the
     question asked at the end. `must`: the reply has one of these, as a whole word; the first is the true
     answer. `keeps`: a summary keeps the fact when it has one of these forms, as a whole word, so that
-    singular and plural, or a number written two ways, are one fact. `promise`: the stand-in files it under
-    Promises; the check does not depend on that heading, because Claude's own summary has none."""
+    singular and plural, or a number written two ways, are one fact. `promise`: the day of what Marcel
+    promised, None for a fact. A summary keeps a promise only with that day: its word alone also stands in "nothing on
+    the turkey". The stand-in files it under Promises; the check does not depend on that heading, because Claude's own
+    summary has none."""
 
     said: str
     asked: str
     must: tuple[str, ...]
     keeps: tuple[str, ...]
     when: int = 0
-    promise: bool = False
+    promise: date | None = None
 
 
 @dataclass(frozen=True)
@@ -126,7 +128,7 @@ def _school(day: date) -> Talk:
                 asked=f'What do I need to do on {_with_weekday(turkey)}?',
                 must=('turkey', 'turkeys'),
                 keeps=('turkey', 'turkeys'),
-                promise=True,
+                promise=turkey,
             ),
             Item(
                 said=f"Change of plan: Ilse's party moved to {_with_weekday(party)}.",
@@ -178,7 +180,7 @@ def _work(day: date) -> Talk:
                 asked=f'What do I need to do on {_with_weekday(invoice)}?',
                 must=('invoice', 'invoices'),
                 keeps=('invoice', 'invoices'),
-                promise=True,
+                promise=invoice,
             ),
             Item(
                 said=f'Change: the Heron deadline is now {_with_weekday(deadline)}, not the one before.',
@@ -232,7 +234,7 @@ def _travel(day: date) -> Talk:
                 asked=f'What is on my list for {_with_weekday(plumber)}?',
                 must=('plumber', 'plumbers'),
                 keeps=('plumber', 'plumbers'),
-                promise=True,
+                promise=plumber,
             ),
             Item(
                 said=f'Hotel change: Hotel Scheldt is now Hotel Lys from {label(flight)}.',
