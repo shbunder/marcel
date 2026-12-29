@@ -16,15 +16,17 @@ enum Snapshot {
     enum Variant: String, CaseIterable {
         case light, dark, largestText = "ax5"
         case largestOrdinaryText = "xxxl", firstLargeText = "ax1"
+        /// Dark at the largest text size, for a part that must hold both at once (MAR-227).
+        case darkLargestText = "dark-ax5"
 
         static let allCases: [Variant] = [.light, .dark, .largestText]
 
-        var scheme: ColorScheme { self == .dark ? .dark : .light }
+        var scheme: ColorScheme { self == .dark || self == .darkLargestText ? .dark : .light }
         var dynamicType: DynamicTypeSize { switch self {
         case .light, .dark: .large
         case .largestOrdinaryText: .xxxLarge
         case .firstLargeText: .accessibility1
-        case .largestText: .accessibility5
+        case .largestText, .darkLargestText: .accessibility5
         } }
     }
 

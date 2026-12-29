@@ -25,12 +25,15 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var stopped: Bool
     /// The connections Marcel offered in this reply, each a card under its words (MAR-8).
     public var offers: [ConnectionOffer]
+    /// The cards Marcel showed in this reply, each under its words (MAR-227).
+    public var cards: [A2UICard]
     /// The photos and files the member sent with it (MAR-242). Empty for Marcel's messages.
     public var attachments: [Attachment]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
                 time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
-                stopped: Bool = false, offers: [ConnectionOffer] = [], attachments: [Attachment] = []) {
+                stopped: Bool = false, offers: [ConnectionOffer] = [], cards: [A2UICard] = [],
+                attachments: [Attachment] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -41,16 +44,17 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.approvals = approvals
         self.stopped = stopped
         self.offers = offers
+        self.cards = cards
         self.attachments = attachments
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, attachments
+        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, cards, attachments
     }
 
     /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
     /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8). One kept
-    /// before photos and files could be sent has no `attachments` (MAR-242).
+    /// before photos and files could be sent has no `attachments` (MAR-242), and one kept before cards none (MAR-227).
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -62,7 +66,9 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         jobLines = try values.decode([String].self, forKey: .jobLines)
         approvals = try values.decodeIfPresent([Approval].self, forKey: .approvals) ?? []
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
-        offers = try values.decodeIfPresent([ConnectionOffer].self, forKey: .offers) ?? []
+        // An offer kept with an empty id or name, as an older version could read from the history, is not one.
+        offers = (try? values.decodeIfPresent([ConnectionOffer].self, forKey: .offers)) ?? []
+        cards = try values.decodeIfPresent([A2UICard].self, forKey: .cards) ?? []
         attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
     }
 
