@@ -138,14 +138,18 @@ A tool that returns a `Picture(address=..., png=...)` gives the AI the picture i
 `marcel_kit.browser.browser()` is such a connector, ready to add to a service: it reads public web pages and clicks
 around in them, without signing in. It needs the extra `marcel-kit[browser]`, a Playwright server
 (`MARCEL_KIT_BROWSER`) and the gate (`python -m marcel_kit.gate`, `MARCEL_KIT_GATE`). The gate is a small web proxy
-that looks up each name itself and connects only to public addresses. The template's `compose.yml` puts both in place,
+that looks up each name itself and connects only to public addresses. It opens the encrypted traffic with a key of its
+own, checks each site's certificate, and holds back everything that is more than a plain read. The template's `compose.yml` puts both in place,
 on networks where the gate is Chromium's only way out. The guide says
 [how to add it](../../docs/make-your-family-service.md#a-browser-for-web-pages).
 
 Each member's task has a Chromium of its own with an empty profile. It is closed at the end of the task, or after 30
-minutes without a step, and nothing is kept. A click or Enter that would send a form is refused; `browser_send` sends
-it after the member's yes, and only when the form holds exactly what the member was shown. What a page's own code
-sends without a form is not stopped.
+minutes without a step, and nothing is kept. A click that would send something, with a form or by the page's own
+code, is refused; `browser_send` does it again after the member's yes, and the gate lets one sending through, only when
+it is exactly what the member was shown. What nobody clicked for, or what is for another site, is refused without a
+question, and the answer's `held` says so. Where the page or the sending shows an amount or a way to pay, nobody is
+asked: the browser does not order. The service gives the gate its orders over a socket they share
+(`MARCEL_KIT_GATE_ORDERS`), which Chromium's container must not have.
 
 ## Running a service
 
