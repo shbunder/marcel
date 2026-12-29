@@ -4,6 +4,8 @@ The app sends `Accept-Language` with every request. The English is what it alway
 without the header, and these check it with `en` asked for as well.
 """
 
+import functools
+import json
 import re
 from collections.abc import Generator
 from datetime import UTC, datetime
@@ -14,8 +16,18 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
+from pydantic_ai.conversation import Conversation
+from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.exceptions import UsageLimitExceeded
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    ModelSource,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent import (
@@ -25,6 +37,7 @@ from marcel_agent import (
     connections,
     cut_off,
     errors,
+    history,
     introduction,
     job_runs,
     jobs,
@@ -32,13 +45,18 @@ from marcel_agent import (
     push,
     task_watch,
 )
+from marcel_agent.at_the_limit import GO_ON
+from marcel_agent.config import Settings
 from marcel_agent.errors import TookTooLongError, after_a_yes, plainly
 from marcel_agent.family import Member, Phone
 from marcel_agent.jobs import Job
+from marcel_agent.outside import OUTSIDE_CONTENT
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import PushAddress, PushAddresses
+from marcel_agent.questions import MARCELS_OWN_QUESTIONS, own_card
 from tests.support import app_driver
 from tests.support.app_driver import AppDriver, events_in, start_marcel, turn_body
+from tests.unit.test_at_the_limit import TINY, Work, working
 from tests.unit.test_backup_watch import Home
 from tests.unit.test_files import streaming
 from tests.unit.test_task_watch import Harry, phone_of, row
@@ -727,3 +745,202 @@ def test_without_a_connection_service_it_says_so_in_dutch(marcel: AppDriver) -> 
     refused = marcel.client.post('/connections/vault/sign-in', json={}, headers=ANN | DUTCH)
 
     assert (refused.status_code, refused.json()) == (404, {'error': api._NO_SERVICE.nl})
+
+
+# MAR-355: Marcel's own question cards, the question at a message's limit, and the notes of jobs.
+
+OWN_QUESTIONS = [
+    ('write_memory', 'Keep this in your memory?', 'Keep it', 'Dit in je geheugen bewaren?', 'Bewaar het'),
+    ('delete_memory', 'Take this out of your memory?', 'Take it out', 'Dit uit je geheugen halen?', 'Haal het eruit'),
+    ('phone_location', 'Look where this phone is?', 'Look', 'Kijken waar deze telefoon is?', 'Kijk'),
+    (
+        'phone_calendar',
+        'Look in your calendar and reminders?',
+        'Look',
+        'In je agenda en herinneringen kijken?',
+        'Kijk',
+    ),
+    ('phone_contacts', 'Look in your contacts?', 'Look', 'In je contacten kijken?', 'Kijk'),
+    (
+        'schedule_job',
+        'Make this job, which runs later on its own?',
+        'Make it',
+        'Deze taak maken, die later vanzelf loopt?',
+        'Maak het',
+    ),
+    (
+        GO_ON,
+        'This is taking more than usual. Shall I go on?',
+        None,
+        'Dit duurt langer dan gewoonlijk. Zal ik doorgaan?',
+        None,
+    ),
+]
+
+
+@pytest.mark.parametrize(('tool', 'english', 'button', 'dutch', 'knop'), OWN_QUESTIONS)
+def test_each_of_marcels_own_questions_in_both_languages(
+    tool: str, english: str, button: str | None, dutch: str, knop: str | None
+) -> None:
+    details = [{'name': 'note', 'value': 'Tulpen'}]
+
+    assert own_card(tool, {'note': 'Tulpen'}) == {'says': [{'words': english}], 'button': button, 'details': details}
+    assert own_card(tool, {'note': 'Tulpen'}, 'en') == own_card(tool, {'note': 'Tulpen'})
+    assert own_card(tool, {'note': 'Tulpen'}, 'nl') == {'says': [{'words': dutch}], 'button': knop, 'details': details}
+
+
+def test_every_tool_with_words_of_marcels_own_is_in_the_list() -> None:
+    assert sorted(MARCELS_OWN_QUESTIONS) == sorted(tool for tool, *_ in OWN_QUESTIONS)
+
+
+def test_a_tool_nobody_put_in_words_is_asked_about_in_dutch_by_its_name() -> None:
+    assert own_card('mail_search', {}, 'nl')['says'] == [
+        {'words': 'Nu '},
+        {'value': 'mail_search'},
+        {'words': ' gebruiken?'},
+    ]
+    assert own_card('mail_search', {}, 'en')['says'] == [
+        {'words': 'Use '},
+        {'value': 'mail_search'},
+        {'words': ' now?'},
+    ]
+
+
+def test_the_question_to_go_on_with_a_task_is_in_dutch_without_a_card_too() -> None:
+    asked = connections.tasks_question([], {}, 'nl')
+
+    assert asked['undeclared'] == 'Dit duurt langer dan gewoonlijk. Zal ik doorgaan?'
+    assert asked['card']['says'] == [{'words': 'Dit duurt langer dan gewoonlijk. Zal ik doorgaan?'}]
+    assert connections.tasks_question([], {})['undeclared'] == 'This is taking more than usual. Shall I go on?'
+
+
+def _after_a_page_marcel_asks_to_keep_a_note(marcel: AppDriver) -> None:
+    page = ToolReturnPart('fetch', 'A page', tool_call_id='c1', metadata={OUTSIDE_CONTENT: True})
+    kept = Conversation(
+        conversation_id='ann',
+        messages=[
+            ModelRequest(parts=[UserPromptPart('Read this')]),
+            ModelResponse(parts=[ToolCallPart('fetch', {}, tool_call_id='c1')]),
+            ModelRequest(parts=[page]),
+            ModelResponse(parts=[ToolCallPart('write_memory', {'content': 'Tulips'}, tool_call_id='c2')]),
+        ],
+    )
+    portal = marcel.client.portal
+    assert portal is not None
+    portal.call(functools.partial(marcel.conversations.of('ann').save, kept, scope='ann'))
+
+
+@pytest.mark.parametrize(
+    ('language', 'says', 'button'),
+    [(DUTCH, 'Dit in je geheugen bewaren?', 'Bewaar het'), (ENGLISH, 'Keep this in your memory?', 'Keep it')],
+)
+def test_a_card_kept_in_the_conversation_opens_in_the_language_of_the_load(
+    marcel: AppDriver, language: dict[str, str], says: str, button: str
+) -> None:
+    _after_a_page_marcel_asks_to_keep_a_note(marcel)
+
+    newest = marcel.client.get('/conversation', headers={**ANN, **language}).json()
+    [card] = newest['questions']
+
+    assert (card['says'], card['button'], card['answer']) == ([{'words': says}], button, None)
+
+
+def test_the_question_at_a_messages_limit_comes_in_dutch_live_and_after_a_load() -> None:
+    work = Work()
+    with working(work, Settings(max_usd_per_turn=TINY)) as marcel:
+        response = marcel.client.post('/agent', json=turn_body('Zoek het allemaal'), headers={**ANN, **DUTCH})
+        assert response.status_code == 200, response.text
+        marcel.saw('ann', response.text)
+        in_dutch = marcel.client.get('/conversation', headers={**ANN, **DUTCH}).json()['questions']
+        in_english = marcel.client.get('/conversation', headers={**ANN, **ENGLISH}).json()['questions']
+
+    [question] = events_in(response.text)[-1]['outcome']['interrupts']
+    assert question['metadata']['card']['says'] == [{'words': 'Dit duurt langer dan gewoonlijk. Zal ik doorgaan?'}]
+    assert [card['says'] for card in in_dutch] == [[{'words': 'Dit duurt langer dan gewoonlijk. Zal ik doorgaan?'}]]
+    assert [card['says'] for card in in_english] == [[{'words': 'This is taking more than usual. Shall I go on?'}]]
+
+
+def _job_notes(marcel: AppDriver, language: dict[str, str]) -> list[str]:
+    messages = marcel.client.get('/conversation', headers={**ANN, **language}).json()['messages']
+    return [message['content']['text'] for message in messages if message.get('activityType') == 'job_note']
+
+
+def _notes_the_model_reads(marcel: AppDriver) -> list[str]:
+    portal = marcel.client.portal
+    assert portal is not None
+    kept = portal.call(functools.partial(marcel.conversations.of('ann').load, 'ann', scope='ann'))
+    assert kept is not None
+    return [note.content for message in kept.messages if (note := job_runs.job_note_in(message))]
+
+
+def test_a_missed_job_is_noted_in_the_language_of_the_load_and_in_english_for_the_model(marcel: AppDriver) -> None:
+    marcel.jobs.add('ann', BINS, datetime(2026, 12, 13, 9, 0), 'daily')
+    marcel.clock.passes(hours=3, minutes=1)
+
+    marcel.run_due_jobs()
+
+    english = f'This job was missed: it was due on Sunday 13 December at 09:00. {BINS}'
+    assert _job_notes(marcel, DUTCH) == [f'Deze taak is gemist: hij stond op zondag 13 december om 09:00. {BINS}']
+    assert _job_notes(marcel, ENGLISH) == [english]
+    assert _notes_the_model_reads(marcel) == [english]
+
+
+def test_a_job_cut_off_by_a_restart_is_noted_in_dutch(marcel: AppDriver) -> None:
+    marcel.jobs.start('ann', marcel.jobs.add('ann', BINS, datetime(2026, 12, 13, 9, 0), 'once'))
+
+    marcel.run_due_jobs()
+
+    assert _job_notes(marcel, DUTCH) == [
+        'Deze taak is begonnen, maar het antwoord kon niet bewaard worden, dus het is niet zeker of hij gedaan is: '
+        f'{BINS}'
+    ]
+    assert _notes_the_model_reads(marcel) == [
+        f'This job was started, but its answer could not be kept, so it may or may not have been done: {BINS}'
+    ]
+
+
+def test_a_job_that_failed_is_noted_in_dutch_also_while_it_waits_for_the_conversation(marcel: AppDriver) -> None:
+    def goes_away(messages: list[Any], info: Any) -> Any:
+        raise RuntimeError('the model went away')
+
+    marcel.jobs.add('ann', BINS, datetime(2026, 12, 13, 9, 0), 'once')
+    with marcel.agent.override(model=FunctionModel(goes_away)), marcel.server.state.turns.kept_busy('ann'):
+        # A turn of Ann's runs: the note waits on the job list, and the app is shown it from there.
+        marcel.run_due_jobs()
+        waiting = _job_notes(marcel, DUTCH)
+    marcel.run_due_jobs()
+
+    assert waiting == [f'Deze taak kon deze keer niet gedaan worden: {BINS}']
+    assert _job_notes(marcel, DUTCH) == [f'Deze taak kon deze keer niet gedaan worden: {BINS}']
+    assert _job_notes(marcel, ENGLISH) == [f'This job could not be done this time: {BINS}']
+
+
+def test_what_a_job_answered_itself_is_shown_as_it_was_written(marcel: AppDriver) -> None:
+    marcel.jobs.add('ann', BINS, datetime(2026, 12, 13, 9, 0), 'once')
+
+    marcel.run_due_jobs()
+
+    assert _job_notes(marcel, DUTCH) == _job_notes(marcel, ENGLISH) == _notes_the_model_reads(marcel)
+    portal = marcel.client.portal
+    assert portal is not None
+    kept = portal.call(functools.partial(marcel.conversations.of('ann').load, 'ann', scope='ann'))
+    assert kept is not None
+    # Its answer is kept once: no copy for Dutch.
+    assert [note.dutch for message in kept.messages if (note := job_runs.job_note_in(message))] == [None]
+
+
+def test_a_job_note_kept_before_there_was_dutch_opens_in_english() -> None:
+    note = job_runs.JobNotePart(content='Bins tonight.', source=ModelSource('job'), instruction=BINS, run='run-1')
+    entry = ConversationEntry(id='e1', parent_id=None, message=ModelRequest(parts=[note]))
+
+    [shown] = history.for_the_app([entry], language='nl')['messages']
+
+    assert shown['content'] == {'instruction': BINS, 'text': 'Bins tonight.'}
+
+
+def test_an_outcome_kept_before_there_was_dutch_still_reads(tmp_path: Path) -> None:
+    (tmp_path / 'ann').mkdir()
+    kept = {'jobs': [], 'outcomes': [{'id': 'run-1', 'instruction': BINS, 'text': 'Done.'}], 'phone': {}}
+    (tmp_path / 'ann' / 'jobs.json').write_text(json.dumps(kept))
+
+    assert jobs.Jobs(tmp_path, 'Europe/Brussels').outcomes('ann') == [jobs.Outcome('run-1', BINS, 'Done.')]

@@ -28,6 +28,7 @@ from pydantic_ai.messages import (
 
 from marcel_agent.at_the_limit import ASKED, GO_ON
 from marcel_agent.outside import is_outside, starts_a_turn
+from marcel_agent.words import ENGLISH, Language, Said
 
 LONGEST_VALUE = 200
 """Characters of one value the question's sentence shows, the … of a longer one included."""
@@ -74,18 +75,30 @@ class Card(TypedDict):
     answer: NotRequired[Answer | None]
 
 
-MARCELS_OWN_QUESTIONS: Mapping[str, tuple[str, str]] = {
-    'write_memory': ('Keep this in your memory?', 'Keep it'),
-    'delete_memory': ('Take this out of your memory?', 'Take it out'),
-    'phone_location': ('Look where this phone is?', 'Look'),
-    'phone_calendar': ('Look in your calendar and reminders?', 'Look'),
-    'phone_contacts': ('Look in your contacts?', 'Look'),
-    'schedule_job': ('Make this job, which runs later on its own?', 'Make it'),
-    GO_ON: (ASKED, ''),
+MARCELS_OWN_QUESTIONS: Mapping[str, tuple[Said, Said | None]] = {
+    'write_memory': (
+        Said('Keep this in your memory?', 'Dit in je geheugen bewaren?'),
+        Said('Keep it', 'Bewaar het'),
+    ),
+    'delete_memory': (
+        Said('Take this out of your memory?', 'Dit uit je geheugen halen?'),
+        Said('Take it out', 'Haal het eruit'),
+    ),
+    'phone_location': (Said('Look where this phone is?', 'Kijken waar deze telefoon is?'), Said('Look', 'Kijk')),
+    'phone_calendar': (
+        Said('Look in your calendar and reminders?', 'In je agenda en herinneringen kijken?'),
+        Said('Look', 'Kijk'),
+    ),
+    'phone_contacts': (Said('Look in your contacts?', 'In je contacten kijken?'), Said('Look', 'Kijk')),
+    'schedule_job': (
+        Said('Make this job, which runs later on its own?', 'Deze taak maken, die later vanzelf loopt?'),
+        Said('Make it', 'Maak het'),
+    ),
+    GO_ON: (ASKED, None),
 }
-"""Marcel's own words for the questions of its own tools, which ask only after a turn read a mail or a page (SAFE-1).
-Which tools ask is decided where they are asked about (agent.py), not here: one not in this list gets `_ANY`. An empty
-button: the app's own "Yes"."""
+"""Marcel's own words for the questions of its own tools, which ask only after a turn read a mail or a page (SAFE-1),
+in both languages (MAR-355). Which tools ask is decided where they are asked about (agent.py), not here: one not in
+this list gets the tool's name. No button: the app's own "Yes"."""
 
 
 def written(value: Any) -> str:
@@ -140,13 +153,25 @@ def declared_card(asks: str, button: str, arguments: Mapping[str, Any]) -> Card 
     return {'says': _says(_unquoted(pieces)), 'button': button, 'details': details(arguments)}
 
 
-def own_card(tool: str, arguments: Mapping[str, Any]) -> Card:
-    """The card of a question no connection put in words: Marcel's own for its own tools, else the tool's name."""
+_USE = (Said('Use ', 'Nu '), Said(' now?', ' gebruiken?'))
+"""The question of a tool nobody put in words, around its name."""
+
+
+def own_card(tool: str, arguments: Mapping[str, Any], language: Language = ENGLISH) -> Card:
+    """The card of a question no connection put in words, in the member's language (MAR-355): Marcel's own for its
+    own tools, else the tool's name. Built again on every load, from the call, so it follows the language asked for
+    then."""
     own = MARCELS_OWN_QUESTIONS.get(tool)
     if own is not None:
-        return {'says': [{'words': own[0]}], 'button': own[1] or None, 'details': details(arguments)}
+        question, button = own
+        return {
+            'says': [{'words': question.in_(language)}],
+            'button': None if button is None else button.in_(language),
+            'details': details(arguments),
+        }
+    before, after = _USE
     return {
-        'says': [{'words': 'Use '}, {'value': written(tool)}, {'words': ' now?'}],
+        'says': [{'words': before.in_(language)}, {'value': written(tool)}, {'words': after.in_(language)}],
         'button': None,
         'details': details(arguments),
     }

@@ -1878,7 +1878,7 @@ def test_a_goal_for_a_helper_is_asked_about_only_after_outside_content_and_any_o
 def test_a_task_that_waits_for_a_step_it_cannot_name_whole_asks_whether_to_go_on() -> None:
     go_on = tasks_question([], {})
 
-    assert go_on['undeclared'] == ASKED
+    assert go_on['undeclared'] == ASKED.en
     assert tasks_question([], {'step': 'media_request'}) == go_on
     assert tasks_question([], {'arguments': {'title': 'Up'}}) == go_on
 

@@ -217,7 +217,7 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
         if not ctx.tool_call_approved:
             if waits is None or waits.id != task or not waits.asked:
                 raise ToolFailed(_NEVER_YOURSELF)
-            raise ApprovalRequired(metadata=tasks_question(self._services, waits.question))
+            raise ApprovalRequired(metadata=tasks_question(self._services, waits.question, ctx.deps.language))
         if waits is None or waits.id != task or waits.expired:
             return _CLOSED
         first, *others = waits.waiting

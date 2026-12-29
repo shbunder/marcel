@@ -142,7 +142,7 @@ def asked(response: Response) -> str:
     outcome = events_in(response.text)[-1]['outcome']
     assert outcome['type'] == 'interrupt', outcome
     [question] = outcome['interrupts']
-    assert question['metadata']['card']['says'] == [{'words': ASKED}]
+    assert question['metadata']['card']['says'] == [{'words': ASKED.en}]
     return question['id']
 
 
@@ -243,7 +243,7 @@ def test_the_question_is_still_there_after_the_app_was_closed_and_opened() -> No
         texts = [json.dumps(message) for message in shown['messages'] if message['role'] == 'assistant']
 
     [card] = shown['questions']
-    assert (card['id'], card['answer'], card['says']) == (question, None, [{'words': ASKED}])
+    assert (card['id'], card['answer'], card['says']) == (question, None, [{'words': ASKED.en}])
     # The app's own Yes and No.
     assert card['button'] is None
     assert any('So far I have done 1 step' in text for text in texts)

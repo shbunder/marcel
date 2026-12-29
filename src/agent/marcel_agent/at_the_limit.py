@@ -38,6 +38,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.spend_limits import SpendLimits
 
 from marcel_agent.outside import this_turn
+from marcel_agent.words import Said
 
 GO_ON = 'go_on'
 """The tool with which Marcel asks whether to go on with a message that reached its limit."""
@@ -46,8 +47,8 @@ GO_ON_WITH_TASK = 'go_on_with_task'
 """The tool with which Marcel asks what a helper's task waits for (helper_tasks.py): whether to go on at the task's
 limit, or a step that asks first."""
 
-ASKED = 'This is taking more than usual. Shall I go on?'
-"""The question on the card."""
+ASKED = Said('This is taking more than usual. Shall I go on?', 'Dit duurt langer dan gewoonlijk. Zal ik doorgaan?')
+"""The question on the card, in both languages (MAR-355)."""
 
 MOST_YESES = 3
 """How often a member without a daily limit may say yes to going on, per message."""

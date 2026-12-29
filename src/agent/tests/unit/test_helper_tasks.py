@@ -433,7 +433,7 @@ def test_the_daily_limit_is_looked_at_before_every_step_and_stops_the_task() -> 
             "The task stopped here: today's spending limit is reached.\nWhat was found so far:\nStep 1.\n"
         )
         # The message stops at the same limit, and asks as ever.
-        assert question['metadata']['card']['says'] == [{'words': ASKED}]
+        assert question['metadata']['card']['says'] == [{'words': ASKED.en}]
 
 
 def test_at_its_dollars_a_task_asks_and_a_yes_goes_on_with_the_same_amount_again() -> None:
@@ -445,14 +445,14 @@ def test_at_its_dollars_a_task_asks_and_a_yes_goes_on_with_the_same_amount_again
         question = asked(first)
 
         assert here.garden.did == ['ann stopped', 'ann looked at shed']
-        assert question['message'] == ASKED
-        assert question['metadata']['card']['says'] == [{'words': ASKED}]
+        assert question['message'] == ASKED.en
+        assert question['metadata']['card']['says'] == [{'words': ASKED.en}]
         assert reply_text(first.text) == (
             'This is taking more than usual: I have done what I may do for one task at once. '
             'So far I have done 1 step for this (garden look). What I found is kept here.'
         )
         [card] = here.cards()
-        assert (card['id'], card['answer'], card['says']) == (question['id'], None, [{'words': ASKED}])
+        assert (card['id'], card['answer'], card['says']) == (question['id'], None, [{'words': ASKED.en}])
 
         second = asked(here.answer(question, yes=True))
         assert second['id'] != question['id']
@@ -654,7 +654,7 @@ def test_a_yes_to_sending_does_not_give_the_task_a_new_amount_but_a_yes_to_going
 
         assert 'I have done 3 steps for this (garden look, garden send).' in here.helps._tasks['ann'].words
         # Counted under the same name as before the question, so the limit is reached.
-        assert limit['message'] == ASKED
+        assert limit['message'] == ASKED.en
         assert len(here.spending.names('task')) == 1
         assert here.spending.on('task') > one
 

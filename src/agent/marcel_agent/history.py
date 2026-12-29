@@ -17,6 +17,7 @@ from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.jobs import JOB_LINE, Outcome
 from marcel_agent.side_chats import SideChatNotePart, note_in
 from marcel_agent.task_watch import TaskNotePart, task_note_in
+from marcel_agent.words import DUTCH, ENGLISH, Language
 
 
 class SoFar(TypedDict):
@@ -28,7 +29,7 @@ class SoFar(TypedDict):
     running: bool
 
 
-def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) -> SoFar:
+def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False, language: Language = ENGLISH) -> SoFar:
     """Stored messages as AG-UI messages, plus the time each was said, by message id.
 
     The model library decides what a client may see: what the member typed, Marcel's replies
@@ -36,6 +37,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
     a side chat is shown as its own kind of entry: an AG-UI activity of type `side_chat_note`. The assistant's
     introduction (MAR-6) is shown as its message. Marcel's words in a reply the member stopped say `stopped`
     (MAR-259). A photo or file the member sent is shown by its address in their inbox, not by its bytes (MAR-242).
+    A job's note in Marcel's own words is shown in `language`, the one the app asked for (MAR-355).
     """
     messages: list[dict[str, object]] = []
     times: dict[str, str] = {}
@@ -46,7 +48,7 @@ def for_the_app(entries: Sequence[ConversationEntry], *, running: bool = False) 
         elif (introduction := introduction_in(entry.message)) is not None:
             shown = [AssistantMessage(id=f'{entry.id}.0', content=introduction.content)]
         elif (job := job_note_in(entry.message)) is not None:
-            shown = [_the_job(f'{entry.id}.0', job)]
+            shown = [_the_job(f'{entry.id}.0', job, language)]
         elif (task := task_note_in(entry.message)) is not None:
             shown = [_the_task(f'{entry.id}.0', task)]
         elif (cut_off := cut_off_in(entry.message)) is not None:
@@ -77,7 +79,12 @@ def _as_shown(message: Message, stored: ModelMessage) -> dict[str, object]:
     return shown
 
 
-def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome], entries: Sequence[ConversationEntry]) -> SoFar:
+def with_waiting_jobs(
+    so_far: SoFar,
+    waiting: Sequence[Outcome],
+    entries: Sequence[ConversationEntry],
+    language: Language = ENGLISH,
+) -> SoFar:
     """What jobs did that is not in the conversation yet, because a turn ran or a question is open (JOB-2),
     shown at its end so the member sees it at once. The app is shown it; the model is not sent it until it
     is in the conversation. One that `entries`, the stored messages, already hold is left out: it is stored
@@ -85,7 +92,9 @@ def with_waiting_jobs(so_far: SoFar, waiting: Sequence[Outcome], entries: Sequen
     stored = {note.run for entry in entries if (note := job_note_in(entry.message)) is not None}
     shown = [
         ActivityMessage(
-            id=told.id, activity_type='job_note', content={'instruction': told.instruction, 'text': told.text}
+            id=told.id,
+            activity_type='job_note',
+            content={'instruction': told.instruction, 'text': _in(language, told.text, told.dutch)},
         ).model_dump(by_alias=True)
         for told in waiting
         if told.text is not None and told.id not in stored
@@ -145,8 +154,13 @@ def _job_lines(message: ModelMessage) -> list[ActivityMessage]:
     ]
 
 
-def _the_job(message_id: str, note: JobNotePart) -> ActivityMessage:
-    content = {'instruction': note.instruction, 'text': note.content}
+def _in(language: Language, english: str, dutch: str | None) -> str:
+    """A job's note in the member's language: in English when it has no Dutch, as one kept before MAR-355."""
+    return dutch if language == DUTCH and dutch is not None else english
+
+
+def _the_job(message_id: str, note: JobNotePart, language: Language) -> ActivityMessage:
+    content = {'instruction': note.instruction, 'text': _in(language, note.content, note.dutch)}
     return ActivityMessage(id=message_id, activity_type='job_note', content=content)
 
 

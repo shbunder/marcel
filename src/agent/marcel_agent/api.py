@@ -735,6 +735,15 @@ class _Seen(BaseModel):
     run_id: str = Field(alias='runId')
 
 
+class _PageAsked(BaseModel):
+    """What part of the conversation the app asks for, in the query of `GET /conversation`."""
+
+    limit: int = Field(50, ge=1, le=200)
+    before: str | None = Field(None, max_length=64)
+    after: int | None = Field(None, ge=0)
+    after_entry: str | None = Field(None, max_length=64)
+
+
 class _PushAddressGiven(BaseModel):
     # Apple's device token, as hex. Today's are 64 characters; Apple says they may grow.
     address: Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{32,400}$')]
@@ -749,13 +758,16 @@ class _Questions:
     services: Sequence[KitService]
     sent_before: SentBefore
 
-    def on_an_older_page(self, member: Member, entries: Sequence[ConversationEntry]) -> list[Card]:
+    def on_an_older_page(self, member: Member, entries: Sequence[ConversationEntry], language: Language) -> list[Card]:
         """The cards of the questions on a page that is not the newest. Nothing there is still open, or being carried
         out: the member said something after it."""
-        return [{**card, 'answer': card.get('answer') or 'no'} for card in self.among(member, entries)]
+        return [{**card, 'answer': card.get('answer') or 'no'} for card in self.among(member, entries, language)]
 
-    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool = False) -> list[Card]:
-        """The cards of the questions among these stored messages. `running`: a turn runs now."""
+    def among(
+        self, member: Member, entries: Sequence[ConversationEntry], language: Language, *, running: bool = False
+    ) -> list[Card]:
+        """The cards of the questions among these stored messages, Marcel's own words on them in `language`
+        (MAR-355). `running`: a turn runs now."""
 
         def said_yes(question: str) -> bool:
             try:
@@ -766,7 +778,7 @@ class _Questions:
 
         return asked_in(
             [entry.message for entry in entries],
-            card_of=lambda call, after_outside: asked_card(self.services, call, after_outside),
+            card_of=lambda call, after_outside: asked_card(self.services, call, after_outside, language),
             said_yes=said_yes,
             not_known=says_not_known,
             running=running,
@@ -786,17 +798,19 @@ async def _so_far(
     cut_off: CutOffTurns,
     pages: _Pages,
     member: Member,
-    *,
-    limit: int,
-    before: str | None,
+    asked: '_PageAsked',
+    language: Language,
 ) -> _ConversationSoFar:
     """The part of the conversation the app asks for: the newest, or with `before` the part just before it (MAR-107).
     The newest ends with the lines about turns that were cut off, and counts as shown to the member (BE-7)."""
+    limit, before = asked.limit, asked.before
     if before is not None:
-        return await _earlier_so_far(pages.conversations, pages.questions, member, limit=limit, before=before)
+        return await _earlier_so_far(
+            pages.conversations, pages.questions, member, limit=limit, before=before, language=language
+        )
     # Before the conversation, as with a job's note: a line that moves into it meanwhile is then never in neither.
     waiting = cut_off.waiting(member.id)
-    so_far = await _newest_so_far(answering, pages, cut_off.turns, member, limit=limit)
+    so_far = await _newest_so_far(answering, pages, cut_off.turns, member, limit=limit, language=language)
     cut_off.shown(member.id, waiting_too=True)
     return {**so_far, **history.with_waiting_cut_offs(so_far, waiting)}
 
@@ -808,6 +822,7 @@ async def _newest_so_far(
     member: Member,
     *,
     limit: int,
+    language: Language,
 ) -> _ConversationSoFar:
     """The newest part of the conversation, with what is waiting for it and whether Marcel is still answering."""
     conversations = pages.conversations
@@ -823,9 +838,9 @@ async def _newest_so_far(
     entries, older = await conversations_page(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=None
     )
-    so_far = history.for_the_app(entries, running=running)
-    so_far = history.with_waiting_jobs(so_far, waiting, entries)
-    asked = pages.questions.among(member, entries, running=running)
+    so_far = history.for_the_app(entries, running=running, language=language)
+    so_far = history.with_waiting_jobs(so_far, waiting, entries, language)
+    asked = pages.questions.among(member, entries, language, running=running)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
     return {
         **so_far,
@@ -837,14 +852,25 @@ async def _newest_so_far(
 
 
 async def _earlier_so_far(
-    conversations: MemberConversations, questions: _Questions, member: Member, *, limit: int, before: str
+    conversations: MemberConversations,
+    questions: _Questions,
+    member: Member,
+    *,
+    limit: int,
+    before: str,
+    language: Language,
 ) -> _ConversationSoFar:
     """The page of messages just before `before`, as `GET /conversation` gives the newest one (MAR-107)."""
     page, older = await conversations_page(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
-    asked = questions.on_an_older_page(member, page)
-    return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member), 'questions': asked}
+    asked = questions.on_an_older_page(member, page, language)
+    return {
+        **history.for_the_app(page, language=language),
+        'older': older,
+        'assistant': _assistant(member),
+        'questions': asked,
+    }
 
 
 def _latest_shown(change: Change | None) -> _Latest:
@@ -859,7 +885,7 @@ class _ChangesSince(TypedDict):
 
 
 async def _changes_since(
-    conversations: MemberConversations, member: Member, *, after: int, after_entry: str | None
+    conversations: MemberConversations, member: Member, *, after: int, after_entry: str | None, language: Language
 ) -> _ChangesSince:
     """What came after the number `after` (MAR-161). `fits` is false when the phone's copy is not the server's: it
     then drops the copy and fills it again from the newest page."""
@@ -871,11 +897,11 @@ async def _changes_since(
     # The conversation is read once, not an entry at a time: a store call per change is slow for a long one. No scope
     # is needed here: a change whose entry is not in this read is read on its own, by id.
     current = {entry.id: entry for entry in await store.load_entries(member.id) or []}
-    shown = [await _change_shown(store, change, current) for change in since.changes]
+    shown = [await _change_shown(store, change, current, language) for change in since.changes]
     return {'fits': True, 'latest': latest, 'changes': shown}
 
 
-async def _change_shown(store: Any, change: Change, current: dict[str, Any]) -> dict[str, object]:
+async def _change_shown(store: Any, change: Change, current: dict[str, Any], language: Language) -> dict[str, object]:
     """One change as the app is given it: an entry that came in with its messages, one that left with the ids of
     the messages it showed. An entry the store no longer holds has no messages to name."""
     entry = current.get(change.entry)
@@ -884,7 +910,7 @@ async def _change_shown(store: Any, change: Change, current: dict[str, Any]) -> 
             entry = await store.read_entry(change.entry)
         except KeyError:
             entry = None
-    shown = history.for_the_app([] if entry is None else [entry])
+    shown = history.for_the_app([] if entry is None else [entry], language=language)
     base: dict[str, object] = {'number': change.number, 'op': change.op, 'entry': change.entry}
     if change.op == 'add':
         return {**base, 'messages': shown['messages'], 'times': shown['times']}
@@ -1007,10 +1033,8 @@ def _conversation(
     async def conversation_so_far(
         credentials: _Credentials,
         response: Response,
-        limit: Annotated[int, Query(ge=1, le=200)] = 50,
-        before: Annotated[str | None, Query(max_length=64)] = None,
-        after: Annotated[int | None, Query(ge=0)] = None,
-        after_entry: Annotated[str | None, Query(max_length=64)] = None,
+        language: _InTheirLanguage,
+        asked: Annotated[_PageAsked, Query()],
     ) -> _ConversationSoFar | _ChangesSince:
         """The newest part of the member's conversation, for an app that is starting or has been away.
 
@@ -1027,11 +1051,13 @@ def _conversation(
         # The member's words: no cache on the way, nor the phone's own, may keep them (MAR-205).
         response.headers['Cache-Control'] = 'no-store'
         member = member_for(credentials)
-        if after is not None:
-            since = await _changes_since(conversations, member, after=after, after_entry=after_entry)
+        if asked.after is not None:
+            since = await _changes_since(
+                conversations, member, after=asked.after, after_entry=asked.after_entry, language=language
+            )
             cut_off.shown(member.id, waiting_too=False)
             return since
-        return await _so_far(answering, cut_off, pages, member, limit=limit, before=before)
+        return await _so_far(answering, cut_off, pages, member, asked, language)
 
     return door
 

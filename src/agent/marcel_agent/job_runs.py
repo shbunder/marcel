@@ -50,7 +50,7 @@ from marcel_agent.family import FamilyFile, Member
 from marcel_agent.jobs import FAMILY, Job, Jobs, UnreadableJobsError
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
-from marcel_agent.words import Said
+from marcel_agent.words import DUTCH, Said, day_and_month
 
 _log = logging.getLogger(__name__)
 
@@ -90,11 +90,21 @@ _ON_THE_PHONE = {
 
 _REFUSED = 'Nobody was there to give the yes this step needs, so it did not run.'
 _UNANSWERED = 'Nobody was there to answer this question, so it was not answered.'
-_FAILED = 'This job could not be done this time: {instruction}'
-_UNFINISHED = 'The job was: {instruction}'
-_MISSED = 'This job was missed: it was due on {due}. {instruction}'
+_FAILED = Said(
+    'This job could not be done this time: {instruction}', 'Deze taak kon deze keer niet gedaan worden: {instruction}'
+)
+_UNFINISHED = Said('The job was: {instruction}', 'De taak was: {instruction}')
+_MISSED = Said(
+    'This job was missed: it was due on {due}. {instruction}', 'Deze taak is gemist: hij stond op {due}. {instruction}'
+)
 # Nothing tells whether the server stopped before the job was done or just after, so it says neither.
-_NOT_KEPT = 'This job was started, but its answer could not be kept, so it may or may not have been done: {instruction}'
+_NOT_KEPT = Said(
+    'This job was started, but its answer could not be kept, so it may or may not have been done: {instruction}',
+    'Deze taak is begonnen, maar het antwoord kon niet bewaard worden, dus het is niet zeker of hij gedaan is: '
+    '{instruction}',
+)
+"""The notes Marcel writes itself about a job, in both languages (MAR-355). The model reads the English; the app is
+shown the language of the request that loads the conversation."""
 
 
 @dataclass(kw_only=True)
@@ -116,6 +126,10 @@ class JobNotePart(
     # (JOB-2b), and the note is not kept a second time (MAR-39). Never sent to the model. None on a note kept
     # before JOB-2b.
     run: str | None = None
+    # The note as a member who reads Dutch is shown it, when Marcel wrote it in its own words (MAR-355). None for a
+    # job's own answer, which is in the language it was written in, and for a note kept before. Never sent to the
+    # model: it reads the English, whatever the member's language.
+    dutch: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -159,7 +173,7 @@ class JobRuns:
     _phone_told: set[str] = field(default_factory=set, init=False)
     """Runs the phone was told of, until the job file says so too: while it cannot be written, they are not
     told again every round (MAR-73)."""
-    _unwritten: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict, init=False)
+    _unwritten: dict[tuple[str, str], tuple[Said, str]] = field(default_factory=dict, init=False)
     """By member and run: what the run answered and what the phone is to be told, until the job file says so.
     While it cannot be written, each round tries again, and the job is not run again (MAR-74)."""
 
@@ -245,17 +259,19 @@ class JobRuns:
     async def _do(self, member: Member, job: Job) -> None:
         """Runs the job, unless it was cancelled meanwhile, and keeps what it did and what the phone is to be told."""
         if self.jobs.now() - job.at > LATEST:
-            missed = _MISSED.format(due=_said(job.at), instruction=job.instruction)
-            self.jobs.skip(member.id, job, missed, phone=JOB_FAILED)
+            # Each language with its own day: the instruction goes in once, so braces in it are left as they are.
+            en = _MISSED.en.format(due=_said(job.at), instruction=job.instruction)
+            nl = _MISSED.nl.format(due=_said_in_dutch(job.at), instruction=job.instruction)
+            self.jobs.skip(member.id, job, en, phone=JOB_FAILED, dutch=nl)
             return
         run = self.jobs.start(member.id, job)
         if run is not None:
             self._finish(member.id, run, await self._run(member, job))
 
-    def _finish(self, member_id: str, run: str, did: tuple[str, str]) -> None:
+    def _finish(self, member_id: str, run: str, did: tuple[Said, str]) -> None:
         text, body = did
         try:
-            self.jobs.finish(member_id, run, text, phone=body)
+            self.jobs.finish(member_id, run, text.en, phone=body, dutch=text.nl if text.nl != text.en else None)
         except Exception:
             self._unwritten[member_id, run] = did
             raise
@@ -276,8 +292,9 @@ class JobRuns:
         self.jobs.phone_told(member.id, list(waits))
         self._phone_told.difference_update(waits)
 
-    async def _run(self, member: Member, job: Job) -> tuple[str, str]:
-        """What the job answered, and what the member's phone is told."""
+    async def _run(self, member: Member, job: Job) -> tuple[Said, str]:
+        """What the job answered, in both languages where Marcel adds words of its own, and what the member's phone
+        is told."""
         refusal = _Refusal(message=_REFUSED, question_message=_UNANSWERED)
         try:
             async with asyncio.timeout(self.max_seconds):
@@ -299,9 +316,10 @@ class JobRuns:
         if stopped_at(result.new_messages()) is not None:
             # It says how far it came (MAR-226). The steps it did were done, so the phone is not told that nothing was.
             _log.warning('A job was stopped at its limit')
-            return f'{result.output} {_UNFINISHED.format(instruction=job.instruction)}', JOB_UNSURE
+            unfinished = _UNFINISHED.format(instruction=job.instruction)
+            return Said(f'{result.output} {unfinished.en}', f'{result.output} {unfinished.nl}'), JOB_UNSURE
         # What it found, and what it could not do without a yes, is its answer; the phone is told it needs the member.
-        return result.output, NEEDS_YOU if refusal.refused else JOB_DONE
+        return Said(result.output, result.output), NEEDS_YOU if refusal.refused else JOB_DONE
 
     async def _tell(self, member_id: str) -> None:
         """Adds what the member's jobs did after everything already in their conversation, so its prompt cache
@@ -309,7 +327,11 @@ class JobRuns:
         it is left for the next round."""
         done = {
             told.id: JobNotePart(
-                content=told.text, source=ModelSource('job'), instruction=told.instruction, run=told.id
+                content=told.text,
+                source=ModelSource('job'),
+                instruction=told.instruction,
+                run=told.id,
+                dutch=told.dutch,
             )
             for told in self.jobs.outcomes(member_id)
             if told.text is not None
@@ -359,6 +381,10 @@ async def owes_an_answer(conversations: MemberConversations, member_id: str) -> 
 
 def _said(at: datetime) -> str:
     return f'{at:%A} {at.day} {at:%B} at {at:%H:%M}'
+
+
+def _said_in_dutch(at: datetime) -> str:
+    return f'{day_and_month(at, DUTCH)} om {at:%H:%M}'
 
 
 async def _ignore(_: RunContext[Any], events: AsyncIterable[AgentStreamEvent]) -> None:

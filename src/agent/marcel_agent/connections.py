@@ -283,7 +283,7 @@ class _ConnectionService(MCPToolset[MemberDeps]):
     ) -> None:
         """Ask the member, unless the tool only reads or they said yes, in the tool's own words if it has them."""
         if not declaration.reads and not ctx.tool_call_approved:
-            raise ApprovalRequired(metadata=_question(declaration, name, tool_args))
+            raise ApprovalRequired(metadata=_question(declaration, name, tool_args, ctx.deps.language))
 
 
 def _marked(tool: ToolsetTool[MemberDeps], declaration: Declaration) -> ToolsetTool[MemberDeps]:
@@ -347,61 +347,68 @@ def says_not_known(result: ToolReturnPart) -> bool:
     return result.outcome == 'failed' and _NOT_KNOWN in str(result.content)
 
 
-def asked_card(services: Sequence['KitService'], call: ToolCallPart, after_outside: bool) -> Card | None:
+def asked_card(
+    services: Sequence['KitService'], call: ToolCallPart, after_outside: bool, language: Language = ENGLISH
+) -> Card | None:
     """The card of a call in the conversation that may have been a question to the member, as it was asked; None
-    for one that is never asked about. `after_outside`: its turn had read a mail or a page before it (SAFE-1)."""
+    for one that is never asked about. `after_outside`: its turn had read a mail or a page before it (SAFE-1).
+    Marcel's own words on it are in `language` (MAR-355); a connection's are its own."""
     name, arguments = call.tool_name, call.args_as_dict()
     if name == GO_ON:
         # Always asked: whether to go on at a message's limit (MAR-226).
-        return own_card(name, arguments)
+        return own_card(name, arguments, language)
     if name == GO_ON_WITH_TASK:
-        return tasks_question(services, arguments)['card']
+        return tasks_question(services, arguments, language)['card']
     # A goal for a helper goes outside, so it is asked about like another look on the web (SAFE-1).
     after_only = name in ASKS_AFTER_OUTSIDE or _for_a_helper(services, name)
     if after_only or name in MARCELS_OWN_TOOLS:
-        return own_card(name, arguments) if after_only and after_outside else None
-    return _services_card(services, name, arguments, after_outside=after_outside)
+        return own_card(name, arguments, language) if after_only and after_outside else None
+    return _services_card(services, name, arguments, after_outside=after_outside, language=language)
 
 
 def _for_a_helper(services: Sequence['KitService'], name: str) -> bool:
     return any(name == group.helper.tool for service in services for group in service.helpers())
 
 
-def tasks_question(services: Sequence['KitService'], arguments: dict[str, Any]) -> dict[str, Any]:
+def tasks_question(
+    services: Sequence['KitService'], arguments: dict[str, Any], language: Language = ENGLISH
+) -> dict[str, Any]:
     """What the app is handed to ask what a helper's task waits for (MAR-278): the question of the step that asks
     first, exactly as its connection puts it, or whether to go on at the task's limit."""
     step, given = arguments.get('step'), arguments.get('arguments')
     if not isinstance(step, str) or not isinstance(given, dict):
-        return {UNDECLARED: ASKED, 'card': own_card(GO_ON, {})}
+        return {UNDECLARED: ASKED.in_(language), 'card': own_card(GO_ON, {}, language)}
     declaration = next((found for service in services if (found := service.declaration_of(step))), None)
-    return _undeclared(step, given) if declaration is None else _question(declaration, step, given)
+    if declaration is None:
+        return _undeclared(step, given, language)
+    return _question(declaration, step, given, language)
 
 
-def _question(declaration: Declaration, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def _question(declaration: Declaration, name: str, arguments: dict[str, Any], language: Language) -> dict[str, Any]:
     """The question of this call with the card the app draws (MAR-10), in the tool's own words if it has them, with
     each value the AI chose kept apart."""
     card, approval = declaration.card(arguments), declaration.approval(arguments)
     # One is None exactly when the other is: both fill the same blanks (MAR-278).
     if approval is None or card is None:  # pragma: no mutate
-        return _undeclared(name, arguments)
+        return _undeclared(name, arguments, language)
     return {**approval, 'card': card}
 
 
-def _undeclared(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    return {UNDECLARED: _every_argument(name, arguments), 'card': own_card(name, arguments)}
+def _undeclared(name: str, arguments: dict[str, Any], language: Language) -> dict[str, Any]:
+    return {UNDECLARED: _every_argument(name, arguments), 'card': own_card(name, arguments, language)}
 
 
 def _services_card(
-    services: Sequence['KitService'], name: str, arguments: dict[str, Any], *, after_outside: bool
+    services: Sequence['KitService'], name: str, arguments: dict[str, Any], *, after_outside: bool, language: Language
 ) -> Card | None:
     declaration = next((found for service in services if (found := service.declaration_of(name))), None)
     if declaration is None:
         # A tool the service no longer has; asked about like any it never put in words.
-        return own_card(name, arguments)
+        return own_card(name, arguments, language)
     if declaration.reads:
         # A read of the member's own source is never asked about (MAR-322); any other read only after outside content.
-        return own_card(name, arguments) if after_outside and not declaration.own_source else None
-    return declaration.card(arguments) or own_card(name, arguments)
+        return own_card(name, arguments, language) if after_outside and not declaration.own_source else None
+    return declaration.card(arguments) or own_card(name, arguments, language)
 
 
 def call_not_sent(who: str) -> str:

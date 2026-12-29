@@ -1243,7 +1243,7 @@ def the_round_ends_for_everyone(marcel: AppDriver) -> Generator[None]:
 def a_round_on_a_full_disk(marcel: AppDriver, monkeypatch: pytest.MonkeyPatch, *, reply: Any = bins_tonight) -> None:
     """One round of jobs in which what a job did cannot be written in the job file."""
 
-    def full(member_id: str, run: str, text: str, *, phone: str | None = None) -> None:
+    def full(member_id: str, run: str, text: str, *, phone: str | None = None, dutch: str | None = None) -> None:
         raise OSError('the disk is full')
 
     with monkeypatch.context() as patched:

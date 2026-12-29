@@ -178,7 +178,9 @@ class _PlainEventStream(AGUIEventStream):
         # The library makes that outcome only from a result with calls that ask, so there is one.
         result: Any = self._result
         calls: dict[str | None, ToolCallPart] = {call.tool_call_id: call for call in result.output.approvals}
-        interrupts = [_asked(interrupt, calls.get(interrupt.tool_call_id)) for interrupt in outcome.interrupts]
+        interrupts = [
+            _asked(interrupt, calls.get(interrupt.tool_call_id), self.language) for interrupt in outcome.interrupts
+        ]
         return outcome.model_copy(update={'interrupts': interrupts})
 
     async def after_stream(self) -> AsyncIterator[BaseEvent]:
@@ -197,13 +199,14 @@ UNDECLARED = 'undeclared'
 message, with no button, as it gets the library's own question."""
 
 
-def _asked(interrupt: Interrupt, call: ToolCallPart | None) -> Interrupt:
+def _asked(interrupt: Interrupt, call: ToolCallPart | None, language: Language) -> Interrupt:
     """The question in the words its tool declared, if it did, with the card the app draws. One asked without a card,
-    as the library asks about Marcel's own tools after a mail or a page (SAFE-1), gets one in Marcel's own words."""
+    as the library asks about Marcel's own tools after a mail or a page (SAFE-1), gets one in Marcel's own words, in the
+    member's language (MAR-355)."""
     asked = dict(interrupt.metadata or {})
     message = asked.pop(UNDECLARED, None) or asked.get('question') or interrupt.message
     if 'card' not in asked and call is not None:
-        asked['card'] = own_card(call.tool_name, call.args_as_dict())
+        asked['card'] = own_card(call.tool_name, call.args_as_dict(), language)
     return interrupt.model_copy(update={'message': message, 'metadata': asked or None})
 
 

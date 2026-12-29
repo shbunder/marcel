@@ -128,11 +128,14 @@ class Cancelled:
 @dataclass(frozen=True)
 class Outcome:
     """One run of a job, kept from its start until its answer is in the member's conversation (JOB-2).
-    `text` is None while it runs, or if a restart cut it off."""
+    `text` is None while it runs, or if a restart cut it off. `dutch`: the text as a member who reads Dutch is shown
+    it, when Marcel wrote it in its own words (MAR-355); None when it is the job's own answer, or was kept before.
+    `text` stays the English: the model reads that."""
 
     id: str
     instruction: str
     text: str | None
+    dutch: str | None = None
 
 
 class JobRefusedError(Exception):
@@ -204,7 +207,9 @@ class Jobs:
                 )
                 for job in read['jobs']
             ]
-            outcomes = [Outcome(told['id'], told['instruction'], told['text']) for told in read['outcomes']]
+            outcomes = [
+                Outcome(told['id'], told['instruction'], told['text'], told.get('dutch')) for told in read['outcomes']
+            ]
             # Not kept before MAR-73.
             phone = dict(read.get('phone', {}))
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -270,12 +275,14 @@ class Jobs:
         return self._move_on(member_id, job, None, None)
 
     @_one_at_a_time
-    def skip(self, member_id: str, job: Job, text: str, *, phone: str) -> None:
+    def skip(self, member_id: str, job: Job, text: str, *, phone: str, dutch: str | None = None) -> None:
         """Instead of running a job: moved on as `start` does, and in the same write why it did not run and what
         the phone is to be told, so it is never taken for one that was started (MAR-74)."""
-        self._move_on(member_id, job, text, phone)
+        self._move_on(member_id, job, text, phone, dutch)
 
-    def _move_on(self, member_id: str, job: Job, text: str | None, says: str | None) -> str | None:
+    def _move_on(
+        self, member_id: str, job: Job, text: str | None, says: str | None, dutch: str | None = None
+    ) -> str | None:
         """What `start` and `skip` share: the job moved on, and what is known of it already, in one write. For a
         job of the family these are two files, and what is known of it is written first: a stop between the two
         may tell of the job twice, and loses nothing."""
@@ -295,18 +302,20 @@ class Jobs:
         run = f'run-{uuid.uuid4().hex}'
         if says is not None:
             phone[run] = says
-        self._keep(member_id, own if job.by else moved, [*outcomes, Outcome(run, job.instruction, text)], phone)
+        self._keep(member_id, own if job.by else moved, [*outcomes, Outcome(run, job.instruction, text, dutch)], phone)
         if job.by:
             self._keep(FAMILY, moved, [], {})
         return run
 
     @_one_at_a_time
-    def finish(self, member_id: str, run: str, text: str, *, phone: str | None = None) -> None:
+    def finish(
+        self, member_id: str, run: str, text: str, *, phone: str | None = None, dutch: str | None = None
+    ) -> None:
         """What the run did, to be told, and in the same write what the member's phone is to be told of it."""
         jobs, outcomes, waits = self._read(member_id)
         if phone is not None:
             waits[run] = phone
-        outcomes = [replace(told, text=text) if told.id == run else told for told in outcomes]
+        outcomes = [replace(told, text=text, dutch=dutch) if told.id == run else told for told in outcomes]
         self._keep(member_id, jobs, outcomes, waits)
 
     @_one_at_a_time
