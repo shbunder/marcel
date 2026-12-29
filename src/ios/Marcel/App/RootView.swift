@@ -43,6 +43,7 @@ struct RootView: View {
                 if now == .active { notifications?.cleared() }
                 phone.scene(now)
             }
+            .onChange(of: scenePhase) { _, now in if now == .active { takeShared() } }
     }
 
     @ViewBuilder private var screen: some View {
@@ -53,6 +54,7 @@ struct RootView: View {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
                            yours: member.yours, showsSheet: start.showsSheet, sides: member.sides,
                            disconnect: { Task { await phone.disconnect() } })
+                    .task { takeShared() }
                     .task { await begin(member) }
             }
         } else {
@@ -62,6 +64,14 @@ struct RootView: View {
                     try? await pair(link)
                 }
         }
+    }
+
+    /// What "Ask Marcel" in another app's share sheet left (MAR-233), for the message box: taken when the conversation
+    /// shows and whenever the app comes to the front while it does. Until then it stays in the tray, so a share made
+    /// before pairing, or with the app closed before it got there, is not lost.
+    private func takeShared() {
+        guard let member = phone.member, member.create == nil, let tray = ShareTray.shared else { return }
+        AskInbox.shared.take(from: tray)
     }
 
     /// Why the welcome screen shows on a phone that was paired.

@@ -353,6 +353,27 @@ class Screen(OwnSimulator):
         self.assertIn('Link "electricity bill" (14, 619)', out)
         self.assertIn("0 by 0 points", out)
 
+    def test_shows_a_number_as_value_as_its_digits(self):
+        screen = [node("Group", children=[node("Cell", "Photo", 12, frame=(0, 100, 100, 100))])]
+        out, _, code = hands_on(Phone(screen), "screen")
+        self.assertEqual((out, code), ('Cell "Photo" = "12" (50, 150)\n', 0))
+
+    def test_shows_a_value_of_zero_as_0_not_as_nothing(self):
+        screen = [node("Group", children=[node("Cell", "Photo", 0, frame=(0, 100, 100, 100))])]
+        out, _, _ = hands_on(Phone(screen), "screen")
+        self.assertEqual(out, 'Cell "Photo" = "0" (50, 150)\n')
+
+    def test_lists_a_value_of_zero_alone_and_a_touch_finds_it(self):
+        screen = [node("Group", children=[node("Slider", None, 0, frame=(0, 100, 100, 100))])]
+        out, _, _ = hands_on(Phone(screen), "screen")
+        self.assertEqual(out, 'Slider = "0" (50, 150)\n')
+
+    def test_shows_an_element_without_a_value_by_its_label_alone(self):
+        screen = [node("Group", children=[node("Button", "Library", frame=(0, 100, 100, 100))])]
+        del screen[0]["children"][0]["AXValue"]
+        out, _, code = hands_on(Phone(screen), "screen")
+        self.assertEqual((out, code), ('Button "Library" (50, 150)\n', 0))
+
 
 class Tap(OwnSimulator):
     def test_taps_the_middle_of_the_element_with_that_label(self):
@@ -361,6 +382,16 @@ class Tap(OwnSimulator):
         self.assertEqual(code, 0)
         self.assertEqual(phone.actions(), [["axe", "tap", "-x", "201", "-y", "426", "--udid", UDID]])
         self.assertEqual(out, 'Tapped Button "Paste the link" (201, 426)\n')
+
+    def test_taps_an_element_whose_value_is_a_number_by_its_name(self):
+        screen = [node("Application", "Photos", children=[
+            node("Cell", "Photo, December 3", 0, frame=(0, 100, 100, 100)),
+            node("Button", "Library", 5, frame=(0, 800, 100, 50)),
+        ])]
+        phone = Phone(screen)
+        _, _, code = hands_on(phone, "tap", "Library")
+        self.assertEqual(code, 0)
+        self.assertEqual(phone.actions(), [["axe", "tap", "-x", "50", "-y", "825", "--udid", UDID]])
 
     def test_finds_a_field_by_what_is_in_it_when_it_has_no_label(self):
         phone = Phone(PASTE)

@@ -106,7 +106,7 @@ final class PhoneModelTests: XCTestCase {
         let phone = phone()
         try await phone.pair(link)
         let member = try XCTUnwrap(phone.member)
-        member.yours.take(member.yours.others[0])
+        member.yours.choose(AvatarLook(code: "owl")!)
         _ = await member.yours.save(.avatar)
         member.yours.name = "Juno"
         _ = await member.yours.save(.name)
@@ -219,6 +219,7 @@ final class PhoneModelTests: XCTestCase {
                 await member.chat.reload()
             case "yours":
                 client.fails(.signedOut)
+                member.yours.choose(AvatarLook(code: "owl")!)
                 _ = await member.yours.save(.avatar)
             default:
                 connections.listFails(.signedOut)
@@ -526,7 +527,7 @@ final class PhoneModelTests: XCTestCase {
             let phone = try await pairedPhone()
             let yours = try XCTUnwrap(phone.member?.yours)
             (yours.name, yours.tone) = ("Max", .playful)
-            yours.shuffle()
+            yours.choose(AvatarLook(code: "owl")!)
             let asked = client.asked.count
             client.hold()
             let saving = Task { await yours.save(part) }

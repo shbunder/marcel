@@ -69,7 +69,7 @@ public struct ChatScreen: View {
             .sheet(isPresented: $showsSides, onDismiss: { sidePath = [] }) { sidesSheet }
             .fullScreenCover(item: $place) { open in fullScreen(open) }
             .onOpenURL(perform: openedFromWidget)
-            .onChange(of: inbox.asked, initial: true) { askedMarcel() }
+            .onChange(of: inbox.arrivals, initial: true) { askedMarcel() }
     }
 
     /// The conversation with the avatar above it and the bar under it.
@@ -170,8 +170,8 @@ public struct ChatScreen: View {
         }
     }
 
-    /// "Ask Marcel" opened the app: the conversation comes to the front with what was said in the message box, the
-    /// keyboard up so it can be changed before it is sent.
+    /// "Ask Marcel" opened the app (Siri, or the share sheet): the conversation comes to the front with what was said or
+    /// shared in the message box, the keyboard up so it can be changed before it is sent.
     private func askedMarcel() {
         guard inbox.deliver(to: model) else { return }
         (showsSheet, place, opens, showsSides) = (false, nil, nil, false)

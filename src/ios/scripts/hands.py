@@ -87,6 +87,13 @@ def plain(text: str) -> str:
     return text.translate(APOSTROPHES)
 
 
+def said(node: dict, key: str) -> str:
+    """What an element says under `key` (AXLabel, AXValue) as words. Another app may give a number (Photos does): 0 is
+    shown as "0". Missing or null is nothing."""
+    found = node.get(key)
+    return "" if found is None else str(found).strip()
+
+
 def same(words: str, text: str) -> bool:
     return bool(text) and plain(words) == plain(text)
 
@@ -96,8 +103,8 @@ def flatten(tree: list) -> list[Element]:
     found: list[Element] = []
 
     def visit(node: dict, block: Optional[float]) -> None:
-        label = (node.get("AXLabel") or "").strip()
-        value = (node.get("AXValue") or "").strip()
+        label = said(node, "AXLabel")
+        value = said(node, "AXValue")
         frame = node["frame"]
         if block is None and frame["y"] > 0:
             block = frame["y"]
@@ -170,7 +177,7 @@ class Phone:
                 found = json.loads(self.axe("describe-ui", "--point", f"{element.x},{element.y}") or "{}")
         except SystemExit:
             return True
-        theirs = f"{found.get('AXLabel') or ''} {found.get('AXValue') or ''}"
+        theirs = f"{said(found, 'AXLabel')} {said(found, 'AXValue')}"
         mine = element.label or element.value
         return found.get("type") != "Application" and bool(mine) and plain(mine) in plain(theirs)
 

@@ -107,7 +107,8 @@ hands tap "Type the link"
 hands tap "Link to your family's Marcel"   # the link field
 hands type "http://127.0.0.1:7466/pair#<code>"
 hands tap "Connect"
-hands tap "This is my Marcel"         # "Create your Marcel", step 1 of 3
+hands tap "A golden giraffe with chestnut patches and a bow"   # "Create your Marcel", step 1 of 3: the look
+hands tap "Continue"
 hands tap "Continue"                  # step 2, the name
 hands tap "Start talking"             # step 3, the tone
 hands tap "Don't Allow"               # iOS asks about notifications
