@@ -476,3 +476,21 @@ def test_a_step_that_would_end_just_at_the_time_limit_may_still_start() -> None:
     # Worked 0 seconds at the first step. A step of 5 seconds ended at 5: another as long ends at 10, just at the limit.
     assert stop._time_up(0.0) is False
     assert stop._time_up(5.0) is False
+
+
+def test_the_longest_step_is_the_time_between_two_steps() -> None:
+    stop = StopAtTheLimit(limits=SpendLimits[Any]([]), daily='daily', turn='turn', max_seconds=10)
+
+    # A step from 2 to 6 took 4: another as long ends at 10.
+    assert stop._time_up(2.0) is False
+    assert stop._time_up(6.0) is False
+
+
+def test_a_clock_without_any_time_ends_the_work_at_once() -> None:
+    async def works() -> bool:
+        clock = WorkClock(0)
+        with clock.running():
+            await asyncio.sleep(0.05)
+            return clock.ran_out
+
+    assert asyncio.run(works()) is True

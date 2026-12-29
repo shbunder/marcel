@@ -214,7 +214,8 @@ def assemble(
             # Marcel offers one of the member's connections with a card (MAR-8), only where there is a service.
             *([OfferConnections(services)] if services else []),
             # A goal for a helper with one connection's steps, such as the browser's (MAR-278).
-            *([HelpWithTasks(services, settings, spending)] if services else []),
+            # Without a service it offers nothing.
+            HelpWithTasks(services, settings, spending),
         ],
         kept=Kept(jobs=jobs, conversations=conversations, spending=spending),
     )
