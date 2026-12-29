@@ -70,11 +70,11 @@ public final class AppLock {
     /// Asks for Face ID or the passcode.
     public func unlock() async {
         guard locked else { return }
-        if await authenticator.authenticate(reason: "Open Marcel") {
+        if await authenticator.authenticate(reason: String(localized: "Open Marcel", bundle: .module)) {
             locked = false
             problem = nil
         } else {
-            problem = "Not unlocked. Try again."
+            problem = String(localized: "Not unlocked. Try again.", bundle: .module)
         }
     }
 }

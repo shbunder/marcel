@@ -8,8 +8,8 @@ enum ChatSection: Hashable, CaseIterable {
 
     var title: String {
         switch self {
-        case .conversation: "Conversation"
-        case .sides: "Side chats"
+        case .conversation: String(localized: "Conversation", bundle: .module)
+        case .sides: String(localized: "Side chats", bundle: .module)
         }
     }
 

@@ -166,7 +166,7 @@ struct ChatTable: View {
                 ForEach(shown.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(header.indices, id: \.self) { column in
-                            (Text("\(header[column]): ").font(.subheadline)
+                            (Text(verbatim: "\(header[column]): ").font(.subheadline)
                                 + text(index, column, font: .subheadline, palette: palette))
                                 .foregroundStyle(palette.ink.color)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -186,7 +186,7 @@ struct ChatTable: View {
                 }
             }
             if more > 0 {
-                Text("…and \(more.formatted(.number.locale(Locale(identifier: "en_GB")))) more \(more == 1 ? "row" : "rows").")
+                Text("…and \(more) more rows.", bundle: .module)
                     .font(.footnote)
                     .foregroundStyle(palette.muted.color)
             }
@@ -243,7 +243,7 @@ private struct OpenLinks: ViewModifier {
 
     func body(content: Content) -> some View {
         links.reduce(AnyView(content)) { view, link in
-            AnyView(view.accessibilityAction(named: "Open \(link.title)") { open(link.url) })
+            AnyView(view.accessibilityAction(named: String(localized: "Open \(link.title)", bundle: .module)) { open(link.url) })
         }
     }
 }

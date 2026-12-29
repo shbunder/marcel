@@ -35,12 +35,18 @@ public struct Attachment: Identifiable, Codable, Equatable, Sendable {
     public static let most = 5
 
     /// Said when one is larger than the backend takes, in the backend's own words.
-    public static let tooLarge = "This file is larger than 5 MB, so Marcel cannot take it. Send a smaller one."
+    public static var tooLarge: String {
+        String(localized: "This file is larger than 5 MB, so Marcel cannot take it. Send a smaller one.", bundle: .module)
+    }
     /// Said when one is of a kind the backend does not take, in the backend's own words.
-    public static let unknownKind =
-        "Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent."
+    public static var unknownKind: String {
+        String(localized: "Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent.",
+               bundle: .module)
+    }
     /// Said when a message would carry more than the backend takes.
-    public static let tooMany = "A message can carry at most 5 photos or files. Send the rest in another one."
+    public static var tooMany: String {
+        String(localized: "A message can carry at most 5 photos or files. Send the rest in another one.", bundle: .module)
+    }
 
     /// A photo, shown as a picture; anything else is a file, shown by its name.
     public var isPhoto: Bool { mediaType.hasPrefix("image/") }
@@ -48,7 +54,7 @@ public struct Attachment: Identifiable, Codable, Equatable, Sendable {
     /// What VoiceOver and the file's tile call it.
     public var title: String {
         if let name, !name.isEmpty { return name }
-        return isPhoto ? "Photo" : "PDF document"
+        return isPhoto ? String(localized: "Photo", bundle: .module) : String(localized: "PDF document", bundle: .module)
     }
 
     /// Why the backend would refuse it, in its own words; nil when it takes it.

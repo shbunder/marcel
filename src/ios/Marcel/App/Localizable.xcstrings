@@ -1,0 +1,46 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Ask Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraag het Marcel"
+          }
+        }
+      }
+    },
+    "Opens your conversation with what you said in the message box, ready to send.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opent je gesprek met wat je zei in het berichtvak, klaar om te versturen."
+          }
+        }
+      }
+    },
+    "Question": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraag"
+          }
+        }
+      }
+    },
+    "What do you want to ask?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat wil je vragen?"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -20,23 +20,26 @@ public struct OfferCard: Equatable, Sendable {
     public init(_ offer: ConnectionOffer, connection: Connection?, assistant: String) {
         let name = connection?.name ?? offer.name
         let id = offer.connection
-        title = "Connect \(name)"
-        line = "You sign in in the app itself. \(assistant) never sees your password."
-        button = "Connect"
+        title = String(localized: "Connect \(name)", bundle: .module)
+        line = String(localized: "You sign in in the app itself. \(assistant) never sees your password.", bundle: .module)
+        button = String(localized: "Connect", bundle: .module)
         route = .connection(id)
         isOn = false
         guard let connection, connection.isUnderstood else { return }
         switch connection.state {
         case .on:
-            (title, line, button, route, isOn) = ("\(name) is on", "\(assistant) can use it from now on.", nil, nil, true)
+            (title, line, button, route, isOn) = (String(localized: "\(name) is on", bundle: .module),
+                                                  String(localized: "\(assistant) can use it from now on.", bundle: .module),
+                                                  nil, nil, true)
         case .off where connection.signIn.kind == .form:
             route = .form(id)
         case .stopped:
-            (title, button) = ("Sign in to \(name) again", "Sign in again")
+            (title, button) = (String(localized: "Sign in to \(name) again", bundle: .module),
+                               String(localized: "Sign in again", bundle: .module))
             route = connection.signIn.kind == .form ? .form(id) : .connection(id)
         case .ownerOnly, .notForChildren:
             // The server offers only a connection the member can have; this one changed since.
-            (line, button, route) = ("You cannot switch it on yourself.", nil, nil)
+            (line, button, route) = (String(localized: "You cannot switch it on yourself.", bundle: .module), nil, nil)
         default:
             break
         }
@@ -56,7 +59,8 @@ struct ConnectionOfferCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PixelText(card.isOn ? "Connected" : "Connection", role: .smallLabel)
+            PixelText(card.isOn ? String(localized: "Connected", bundle: .module) : String(localized: "Connection", bundle: .module),
+                      role: .smallLabel)
                 .foregroundStyle(Neutral.quiet(scheme).color)
                 .accessibilityHidden(true)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -84,7 +88,7 @@ struct ConnectionOfferCard: View {
                         .background(look.button.color, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Opens the sign-in in the app")
+                .accessibilityHint(String(localized: "Opens the sign-in in the app", bundle: .module))
             }
         }
         .padding(14)

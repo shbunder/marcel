@@ -18,7 +18,7 @@ struct SideChatsList: View {
         // shown instead of the list, not pushed onto it: pushing kept iOS laying it out for ever (SIDE-1b).
         NavigationStack {
             content
-                .navigationTitle("Side chats")
+                .navigationTitle(String(localized: "Side chats", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) { closeButton }
@@ -30,9 +30,9 @@ struct SideChatsList: View {
     @ViewBuilder private var closeButton: some View {
         if #available(iOS 26.0, *) {
             Button(role: .close, action: close)
-                .accessibilityLabel("Back to the conversation")
+                .accessibilityLabel(String(localized: "Back to the conversation", bundle: .module))
         } else {
-            Button("Back to the conversation", systemImage: "xmark", action: close)
+            Button(String(localized: "Back to the conversation", bundle: .module), systemImage: "xmark", action: close)
         }
     }
 
@@ -41,7 +41,7 @@ struct SideChatsList: View {
             Button {
                 Task { if let chat = await sides.start() { open(chat) } }
             } label: {
-                Label("New side chat", systemImage: "plus")
+                Label(String(localized: "New side chat", bundle: .module), systemImage: "plus")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(look.buttonText.color)
                     .padding(.vertical, PixelMetrics.steps(2))
@@ -49,13 +49,13 @@ struct SideChatsList: View {
                     .background(look.button.color, in: Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Starts a new side chat and opens it")
+            .accessibilityHint(String(localized: "Starts a new side chat and opens it", bundle: .module))
             .padding(.horizontal, PixelMetrics.steps(3))
             .frame(maxWidth: .infinity, alignment: .leading)
             List {
                 ForEach(sides.chats) { chat in
                     Button { open(chat) } label: {
-                        Text(chat.title ?? "New side chat")
+                        Text(chat.title ?? String(localized: "New side chat", bundle: .module))
                             .font(.body)
                             .foregroundStyle(Neutral.text(scheme).color)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,7 +63,7 @@ struct SideChatsList: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Opens the side chat")
+                    .accessibilityHint(String(localized: "Opens the side chat", bundle: .module))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -75,7 +75,7 @@ struct SideChatsList: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 } else if sides.chats.isEmpty {
-                    Text("No side chats yet. Start one, and it stays here until you delete it.")
+                    Text("No side chats yet. Start one, and it stays here until you delete it.", bundle: .module)
                         .font(.callout)
                         .foregroundStyle(Neutral.quiet(scheme).color)
                         .listRowBackground(Color.clear)
@@ -94,15 +94,16 @@ struct SideChatsList: View {
     @ViewBuilder private var undoBar: some View {
         if let gone = sides.pendingDeletion {
             HStack {
-                Text("Side chat deleted")
+                Text("Side chat deleted", bundle: .module)
                     .font(.callout)
                     .foregroundStyle(Neutral.text(scheme).color)
                 Spacer(minLength: 0)
-                Button("Undo") { sides.undoDelete() }
+                Button(String(localized: "Undo", bundle: .module)) { sides.undoDelete() }
                     .font(.body.weight(.semibold))
                     .foregroundStyle(look.button.color)
                     .frame(minHeight: PixelMetrics.minTapTarget)
-                    .accessibilityHint("Brings back \(gone.title ?? "the side chat") as it was")
+                    .accessibilityHint(gone.title.map { String(localized: "Brings back \($0) as it was", bundle: .module) }
+                                        ?? String(localized: "Brings back the side chat as it was", bundle: .module))
             }
             .padding(.horizontal, PixelMetrics.steps(3))
             .padding(.vertical, PixelMetrics.steps(2))

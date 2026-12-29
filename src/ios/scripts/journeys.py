@@ -1,10 +1,10 @@
-"""The twenty-two fixed journeys: what a member does most with the app, and what would hurt most when broken (APP-TEST-1).
+"""The twenty-three fixed journeys: what a member does most with the app, and what hurts most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all twenty-two
+    python3 src/ios/scripts/journeys.py                  all twenty-three
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -63,6 +63,11 @@ NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 """Ctrl-C and a plain kill."""
+DUTCH = ["-AppleLanguages", "(nl)", "-AppleLocale", "nl_NL"]
+"""The app as on a phone set to Dutch (MAR-250). iOS's own questions stay in the simulator's language. The Netherlands,
+not Belgium: a Belgian keyboard is AZERTY, on which AXe types other signs than it means ("a" becomes "q")."""
+STAND_IN_REPLY = ("You said: ", "Heard ")
+"""How the stand-in backend's scripted model answers: Marcel's reply, not a text of the app or the server."""
 COMMAND_A, BACKSPACE = ("227", "4"), "42"
 """The keys that select everything in a field and delete it."""
 
@@ -481,7 +486,7 @@ class Tester:
         )
         return found.label[len(start):]
 
-    def open_your_marcel(self, name: str = "Marcel") -> None:
+    def open_your_marcel(self, name: str = "Marcel", sees: str = "Look and name") -> None:
         """Taps the avatar at the top of the conversation, the button with the assistant's name, which opens "Your
         Marcel" (PROFILE-1)."""
 
@@ -490,7 +495,21 @@ class Tester:
             return next((button for button in buttons if button.label.split(",")[0] == name), None)
 
         self._tap(avatar, f'"{name}", the avatar,', 10.0)
-        self.see("Look and name")
+        self.see(sees)
+
+    def no_english(self, where: str) -> None:
+        """Fails when a text of the app, in the English its catalogs translate, is on screen; keeps a picture of it
+        under .build/journeys/in-dutch for whoever reads the Dutch."""
+        # iOS's own question about notifications is in the simulator's language, not the app's: answered first.
+        self.look_for(lambda elements: None if any(NOTIFICATIONS in e.label for e in elements) else next(iter(elements), None),
+                      10.0)
+        os.makedirs(os.path.join(self.pictures, "in-dutch"), exist_ok=True)
+        number = len(os.listdir(os.path.join(self.pictures, "in-dutch"))) + 1
+        self.picture(os.path.join(self.pictures, "in-dutch", f"{number:02d}-{where.replace(' ', '-')}.png"))
+        elements, _ = self.phone.screen()
+        found = english_on(elements, english_texts())
+        if found:
+            raise Failed(f"English on {where}: {found}.\n{self.on_screen()}")
 
     def type(self, text: str) -> None:
         self.phone.axe("type", text)
@@ -764,6 +783,40 @@ class Tester:
             self.backend = None
 
 
+def english_texts(root: str = hands.IOS) -> list[re.Pattern[str]]:
+    """Every English text of the app's catalogs whose Dutch is different, as a pattern; a value inside is any text."""
+    patterns = []
+    for catalog in glob.glob(os.path.join(root, "**", "Localizable.xcstrings"), recursive=True):
+        if f"{os.sep}.build{os.sep}" in catalog:
+            continue
+        with open(catalog) as file:
+            entries = json.load(file).get("strings", {})
+        for key, entry in entries.items():
+            dutch = entry.get("localizations", {}).get("nl", {}).get("stringUnit", {}).get("value")
+            if entry.get("shouldTranslate") is False or dutch == key or not re.search(r"[A-Za-z]{2}", key):
+                continue
+            parts = re.split(r"%(?:\d+\$)?(?:@|lld|ld|d)", key)
+            patterns.append(re.compile(".+".join(re.escape(part) for part in parts)))
+    return patterns
+
+
+def english_on(elements: list[hands.Element], english: list[re.Pattern[str]]) -> list[str]:
+    """The labels and values on screen that are, or have a part that is, one of these English texts. The keyboard,
+    which follows the simulator's language, and the stand-in model's replies are left out."""
+    found = []
+    for element in elements:
+        if element.kind == "Key":
+            continue
+        for text in (element.label, element.value):
+            if not text or text.startswith(STAND_IN_REPLY):
+                continue
+            parts = [text, *text.split(", ")]
+            if any(pattern.fullmatch(part) for part in parts for pattern in english):
+                found.append(text)
+                break
+    return found
+
+
 TOP = 160
 BOTTOM = 874
 """The height of the simulator's screen (an iPhone 17), in points."""
@@ -773,9 +826,10 @@ BOTTOM = 874
 # What VoiceOver reads for two of the fifteen on the look step: each avatar is read by its words (MAR-173).
 GIRAFFE = "A golden giraffe with chestnut patches and a bow"
 DUCK = "A yellow duck with an orange bill and a bow"
+GIRAFFE_IN_DUTCH = "Een goudgele giraf met kastanjebruine vlekken en een strik"
 
 
-# --- The twenty-two journeys ----------------------------------------------------------------------------------------
+# --- The twenty-three journeys ----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -807,6 +861,57 @@ def first_answer(t: Tester) -> None:
     t.see("You said: Hello from the tester")
     t.see_once_above("Hi, I'm Marcel, your own assistant.", "Hello from the tester")
     t.see("Heard 1. Last: Hello from the tester")
+
+
+def in_dutch(t: Tester) -> None:
+    backend = t.start_backend()
+    t.fresh_install(*DUTCH)
+    t.see("Welkom bij Marcel")
+    t.no_english("the welcome screen")
+    t.copy(backend.pairing_link)
+    t.tap("Plak")
+    t.see("Stap 1 van 3")
+    t.no_english("create your Marcel")
+    t.tap(GIRAFFE_IN_DUTCH)
+    t.tap("Verder")
+    t.see("Stap 2 van 3")
+    t.no_english("the name")
+    t.tap("Verder")
+    t.see("Stap 3 van 3")
+    t.no_english("the tone")
+    t.tap("Begin te praten")
+    t.tap("Bericht aan Marcel")
+    t.type("Hallo van de tester")
+    t.tap("Versturen")
+    t.see("Heard 1. Last: Hallo van de tester")
+    t.keyboard_away()
+    t.no_english("the first answer")
+    t.open_your_marcel(sees="Uiterlijk en naam")
+    t.no_english("your marcel")
+    t.tap_first("Uiterlijk en naam")
+    t.see("Naam van je Marcel")
+    t.no_english("look and name")
+    t.tap("Terug")
+    t.tap_first("Deze telefoon")
+    t.see("Deze telefoon loskoppelen")
+    t.no_english("this phone")
+    t.tap("Terug")
+    t.tap_first("Verbindingen")
+    t.see("Nog geen verbindingen. Wie Marcel thuis beheert, voegt ze toe.")
+    t.no_english("connections")
+    t.tap("Terug")
+    t.see("Gedrag")
+    t.tap("Terug")
+    t.gone("Gedrag")
+    t.out_of_reach()
+    t.tap("Bericht aan Marcel")
+    t.type("Ben je daar")
+    t.tap("Versturen")
+    t.see("Dat lukte niet. Je bericht blijft op deze telefoon bewaard, zodat je het opnieuw kunt proberen.",
+          timeout=OUT_OF_REACH)
+    t.see("Marcel thuis is onbereikbaar. Je berichten zijn veilig. Opnieuw aan het proberen.")
+    t.keyboard_away()
+    t.no_english("the failed message")
 
 
 def refused_links(t: Tester) -> None:
@@ -1727,6 +1832,13 @@ JOURNEYS = [
         'Bob\'s mail sent once; "All right, I did not send it." with "You said no."; the tricky subject as one quoted '
         "value; two mails sent in all", asked_first,
     ),
+    Journey(
+        "in-dutch", "The whole app in Dutch, on a phone set to Dutch (MAR-250)", "The app never installed, in Dutch",
+        'Type the link by pasting it, "Create your Marcel", say "Hallo van de tester", open "Your Marcel", '
+        'Look and name, This phone, Connections, then say "Ben je daar" while the home server is out of reach',
+        "Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under "
+        ".build/journeys/in-dutch", in_dutch,
+    ),
 ]
 
 
@@ -1817,7 +1929,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty-two when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty-three when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

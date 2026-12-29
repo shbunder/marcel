@@ -24,7 +24,8 @@ Config/             the Info.plist additions: the app's (the icon, the `marcel:/
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the twenty fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/strings.py    checks that every text the app shows has Dutch ("Languages")
+scripts/journeys.py   the twenty-three fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -44,8 +45,10 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The twenty fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
-| `make -C src/ios check` | `app`, `test-scripts`, then `test` |
+| `make -C src/ios journeys` | The twenty-three fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios strings` | Fails for any text the app shows without Dutch (see "Languages") |
+| `make -C src/ios test-dutch` | The tests that read the screens in Dutch, as on a phone set to Dutch |
+| `make -C src/ios check` | `app`, `strings`, `test-scripts`, `test`, then `test-dutch` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
 
@@ -287,6 +290,48 @@ for a stopped connection (the design's "Not now" list).
 After pairing, the app asks for Face ID or the phone's passcode when it opens, and again after five minutes
 away. A phone without a passcode is never locked.
 
+## Languages
+
+The app speaks English and Dutch, following the phone's language (Settings → General → Language & Region). A phone in
+any other language gets English. Each package, the app target and its two extensions (the widget and the share sheet)
+have a String Catalog, `Localizable.xcstrings`, next to their Swift files. What iOS shows from an Info.plist is in an
+`InfoPlist.xcstrings`: the reasons it gives when it asks a permission (`Marcel/App`), and the share sheet's name
+(`Marcel/ShareExtension`). The phrases Siri and Spotlight offer for "Ask Marcel" are in `Marcel/App/AppShortcuts.xcstrings`.
+An avatar's words are English in its recipe; the fifteen ready-made ones have their sentence in AvatarKit's catalog. The
+app tells marcel-agent its language with every request (`Accept-Language`), so the server's sentences come in it too.
+
+How a text gets its Dutch:
+
+- The English in the code is the key, unchanged. A Dutch entry is added for it in the catalog.
+- In a package, every text names its bundle, or iOS looks in the app's catalog and shows the English:
+  `String(localized: "Try again", bundle: .module)` for a `String`, `Text("Try again", bundle: .module)` for a `Text`.
+  Where SwiftUI takes a text without a bundle (`Button("…")`, `.accessibilityLabel("…")`, `Label`, `TextField`), give
+  it `String(localized: …, bundle: .module)`. The texts of the app target and its extensions need no bundle.
+- A value inside a text is an interpolation: `String(localized: "Message \(name)…", bundle: .module)` has the key
+  `Message %@…`. A number that changes the words (1 step, 2 steps) is a plural in the catalog.
+- Dates and numbers are formatted with the phone's locale (`.formatted()`), never a fixed one, except what goes to
+  the server.
+- Text that is not shown to the member (a log line, a header, words for the model) has `// not shown: <why>` on its
+  line, or on the line above a literal over several lines.
+
+`make -C src/ios strings`, part of `make check`, fails for any text without Dutch: an entry in a catalog without it, a
+text the compiler marked for translation that is not in its catalog or names no bundle, and English in the code that
+is not marked at all. It reads what the last `make app` wrote, so build first. After changing texts:
+
+```
+make -C src/ios app
+python3 src/ios/scripts/strings.py --sync     # adds the new keys to the catalogs and lists what lacks Dutch
+python3 src/ios/scripts/strings.py --fill src/ios/MarcelCore/Sources/MarcelCore/Localizable.xcstrings dutch.json
+```
+
+where `dutch.json` is `{"English key": "Dutch"}`; a plural is `{"one": "…", "other": "…"}`, and `null` marks a text that
+is the same in every language. Opening a catalog in Xcode works as well.
+
+The Dutch is plain and informal (`je`), as the English is, and reads well in Flanders as in the Netherlands. It runs
+about a fifth longer than the English: `make -C src/ios test-dutch`, part of `make check`, runs each package's
+`InDutchTests` as on a phone set to Dutch, among them the large-text checks. Every other test runs in English whatever
+the simulator's language (`Tools/SimTestRunner` sets it; `MARCEL_LANGUAGE=nl` changes it).
+
 ## How the app talks to the backend
 
 All of it is in `MarcelCore`, with URLSession only. Every client uses an ephemeral session: nothing of a request or an
@@ -479,7 +524,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: twenty fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: twenty-three fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

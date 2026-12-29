@@ -16,10 +16,10 @@ enum AttachmentSource: String, Identifiable, CaseIterable {
 
     var title: String {
         switch self {
-        case .camera: "Take photo"
-        case .photos: "Choose photo"
-        case .files: "Choose file"
-        case .scanner: "Scan document"
+        case .camera: String(localized: "Take photo", bundle: .module)
+        case .photos: String(localized: "Choose photo", bundle: .module)
+        case .files: String(localized: "Choose file", bundle: .module)
+        case .scanner: String(localized: "Scan document", bundle: .module)
         }
     }
 
@@ -66,7 +66,7 @@ struct PlusMenu: View {
                 .frame(width: PixelMetrics.minTapTarget, height: PixelMetrics.minTapTarget)
                 .background(Neutral.field(scheme).color, in: Circle())
         }
-        .accessibilityLabel("Add a photo or file")
+        .accessibilityLabel(String(localized: "Add a photo or file", bundle: .module))
     }
 }
 
@@ -115,7 +115,7 @@ struct AttachmentTray: View {
         }
         .buttonStyle(.plain)
         .offset(x: 12, y: -12)
-        .accessibilityLabel("Remove \(attachment.title)")
+        .accessibilityLabel(String(localized: "Remove \(attachment.title)", bundle: .module))
     }
 }
 
@@ -193,7 +193,7 @@ enum AttachmentMaking {
     static let longestSide: CGFloat = 2048
 
     /// Why a picked file could not be added, when it could not be read.
-    static let unreadable = "This photo or file could not be read, so it was not added."
+    static var unreadable: String { String(localized: "This photo or file could not be read, so it was not added.", bundle: .module) }
 
     /// What a file the member chose becomes: a PDF as it is, a picture as a JPEG, anything else as its own kind (which
     /// the message box then refuses in the backend's words).
@@ -239,7 +239,7 @@ enum AttachmentMaking {
     /// member cancelled). One over 5 MB is still made: the message box refuses it in the backend's words, as any file.
     static func scan(_ pages: [UIImage]) -> Attachment? {
         guard !pages.isEmpty else { return nil }
-        return Attachment(mediaType: "application/pdf", data: pdf(pages: pages), name: "Scan")
+        return Attachment(mediaType: "application/pdf", data: pdf(pages: pages), name: String(localized: "Scan", bundle: .module))
     }
 
     /// A scan's pages as one PDF, each page a JPEG of at most 1600 points on its long side: readable for the model,

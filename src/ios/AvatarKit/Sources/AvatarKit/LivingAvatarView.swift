@@ -20,6 +20,7 @@ public struct LivingAvatarView: View {
 
     /// `name` is the assistant's, for VoiceOver ("Marcel is thinking"). `dozes: false` keeps it awake when left alone.
     /// The avatar reacts to a tap each time `taps` changes.
+    // not shown: a name, never translated
     public init(look: AvatarLook, state: AvatarState, box: CGFloat, name: String = "Marcel", dozes: Bool = true,
                 taps: Int = 0) {
         self.look = look

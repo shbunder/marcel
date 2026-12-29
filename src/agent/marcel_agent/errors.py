@@ -1,7 +1,8 @@
 """What the app is told in words the member reads: when a turn ends in an error, and when Marcel asks.
 
-An error becomes one plain sentence and a code the app can act on. The error itself goes to the
-server's log: its text is written for developers, and can hold things the member should not see.
+An error becomes one plain sentence, in the member's language (MAR-250), and a code the app can act on.
+The error itself goes to the server's log: its text is written for developers, and can hold things the
+member should not see.
 
 A question for the member is the model library's AG-UI interrupt. Its `message` is the one
 standard place for the words the member is shown, so a tool's own question (see
@@ -33,17 +34,41 @@ from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.agent import spent_its_own_limit
 from marcel_agent.questions import own_card
+from marcel_agent.words import ENGLISH, Language, Said
 
 _log = logging.getLogger(__name__)
 
 
 class TookTooLongError(Exception):
-    """A turn ran past its time limit. Its text is written for the member."""
+    """A turn ran past its time limit. `said` is written for the member, in both languages; the error's own text is
+    the English."""
+
+    def __init__(self, said: Said) -> None:
+        super().__init__(said.en)
+        self.said = said
 
 
-_WENT_WRONG = "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment."
-_NOT_FINISHED = "Something went wrong on Marcel's side, so this was not finished."
-_MAY_HAVE_BEEN_DONE = 'What you said yes to may have been done, and it will not be done again.'
+TOO_MUCH_FOR_ONE_MESSAGE = Said(
+    'This needed more work than Marcel may do for one message, so it was stopped. Try again, or ask for less at once.',
+    'Dit vroeg meer werk dan Marcel voor één bericht mag doen, dus het is gestopt. '
+    'Probeer opnieuw, of vraag minder tegelijk.',
+)
+DAILY_LIMIT = Said(
+    "You have reached today's spending limit. A parent can raise it.",
+    'Je hebt de uitgavenlimiet van vandaag bereikt. Een ouder kan ze verhogen.',
+)
+FAILED = Said(
+    "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment.",
+    'Er ging iets mis bij Marcel, dus dit bericht kreeg geen antwoord. Probeer het zo meteen opnieuw.',
+)
+NOT_FINISHED = Said(
+    "Something went wrong on Marcel's side, so this was not finished.",
+    'Er ging iets mis bij Marcel, dus dit is niet afgemaakt.',
+)
+MAY_HAVE_BEEN_DONE = Said(
+    'What you said yes to may have been done, and it will not be done again.',
+    'Waar je ja op zei, kan gedaan zijn, en het wordt niet nog eens gedaan.',
+)
 
 
 def _answers(run: object) -> list[tuple[str, DeferredToolApprovalResult]]:
@@ -79,25 +104,37 @@ def as_the_app_reads_it(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def plainly(error: Exception) -> tuple[str, str]:
-    """The code and the sentence the member is shown for this error."""
+def plainly(error: Exception, language: Language = ENGLISH) -> tuple[str, str]:
+    """The code and the sentence the member is shown for this error, in their language."""
+    code, said = _plainly(error)
+    return code, said.in_(language)
+
+
+def _plainly(error: Exception) -> tuple[str, Said]:
+    """The code and the sentence the member is shown for this error, in both languages."""
     if isinstance(error, TookTooLongError):
-        return 'took_too_long', str(error)
+        return 'took_too_long', error.said
     # The per-turn cap raises the same error as the daily budget. A turn that needed too much is not today's
     # limit, and the member can try again.
     if spent_its_own_limit(error):
-        return 'failed', (
-            'This needed more work than Marcel may do for one message, so it was stopped. '
-            'Try again, or ask for less at once.'
-        )
+        return 'failed', TOO_MUCH_FOR_ONE_MESSAGE
     if isinstance(error, SpendLimitExceeded):
-        return 'daily_limit', "You have reached today's spending limit. A parent can raise it."
-    return 'failed', _WENT_WRONG
+        return 'daily_limit', DAILY_LIMIT
+    return 'failed', FAILED
+
+
+def after_a_yes(sentence: Said) -> Said:
+    """What stopped a turn that carried out a yes to a question (MAR-200): whatever stopped it, and then that the yes
+    may have been done; but not to try it again."""
+    first = NOT_FINISHED if sentence == FAILED else sentence
+    return Said(f'{first.en} {MAY_HAVE_BEEN_DONE.en}', f'{first.nl} {MAY_HAVE_BEEN_DONE.nl}')
 
 
 class _PlainEventStream(AGUIEventStream):
-    # Where the family lives, for when the daily limit starts over. Set by the adapter that builds the stream.
+    # Where the family lives, for when the daily limit starts over, and the language the member reads (MAR-250).
+    # Set by the adapter that builds the stream.
     zone: tzinfo = UTC
+    language: Language = ENGLISH
 
     async def before_stream(self) -> AsyncIterator[BaseEvent]:
         # The turn says what it answers, in the protocol's own place for it: a question is in the conversation
@@ -107,11 +144,11 @@ class _PlainEventStream(AGUIEventStream):
             yield event.model_copy(update={'input': self.run_input})
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
-        code, sentence = plainly(error)
-        # A yes to a question may have been carried out before the turn failed (MAR-200). Whatever stopped the turn
-        # is said, and then that; but not to try the yes again.
+        code, said = _plainly(error)
+        # A yes to a question may have been carried out before the turn failed (MAR-200).
         if questions_said_yes(self.run_input):
-            sentence = f'{_NOT_FINISHED if sentence == _WENT_WRONG else sentence} {_MAY_HAVE_BEEN_DONE}'
+            said = after_a_yes(said)
+        sentence = said.in_(self.language)
         if code == 'failed':
             _log.error('A turn ended with an error', exc_info=error)
         # The library writes the error event from the error's text, so it is handed the sentence.
@@ -174,14 +211,16 @@ class PlainAdapter(AGUIAdapter):
     """The model library's AG-UI handling, except that errors reach the app in plain words, a
     question in its tool's own words, a turn says first what it answers (MAR-103), a search
     result whose search the stream did not see is left out (LIB-1), and a stopped turn says so (MAR-259).
-    `where` gives one for the family's time zone, which says when the daily limit starts over (MAR-205)."""
+    `where` gives one for the family's time zone, which says when the daily limit starts over (MAR-205), and for the
+    language the member reads its errors in (MAR-250)."""
 
     zone: ClassVar[tzinfo] = UTC
+    language: ClassVar[Language] = ENGLISH
 
     @classmethod
-    def where(cls, zone: tzinfo) -> type['PlainAdapter']:
-        """The adapter for a family that lives in this time zone."""
-        return type(cls.__name__, (cls,), {'zone': zone})
+    def where(cls, zone: tzinfo, language: Language = ENGLISH) -> type['PlainAdapter']:
+        """The adapter for a family that lives in this time zone, for a member who reads this language."""
+        return type(cls.__name__, (cls,), {'zone': zone, 'language': language})
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()
@@ -190,4 +229,5 @@ class PlainAdapter(AGUIAdapter):
         built.__class__ = _PlainEventStream
         assert isinstance(built, _PlainEventStream)
         built.zone = self.zone
+        built.language = self.language
         return built

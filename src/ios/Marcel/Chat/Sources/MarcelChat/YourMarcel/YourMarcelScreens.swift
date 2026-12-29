@@ -62,15 +62,15 @@ struct CreateStepContent: View {
                 ScreenHeader(title: create.part.title(create.model), subtitle: line, back: nil)
             }
             PartContent(part: create.part, model: create.model,
-                        nameHint: "You can change it later: tap your Marcel.")
+                        nameHint: String(localized: "You can change it later: tap your Marcel.", bundle: .module))
         }
     }
 
     private var line: String {
         switch create.part {
-        case .avatar: "Tap the one that feels right."
-        case .name: "Most people keep Marcel. Any name works."
-        case .tone: "You can change this any time."
+        case .avatar: String(localized: "Tap the one that feels right.", bundle: .module)
+        case .name: String(localized: "Most people keep Marcel. Any name works.", bundle: .module)
+        case .tone: String(localized: "You can change this any time.", bundle: .module)
         }
     }
 }
@@ -88,8 +88,8 @@ struct CreateStepButtons: View {
 
     private var title: String {
         switch create.part {
-        case .avatar, .name: "Continue"
-        case .tone: "Start talking"
+        case .avatar, .name: String(localized: "Continue", bundle: .module)
+        case .tone: String(localized: "Start talking", bundle: .module)
         }
     }
 }
@@ -111,23 +111,23 @@ struct YourMarcelRow: Identifiable, Equatable {
     static func rows(_ assistant: Assistant, needsYou: Int?) -> [YourMarcelRow] {
         let animal = assistant.look.isStandIn ? "" : assistant.look.shortName
         var rows = [
-            YourMarcelRow(id: .lookAndName, title: "Look and name",
+            YourMarcelRow(id: .lookAndName, title: String(localized: "Look and name", bundle: .module),
                           value: animal.prefix(1).uppercased() + animal.dropFirst()),
-            YourMarcelRow(id: .behaviour, title: "Behaviour", value: assistant.knownTone.title),
+            YourMarcelRow(id: .behaviour, title: String(localized: "Behaviour", bundle: .module), value: assistant.knownTone.title),
         ]
         if let needsYou {
-            rows.append(YourMarcelRow(id: .connections, title: "Connections", value: needsYouWords(needsYou),
+            rows.append(YourMarcelRow(id: .connections, title: String(localized: "Connections", bundle: .module), value: needsYouWords(needsYou),
                                       needsYou: needsYou > 0))
         }
-        rows.append(YourMarcelRow(id: .thisPhone, title: "This phone", value: ""))
+        rows.append(YourMarcelRow(id: .thisPhone, title: String(localized: "This phone", bundle: .module), value: ""))
         return rows
     }
 
     private static func needsYouWords(_ count: Int) -> String {
         switch count {
         case ...0: ""
-        case 1: "1 needs you"
-        default: "\(count) need you"
+        case 1: String(localized: "1 needs you", bundle: .module)
+        default: String(localized: "\(count) need you", bundle: .module)
         }
     }
 }
@@ -346,7 +346,7 @@ struct ChoicePageScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
-                PartButtons(model: model, title: "Save", canSave: model.canSave(page)) {
+                PartButtons(model: model, title: String(localized: "Save", bundle: .module), canSave: model.canSave(page)) {
                     Task { if await model.save(page) { back() } }
                 }
                 .padding(ConnectionMetrics.inset)
@@ -428,7 +428,7 @@ struct PartButtons: View {
             if let problem = model.problem { WarningBox(text: problem) }
             WideButton(title: title, isMain: true, isEnabled: canSave, isBusy: model.saving,
                        action: save)
-            if let later { WideButton(title: "Do this later", isMain: false, action: later) }
+            if let later { WideButton(title: String(localized: "Do this later", bundle: .module), isMain: false, action: later) }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("buttons", $0) }
     }
@@ -506,7 +506,7 @@ struct NameChoice: View {
                 if still {
                     Text(model.name)
                 } else {
-                    TextField("Name", text: $model.name)
+                    TextField(String(localized: "Name", bundle: .module), text: $model.name)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
@@ -520,7 +520,7 @@ struct NameChoice: View {
             .frame(maxWidth: .infinity, minHeight: 60)
             .background(ConnectionColors.surface(scheme).color,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .accessibilityLabel("Name of your Marcel")
+            .accessibilityLabel(String(localized: "Name of your Marcel", bundle: .module))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("field", $0) }
             if let line = model.nameLine ?? hint {
                 Text(line)

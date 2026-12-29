@@ -14,9 +14,9 @@ public final class PhoneSettings {
 
         var word: String {
             switch self {
-            case .on: "On"
-            case .off: "Off"
-            case .notAsked: "Not asked yet"
+            case .on: String(localized: "On", bundle: .module)
+            case .off: String(localized: "Off", bundle: .module)
+            case .notAsked: String(localized: "Not asked yet", bundle: .module)
             }
         }
     }
@@ -62,10 +62,11 @@ struct ThisPhoneRow: Identifiable, Equatable {
     /// hours come with the backend that keeps them; until then there is no row (PROFILE-1).
     static func rows(notifications: PhoneSettings.Notifications?, phone: PairedBackend?) -> [ThisPhoneRow] {
         [
-            ThisPhoneRow(id: .notifications, title: "Notifications", value: notifications?.word ?? ""),
-            ThisPhoneRow(id: .faceID, title: "Face ID", value: ""),
-            ThisPhoneRow(id: .widget, title: "Home Screen widget", value: ""),
-            ThisPhoneRow(id: .homeServer, title: "Home server", value: phone.map { address($0.address) } ?? "Not connected"),
+            ThisPhoneRow(id: .notifications, title: String(localized: "Notifications", bundle: .module), value: notifications?.word ?? ""),
+            ThisPhoneRow(id: .faceID, title: String(localized: "Face ID", bundle: .module), value: ""),
+            ThisPhoneRow(id: .widget, title: String(localized: "Home Screen widget", bundle: .module), value: ""),
+            ThisPhoneRow(id: .homeServer, title: String(localized: "Home server", bundle: .module),
+                         value: phone.map { address($0.address) } ?? String(localized: "Not connected", bundle: .module)),
         ]
     }
 
@@ -115,7 +116,7 @@ struct ThisPhoneContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            ScreenHeader(title: "This phone", back: back)
+            ScreenHeader(title: String(localized: "This phone", bundle: .module), back: back)
             RowCard(items: ThisPhoneRow.rows(notifications: settings.notifications, phone: phone)) { row in
                 switch row.id {
                 case .notifications: ValueRow(title: row.title, value: row.value, action: settings.openNotifications)
@@ -124,7 +125,7 @@ struct ThisPhoneContent: View {
                 case .homeServer, .disconnect: ValueRow(title: row.title, value: row.value, action: nil)
                 }
             }
-            RowCard(items: [ThisPhoneRow(id: .disconnect, title: "Disconnect this phone", value: "")]) { row in
+            RowCard(items: [ThisPhoneRow(id: .disconnect, title: String(localized: "Disconnect this phone", bundle: .module), value: "")]) { row in
                 Button { confirming = true } label: {
                     Text(row.title)
                         .foregroundStyle(Neutral.text(scheme).color)
@@ -137,10 +138,10 @@ struct ThisPhoneContent: View {
                 .buttonStyle(.plain)
             }
         }
-        .confirmationDialog("Disconnect this phone?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive, action: disconnect)
+        .confirmationDialog(String(localized: "Disconnect this phone?", bundle: .module), isPresented: $confirming, titleVisibility: .visible) {
+            Button(String(localized: "Disconnect", bundle: .module), role: .destructive, action: disconnect)
         } message: {
-            Text("To connect it again you need a new link from the person who runs Marcel at home.")
+            Text("To connect it again you need a new link from the person who runs Marcel at home.", bundle: .module)
         }
     }
 }
@@ -159,7 +160,7 @@ private struct FaceIDRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .frame(minHeight: PixelMetrics.minTapTarget + 8)
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(isOn ? String(localized: "On", bundle: .module) : String(localized: "Off", bundle: .module))
     }
 }
 

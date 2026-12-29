@@ -17,6 +17,7 @@ from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -37,7 +38,8 @@ from marcel_agent.connections import (
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.conversations import page_of as conversations_page
 from marcel_agent.cut_off import LOOK_EVERY as CUT_OFFS_EVERY
-from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns, Said
+from marcel_agent.cut_off import SHOWN_WITHIN, CutOffTurns
+from marcel_agent.cut_off import Said as Typed
 from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answered, questions_said_yes
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.files import folder_of
@@ -54,6 +56,7 @@ from marcel_agent.stopped import keep_what_was_written
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
 from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
+from marcel_agent.words import Language, Said, language_of
 
 LARGEST_BODY = 40 * 1024 * 1024
 """The most bytes one request may bring (MAR-203): the words, and the photos and files a message may carry (MAR-242),
@@ -62,6 +65,23 @@ which come written as text, a third larger than they are. Together about 37 MB. 
 
 _bearer = HTTPBearer(auto_error=False)
 _Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
+
+
+def _language(request: Request) -> Language:
+    """The language the app or browser asked for (MAR-250): what the member reads is in it."""
+    # Header names are the same in any case (RFC 9110), so a planted change of case changes nothing.
+    return language_of(request.headers.get('accept-language'))  # pragma: no mutate
+
+
+_InTheirLanguage = Annotated[Language, Depends(_language)]
+
+
+async def _in_their_language(request: Request, error: Exception) -> Response:
+    """A refusal whose sentence is given in both languages is sent in the one the request asked for. Otherwise as
+    FastAPI's own answer to a refusal: the sentence as `detail`, with the refusal's headers (a 405 says `Allow`)."""
+    assert isinstance(error, StarletteHTTPException)
+    detail = error.detail.in_(_language(request)) if isinstance(error.detail, Said) else error.detail
+    return JSONResponse({'detail': detail}, status_code=error.status_code, headers=error.headers)
 
 
 class _PairingRequest(BaseModel):
@@ -208,6 +228,7 @@ def create_app(
 
     # No generated API pages: this address is reachable from the internet through the tunnel.
     app = FastAPI(openapi_url=None, lifespan=lifespan, max_body_size=LARGEST_BODY)
+    app.add_exception_handler(StarletteHTTPException, _in_their_language)
     app.add_middleware(_SignInBeforeBody, family=family)
     app.include_router(_without_a_token(family, proofs, answering.get_the_app))
     app.include_router(_own_assistant(family))
@@ -231,7 +252,10 @@ def create_app(
     return app
 
 
-_NO_SERVICE = 'This family has no connection service set up, so there is nothing to sign in to or switch off.'
+_NO_SERVICE = Said(
+    'This family has no connection service set up, so there is nothing to sign in to or switch off.',
+    'Dit gezin heeft geen verbindingsdienst, dus er is niets om je bij aan te melden of uit te zetten.',
+)
 
 
 def _member_for(family: FamilyFile, credentials: HTTPAuthorizationCredentials | None) -> Member:
@@ -291,26 +315,30 @@ class _Relay:
     family: FamilyFile
     service: KitService | None
 
-    async def listed(self, credentials: _Credentials) -> Response:
+    async def listed(self, request: Request, credentials: _Credentials) -> Response:
         member = _member_for(self.family, credentials)
         if self.service is None:
             return JSONResponse({'connections': []})
-        return _sent(await self.service.screens('/connections', member=member.id, role=member.role))
+        said = await self.service.screens(
+            '/connections', member=member.id, role=member.role, language=_language(request)
+        )
+        return _sent(said)
 
     async def change(
         self, connection: str, action: str, request: Request, credentials: _Credentials, *, names_fit: bool = True
     ) -> Response:
         """Send one change on. `names_fit`: whether the list and entry ids in `action` could be the kit's."""
         member = _member_for(self.family, credentials)
+        language = _language(request)
         if self.service is None:
-            return JSONResponse({'error': _NO_SERVICE}, status_code=404)
+            return JSONResponse({'error': _NO_SERVICE.in_(language)}, status_code=404)
         if not a_connection_id(connection):
-            return JSONResponse({'error': NO_SUCH_CONNECTION}, status_code=404)
+            return JSONResponse({'error': NO_SUCH_CONNECTION.in_(language)}, status_code=404)
         if not names_fit:
-            return JSONResponse({'error': NO_SUCH_ENTRY}, status_code=404)
+            return JSONResponse({'error': NO_SUCH_ENTRY.in_(language)}, status_code=404)
         body = await request.body()
         path = f'/connections/{connection}/{action}'
-        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body))
+        return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body, language=language))
 
 
 def _sent(relayed: Relayed) -> Response:
@@ -326,9 +354,9 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
     relay = _Relay(family, service)
 
     @door.get('/connections')
-    async def connections(credentials: _Credentials) -> Response:
+    async def connections(request: Request, credentials: _Credentials) -> Response:
         """The member's connections, with the state of each, as the services list them."""
-        return await relay.listed(credentials)
+        return await relay.listed(request, credentials)
 
     @door.post('/connections/{connection}/sign-in')
     async def sign_in(connection: str, request: Request, credentials: _Credentials) -> Response:
@@ -371,21 +399,32 @@ def _stopped_or_took_too_long(
     async def cut_short(cancelled: RunCancelled) -> None:
         hung = await keep_what_was_written(store, member_id, cancelled, hung=clock.ran_out)
         if clock.ran_out:
-            raise TookTooLongError(_KEPT_AFTER_TOO_LONG + _broken_off(hung))
+            raise TookTooLongError(_took_too_long_and_kept(hung))
 
     return cut_short
 
 
-_KEPT_AFTER_TOO_LONG = 'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.'
+_KEPT_AFTER_TOO_LONG = Said(
+    'Marcel took too long to answer and was stopped. What it did and wrote so far is kept.',
+    'Marcel deed er te lang over en is gestopt. Wat hij tot nu toe deed en schreef, is bewaard.',
+)
+_ONE_BROKEN_OFF = Said(
+    ' This step did not finish, so it is not known whether they were done: {names}.',
+    ' Deze stap is niet afgemaakt, dus het is niet bekend of hij gedaan is: {names}.',
+)
+_SOME_BROKEN_OFF = Said(
+    ' These steps did not finish, so it is not known whether they were done: {names}.',
+    ' Deze stappen zijn niet afgemaakt, dus het is niet bekend of ze gedaan zijn: {names}.',
+)
 
 
-def _broken_off(steps: Sequence[ToolCallPart]) -> str:
-    """The steps that hung, named as not finished."""
-    if not steps:
-        return ''
-    names = list(dict.fromkeys(step.tool_name.replace('_', ' ') for step in steps))
-    these = 'This step' if len(names) == 1 else 'These steps'
-    return f' {these} did not finish, so it is not known whether they were done: {", ".join(names)}.'
+def _took_too_long_and_kept(hung: Sequence[ToolCallPart]) -> Said:
+    """What the member reads of a turn that ran out of time, with the steps that hung named as not finished."""
+    if not hung:
+        return _KEPT_AFTER_TOO_LONG
+    names = list(dict.fromkeys(step.tool_name.replace('_', ' ') for step in hung))
+    broken_off = (_ONE_BROKEN_OFF if len(names) == 1 else _SOME_BROKEN_OFF).format(names=', '.join(names))
+    return Said(_KEPT_AFTER_TOO_LONG.en + broken_off.en, _KEPT_AFTER_TOO_LONG.nl + broken_off.nl)
 
 
 def _took_too_long(_: RunCancelled) -> None:
@@ -394,9 +433,13 @@ def _took_too_long(_: RunCancelled) -> None:
     Raising is how the model library is asked to end the reply with an error. Left alone, it
     ends a stopped turn exactly as it ends a finished one, and the app could not tell.
     """
-    raise TookTooLongError(
-        'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.'
-    )
+    raise TookTooLongError(_SIDE_CHAT_TOOK_TOO_LONG)
+
+
+_SIDE_CHAT_TOOK_TOO_LONG = Said(
+    'Marcel took too long to answer and was stopped. Its words were not kept, and what it did may have been done.',
+    'Marcel deed er te lang over en is gestopt. Zijn woorden zijn niet bewaard, en wat hij deed kan gedaan zijn.',
+)
 
 
 def _without_a_token(family: FamilyFile, proofs: Proofs, get_the_app: str) -> APIRouter:
@@ -413,9 +456,9 @@ def _without_a_token(family: FamilyFile, proofs: Proofs, get_the_app: str) -> AP
         return {'status': 'ok'}
 
     @door.get('/pair')
-    async def pairing_link_in_a_browser() -> HTMLResponse:
-        """What a member sees who taps the pairing link instead of pasting it in the app."""
-        return HTMLResponse(pairing_page.page(get_the_app), headers=pairing_page.HEADERS)
+    async def pairing_link_in_a_browser(language: _InTheirLanguage) -> HTMLResponse:
+        """What a member sees who taps the pairing link instead of pasting it in the app, in the browser's language."""
+        return HTMLResponse(pairing_page.page(get_the_app, language), headers=pairing_page.HEADERS)
 
     @door.post('/pair')
     async def pair(request: _PairingRequest) -> dict[str, object]:
@@ -457,7 +500,7 @@ def _introduction(
     door = APIRouter()
 
     @door.post('/assistant/introduction', status_code=201)
-    async def introduce_yourself(credentials: _Credentials) -> Response:
+    async def introduce_yourself(credentials: _Credentials, language: _InTheirLanguage) -> Response:
         """Start the member's conversation with their assistant's introduction, in fixed words, with no model call.
         Answers 201 with the message as `/conversation` shows it from now on, or 204 when the conversation has begun
         already: then nothing is written, so it is written only once."""
@@ -467,7 +510,7 @@ def _introduction(
             return Response(status_code=204)
         # No wait between the check above and being kept busy, so no turn starts in between.
         with turns.kept_busy(member.id):
-            entry = await introduce(conversations, member.id, words(member.assistant.name, connected))
+            entry = await introduce(conversations, member.id, words(member.assistant.name, connected, language))
         if entry is None:
             return Response(status_code=204)
         [shown] = history.for_the_app([entry])['messages']
@@ -497,21 +540,34 @@ async def _connected(service: KitService | None, member: Member) -> str | None:
     return next(on, None)
 
 
-def _deps(member: Member, sent_before: SentBefore, conversation_id: str, clock: WorkClock) -> MemberDeps:
-    """What a turn of this conversation knows of the member, and where it looks whether a yes to a question began."""
+def _deps(
+    member: Member, sent_before: SentBefore, conversation_id: str, clock: WorkClock, language: Language
+) -> MemberDeps:
+    """What a turn of this conversation knows of the member, where it looks whether a yes to a question began, and
+    the language the member reads (MAR-250)."""
     return replace(
-        MemberDeps.of(member),
+        MemberDeps.of(member, language=language),
         yes_began=lambda question: sent_before.begun(member.id, conversation_id, {question}),
         clock=clock,
     )
 
 
-_HAD_BEFORE = 'Marcel already has this message. Load the conversation to see it, or send it as a new message.'
-_ANSWER_HAD_BEFORE = (
-    'Marcel already acted on a yes to this, and what it was for may have been done. This answer was not carried out.'
+_HAD_BEFORE = Said(
+    'Marcel already has this message. Load the conversation to see it, or send it as a new message.',
+    'Marcel heeft dit bericht al. Laad het gesprek om het te zien, of stuur het als een nieuw bericht.',
 )
-_NOT_WAITED_FOR = 'Marcel no longer waits for this answer. Load the conversation to see what was answered.'
-_CANNOT_KEEP = 'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.'
+_ANSWER_HAD_BEFORE = Said(
+    'Marcel already acted on a yes to this, and what it was for may have been done. This answer was not carried out.',
+    'Marcel heeft al gedaan wat je hier ja op zei, en dat kan gebeurd zijn. Dit antwoord is niet uitgevoerd.',
+)
+_NOT_WAITED_FOR = Said(
+    'Marcel no longer waits for this answer. Load the conversation to see what was answered.',
+    'Marcel wacht niet meer op dit antwoord. Laad het gesprek om te zien wat er geantwoord is.',
+)
+_CANNOT_KEEP = Said(
+    'Marcel cannot keep track of messages right now, so this one was not answered. Try again later.',
+    'Marcel kan nu geen berichten bijhouden, dus dit bericht kreeg geen antwoord. Probeer het later opnieuw.',
+)
 
 
 @dataclass(frozen=True)
@@ -523,7 +579,7 @@ class _Conversation:
     turns: Turns
     sent_before: SentBefore
     # What a new message is refused with while the one before it is being answered.
-    still_answering: str
+    still_answering: Said
     # Keeps that a turn runs, so the member is told if a restart cuts it off (BE-7).
     cut_off: CutOffTurns
 
@@ -569,7 +625,7 @@ class _Conversation:
                 raise HTTPException(status_code=409, detail=self.still_answering)
             if not waited_for:
                 raise HTTPException(status_code=409, detail=_NOT_WAITED_FOR)
-            self._begin(run.run_id, ids, new, yes=bool(asked))
+            self._begin(run.run_id, ids, new, yes=bool(asked), language=_language(request))
         except CannotKeepError:
             # Not answered rather than perhaps carried out twice.
             raise HTTPException(status_code=503, detail=_CANNOT_KEEP) from None
@@ -601,13 +657,13 @@ class _Conversation:
                 return not answers.isdisjoint(waiting)
         return True
 
-    def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage], *, yes: bool) -> None:
+    def _begin(self, run_id: str, ids: set[str], new: Sequence[UserMessage], *, yes: bool, language: Language) -> None:
         """Keep that this turn begins. Raises CannotKeepError, and then nothing of it is kept. `yes`: it carries out
         a yes to a question."""
         # The fingerprints last: once they are kept, the same message is refused.
         # What was typed is kept only for a side chat: the conversation's line stands alone.
         said = [] if self.side_chat is None else _typed(new)
-        self.cut_off.begin(self.member_id, run_id, side_chat=self.side_chat, said=said, yes=yes)
+        self.cut_off.begin(self.member_id, run_id, side_chat=self.side_chat, said=said, yes=yes, language=language)
         try:
             self.sent_before.begin(self.member_id, self.id, ids)
         except CannotKeepError:
@@ -615,14 +671,17 @@ class _Conversation:
             raise
 
 
-async def _take_in(request: Request, conversations: MemberConversations, member: Member) -> None:
+async def _take_in(request: Request, conversations: MemberConversations, member: Member, language: Language) -> None:
     """Checks the photos and files the member's message carries, and keeps them in their inbox/ (MAR-242). Raises the
     refusal, said plainly, of one Marcel does not take: then nothing is kept and no turn begins."""
     try:
         taken = attachments.taken_from(await request.body())
     except attachments.RefusedError as refused:
-        raise HTTPException(status_code=refused.status, detail=str(refused)) from None
+        raise HTTPException(status_code=refused.status, detail=refused.said.in_(language)) from None
     await asyncio.to_thread(attachments.keep, folder_of(conversations.members_dir, member.id), taken)
+
+
+_NO_SUCH_FILE = Said('There is no such photo or file.', 'Die foto of dat bestand bestaat niet.')
 
 
 def _inbox(family: FamilyFile, conversations: MemberConversations) -> APIRouter:
@@ -636,7 +695,7 @@ def _inbox(family: FamilyFile, conversations: MemberConversations) -> APIRouter:
         member = _member_for(family, credentials)
         found = attachments.kept(folder_of(conversations.members_dir, member.id), name)
         if found is None:
-            raise HTTPException(status_code=404, detail='There is no such photo or file.')
+            raise HTTPException(status_code=404, detail=_NO_SUCH_FILE)
         path, media_type = found
         # Named by its checksum, so it never changes; kept by the phone, and by nobody between.
         return FileResponse(
@@ -665,9 +724,9 @@ def _phones_answers(run: RunAgentInput) -> set[str]:
     return {message.tool_call_id for message in run.messages if isinstance(message, ToolMessage)}
 
 
-def _typed(newest_first: Sequence[UserMessage]) -> list[Said]:
+def _typed(newest_first: Sequence[UserMessage]) -> list[Typed]:
     """The words of these messages, oldest first. One without words is left out."""
-    said = [Said(id=message.id, text=_words_of(message)) for message in reversed(newest_first)]
+    said = [Typed(id=message.id, text=_words_of(message)) for message in reversed(newest_first)]
     return [one for one in said if one.text.strip()]
 
 
@@ -876,17 +935,18 @@ def _conversation(
     async def run_agent(request: Request, credentials: _Credentials) -> Response:
         """One turn of the member's conversation, streamed back as AG-UI events."""
         member = member_for(credentials)
-        await _take_in(request, conversations, member)
+        language = _language(request)
+        await _take_in(request, conversations, member, language)
         store = conversations.for_the_model(member.id)
         # What the member's stop fires (MAR-259), and the turn's time limit. A turn belongs to the server and
         # outlives the connection, so nothing else ends one that is stuck. And while it runs, the member cannot
         # send another message. Not the library's own time limit: that would hold a helper's task to it (MAR-278).
         stopping = CancellationToken()
         clock = WorkClock(answering.max_seconds_per_turn, stopping.cancel)
-        response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
+        response = await PlainAdapter.where(answering.jobs.zone, language).dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member, sent_before, member.id, clock),
+            deps=_deps(member, sent_before, member.id, clock, language),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
             conversation_store=store,
@@ -922,12 +982,14 @@ def _conversation(
         return Response(status_code=204)
 
     @door.put('/push', status_code=204)
-    async def give_push_address(given: _PushAddressGiven, credentials: _Credentials) -> Response:
-        """Where Apple reaches this phone of the member, kept with the phone it came from (MAR-306)."""
+    async def give_push_address(
+        given: _PushAddressGiven, credentials: _Credentials, language: _InTheirLanguage
+    ) -> Response:
+        """Where Apple reaches this phone of the member, kept with the phone it came from (MAR-306) and its language,
+        which the notifications are in (MAR-250)."""
         member = member_for(credentials)
-        cut_off.push.addresses.keep(
-            member.id, PushAddress(given.address, sandbox=given.sandbox), token_sha256=_phone(credentials)
-        )
+        to = PushAddress(given.address, sandbox=given.sandbox, language=language)
+        cut_off.push.addresses.keep(member.id, to, token_sha256=_phone(credentials))
         return Response(status_code=204)
 
     @door.get('/agent')
@@ -1024,7 +1086,7 @@ def _changes_stream(family: FamilyFile, live: Live) -> APIRouter:
     return door
 
 
-_NO_SIDE_CHAT = 'There is no side chat with that id.'
+_NO_SIDE_CHAT = Said('There is no side chat with that id.', 'Er is geen zijgesprek met die id.')
 
 # One line of plain text or more, without the spaces around it.
 _NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LONGEST_NOTE)]
@@ -1142,13 +1204,14 @@ def _side_chat_turns(
     async def run_side_chat(side_chat_id: str, request: Request, credentials: _Credentials) -> Response:
         """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
         member, record = await found(credentials, side_chat_id)
-        await _take_in(request, conversations, member)
+        language = _language(request)
+        await _take_in(request, conversations, member, language)
         stopping = CancellationToken()
         clock = WorkClock(answering.max_seconds_per_turn, stopping.cancel)
-        response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
+        response = await PlainAdapter.where(answering.jobs.zone, language).dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member, sent_before, side_chat_id, clock),
+            deps=_deps(member, sent_before, side_chat_id, clock, language),
             model=answering.side_chat_model,
             conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
@@ -1192,9 +1255,16 @@ def _side_chat_turns(
     return door
 
 
-_STILL_ANSWERING = 'Marcel is still answering your last message'
-_STILL_ANSWERING_ON_THE_SIDE = 'Marcel is still answering your last message in this side chat'
-_MAIN_STILL_ANSWERING = 'Marcel is still answering in your conversation. Send it again when the answer is done.'
-_MAIN_WAITS_FOR_AN_ANSWER = (
-    'Your conversation is waiting for your answer to a question. Answer it, then send this again.'
+_STILL_ANSWERING = Said('Marcel is still answering your last message', 'Marcel is nog bezig met je vorige bericht')
+_STILL_ANSWERING_ON_THE_SIDE = Said(
+    'Marcel is still answering your last message in this side chat',
+    'Marcel is nog bezig met je vorige bericht in dit zijgesprek',
+)
+_MAIN_STILL_ANSWERING = Said(
+    'Marcel is still answering in your conversation. Send it again when the answer is done.',
+    'Marcel is nog aan het antwoorden in je gesprek. Stuur het opnieuw als dat antwoord klaar is.',
+)
+_MAIN_WAITS_FOR_AN_ANSWER = Said(
+    'Your conversation is waiting for your answer to a question. Answer it, then send this again.',
+    'Je gesprek wacht op je antwoord op een vraag. Beantwoord die, en stuur dit dan opnieuw.',
 )

@@ -138,11 +138,14 @@ extension AvatarRecipe {
     /// one surface that the dark eye shows on; the main colour shows on the dark background; 10 accessory pixels.
     private func checkRules(eyes: [AvatarAnimal.Place], main: AvatarColour, palette: AvatarPalette) throws {
         let still = AvatarRecipe.picture(animal.parts, dy: 0), hop = AvatarRecipe.picture(animal.parts, dy: -1)
+        // not shown: a broken rule, for the tests; the app shows the stand-in
         guard still.lost == 0, hop.lost == 0 else { throw RecipeError.breaksRule("cut off") }
         for index in still.inks.indices where still.inks[index] != empty && still.inks[index] != ink("S") {
             let y = index / PixelCanvas.size - 8
+            // not shown: a broken rule, for the tests; the app shows the stand-in
             if y >= PixelCanvas.box { throw RecipeError.breaksRule("below the ground line") }
         }
+        // not shown: a broken rule, for the tests; the app shows the stand-in
         guard AvatarRecipe.islands(in: still) == 1 else { throw RecipeError.breaksRule("more than one piece") }
         let outline = palette.colour(of: ink("o"))
         // an eye may run over hair (owner, 2026-12-21), on any avatar; anything else under it is one surface
@@ -156,13 +159,17 @@ extension AvatarRecipe {
             } }
             guard body.count <= 1, !body.contains(empty), !body.contains(ink("o")), !body.contains(ink("S")),
                   let found = body.first ?? onHair.first
+            // not shown: a broken rule, for the tests; the app shows the stand-in
             else { throw RecipeError.breaksRule("an eye does not sit on one surface") }
             guard contrast(palette.colour(of: found), outline) >= 3 else {
+                // not shown: a broken rule, for the tests; the app shows the stand-in
                 throw RecipeError.breaksRule("an eye is hard to see")
             }
         }
+        // not shown: a broken rule, for the tests; the app shows the stand-in
         guard contrast(main, AvatarColour(hex: 0x262425)) >= 3 else { throw RecipeError.breaksRule("main colour too dark") }
         let accessoryPixels = still.inks.filter { $0 == ink("a") || $0 == ink("A") }.count
+        // not shown: a broken rule, for the tests; the app shows the stand-in
         guard accessoryPixels >= 10 else { throw RecipeError.breaksRule("too few accessory pixels") }
     }
 
@@ -274,6 +281,7 @@ extension AvatarRecipe {
             throw RecipeError.badField("part")
         }
         guard let pixels = recipePixels(rows, allowAccessory: false) else {
+            // not shown: a broken rule, for the tests; the app shows the stand-in
             throw RecipeError.badField("letter in \(rows)")
         }
         let outline: PixelPart.Outline = switch json["outline"] as? String {
@@ -304,6 +312,7 @@ enum AccessoryKind: String, CaseIterable {
         switch self {
         case .scarf:
             let p = repeated("a", width - 14), q = repeated(".", width - 14)
+            // not shown: pixel letters
             return [p + "aaaaaaaaaaaaaa", p + "aaaaaaaaAaaAaa", repeated("A", width - 14) + "AAAAAAAAAaaAAA",
                     q + "......aaaAaaa.", q + "......AAA.AAA.", q + ".....aaa..aaa.", q + ".....a.a..AAA.",
                     q + "..........a.a."]
@@ -318,6 +327,7 @@ enum AccessoryKind: String, CaseIterable {
         case .flower: return ["..aa..", ".aaaa.", "aayyaa", "aayyaA", ".aaaA.", "..AA.."]
         case .beanie:
             return [repeated(".", width / 2 - 1) + "AA" + repeated(".", width / 2 - 1), ".." + repeated("a", width - 4) + "..",
+                    // not shown: pixel letters
                     "." + repeated("a", width - 2) + ".", repeated("a", width), repeated("Aa", width / 2)]
         }
     }
@@ -326,6 +336,7 @@ enum AccessoryKind: String, CaseIterable {
     var isNeck: Bool { self == .scarf || self == .bandana || self == .bow }
 
     func piece(rows: [String], at place: AvatarAnimal.Place) throws -> PixelPart {
+        // not shown: a broken rule, for the tests; the app shows the stand-in
         guard let pixels = recipePixels(rows, allowAccessory: true) else { throw RecipeError.badField("accessory \(rows)") }
         return PixelPart(place.x, place.y, pixels, shaded: false, lit: false, group: isNeck ? .body : .head)
     }

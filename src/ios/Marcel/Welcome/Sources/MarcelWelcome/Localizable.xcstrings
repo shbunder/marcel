@@ -1,0 +1,216 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Back": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terug"
+          }
+        }
+      }
+    },
+    "Camera, looking for the code": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Camera, zoekt de code"
+          }
+        }
+      }
+    },
+    "Connect": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        }
+      }
+    },
+    "Connecting…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden…"
+          }
+        }
+      }
+    },
+    "Link to your family's Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link naar de Marcel van je gezin"
+          }
+        }
+      }
+    },
+    "Marcel is locked": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel is vergrendeld"
+          }
+        }
+      }
+    },
+    "No camera here. Paste the link instead.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen camera hier. Plak de link in de plaats."
+          }
+        }
+      }
+    },
+    "Not unlocked. Try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet ontgrendeld. Probeer opnieuw."
+          }
+        }
+      }
+    },
+    "Nothing is copied. Copy the link you were sent, then tap Paste.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is niets gekopieerd. Kopieer de link die je kreeg en tik dan op Plak."
+          }
+        }
+      }
+    },
+    "Open Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel openen"
+          }
+        }
+      }
+    },
+    "Paste": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plak"
+          }
+        }
+      }
+    },
+    "Paste the link you were sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plak de link die je kreeg."
+          }
+        }
+      }
+    },
+    "Point the camera at the code.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Richt de camera op de code."
+          }
+        }
+      }
+    },
+    "Scan the code": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan de code"
+          }
+        }
+      }
+    },
+    "The camera cannot read codes.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De camera kan geen codes lezen."
+          }
+        }
+      }
+    },
+    "This phone is disconnected, but Marcel's server could not be told. Ask the person who runs Marcel at home to cut this phone off.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon is losgekoppeld, maar de server van Marcel kon het niet te horen krijgen. Vraag wie Marcel thuis beheert om deze telefoon af te sluiten."
+          }
+        }
+      }
+    },
+    "This phone is no longer connected to Marcel. Ask for a new link to connect it again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon is niet meer met Marcel verbonden. Vraag een nieuwe link om hem opnieuw te verbinden."
+          }
+        }
+      }
+    },
+    "Type the link": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Typ de link"
+          }
+        }
+      }
+    },
+    "Unlock": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ontgrendelen"
+          }
+        }
+      }
+    },
+    "Welcome to Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welkom bij Marcel"
+          }
+        }
+      }
+    },
+    "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waar is de Marcel van je gezin? Scan de code of plak de link die je kreeg van wie Marcel thuis beheert."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -115,6 +115,7 @@ public final class ConversationCopyFile: @unchecked Sendable {
     private var forgotten = false
 
     /// The app's own folder for it.
+    // not shown: a folder's name
     public static let folder = URL.applicationSupportDirectory.appending(path: "Conversation")
 
     public init(folder: URL = ConversationCopyFile.folder, paired: PairedBackend) {

@@ -28,6 +28,17 @@ final class AvatarLookTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(AvatarLook(code: "giraffe")).inWords, "A golden giraffe with chestnut patches and a bow")
     }
 
+    /// Each of the fifteen has its sentence in the catalog (MAR-250); in English it is the recipe's own words.
+    func testEachReadyMadeSentenceIsItsRecipesWords() throws {
+        for look in AvatarLook.readyMade.joined() {
+            let words = try XCTUnwrap(look.recipe?.words, look.code)
+            XCTAssertEqual(AvatarLook.sentence(look.code), words.prefix(1).uppercased() + words.dropFirst(), look.code)
+            XCTAssertEqual(AvatarLook.animal(look.code), look.code)
+            XCTAssertEqual(look.shortName, look.code)
+        }
+        XCTAssertEqual(AvatarLook.standIn.shortName, "")
+    }
+
     func testTheBubbleAndTheButtonsAreOppositeColours() throws {
         let giraffe = try XCTUnwrap(AvatarLook(code: "giraffe"))
         XCTAssertNotEqual(giraffe.main, giraffe.second)

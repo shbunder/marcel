@@ -17,8 +17,8 @@ struct ShownCard: View {
 
     /// Every text of the card the member reads or hears, in one place for the Dutch of MAR-250.
     enum Words {
-        static let picture = "Picture"
-        static let buttonHint = "Puts these words in your message. Nothing is sent."
+        static var picture: String { String(localized: "Picture", bundle: .module) }
+        static var buttonHint: String { String(localized: "Puts these words in your message. Nothing is sent.", bundle: .module) }
     }
 
     var body: some View {

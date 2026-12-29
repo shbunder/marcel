@@ -1,0 +1,26 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Ask your Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraag je Marcel"
+          }
+        }
+      }
+    },
+    "Your Marcel on the Home Screen. Tap it to open your conversation.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je Marcel op het beginscherm. Tik erop om je gesprek te openen."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -122,9 +122,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The twenty-two fixed journeys
+## The twenty-three fixed journeys
 
-Twenty-two journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Twenty-three journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -162,11 +162,17 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-20 of 22 journeys passed.
+21 of 23 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All twenty-two take about sixteen minutes.
+journey failed. All twenty-three take about twenty minutes.
+
+The last one, `in-dutch`, starts the app as on a phone set to Dutch (`-AppleLanguages (nl)`) and walks from pairing
+to a first answer, "Your Marcel", Look and name, This phone, Connections and a message that could not be sent. On each
+screen it fails on any English text from the app's catalogs, and keeps a picture of it in
+`src/ios/.build/journeys/in-dutch/` for whoever reads the Dutch. iOS's own questions and the keyboard stay in the
+simulator's language, and the stand-in model answers in English: neither is the app's text.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -199,12 +205,14 @@ journey failed. All twenty-two take about sixteen minutes.
 | 11 | closed-while-sending | In the conversation | The home server goes out of reach; say "Nora has swimming at five"; close and open the app before it gives up; the home server comes back; tap "Try again". Then say "And bring a towel" while no answer gets back to the app; close and open the app | The message, "That didn't work…" and "Try again", then "Heard 1. …". The second message once, with "Heard 2. …" and without "That didn't work" |
 | 12 | opened-out-of-reach | In the conversation | Say "Nora has swimming at five"; the home server goes out of reach; close and open the app; the home server comes back. Once more, and say "Are you back" before it comes back; tap "Try again" | "Heard 1. …" with "Can't reach Marcel at home…", which goes away without touching anything. The second time "Heard 1. …" too, then "Heard 2. Last: Are you back" |
 | 13 | left-during-an-answer | In the conversation | Say "Think about Saturday" while answers are held back; go to the home screen and tap the icon; close and open the app; half the answer comes; to the home screen and back; the rest comes | "answering" and the message, once, every time; then the message above its answer |
-| 14 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
-| 15 | where-you-are | In the conversation | Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
-| 16 | find-then-hand-off | In the conversation | Anna, Hanna and Bob in the simulator's contacts. Say "Find Anna" with the contacts refused; then, allowed, "Text Anna I am late"; come back to the app from Messages | The phone tells Marcel it may not see the contacts; then Anna Aerts and her number, and nobody whose name is not Anna; then that it opened a message to her, not sent. Messages shows "I am late", unsent. After each, Marcel's answer |
-| 17 | bounce-past-the-end | In the conversation | Say 14 notes; then, at slow, medium and fast speeds, drag the list 300 points past its end and let go, the last three after a scroll up first; the spring back is recorded each time | Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of the spring back is kept under `src/ios/.build/journeys/bounce`, with a sheet of them |
-| 18 | read-out-of-reach | In the conversation | Say "The very first note" and 9 more; the home server goes out of reach; close and open the app, scroll up; the note "The bins go out tonight." reaches the conversation; the home server comes back, goes out of reach; close and open the app | The newest messages with "Can't reach Marcel at home…"; the first note and its answer after scrolling up, still in sight once the home server is back; after opening again the new note, once |
-| 19 | asked-first | In the conversation, with a backend whose connection asks first | Say "Mail Ann about Dinner on Friday"; close and open the app; tap Send twice; close and open the app. Mail Bob while no answer gets back to the app, close and open the app. Mail Cas and tap No. Mail Dee with a subject written to trick the question, tap No | "Needs your yes" with the whole mail, also after opening again; "Sent." and "You said yes." with one mail sent; Bob's mail sent once; "All right, I did not send it." with "You said no."; the tricky subject as one quoted value; two mails sent in all |
+| 14 | stop-a-reply | In the conversation | Say "Tell me a long story" while the answer is held after its first words; tap "Stop"; say "A short one then"; close and open the app | Stop in place of Send while it answers; "Heard 1." with "You stopped this reply." under it, Send again, then "Heard 2. Last: A short one then"; after opening again the stopped reply is still there, and never its rest |
+| 15 | phone-answer-lost | In the conversation | Say "What is in my calendar"; the home server goes out of reach while iOS asks about the calendar and the reminders; refuse both; the home server comes back; tap "Try again". Then say "And in my calendar tomorrow"; close and open the app while iOS asks again; refuse it; tap "Try again"; close and open the app | Each message once, with "That didn't work…" and "Try again"; then, once, above "Heard 1. Last: What is in my calendar" and "Heard 2. Last: And in my calendar tomorrow" |
+| 16 | where-you-are | In the conversation | Ask "Is it dry where I am" with the location refused; ask with it allowed, without a position; ask while iOS's location service does not respond; ask with a position while iOS's service for town names does not respond | The phone tells Marcel within 15 seconds: not allowed; no position, twice; the position with an unknown place. After each, Marcel's answer |
+| 17 | find-then-hand-off | In the conversation | Anna, Hanna and Bob in the simulator's contacts. Say "Find Anna" with the contacts refused; then, allowed, "Text Anna I am late"; come back to the app from Messages | The phone tells Marcel it may not see the contacts; then Anna Aerts and her number, and nobody whose name is not Anna; then that it opened a message to her, not sent. Messages shows "I am late", unsent. After each, Marcel's answer |
+| 18 | bounce-past-the-end | In the conversation | Say 14 notes; then, at slow, medium and fast speeds, drag the list 300 points past its end and let go, the last three after a scroll up first; the spring back is recorded each time | Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of the spring back is kept under `src/ios/.build/journeys/bounce`, with a sheet of them |
+| 19 | read-out-of-reach | In the conversation | Say "The very first note" and 9 more; the home server goes out of reach; close and open the app, scroll up; the note "The bins go out tonight." reaches the conversation; the home server comes back, goes out of reach; close and open the app | The newest messages with "Can't reach Marcel at home…"; the first note and its answer after scrolling up, still in sight once the home server is back; after opening again the new note, once |
+| 20 | asked-first | In the conversation, with a backend whose connection asks first | Say "Mail Ann about Dinner on Friday"; close and open the app; tap Send twice; close and open the app. Mail Bob while no answer gets back to the app, close and open the app. Mail Cas and tap No. Mail Dee with a subject written to trick the question, tap No | "Needs your yes" with the whole mail, also after opening again; "Sent." and "You said yes." with one mail sent; Bob's mail sent once; "All right, I did not send it." with "You said no."; the tricky subject as one quoted value; two mails sent in all |
+| 23 | in-dutch | The app never installed, on a phone set to Dutch | The link copied, then "Plak", "Create your Marcel" (the golden giraffe), say "Hallo van de tester", open "Your Marcel", Look and name, This phone, Connections, then say "Ben je daar" while the home server is out of reach | Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under `src/ios/.build/journeys/in-dutch` |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.

@@ -8,11 +8,13 @@ struct PhoneCalendar: PhoneAnswering {
     func answer(_ question: Reply.Step) async -> PhoneAnswer {
         let calendar = Calendar.current
         guard let asked = CalendarQuestion(arguments: question.arguments, today: .now, calendar: calendar) else {
+            // not shown: words for the model
             return .wrongQuestion("first_day is a date, as 2026-12-15, and days a whole number from 1 to 31.")
         }
         let store = EKEventStore()
         let mayEvents = (try? await store.requestFullAccessToEvents()) ?? false
         let mayReminders = (try? await store.requestFullAccessToReminders()) ?? false
+        // not shown: words for the model
         guard mayEvents || mayReminders else { return .notAllowed(to: "their calendar and reminders") }
         let events = mayEvents ? Self.events(asked, in: store) : []
         let reminders = mayReminders ? await Self.reminders(asked, in: store, calendar: calendar) : []

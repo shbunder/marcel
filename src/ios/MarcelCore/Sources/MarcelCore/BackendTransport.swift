@@ -386,6 +386,7 @@ public struct BackendTransport: ConversationServer {
         do { token = try tokens.appToken() } catch { throw TransportError.tokenUnreadable }
         guard let token else { throw TransportError.signedOut }
         var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.quietLimit)
+        request.sayLanguage()
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return request
