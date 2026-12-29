@@ -123,32 +123,49 @@ final class SideSheetTests: XCTestCase {
             ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
         }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
-        window.rootViewController = UIHostingController(rootView: SheetHost(sides: sides))
+        let shown = SheetPath()
+        window.rootViewController = UIHostingController(rootView: SheetHost(sides: sides, shown: shown))
         window.makeKeyAndVisible()
         await settle()
 
         try await tap("New side chat")
 
-        XCTAssertNotNil(element("Back to side chats"), "the side chat did not open: \(labels())")
-        XCTAssertNotNil(element("Delete side chat"))
-        try await tap("Back to side chats")
+        // In the test runner iOS's bar gives its buttons no names: the side chat is known by its title in the bar.
+        XCTAssertEqual(barTitles(), ["New side chat"], "the side chat did not open")
+        // What its back button does (in the runner iOS's bar does not act on a tap; the journeys tap it).
+        shown.path = []
+        for _ in 0..<5 { await settle() }
+        XCTAssertEqual(barTitles(), ["Side chats"], "not back on the list")
         XCTAssertNotNil(element("New side chat"), "not back on the list: \(labels())")
     }
 }
 
 extension SideSheetTests {
-    /// The header of the list and of a side chat: what stands at the left and what stands at the right are as far from
-    /// their edge, inside the sheet's rounded corners, and on one line (the owner, question 62).
-    private func assertHeaderFitsTheCorners(left: String, right: String, file: StaticString = #filePath,
-                                            line: UInt = #line) throws {
-        let elements = VoiceOverTree.elements(in: window)
-        let leading = try XCTUnwrap(elements.first { $0.label == left }, "\(elements)").object.accessibilityFrame
-        let trailing = try XCTUnwrap(elements.first { $0.label == right }, "\(elements)").object.accessibilityFrame
-        let width = window.bounds.width
-        XCTAssertEqual(leading.minX, width - trailing.maxX, accuracy: 0.5, "not as far from both edges", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(leading.minX, SheetHeader.inset - 0.5, "inside the rounded corner", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(leading.minY, SheetHeader.top - 0.5, "under the rounded corner", file: file, line: line)
-        XCTAssertEqual(leading.midY, trailing.midY, accuracy: 0.5, "not on one line", file: file, line: line)
+    // The top of the list and of a side chat is iOS's own navigation bar, which draws a sheet's top as Apple's rule
+    // has it: its buttons round and sharing the centre of the sheet's rounded corners, the title in the middle
+    // (design/sheets; the owner, question 66). The test runner draws no sheet, and its bar is laid out for a whole
+    // screen instead: that the circles follow the corners, the side chats journeys measure in the running app.
+
+    private func barViews() -> [UIView] {
+        func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+        return all(window).filter { $0 is UINavigationBar && !$0.isHidden }.flatMap(all)
+    }
+
+    /// The titles iOS's navigation bars show now.
+    func barTitles() -> [String] {
+        barViews().compactMap { ($0 as? UILabel)?.text }.filter { !$0.isEmpty }
+    }
+
+    /// The title iOS's navigation bar shows over the sheet, and whether it stands in the middle.
+    private func assertTitleInTheMiddleOfIOSsBar(_ title: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
+        let views = all(window)
+        let bar = try XCTUnwrap(views.first { $0 is UINavigationBar }, "no navigation bar", file: file, line: line)
+        let label = try XCTUnwrap(all(bar).compactMap { $0 as? UILabel }.first { $0.text == title },
+                                  "the bar does not show \(title)", file: file, line: line)
+        let frame = label.convert(label.bounds, to: window)
+        XCTAssertEqual(frame.midX, window.bounds.midX, accuracy: 1, "\(title) is not in the middle: \(frame)",
+                       file: file, line: line)
     }
 
     private func showSheet(_ open: SideChat? = nil, size: DynamicTypeSize = .large) async {
@@ -162,32 +179,39 @@ extension SideSheetTests {
         await settle()
     }
 
-    func testTheListsTitleAndCloseStandAlikeInTheCorners() async throws {
+    func testTheListsTitleStandsInTheMiddleOfIOSsOwnBar() async throws {
         for size in [DynamicTypeSize.large, .accessibility5] {
             await showSheet(size: size)
-            try assertHeaderFitsTheCorners(left: "Side chats", right: "Back to the conversation")
+            try assertTitleInTheMiddleOfIOSsBar("Side chats")
         }
     }
 
-    func testASideChatsBackAndBinStandAlikeInTheCorners() async throws {
+    func testASideChatsNameStandsInTheMiddleOfIOSsOwnBar() async throws {
         for size in [DynamicTypeSize.large, .accessibility5] {
             await showSheet(SideChat(id: "a", title: "Plan the week"), size: size)
-            try assertHeaderFitsTheCorners(left: "Back to side chats", right: "Delete side chat")
+            try assertTitleInTheMiddleOfIOSsBar("Plan the week")
         }
     }
+}
+
+/// Which side chat the sheet shows, for a test to change as the back button does.
+@Observable @MainActor private final class SheetPath {
+    var path: [SideChat]
+    init(_ path: [SideChat] = []) { self.path = path }
 }
 
 /// The side chats sheet's content with a place of its own, as the sheet holds it.
 private struct SheetHost: View {
     var sides: SideChatsModel
-    @State private var path: [SideChat]
+    @State private var shown: SheetPath
 
-    init(sides: SideChatsModel, start: [SideChat] = []) {
+    init(sides: SideChatsModel, start: [SideChat] = [], shown: SheetPath? = nil) {
         self.sides = sides
-        _path = State(initialValue: start)
+        _shown = State(initialValue: shown ?? SheetPath(start))
     }
 
     var body: some View {
-        SideChatsSheet(sides: sides, path: $path) {}
+        @Bindable var shown = shown
+        SideChatsSheet(sides: sides, path: $shown.path) {}
     }
 }

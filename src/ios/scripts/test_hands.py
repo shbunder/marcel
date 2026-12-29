@@ -432,6 +432,20 @@ class Tap(OwnSimulator):
         hands_on(phone, "tap", field)
         self.assertEqual(phone.actions(), [["axe", "tap", "-x", "201", "-y", "802", "--udid", UDID]])
 
+    def test_finds_the_frame_of_the_sheet_in_front(self):
+        # The sheet is what follows the last "dismiss popup" beside it; what lies under it has none.
+        tree = [node("Application", "Marcel", children=[
+            node("Group", children=[node("Group", "dismiss popup"), node("Group", frame=(0, 0, 402, 874))]),
+            node("Group", children=[node("Group", "dismiss popup"),
+                                    node("Group", frame=(8, 150, 386, 716), children=[node("Button", "Close")])]),
+        ])]
+        self.assertEqual(hands.sheet(tree), {"x": 8, "y": 150, "width": 386, "height": 716})
+        self.assertIsNone(hands.sheet([node("Application", "Marcel", children=[node("Button", "Close")])]))
+
+    def test_keeps_where_an_element_starts_and_how_big_it_is(self):
+        [close] = hands.flatten([node("Button", "Close", frame=(340.5, 169, 34.5, 35))])
+        self.assertEqual((close.left, close.top, close.width, close.height), (340.5, 169, 34.5, 35))
+
     def test_takes_the_last_of_two_with_the_same_name_which_is_in_front(self):
         # With the keyboard up, iOS lists no "dismiss popup": the sheet's elements come after what lies under it.
         under_a_sheet = [node("Application", "Marcel", children=[

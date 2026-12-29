@@ -13,42 +13,27 @@ struct SideChatSheet: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: PixelMetrics.steps(2)) {
-                Button(action: back) {
-                    // At the left edge of its tap area, as the bin is at the right edge of its own.
-                    Image(systemName: "chevron.backward")
-                        .font(.title3.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back to side chats")
-                Text(chat.title ?? "New side chat")
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                // The bin deletes it; "Undo" is offered on the list the sheet goes back to (SIDE-1b).
-                Button {
-                    Task { await sides.delete(chat) }
-                    back()
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.title3)
-                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Delete side chat")
-            }
-            .foregroundStyle(Neutral.text(scheme).color)
-            // Inside the sheet's rounded corners, the same at both ends (the owner, question 62).
-            .padding(.horizontal, SheetHeader.inset)
-            .padding(.top, SheetHeader.top)
-
+        // A navigation stack that never pushes, for its bar: back and the bin in circles that follow the sheet's rounded
+        // corners, the name in the middle (design/sheets; the owner, question 66).
+        NavigationStack {
             ConversationView(model: model, typing: $typing, attaches: false, answers: SideAnswers(state: { sides.sendState(of: $0, in: chat) }, send: { row in
                 Task { await sides.sendAnswer(row, from: chat) }
             }))
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .navigationTitle(chat.title ?? "New side chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Back to side chats", systemImage: "chevron.backward", action: back)
+                }
+                // The bin deletes it; "Undo" is offered on the list the sheet goes back to (SIDE-1b).
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Delete side chat", systemImage: "trash") {
+                        Task { await sides.delete(chat) }
+                        back()
+                    }
+                }
+            }
         }
         .background(Neutral.background(scheme).color.ignoresSafeArea())
         .task { await model.reload() }

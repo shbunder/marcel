@@ -13,28 +13,31 @@ struct SideChatsList: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Side chats")
-                    .font(.headline)
-                    .foregroundStyle(Neutral.text(scheme).color)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Button(action: close) {
-                    // The cross at the right edge of its tap area, as far in as the title is on the left.
-                    Image(systemName: "xmark")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Neutral.text(scheme).color)
-                        .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget,
-                               alignment: .trailing)
-                        .contentShape(Rectangle())
+        // A navigation stack that never pushes, for its bar: the title in the middle and the close button in a circle that
+        // follows the sheet's rounded corner, as iOS draws them (design/sheets; the owner, question 66). A side chat is
+        // shown instead of the list, not pushed onto it: pushing kept iOS laying it out for ever (SIDE-1b).
+        NavigationStack {
+            content
+                .navigationTitle("Side chats")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { closeButton }
                 }
-                .buttonStyle(.plain)
+        }
+    }
+
+    /// The system's own close button where there is one (iOS 26 on), a cross before it.
+    @ViewBuilder private var closeButton: some View {
+        if #available(iOS 26.0, *) {
+            Button(role: .close, action: close)
                 .accessibilityLabel("Back to the conversation")
-            }
-            // Inside the sheet's rounded corners, the same at both ends (the owner, question 62).
-            .padding(.horizontal, SheetHeader.inset)
-            .padding(.top, SheetHeader.top)
+        } else {
+            Button("Back to the conversation", systemImage: "xmark", action: close)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 Task { if let chat = await sides.start() { open(chat) } }
             } label: {

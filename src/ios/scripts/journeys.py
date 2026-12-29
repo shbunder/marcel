@@ -560,6 +560,56 @@ class Tester:
         if hands.says(elements, words) is not None:
             raise Failed(f'"{words}" is on screen and should not be.\n{self.on_screen()}')
 
+    def round_in_the_corners(self, title: str, left: Optional[str] = None, right: Optional[str] = None,
+                             timeout: float = 10.0) -> None:
+        """The sheet in front has its buttons round in its top corners, each sharing the corner's centre (as far from
+        the sheet's top as from its side), and its title in the middle (Apple's concentric rule, design/sheets; the
+        owner, question 66). Looked at again until `timeout`: a sheet coming up is still moving."""
+        deadline = time.monotonic() + timeout
+        while True:
+            problems = self._corner_problems(title, left, right)
+            if not problems or time.monotonic() >= deadline:
+                break
+            self.phone.sleep(0.5)
+        if problems:
+            raise Failed("The sheet's top is not as iOS draws it: " + "; ".join(problems) + f"\n{self.on_screen()}")
+
+    def _corner_problems(self, title: str, left: Optional[str], right: Optional[str]) -> list[str]:
+        tree = self.phone.tree()
+        frame = hands.sheet(tree)
+        if frame is None:
+            return ["there is no sheet"]
+        elements = hands.in_front(hands.flatten(tree))
+        problems = []
+        named = {}
+        # The title by its heading: a side chat's name can be what the member said in it too.
+        named[title] = next((e for e in elements if e.kind == "Heading" and e.called(title)), None)
+        for name in (title, left, right):
+            if name is not None:
+                if name != title:
+                    named[name] = hands.by_name(elements, name)
+                if named[name] is None:
+                    problems.append(f'no "{name}" on the sheet')
+        if problems:
+            return problems
+        middle = frame["x"] + frame["width"] / 2
+        heading = named[title]
+        if abs(heading.left + heading.width / 2 - middle) > 1:
+            problems.append(f'"{title}" is not in the middle')
+        for name, side in ((left, "left"), (right, "right")):
+            if name is None:
+                continue
+            button = named[name]
+            if abs(button.width - button.height) > 1:
+                problems.append(f'"{name}" is not round: {button.width:g} by {button.height:g}')
+            from_side = button.left - frame["x"] if side == "left" else frame["x"] + frame["width"] - button.left - button.width
+            from_top = button.top - frame["y"]
+            if abs(from_side - from_top) > 1:
+                problems.append(f'"{name}" is {from_top:g} from the top and {from_side:g} from the {side}')
+            if abs(button.top + button.height / 2 - (heading.top + heading.height / 2)) > 1:
+                problems.append(f'"{name}" is not on the line of "{title}"')
+        return problems
+
     def gone(self, words: str, timeout: float = 10.0) -> None:
         """Waits until the words are no longer on screen."""
         there = self.look_for(lambda elements: None if hands.says(elements, words) else NOTHING, timeout)
@@ -829,7 +879,11 @@ def side_chats(t: Tester) -> None:
     # The bar under the message box: Side chats is the list, and a new side chat opens as a sheet over the conversation.
     t.tap("Side chats")
     t.see("No side chats yet")
+    # Its top as iOS draws a sheet's: the close button round in the corner, sharing the corner's centre, and the title
+    # in the middle (design/sheets). A side chat's back and bin the same.
+    t.round_in_the_corners("Side chats", right="Back to the conversation")
     t.tap("New side chat")
+    t.round_in_the_corners("New side chat", left="Back to side chats", right="Delete side chat")
     t.send("Side note")
     # The answer may ask the phone for its location and calendar; iOS asks the member first, and the member says no.
     for _ in range(3):
@@ -897,8 +951,10 @@ def side_chats(t: Tester) -> None:
     try:
         t.tap("Side chats")
         t.see("New side chat")
+        t.round_in_the_corners("Side chats", right="Back to the conversation")
         t.tap("Side note")
         t.see("Heard 1. Last: Side note")
+        t.round_in_the_corners("Side note", left="Back to side chats", right="Delete side chat")
         t.tap("Back to side chats")
         t.tap("Back to the conversation")
         t.see("Heard 1. Last: Think about Saturday")

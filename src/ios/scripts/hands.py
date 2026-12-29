@@ -64,6 +64,9 @@ class Element:
     top of the screen. For a key, that is the top of the keyboard."""
     size: str = ""
     """"0 by 0" for an element with no size: a tap cannot reach it. Empty for one with a size."""
+    left: float = 0.0
+    width: float = 0.0
+    height: float = 0.0
 
     def __str__(self) -> str:
         line = self.kind
@@ -114,7 +117,7 @@ def flatten(tree: list) -> list[Element]:
             y = int(frame["y"] + frame["height"] / 2)
             size = f"{frame['width']:g} by {frame['height']:g}" if not (frame["width"] and frame["height"]) else ""
             found.append(Element(node["type"], label, value, x, y, frame["y"], frame["y"] if block is None else block,
-                                 size))
+                                 size, frame["x"], frame["width"], frame["height"]))
         for child in node.get("children") or []:
             visit(child, block)
 
@@ -195,6 +198,22 @@ class Phone:
 
 SHEET_STARTS = "dismiss popup"
 """What iOS puts in front of a sheet. AXe lists what lies under the sheet too; VoiceOver reads only what comes after it."""
+
+
+def sheet(tree: list) -> Optional[dict]:
+    """Where the sheet in front stands: the frame of what follows the last "dismiss popup" beside it. None without a
+    sheet."""
+    found: Optional[dict] = None
+
+    def visit(nodes: list) -> None:
+        nonlocal found
+        for at, node in enumerate(nodes):
+            if said(node, "AXLabel") == SHEET_STARTS and at + 1 < len(nodes):
+                found = nodes[at + 1]["frame"]
+            visit(node.get("children") or [])
+
+    visit(tree)
+    return found
 
 
 def in_front(elements: list[Element]) -> list[Element]:

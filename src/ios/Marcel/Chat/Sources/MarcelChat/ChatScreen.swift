@@ -122,7 +122,7 @@ public struct ChatScreen: View {
         if let sides {
             SideChatsSheet(sides: sides, path: $sidePath) { showsSides = false }
                 .presentationDetents([.height(sidesHeight)])
-                .presentationDragIndicator(.hidden)
+                .presentationDragIndicator(.visible)
                 .memberAvatar(avatar)
                 .onOpenURL(perform: openedFromWidget)
         }
