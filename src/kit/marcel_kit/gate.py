@@ -462,10 +462,10 @@ class Gate:
 
 def _tunnel(target: bytes) -> _Way:
     """Where a tunnel is asked to. One to the port for pages that are not secure is for a socket."""
-    url = _web_address(b'//' + target, scheme='')
-    if url.port is None:
+    host, port, _ = _web_address(b'//' + target, scheme='')
+    if port is None:
         raise NotOpenedError(_ONLY_WEB)
-    return _Way('https' if url.port == _USUAL['https'] else 'http', url.hostname or '', url.port)
+    return _Way('https' if port == _USUAL['https'] else 'http', host, port)
 
 
 def _wanted(target: bytes, inside: _Way | None) -> tuple[_Way, str]:
@@ -474,13 +474,13 @@ def _wanted(target: bytes, inside: _Way | None) -> tuple[_Way, str]:
         if not target.startswith(b'/'):
             raise NotOpenedError(_ONLY_WEB)
         return inside, target.decode()
-    url = _web_address(target, scheme='http')
+    host, port, url = _web_address(target, scheme='http')
     path = (url.path or '/') + (f'?{url.query}' if url.query else '')
-    return _Way('http', url.hostname or '', url.port or _USUAL['http']), path
+    return _Way('http', host, port or _USUAL['http']), path
 
 
-def _web_address(target: bytes, *, scheme: str) -> SplitResult:
-    """A web address, on a usual port or with none named."""
+def _web_address(target: bytes, *, scheme: str) -> tuple[str, int | None, SplitResult]:
+    """The host and port of a web address. The port is a usual one, or None when it names none."""
     try:
         url = urlsplit(target.decode())
         host, port = url.hostname, url.port
@@ -488,15 +488,14 @@ def _web_address(target: bytes, *, scheme: str) -> SplitResult:
         raise NotOpenedError(_ONLY_WEB) from None
     if not host or port not in (None, *_USUAL.values()) or url.scheme != scheme:
         raise NotOpenedError(_ONLY_WEB)
-    return url
+    return host, port, url
 
 
 async def _hold(line: _Line, headers: Mapping[str, str]) -> None:
     """Say that it was not sent. A page that would open with it stays as it is: `204` opens nothing."""
     if headers.get('sec-fetch-mode') == 'navigate' or 'upgrade-insecure-requests' in headers:
-        await line.says(
-            h11.Response(status_code=204, headers=[(REFUSED, 'held'), ('Connection', 'close')]), h11.EndOfMessage()
-        )
+        # It has no body, so its end says nothing.
+        await line.says(h11.Response(status_code=204, headers=[(REFUSED, 'held'), ('Connection', 'close')]))
     else:
         await _refuse(line, 403, 'Not sent.', 'held')
 

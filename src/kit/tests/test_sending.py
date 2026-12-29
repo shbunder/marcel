@@ -80,6 +80,23 @@ def test_what_is_no_text_cannot_be_shown(kind: str) -> None:
     assert not of(kind, body).holds_a_password()
 
 
+def test_an_escaped_sign_that_is_no_text_cannot_be_shown() -> None:
+    assert of(FORM, b'a=%FF').shown() is None
+
+
+def test_a_part_without_a_name_and_parts_within_a_part_are_shown_too() -> None:
+    nameless = b'--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n'
+    within = (
+        b'--b\r\nContent-Disposition: form-data; name="more"\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n'
+        b'--c\r\n\r\nhidden\r\n--c--\r\n'
+    )
+    kind = 'multipart/form-data; boundary=b'
+
+    assert of(kind, nameless + b'--b--\r\n').fields() == [('', 'hello')]
+    # Browsers do not send these. Nobody can say yes to what was not shown.
+    assert of(kind, within + b'--b--\r\n').shown() is None
+
+
 def test_what_is_not_whole_cannot_be_shown() -> None:
     assert Sending('POST', HERE, '', b'a', whole=False).shown() is None
 

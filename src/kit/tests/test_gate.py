@@ -336,8 +336,10 @@ async def test_a_sending_is_held_back_and_kept_for_the_service() -> None:
         again, _ = await gate.orders.held()
 
     for answer in (plain, secure):
-        assert answer.startswith(b'HTTP/1.1 403 ')
-        assert b'\r\nMarcel-Gate: held\r\n' in answer and answer.endswith(b'\r\n\r\nNot sent.')
+        assert answer == (
+            b'HTTP/1.1 403 \r\nMarcel-Gate: held\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 9\r\n'
+            b'Connection: close\r\n\r\nNot sent.'
+        )
     assert held == [
         Sending('POST', 'http://shop.test/in?a=b', FORM, b'who=anna'),
         Sending('POST', 'https://shop.test/in', FORM, b'who=anna'),
@@ -351,7 +353,7 @@ async def test_a_page_that_would_open_with_a_sending_stays_as_it_is(says: str) -
     async with standing() as gate:
         answer = await gate.send(post('http://shop.test/in', b'a', says))
 
-    assert answer.startswith(b'HTTP/1.1 204 ') and b'\r\nMarcel-Gate: held\r\n' in answer
+    assert answer == b'HTTP/1.1 204 \r\nMarcel-Gate: held\r\nConnection: close\r\n\r\n'
 
 
 @pytest.mark.parametrize(

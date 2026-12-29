@@ -168,17 +168,21 @@ def _short(value: str) -> str:
     return f"{value[:20]}… ({len(value)} characters of the page's own code)"
 
 
-def _parts(kind: str, body: bytes) -> list[tuple[str, str]]:
+def _parts(kind: str, body: bytes) -> list[tuple[str, str]] | None:
+    """The parts of a form. None when one of them has parts of its own, which no browser sends."""
     message = message_from_bytes(f'Content-Type: {kind}\r\n\r\n'.encode() + body)
-    parts = message.get_payload()
+    parts: Any = message.get_payload()
     if not isinstance(parts, list):
         return [('', body.decode())]
+    if any(part.is_multipart() for part in parts):
+        return None
     return [_part(part) for part in parts]
 
 
 def _part(part: Any) -> tuple[str, str]:
-    name = str(part.get_param('name', '', 'content-disposition'))
-    content = part.get_payload(decode=True) or b''
+    # Capitals make no difference in either, so that bug changes nothing (MAR-357).
+    name = str(part.get_param('name', '', 'content-disposition'))  # pragma: no mutate
+    content = part.get_payload(decode=True)
     return name, content.decode()
 
 
