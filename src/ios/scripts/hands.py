@@ -64,6 +64,9 @@ class Element:
     top of the screen. For a key, that is the top of the keyboard."""
     size: str = ""
     """"0 by 0" for an element with no size: a tap cannot reach it. Empty for one with a size."""
+    left: float = 0.0
+    width: float = 0.0
+    height: float = 0.0
 
     def __str__(self) -> str:
         line = self.kind
@@ -114,7 +117,7 @@ def flatten(tree: list) -> list[Element]:
             y = int(frame["y"] + frame["height"] / 2)
             size = f"{frame['width']:g} by {frame['height']:g}" if not (frame["width"] and frame["height"]) else ""
             found.append(Element(node["type"], label, value, x, y, frame["y"], frame["y"] if block is None else block,
-                                 size))
+                                 size, frame["x"], frame["width"], frame["height"]))
         for child in node.get("children") or []:
             visit(child, block)
 
@@ -193,11 +196,41 @@ class Phone:
             waited += LOOK_EVERY
 
 
+SHEET_STARTS = "dismiss popup"
+"""What iOS puts in front of a sheet. AXe lists what lies under the sheet too; VoiceOver reads only what comes after it."""
+
+
+def sheet(tree: list) -> Optional[dict]:
+    """Where the sheet in front stands: the frame of what follows the last "dismiss popup" beside it. None without a
+    sheet."""
+    found: Optional[dict] = None
+
+    def visit(nodes: list) -> None:
+        nonlocal found
+        for at, node in enumerate(nodes):
+            if said(node, "AXLabel") == SHEET_STARTS and at + 1 < len(nodes):
+                found = nodes[at + 1]["frame"]
+            visit(node.get("children") or [])
+
+    visit(tree)
+    return found
+
+
+def in_front(elements: list[Element]) -> list[Element]:
+    """What VoiceOver can reach: with a sheet up, only what is on it."""
+    starts = [at for at, element in enumerate(elements) if element.kind == "Group" and element.label == SHEET_STARTS]
+    return elements[starts[-1] + 1:] if starts else elements
+
+
 def by_name(elements: list[Element], words: str) -> Optional[Element]:
-    """The element called exactly this, or else the one element whose label or value contains it."""
+    """The element called exactly this (the last one, which is in front), or else the one element whose label or value
+    contains it. With a sheet up, only what is on the sheet, as VoiceOver reads it."""
+    elements = in_front(elements)
     exact = [element for element in elements if element.called(words)]
     if exact:
-        return exact[0]
+        # The last of two with the same name: a sheet is listed after what it covers, also when the keyboard is up and
+        # iOS lists no "dismiss popup".
+        return exact[-1]
     containing = [element for element in elements if element.says(words)]
     return containing[0] if len(containing) == 1 else None
 

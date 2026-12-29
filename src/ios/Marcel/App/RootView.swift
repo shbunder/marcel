@@ -31,7 +31,9 @@ struct RootView: View {
                                                       openNotifications: Notifications.openSettings))
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
-                                                assistant: start.assistant, disconnecting: start.disconnecting))
+                                                assistant: start.assistant, sideChats: start.sideChats,
+                                                sideTransport: start.sideTransport, sideUnsent: start.sideUnsent,
+                                                disconnecting: start.disconnecting))
     }
 
     var body: some View {
@@ -56,6 +58,7 @@ struct RootView: View {
             } else {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
                            yours: member.yours, settings: settings, showsYourMarcel: start.showsYourMarcel,
+                           sides: member.sides,
                            disconnect: { Task { await phone.disconnect() } })
                     .task { takeShared() }
                     .task { await begin(member) }

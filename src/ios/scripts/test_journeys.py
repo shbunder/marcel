@@ -202,6 +202,24 @@ class Seeing(Steps):
                 tester.see_once_above("Think", "Heard 2.")
             self.assertIn(why, str(failed.exception))
 
+    def test_buttons_in_the_sheets_corners_share_their_centre_and_the_title_stands_in_the_middle(self):
+        def sheet(back, title, close):
+            return screen(node("Group", "dismiss popup"), node("Group", frame=(8, 150, 386, 716), children=[
+                node("Button", "Back", frame=back), node("Heading", title[0], frame=title[1]),
+                node("Button", "Close", frame=close)]))
+        right = sheet((27, 169, 35, 35), ("Side chats", (161, 176, 80, 20)), (340, 169, 35, 35))
+        _, tester = self.phone_and_tester(right)
+        tester.round_in_the_corners("Side chats", left="Back", right="Close")
+        for wrong, why in (
+            (sheet((27, 169, 35, 35), ("Side chats", (40, 176, 80, 20)), (340, 169, 35, 35)), "not in the middle"),
+            (sheet((27, 180, 35, 35), ("Side chats", (161, 176, 80, 20)), (340, 169, 35, 35)), '"Back" is 30 from'),
+            (sheet((27, 169, 35, 35), ("Side chats", (161, 176, 80, 20)), (344, 169, 35, 44)), '"Close" is not round'),
+        ):
+            _, tester = self.phone_and_tester(wrong)
+            with self.assertRaises(journeys.Failed) as failed:
+                tester.round_in_the_corners("Side chats", left="Back", right="Close", timeout=0)
+            self.assertIn(why, str(failed.exception))
+
     def test_scrolls_up_until_the_words_are_below_the_avatar(self):
         behind_the_avatar = screen(text("You said: Note number 1", y=100))
         in_sight = screen(text("You said: Note number 1", y=300))
@@ -843,10 +861,10 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheTwenty(unittest.TestCase):
-    def test_are_twenty_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 20)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 20)
+class TheTwentyTwo(unittest.TestCase):
+    def test_are_twenty_two_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 22)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 22)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

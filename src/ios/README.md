@@ -108,6 +108,17 @@ Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this 
 
 ## The screens
 
+**The bar and side chats (BAR-1, SIDE-1b).** Under the message box, two icons: Conversation, and Side chats. The one
+you are in has a pill behind it. Side chats opens the list of your side chats as a sheet over the conversation, which
+stays as it was underneath; the avatar stays in view above the sheet, and "Back to the conversation" (or a drag down)
+closes it. "New side chat" starts one; a side chat opens in the same sheet, with its own back button to the list and a
+bin. The bin deletes it at once with "Undo" for 5 seconds; only then is the backend asked. "Send this to the
+conversation" under an answer puts it in the conversation once, as "From your side chat · <title>", which opens that side
+chat when tapped, and nothing once it is deleted. Pulling up past the end of the conversation opens the list too, unless
+a reply or older messages are still coming in. A downward drag, or a tap on a message's text, puts the keyboard away, and
+the bar comes back; the bar is gone while the keyboard is up. A link or a button still does what it does. Each side chat
+keeps its own unsent messages on the phone; disconnecting forgets them all.
+
 **Welcome.** The first start shows "Scan the code", "Paste" and "Type the link". The first opens the camera. "Paste" is
 the system's paste button (MAR-209): one tap pairs at once with what is copied, without iOS asking "Allow Paste?" first,
 and a link inside a copied message is found among its words. iOS greys it out while nothing is copied. "Type the link"
