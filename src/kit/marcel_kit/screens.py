@@ -25,10 +25,14 @@ Anything else is `{"error": "<what is wrong>"}`: 401 without a note or token the
 that does not fit, 500 when the service's key cannot open the member's kept sign-ins (the file's
 path goes to the server's log alone). No answer ever holds a value the member gave in a sign-in
 or as a secret entry: no secret ever comes back.
+
+The words come in the language of the request's `Accept-Language`, English or Dutch: the kit's own
+sentences, and the family's where they gave `Words` (words.py). A plain text of theirs, and the
+outside's reason, stand as they are.
 """
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from starlette.requests import Request
@@ -53,10 +57,17 @@ from marcel_kit.connections import (
 from marcel_kit.declare import Connector, Service
 from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Entries, Form, SignInRefused
+from marcel_kit.words import Words, in_both, in_language, wanted
 
 Handler = Callable[[Request, Caller], Awaitable[dict[str, Any]]]
-WHO = 'who is calling? Send a signed note from marcel-agent or a personal token'
-NOT_AN_OBJECT = 'the body must be a JSON object'
+WHO = Words(
+    en='who is calling? Send a signed note from marcel-agent or a personal token',
+    nl='wie vraagt dit? Stuur een ondertekend briefje van marcel-agent of een persoonlijk token',
+)
+NOT_AN_OBJECT = Words(en='the body must be a JSON object', nl='de inhoud moet een JSON-object zijn')
+NO_FORGET = Words(en='forget must be true or false', nl='forget moet true of false zijn')
+THE_KEY_CHANGED = in_both('The service {changed}', 'De dienst {changed}', changed=KEY_CHANGED)
+ACCEPT_LANGUAGE = 'accept-language'
 AUTHORIZATION = 'authorization'
 BEARER = re.compile(r'bearer (\S+)', re.IGNORECASE)
 POST = ['POST']
@@ -66,41 +77,43 @@ def routes(service: Service, door: Door, keep: Keep | None) -> list[Route]:
     connectors = {connector.id: connector for connector in service.connectors}
 
     def connector_of(request: Request) -> Connector:
-        wanted = request.path_params['id']
-        if wanted not in connectors:
-            raise NotAccepted(404, f'there is no connection {wanted!r}')
-        return connectors[wanted]
+        asked = request.path_params['id']
+        if asked not in connectors:
+            none = in_both('there is no connection {id!r}', 'er is geen verbinding {id!r}', id=asked)
+            raise NotAccepted(404, none)
+        return connectors[asked]
 
-    async def listing(_: Request, caller: Caller) -> dict[str, Any]:
-        return {'connections': [shown(connector, caller, keep) for connector in service.connectors]}
+    async def listing(request: Request, caller: Caller) -> dict[str, Any]:
+        languages = _languages(request)
+        return {'connections': [shown(connector, caller, keep, languages) for connector in service.connectors]}
 
     async def signing_in(request: Request, caller: Caller) -> dict[str, Any]:
         connector = connector_of(request)
         await sign_in(connector, caller, keep, (await _body(request)).get('values'))
-        return {'connection': shown(connector, caller, keep)}
+        return {'connection': shown(connector, caller, keep, _languages(request))}
 
     async def switching_off(request: Request, caller: Caller) -> dict[str, Any]:
         connector = connector_of(request)
         forget = (await _body(request)).get('forget', False)
         if not isinstance(forget, bool):
-            raise NotAccepted(400, 'forget must be true or false')
+            raise NotAccepted(400, NO_FORGET)
         await switch_off(connector, caller, keep, forget)
-        return {'connection': shown(connector, caller, keep)}
+        return {'connection': shown(connector, caller, keep, _languages(request))}
 
     async def adding(request: Request, caller: Caller) -> dict[str, Any]:
         connector = connector_of(request)
         await add_entry(connector, caller, keep, request.path_params['list'], await _body(request))
-        return {'connection': shown(connector, caller, keep)}
+        return {'connection': shown(connector, caller, keep, _languages(request))}
 
     async def renaming(request: Request, caller: Caller) -> dict[str, Any]:
         connector, params = connector_of(request), request.path_params
         rename_entry(connector, caller, keep, params['list'], params['entry'], (await _body(request)).get('name'))
-        return {'connection': shown(connector, caller, keep)}
+        return {'connection': shown(connector, caller, keep, _languages(request))}
 
     async def removing(request: Request, caller: Caller) -> dict[str, Any]:
         connector, params = connector_of(request), request.path_params
         remove_entry(connector, caller, keep, params['list'], params['entry'])
-        return {'connection': shown(connector, caller, keep)}
+        return {'connection': shown(connector, caller, keep, _languages(request))}
 
     entries = '/connections/{id}/lists/{list}/entries'
     return [
@@ -117,23 +130,29 @@ def _answered(handle: Handler, door: Door, keep: Keep | None) -> Callable[[Reque
     """Let in only a caller the door accepts, write down that the service met them, and answer in JSON."""
 
     async def endpoint(request: Request) -> JSONResponse:
+        languages = _languages(request)
         tokens = [found[1] for header in request.headers.getlist(AUTHORIZATION) if (found := BEARER.fullmatch(header))]
         access = await door.verify_token(tokens[0]) if tokens else None
         if access is None:
-            return JSONResponse({'error': WHO}, status_code=401)
+            return JSONResponse({'error': WHO.pick(languages)}, status_code=401)
         caller = Caller(access.claims['sub'], access.claims['role'])
         try:
             meet(caller, keep)
             return JSONResponse(await handle(request, caller))
         except NotAccepted as no:
-            return JSONResponse({'error': str(no)}, status_code=no.status)
+            return JSONResponse({'error': no.said.pick(languages)}, status_code=no.status)
         except SignInRefused as refused:
             return JSONResponse({'refused': str(refused)}, status_code=422)
         except KeyChangedError as error:
             key_changed(error)
-            return JSONResponse({'error': f'The service {KEY_CHANGED}'}, status_code=500)
+            return JSONResponse({'error': THE_KEY_CHANGED.pick(languages)}, status_code=500)
 
     return endpoint
+
+
+def _languages(request: Request) -> list[str]:
+    """The languages the member reads, as the request says, the one wanted most first."""
+    return wanted(','.join(request.headers.getlist(ACCEPT_LANGUAGE)))
 
 
 async def _body(request: Request) -> dict[str, Any]:
@@ -146,30 +165,40 @@ async def _body(request: Request) -> dict[str, Any]:
     return body
 
 
-def shown(connector: Connector, caller: Caller, keep: Keep | None) -> dict[str, Any]:
-    """One connection as the app shows it to this member. Never a sign-in's values, nor a secret list's."""
+def shown(connector: Connector, caller: Caller, keep: Keep | None, languages: Sequence[str]) -> dict[str, Any]:
+    """One connection as the app shows it to this member, in their language.
+
+    Never a sign-in's values, nor a secret list's."""
     seen = look(connector, caller, keep)
+
+    def tools(kind: str) -> list[dict[str, str]]:
+        return [
+            {'tool': tool.name, 'summary': in_language(tool.summary, languages)}
+            for tool in connector.tools
+            if tool.kind == kind
+        ]
+
     return {
         'id': connector.id,
-        'name': connector.name,
-        'description': connector.description,
+        'name': in_language(connector.name, languages),
+        'description': in_language(connector.description, languages),
         'for': connector.for_,
         'icon': connector.icon,
         'state': seen.state,
         'stopped': seen.stopped,
-        'reads': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'reads'],
-        'writes': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'writes'],
-        'signIn': _sign_in(connector, caller),
-        'lists': [_list(listed, seen) for listed in connector.lists],
+        'reads': tools('reads'),
+        'writes': tools('writes'),
+        'signIn': _sign_in(connector, caller, languages),
+        'lists': [_list(listed, seen, languages) for listed in connector.lists],
     }
 
 
-def _list(listed: Entries, seen: Look) -> dict[str, Any]:
+def _list(listed: Entries, seen: Look, languages: Sequence[str]) -> dict[str, Any]:
     """One list as the app shows it: what it is for, and its entries, a secret value never."""
     value = {
-        'label': listed.value,
-        'help': listed.value_help,
-        'example': listed.example,
+        'label': in_language(listed.value, languages),
+        'help': in_language(listed.value_help, languages),
+        'example': in_language(listed.example, languages),
         'link': listed.link,
         'secret': listed.secret,
     }
@@ -179,23 +208,23 @@ def _list(listed: Entries, seen: Look) -> dict[str, Any]:
     ]
     return {
         'id': listed.id,
-        'label': listed.label,
-        'help': listed.help,
+        'label': in_language(listed.label, languages),
+        'help': in_language(listed.help, languages),
         'value': value,
         'entries': entries,
     }
 
 
-def _sign_in(connector: Connector, caller: Caller) -> dict[str, Any]:
+def _sign_in(connector: Connector, caller: Caller, languages: Sequence[str]) -> dict[str, Any]:
     form = connector.sign_in
     if not isinstance(form, Form):
         return {'kind': 'none' if form is None else 'oauth'}
     fields = [
         {
             'name': entry.name,
-            'label': entry.label,
-            'help': entry.help,
-            'example': entry.example,
+            'label': in_language(entry.label, languages),
+            'help': in_language(entry.help, languages),
+            'example': in_language(entry.example, languages),
             'link': entry.link,
             'secret': entry.secret,
             'per': entry.per,

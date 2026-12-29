@@ -94,7 +94,8 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | Connector | one-line description; `for_` is `everyone`, `adults`, `owner` or `children-with-permission`; at most one `main` connector; at most 10 tools |
 | Connector's `png` | a file that is there and is a PNG |
 | Tool name | `<connector>_<verb>`, unique in the service |
-| Summary | one line, at most 160 characters, starts with "I " |
+| Summary | one line, at most 160 characters, starts with "I " (in Dutch, "Ik ") |
+| `Words` | `en=`, `nl=` or both; the rules of the text hold for each language |
 | Docstring | not empty |
 | Answer | a `TypedDict` or a pydantic model |
 | `ask` | at most 200 characters; `{blanks}` name the tool's own arguments; `[optional parts]` in pairs, not nested |
@@ -102,6 +103,16 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | Starts loaded | at most one reading tool in the whole service |
 | Own source | only a reading tool |
 | `helper` | `tool` lowercase letters, digits and `_`, starts with a letter, not the name of another tool; a description and a `how`; `ends` one of the connector's reading tools |
+
+### Words in English and Dutch
+
+A text the connection screens show is a plain `str`, the same for every member, or `Words(en='Calendar', nl='Agenda')`.
+That goes for a connector's `name` and `description`, a field's `label`, `help` and `example`, a list's `label`,
+`help`, `value`, `value_help` and `example`, and a tool's `summary`. The screens show the language the request's
+`Accept-Language` header wants most; when `Words` has none of its languages, or there is no header, the first one given.
+
+Everything sent over MCP, which the AI reads, is in one language: the first one given, and the kit's own sentences in
+English. `ask`, `button`, docstrings and the reason of a `SignInRefused` are plain texts.
 
 ### Steps for a helper
 
@@ -448,6 +459,9 @@ server: [A nightly backup](../../docs/make-your-family-service.md#a-nightly-back
 Plain web requests with JSON, outside MCP. marcel-agent relays them from the app with its signed
 note for the member, and a member's own Claude can use their personal token. The member is always taken
 from the note or token. Without a valid one, the response is 401.
+
+The `Accept-Language` header picks the language of the kit's own sentences, English or Dutch (English when it asks for
+neither), and of the texts declared with `Words`.
 
 | Request | Body | Answer |
 |---|---|---|

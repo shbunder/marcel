@@ -42,6 +42,7 @@ from marcel_kit.connections import KEY_CHANGED, Look, folder, key_changed, look,
 from marcel_kit.declare import Connector, Declared, Picture
 from marcel_kit.kept import Keep, KeyChangedError
 from marcel_kit.signins import Form, SignInRefused
+from marcel_kit.words import Words
 
 
 def checked(connector: Connector, tool: Declared, keep: Keep | None) -> Callable[..., Any]:
@@ -116,7 +117,7 @@ def _stopped(connector: Connector, tool: Declared, keep: Keep | None, refused: S
     return _not_connected(connector, again, sentence(connector, caller, again))
 
 
-def _not_connected(connector: Connector, seen: Look, said: str) -> ToolResult:
+def _not_connected(connector: Connector, seen: Look, said: Words) -> ToolResult:
     connection = {'connection': connector.id, 'state': seen.state, 'stopped': seen.stopped}
     return ToolResult(f'{said} Nothing was done.', meta={'marcel/notConnected': connection}, is_error=True)
 

@@ -26,12 +26,15 @@ from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector
 from marcel_kit.kept import Folder, Keep, KeyChangedError
 from marcel_kit.signins import Entries, Entry, Field, Form, SignIn, run_declared
+from marcel_kit.words import Words, in_both
 
 _log = logging.getLogger('marcel_kit')
 
-KEY_CHANGED = (
-    "cannot read its kept sign-ins: the service's key changed. "
-    'The owner needs to set it back, or everyone signs in again.'
+KEY_CHANGED = Words(
+    en="cannot read its kept sign-ins: the service's key changed. "
+    'The owner needs to set it back, or everyone signs in again.',
+    nl='kan de bewaarde inloggegevens niet lezen: de sleutel van de dienst is veranderd. '
+    'De eigenaar moet de oude terugzetten, of iedereen logt opnieuw in.',
 )
 """Said after the connection's or the service's name. Never the file's path: the AI and the app read it."""
 
@@ -42,11 +45,13 @@ def key_changed(error: KeyChangedError) -> None:
 
 
 class NotAccepted(Exception):  # noqa: N818 -- it reads as the answer: not accepted
-    """A request from the app that cannot be done. `status` is the web answer's code."""
+    """A request from the app that cannot be done. `status` is the web answer's code, `said` why not,
+    for the member, in each language."""
 
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
+    def __init__(self, status: int, said: Words) -> None:
+        super().__init__(str(said))
         self.status = status
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -129,21 +134,36 @@ def fields_for(form: Form, caller: Caller) -> list[Field]:
     return [entry for entry in form.fields if entry.per == 'member' or caller.role == 'owner']
 
 
-def sentence(connector: Connector, caller: Caller, seen: Look) -> str:
-    """Why a connection that is not on cannot be used, in a sentence the AI can pass on."""
+def sentence(connector: Connector, caller: Caller, seen: Look) -> Words:
+    """Why a connection that is not on cannot be used, in a sentence the AI can pass on: it reads the English."""
+    who, name = caller.member, connector.name
     if seen.state == 'stopped':
         stopped = seen.stopped or {}
-        return (
-            f"{caller.member}'s sign-in to {connector.name} stopped working on {stopped['at'][:10]}: "
-            f'{stopped["reason"]}. They can sign in again in the Marcel app.'
+        return in_both(
+            "{who}'s sign-in to {name} stopped working on {day}: {reason}. They can sign in again in the Marcel app.",
+            'Het inloggen van {who} bij {name} werkt niet meer sinds {day}: {reason}. '
+            'Opnieuw inloggen kan in de Marcel-app.',
+            who=who,
+            name=name,
+            day=stopped['at'][:10],
+            reason=stopped['reason'],
         )
-    return {
-        'owner-only': f'{connector.name} is for the owner only.',
-        'not-for-children': f'{connector.name} is not for children.',
-        'waiting-for-owner': f'{connector.name} is not set up for the family yet. The owner switches it on first.',
-    }.get(
-        seen.state, f'{caller.member} has not connected {connector.name} yet. They can switch it on in the Marcel app.'
-    )
+    english, dutch = _WHY_NOT_ON.get(seen.state, _NOT_CONNECTED_YET)
+    return in_both(english, dutch, who=who, name=name)
+
+
+_NOT_CONNECTED_YET = (
+    '{who} has not connected {name} yet. They can switch it on in the Marcel app.',
+    '{who} heeft {name} nog niet verbonden. Aanzetten kan in de Marcel-app.',
+)
+_WHY_NOT_ON = {
+    'owner-only': ('{name} is for the owner only.', '{name} is alleen voor de eigenaar.'),
+    'not-for-children': ('{name} is not for children.', '{name} is niet voor kinderen.'),
+    'waiting-for-owner': (
+        '{name} is not set up for the family yet. The owner switches it on first.',
+        '{name} is nog niet ingesteld voor het gezin. De eigenaar zet het eerst aan.',
+    ),
+}
 
 
 async def sign_in(connector: Connector, caller: Caller, keep: Keep | None, given: object) -> None:
@@ -167,17 +187,29 @@ async def sign_in(connector: Connector, caller: Caller, keep: Keep | None, given
 def _fitting(connector: Connector, fields: Mapping[str, str], given: object) -> dict[str, str]:
     """The values given, if they are text for exactly the fields this member fills in."""
     if not isinstance(given, dict) or not all(isinstance(value, str) for value in given.values()):
-        raise NotAccepted(400, 'values must be an object of field names and text')
+        raise NotAccepted(400, _NO_VALUES)
     if set(given) != set(fields):
-        raise NotAccepted(400, f'{connector.name} takes exactly these fields: {", ".join(sorted(fields))}')
+        exactly = in_both(
+            '{name} takes exactly these fields: {fields}',
+            '{name} vraagt precies deze velden: {fields}',
+            name=connector.name,
+            fields=', '.join(sorted(fields)),
+        )
+        raise NotAccepted(400, exactly)
     return given
+
+
+_NO_VALUES = Words(
+    en='values must be an object of field names and text', nl='values moet een object met veldnamen en tekst zijn'
+)
 
 
 def _form_to_fill(connector: Connector, caller: Caller, keep: Keep | None) -> Form:
     """The connector's form, if this member may sign in to it with one."""
     _may_have(connector, caller, keep)
     if not isinstance(connector.sign_in, Form):
-        raise NotAccepted(400, f'{connector.name} ' + ('needs no sign-in' if connector.sign_in is None else _NO_OAUTH))
+        english, dutch = _NO_SIGN_IN if connector.sign_in is None else _NO_OAUTH
+        raise NotAccepted(400, in_both(english, dutch, name=connector.name))
     return connector.sign_in
 
 
@@ -188,7 +220,11 @@ def _may_have(connector: Connector, caller: Caller, keep: Keep | None) -> None:
         raise NotAccepted(403, sentence(connector, caller, seen))
 
 
-_NO_OAUTH = 'signs in with OAuth, which is not built yet'
+_NO_SIGN_IN = ('{name} needs no sign-in', 'Bij {name} hoef je niet in te loggen')
+_NO_OAUTH = (
+    '{name} signs in with OAuth, which is not built yet',
+    'Inloggen bij {name} gaat met OAuth, en dat is nog niet gebouwd',
+)
 
 
 async def switch_off(connector: Connector, caller: Caller, keep: Keep | None, forget: bool) -> None:
@@ -205,6 +241,12 @@ async def switch_off(connector: Connector, caller: Caller, keep: Keep | None, fo
 
 
 MAX_NAME = 60
+_NO_NAME = in_both(
+    'name must be text of 1 to {most} characters on one line',
+    'De naam moet tekst van 1 tot {most} tekens op één regel zijn',
+    most=MAX_NAME,
+)
+_NO_VALUE = Words(en='value must be text, not empty', nl='De waarde moet tekst zijn, en niet leeg')
 
 
 async def add_entry(
@@ -218,7 +260,7 @@ async def add_entry(
     listed = _list_to_change(connector, caller, keep, list_id)
     name, value = _name(given.get('name')), given.get('value')
     if not isinstance(value, str) or not value:
-        raise NotAccepted(400, 'value must be text, not empty')
+        raise NotAccepted(400, _NO_VALUE)
     kept = _kept(keep)
     _not_named(listed, kept.entries(caller.member, connector.id, listed.id), name, but=None)
     entry = Entry(secrets.token_hex(6), name, value)
@@ -255,13 +297,19 @@ def _list_to_change(connector: Connector, caller: Caller, keep: Keep | None, lis
     _may_have(connector, caller, keep)
     listed = next((listed for listed in connector.lists if listed.id == list_id), None)
     if listed is None:
-        raise NotAccepted(404, f'{connector.name} has no list {list_id!r}')
+        none = in_both(
+            '{name} has no list {list_id!r}',
+            '{name} heeft geen lijst {list_id!r}',
+            name=connector.name,
+            list_id=list_id,
+        )
+        raise NotAccepted(404, none)
     return listed
 
 
 def _name(given: object) -> str:
     if not isinstance(given, str) or not given.strip() or len(given) > MAX_NAME or not given.isprintable():
-        raise NotAccepted(400, f'name must be text of 1 to {MAX_NAME} characters on one line')
+        raise NotAccepted(400, _NO_NAME)
     return given
 
 
@@ -269,13 +317,25 @@ def _found(connector: Connector, caller: Caller, kept: Keep, listed: Entries, en
     """The member's entries, if the entry is one of them."""
     entries = kept.entries(caller.member, connector.id, listed.id)
     if not any(entry['id'] == entry_id for entry in entries):
-        raise NotAccepted(404, f'{listed.label} has no entry {entry_id!r}')
+        none = in_both(
+            '{label} has no entry {entry!r}',
+            '{label} heeft niets met het id {entry!r}',
+            label=listed.label,
+            entry=entry_id,
+        )
+        raise NotAccepted(404, none)
     return entries
 
 
 def _not_named(listed: Entries, entries: list[dict[str, str]], name: str, but: str | None) -> None:
     if any(entry['name'] == name and entry['id'] != but for entry in entries):
-        raise NotAccepted(400, f'{listed.label} already has an entry named {name!r}')
+        taken = in_both(
+            '{label} already has an entry named {name!r}',
+            '{label} heeft al iets met de naam {name!r}',
+            label=listed.label,
+            name=name,
+        )
+        raise NotAccepted(400, taken)
 
 
 def stop(connector: Connector, caller: Caller, keep: Keep | None, reason: str, *, given: Mapping[str, str]) -> None:

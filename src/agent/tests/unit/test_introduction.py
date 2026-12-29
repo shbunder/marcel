@@ -201,6 +201,13 @@ def test_the_service_is_asked_for_the_connections_of_this_member_in_their_role(
     assert (claims['sub'], claims['role']) == ('ben', 'member')
 
 
+def test_the_service_is_asked_in_the_members_language(marcel_with_a_kit: AppDriver, listing: Listing) -> None:
+    # The introduction names a connection as the service does, in the sentence's own language (MAR-294).
+    marcel_with_a_kit.client.post('/assistant/introduction', headers=BEN | {'Accept-Language': 'nl-BE'})
+
+    assert [request.headers['Accept-Language'] for request in listing.asked] == ['nl']
+
+
 def test_a_connection_named_in_a_refusal_is_not_offered(marcel_with_a_kit: AppDriver, listing: Listing) -> None:
     listing.status = 403
     listing.content = b'{"connections": [{"id": "vault", "name": "Vault", "state": "on"}]}'

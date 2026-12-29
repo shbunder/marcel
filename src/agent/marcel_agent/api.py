@@ -505,7 +505,7 @@ def _introduction(
         Answers 201 with the message as `/conversation` shows it from now on, or 204 when the conversation has begun
         already: then nothing is written, so it is written only once."""
         member = _member_for(family, credentials)
-        connected = await _connected(service, member)
+        connected = await _connected(service, member, language)
         if turns.running(member.id):
             return Response(status_code=204)
         # No wait between the check above and being kept busy, so no turn starts in between.
@@ -519,12 +519,13 @@ def _introduction(
     return door
 
 
-async def _connected(service: KitService | None, member: Member) -> str | None:
-    """The name of the first of the member's connections that is on, as the connection service lists it. None when
-    there is none, no service, or an answer that cannot be read: the introduction then points to Connections."""
+async def _connected(service: KitService | None, member: Member, language: Language) -> str | None:
+    """The name of the first of the member's connections that is on, as the connection service lists it, in this
+    language. None when there is none, no service, or an answer that cannot be read: the introduction then points to
+    Connections."""
     if service is None:
         return None
-    relayed = await service.screens('/connections', member=member.id, role=member.role)
+    relayed = await service.screens('/connections', member=member.id, role=member.role, language=language)
     try:
         listed = json.loads(relayed.content)['connections'] if relayed.status == 200 else []
     except (ValueError, TypeError, KeyError):

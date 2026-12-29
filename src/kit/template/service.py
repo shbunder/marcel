@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
-from marcel_kit import Connector, Field, Form, SignIn, SignInRefused, serve
+from marcel_kit import Connector, Field, Form, SignIn, SignInRefused, Words, serve
 
 HERE = Path(__file__).parent
 """This folder, where each connector's icon is: a PNG named after it. Draw your own for yours."""
@@ -27,9 +27,12 @@ HERE = Path(__file__).parent
 
 notes = Connector(
     'notes',
-    'The family notes: read them, add a line',
+    # What the member reads may come in English and Dutch: the app shows each member their own. A
+    # plain text, as in `library` below, is the same for everyone.
+    Words(en='The family notes: read them, add a line', nl='De notities van het gezin: lees ze, zet er een regel bij'),
     for_='everyone',
     png=HERE / 'notes.png',
+    name=Words(en='Notes', nl='Notities'),
     main=True,
     icon='note.text',
 )
@@ -47,7 +50,12 @@ class Added(TypedDict):
     count: int
 
 
-@notes.tool(read_only=True, summary='I read the family notes', open_world=False, starts_loaded=True)
+@notes.tool(
+    read_only=True,
+    summary=Words(en='I read the family notes', nl='Ik lees de notities van het gezin'),
+    open_world=False,
+    starts_loaded=True,
+)
 def notes_list() -> Notes:
     """All lines of the family notes, oldest first. To add one, call notes_add."""
     return {'lines': list(NOTES)}
@@ -55,7 +63,7 @@ def notes_list() -> Notes:
 
 @notes.tool(
     read_only=False,
-    summary='I add a line to the family notes',
+    summary=Words(en='I add a line to the family notes', nl='Ik zet een regel bij de notities van het gezin'),
     ask='Add "{line}" to the family notes?',
     button='Add it',
     destructive=False,

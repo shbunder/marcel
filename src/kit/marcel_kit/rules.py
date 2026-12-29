@@ -9,6 +9,8 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from marcel_kit.words import Words
+
 KIT = 1
 """The version of the kit's promise. A service says which one it was built for."""
 
@@ -16,6 +18,8 @@ AUDIENCES = ('everyone', 'adults', 'owner', 'children-with-permission')
 PER = ('member', 'family')
 MAX_TOOLS_PER_CONNECTOR = 10
 MAX_SUMMARY = 160
+VOICES = {'en': 'I ', 'nl': 'Ik '}
+"""How a summary starts in each language, in Marcel's voice."""
 MAX_ASKS = 200
 MAX_BUTTON_WORDS = 3
 MAX_BUTTON = 24
@@ -61,20 +65,40 @@ def audience_problems(audience: object) -> list[str]:
     return [f'for {audience!r} must be one of {", ".join(AUDIENCES)}']
 
 
+def _each_language(what: str, text: object) -> list[tuple[str, object]]:
+    """The text with what it is called in a problem, once for each language it comes in."""
+    if isinstance(text, Words):
+        return [(f'{what} ({language})', said) for language, said in text.said.items()]
+    return [(what, text)]
+
+
 def one_line_problems(what: str, text: object) -> list[str]:
-    if isinstance(text, str) and text.strip() and '\n' not in text:
-        return []
-    return [f'{what} must be one line that is not empty']
+    return [
+        f'{where} must be one line that is not empty'
+        for where, said in _each_language(what, text)
+        if not (isinstance(said, str) and said.strip() and '\n' not in said)
+    ]
 
 
 def summary_problems(summary: object) -> list[str]:
+    """What a tool does, in Marcel's voice. A plain text does not say its language, so it may start as in any."""
+    if isinstance(summary, Words):
+        return [
+            problem
+            for language, said in summary.said.items()
+            for problem in _summary_problems(f'summary ({language})', said, (VOICES[language],))
+        ]
     if not isinstance(summary, str):
         return ['needs a marcel/summary']
-    problems = one_line_problems('summary', summary)
-    if not summary.startswith('I '):
-        problems.append('summary must start with "I ", in Marcel\'s voice')
+    return _summary_problems('summary', summary, tuple(VOICES.values()))
+
+
+def _summary_problems(what: str, summary: str, voices: tuple[str, ...]) -> list[str]:
+    problems = one_line_problems(what, summary)
+    if not summary.startswith(voices):
+        problems.append(f'{what} must start with "{voices[0]}", in Marcel\'s voice')
     if len(summary) > MAX_SUMMARY:
-        problems.append(f'summary must be at most {MAX_SUMMARY} characters, it has {len(summary)}')
+        problems.append(f'{what} must be at most {MAX_SUMMARY} characters, it has {len(summary)}')
     return problems
 
 
@@ -172,10 +196,11 @@ def example_problems(where: str, example: object, secret: object) -> list[str]:
         return []
     if secret:
         return [f'{where}: a secret value may not have an example: an example of a secret invites a real one']
-    problems = one_line_problems(f'{where}: example', example)
-    if isinstance(example, str) and len(example) > MAX_EXAMPLE:
-        problems.append(f'{where}: example must be at most {MAX_EXAMPLE} characters, it has {len(example)}')
-    return problems
+    return one_line_problems(f'{where}: example', example) + [
+        f'{what} must be at most {MAX_EXAMPLE} characters, it has {len(said)}'
+        for what, said in _each_language(f'{where}: example', example)
+        if isinstance(said, str) and len(said) > MAX_EXAMPLE
+    ]
 
 
 def list_problems(

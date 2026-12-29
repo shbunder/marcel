@@ -211,6 +211,44 @@ def library_loans(library: Library) -> Loans:
 - The library in the template is fake and accepts PIN `0000`. Replace `Library` in
   `service.py` with the real calls.
 
+### Words in English and Dutch
+
+The app shows each member their own language, English or Dutch, and tells your service which one. The kit's own
+sentences on the connection screens are in both. A text of yours is shown to everyone as you wrote it, unless you give
+it in both languages with `Words`:
+
+```python
+from marcel_kit import Connector, Field, Words
+
+library = Connector(
+    'library',
+    Words(en='Your library card: what you have on loan', nl='Je bibliotheekkaart: wat je geleend hebt'),
+    name=Words(en='Library', nl='Bibliotheek'),
+    ...,  # for_, png, sign_in, client, as above
+)
+
+card = Field(
+    'card',
+    Words(en='Card number', nl='Kaartnummer'),
+    Words(en='The number on your library card', nl='Het nummer op je bibliotheekkaart'),
+)
+
+
+@library.tool(
+    read_only=True,
+    summary=Words(en='I look at what you have on loan', nl='Ik kijk wat je geleend hebt'),
+)
+def library_loans(library: Library) -> Loans: ...
+```
+
+- `Words` can go wherever the connection screens show a text: a connector's name and description, a field's `label`,
+  `help` and `example`, a list's `label`, `help`, `value`, `value_help` and `example`, and a tool's `summary`.
+- Give `en=`, `nl=` or both. A member whose language is not there sees the first one you gave.
+- The kit's rules hold for each language: one line, not empty, no longer than allowed. A summary starts with "I " in
+  English and with "Ik " in Dutch.
+- The AI reads one language: the first one you gave. A docstring, `ask`, `button` and the reason in `SignInRefused`
+  are plain texts.
+
 ### Lists the member changes after connecting
 
 Some settings are a list rather than a sign-in, such as the calendars a member subscribes to by
@@ -609,9 +647,15 @@ with `docker compose --profile browser up -d --build`.
 
 ## Moving up from kit-0.6.0
 
-This is not in a numbered version yet. It is only for a family with the browser; without it, nothing changes.
+This is not in a numbered version yet.
 
-What is new:
+What is new for every family:
+
+- The connection screens speak the member's language. The kit's own sentences are in English and Dutch, and your own
+  texts can be too, with `Words` (see [Words in English and Dutch](#words-in-english-and-dutch)). You need to change
+  nothing: a plain text is shown to everyone, as before.
+
+What is new for a family with the browser:
 
 - Nothing leaves the browser without a yes. The gate holds back everything a page sends, with a form or by its own
   code, and asks through your service. See [A browser for web pages](#a-browser-for-web-pages).
@@ -623,7 +667,7 @@ What is new:
   what a member said yes to.
 - The kit names `cryptography` and `h11` as its own dependencies. Both were already installed with it.
 
-What to do, all together, or no page opens:
+What to do for the browser, all together, or no page opens:
 
 1. In `compose.yml`, take over from the template: the volume `gate-orders`, its line `gate-orders:/gate` at `family-kit`
    and at `gate`, and `tmpfs: [/tmp]` at `gate`.

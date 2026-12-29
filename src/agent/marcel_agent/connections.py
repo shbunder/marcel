@@ -1163,10 +1163,12 @@ def _offered_line(offered: _Offered) -> str:
 
 async def _members_connections(services: Sequence[KitService], member: MemberDeps) -> list[_Offered]:
     """The connections the member can have, from each service's list for them. A list that cannot be read offers
-    none; a service that does not answer is said to the AI."""
+    none; a service that does not answer is said to the AI. Asked in the member's language: the card shows the name."""
     listed: list[_Offered] = []
     for service in services:
-        relayed = await service.screens('/connections', member=member.member_id, role=member.role)
+        relayed = await service.screens(
+            '/connections', member=member.member_id, role=member.role, language=member.language
+        )
         if relayed.status == SERVICE_UNAVAILABLE:
             raise ToolFailed(f'{not_answering(service.service)} No card was shown.')
         if relayed.status == httpx2.codes.OK:

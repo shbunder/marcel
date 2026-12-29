@@ -139,7 +139,7 @@ def description(service: Service, connectors: Sequence[Connector]) -> dict[str, 
         'groups': [
             {
                 'id': connector.id,
-                'description': connector.description,
+                'description': str(connector.description),
                 'for': connector.for_,
                 'main': connector.main,
                 'optIn': connector.opt_in,
@@ -153,7 +153,7 @@ def description(service: Service, connectors: Sequence[Connector]) -> dict[str, 
 def meta(connector: Connector, tool: Declared) -> dict[str, Any]:
     """Marcel's additions to one tool. A reading tool carries no question, so none is sent."""
     added: dict[str, Any] = {
-        'marcel/summary': tool.summary,
+        'marcel/summary': str(tool.summary),
         'marcel/group': connector.id,
         'marcel/for': connector.for_,
         'marcel/startsLoaded': tool.starts_loaded,

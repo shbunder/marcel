@@ -21,6 +21,7 @@ from typing import Any, Literal
 import anyio.to_thread
 
 from marcel_kit.caller import Caller
+from marcel_kit.words import Words
 
 
 class SignInRefused(Exception):  # noqa: N818 -- it reads as what happened: the sign-in was refused
@@ -60,15 +61,16 @@ class Field:
     """One field of a form. `link`: a page on how to get one. `per`: the member's own, or one for the family.
 
     `example`: greyed text the empty field shows, such as "name@icloud.com". Never on a secret field.
+    `label`, `help` and `example` may be `Words(en='...', nl='...')`, one text for each language.
     """
 
     name: str
-    label: str
-    help: str
+    label: str | Words
+    help: str | Words
     link: str | None = None
     secret: bool = False
     per: Literal['member', 'family'] = 'member'
-    example: str | None = None
+    example: str | Words | None = None
 
 
 Check = Callable[[Any], Awaitable[None] | None]
@@ -103,15 +105,16 @@ class Entries:
     say more about it, as for a form's field. `secret`: kept encrypted and never sent back, so
     it takes no example. `check` is called with each new entry before it is kept, and raises
     `SignInRefused` with the reason to refuse it. A plain (not async) check runs in a worker
-    thread. A renamed entry is not checked again: its value did not change.
+    thread. A renamed entry is not checked again: its value did not change. `label`, `help`, `value`,
+    `value_help` and `example` may be `Words(en='...', nl='...')`, one text for each language.
     """
 
     id: str
-    label: str
-    help: str
-    value: str
-    value_help: str | None = None
-    example: str | None = None
+    label: str | Words
+    help: str | Words
+    value: str | Words
+    value_help: str | Words | None = None
+    example: str | Words | None = None
     link: str | None = None
     secret: bool = False
     check: EntryCheck | None = None

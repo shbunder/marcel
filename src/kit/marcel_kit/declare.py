@@ -33,6 +33,7 @@ from marcel_kit.caller import Caller, Door
 from marcel_kit.clock import Clock, Every
 from marcel_kit.kept import Folder, Keep
 from marcel_kit.signins import Entries, Form, OAuth, SignIn, run_declared
+from marcel_kit.words import Words
 
 F = typing.TypeVar('F', bound=Callable[..., Any])
 
@@ -54,7 +55,7 @@ class Declared:
 
     function: Callable[..., Any]
     kind: Literal['reads', 'writes']
-    summary: str
+    summary: str | Words
     title: str
     shape: type
     destructive: bool
@@ -130,9 +131,10 @@ class Connector:
     """What a member connects: one audience, one sign-in, its own tools, at most ten.
 
     `for_`: everyone, adults, owner or children-with-permission. `name`: what the member calls it,
-    made from the id if left out. `sign_in`: what each member signs in with, `Form(...)` or
-    `OAuth(...)`; left out, it needs no sign-in. `png`: its icon, which every connector has: a
-    PNG file in its own folder, `Path(__file__).with_name('calendar.png')`. Any MCP client gets it.
+    made from the id if left out. The name and the description may be `Words(en='...', nl='...')`:
+    each member reads their own language, and the AI the first one given. `sign_in`: what each member
+    signs in with, `Form(...)` or `OAuth(...)`; left out, it needs no sign-in. `png`: its icon, which every connector
+    has: a PNG file in its own folder, `Path(__file__).with_name('calendar.png')`. Any MCP client gets it.
     `icon`: the name of the Apple SF Symbol the iPhone app shows for it instead, such as
     "calendar"; left out, a plain plug. `lists`: lists of named entries,
     `Entries(...)`, the member changes after connecting; without a sign-in, the connection is on
@@ -144,11 +146,11 @@ class Connector:
     def __init__(  # noqa: PLR0913 -- each argument is a separate, named part of the declaration
         self,
         connector_id: str,
-        description: str,
+        description: str | Words,
         *,
         for_: str,
         png: str | Path | None = None,
-        name: str | None = None,
+        name: str | Words | None = None,
         icon: str | None = None,
         sign_in: Form | OAuth | None = None,
         lists: Sequence[Entries] = (),
@@ -175,7 +177,7 @@ class Connector:
         self.id = connector_id
         self.description = description
         self.for_ = for_
-        self.name = name or _title(connector_id)
+        self.name: str | Words = name or _title(connector_id)
         # Only tells the type checker what refusing a missing PNG already made sure of. KIT-10c.
         self.png = typing.cast(bytes, picture)  # pragma: no mutate
         self.icon = icon
@@ -243,7 +245,7 @@ class Connector:
         self,
         *,
         read_only: Literal[True],
-        summary: str,
+        summary: str | Words,
         title: str | None = None,
         open_world: bool = True,
         own_source: bool = False,
@@ -255,7 +257,7 @@ class Connector:
         self,
         *,
         read_only: Literal[False],
-        summary: str,
+        summary: str | Words,
         ask: str,
         button: str,
         may_stand: bool = False,
@@ -269,7 +271,7 @@ class Connector:
         self,
         *,
         read_only: bool,
-        summary: str,
+        summary: str | Words,
         ask: str | None = None,
         button: str | None = None,
         may_stand: bool | None = None,
@@ -280,7 +282,8 @@ class Connector:
         title: str | None = None,
         starts_loaded: bool = False,
     ) -> Callable[[F], F]:
-        """A tool. `read_only=True`: it only reads, and runs without asking the member.
+        """A tool. `read_only=True`: it only reads, and runs without asking the member. `summary`: what it does,
+        for the member, in Marcel's voice ("I read your mail"); it may be `Words(en='...', nl='...')`.
 
         `read_only=False`: it changes something, and Marcel asks the member first, with `ask` and
         `button`. `ask` may use {argument} blanks and [optional parts]. `may_stand`: whether "yes,

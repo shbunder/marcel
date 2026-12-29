@@ -103,7 +103,7 @@ root_packages = ["marcel_kit"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The kit is built in layers: the checks, the tokens command, the backup and the browser, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door, the rules and the service's line to the browser's gate, the gate, and what a sending is"
+name = "The kit is built in layers: the checks, the tokens command, the backup and the browser, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door, the rules and the service's line to the browser's gate, the gate, what a sending is, and words in two languages"
 type = "layers"
 layers = [
     "marcel_kit.testing | marcel_kit.tokens | marcel_kit.backup | marcel_kit.browser",
@@ -114,7 +114,7 @@ layers = [
     "marcel_kit.signins | marcel_kit.kept",
     "marcel_kit.caller | marcel_kit.rules | marcel_kit.clock | marcel_kit.orders",
     "marcel_kit.gate",
-    "marcel_kit.sending",
+    "marcel_kit.sending | marcel_kit.words",
 ]
 # Service.app() is the one handle a family gives uvicorn. It imports the web app only when it is
 # called, inside the method, so declaring tools never loads the web app.

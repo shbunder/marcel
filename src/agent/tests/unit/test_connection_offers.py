@@ -20,7 +20,7 @@ import pytest
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MARCELS_OWN_TOOLS, TAKEN_TOOL_NAMES
 from marcel_agent.connections import CONNECTION_OFFER, KitService, OfferConnections, not_answering
 from marcel_agent.proofs import Proofs
-from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel
+from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel, turn_body
 from tests.unit.test_files import streaming
 
 ADDRESS = 'http://127.0.0.1:9/mcp'
@@ -179,6 +179,16 @@ def test_the_connections_are_asked_of_the_service_for_the_member_asking(
     token = request.headers['Authorization'].removeprefix('Bearer ')
     claims = jwt.decode(token, jwt.PyJWK(key).key, algorithms=['EdDSA'], audience=SERVICE, issuer='marcel-agent')
     assert (claims['sub'], claims['role']) == ('ann', 'owner')
+
+
+def test_the_connections_are_asked_for_in_the_members_language(marcel: AppDriver, kit: StandIn) -> None:
+    # The card shows the name the service gives, so it must be the one the member reads (MAR-294).
+    with marcel.agent.override(model=streaming(('offer_connection', {'connection': 'mail'}))):
+        headers = ANN | {'Accept-Language': 'nl-BE'}
+        response = marcel.client.post('/agent', json=turn_body('Kun je mijn mail lezen?'), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert [request.headers['Accept-Language'] for request in kit.requests] == ['nl']
 
 
 # Refused.
