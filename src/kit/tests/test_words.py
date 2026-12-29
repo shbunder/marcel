@@ -182,6 +182,8 @@ async def test_every_text_of_a_connection_comes_in_the_language_asked_for(keep: 
         ('en;q=0.9, nl', 'Post', 'Eerst Nederlands'),
         ('nl, en', 'Post', 'Eerst Nederlands'),
         ('en, nl', 'Mail', 'Dutch first'),
+        # Without a weight a language weighs 1, as much as q=1: then the first one counts.
+        ('nl;q=1, en', 'Post', 'Eerst Nederlands'),
         # Weighing nothing is not wanted, and neither is a weight that is no number.
         ('nl;q=0', 'Mail', 'Eerst Nederlands'),
         ('nl;q=high, en;q=0.1', 'Mail', 'Dutch first'),
@@ -193,6 +195,14 @@ async def test_the_language_is_the_one_the_header_wants_most(
     shown = await listed(keep, header)
 
     assert (shown['mail']['name'], shown['dutch']['description']) == (name, description)
+
+
+async def test_a_header_sent_in_two_lines_counts_as_one(keep: Keep) -> None:
+    lines = [('Authorization', 'Bearer ann'), ('Accept-Language', 'en;q=0.5'), ('Accept-Language', 'nl')]
+    async with web(keep) as client:
+        answer = await client.get('/connections', headers=lines)
+
+    assert answer.json()['connections'][0]['name'] == 'Post'
 
 
 async def test_a_plain_text_is_the_same_in_both_and_so_are_words_in_one_language(keep: Keep) -> None:
@@ -329,6 +339,14 @@ def test_why_a_connection_is_not_on_is_said_in_both_languages(seen: Look, englis
     said = sentence(mail, BEN, seen)
 
     assert (said.pick(['en']), said.pick(['nl'])) == (english, dutch)
+
+
+def test_a_name_is_in_the_language_of_its_sentence_whichever_was_given_first() -> None:
+    ours = Connector('mail', 'Mail', for_='owner', png=PNG, name=Words(nl='Post', en='Mail'))
+
+    said = sentence(ours, BEN, Look('owner-only'))
+
+    assert (said.pick(['en']), said.pick(['nl'])) == ('Mail is for the owner only.', 'Post is alleen voor de eigenaar.')
 
 
 # What the AI reads.

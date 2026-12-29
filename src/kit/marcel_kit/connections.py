@@ -49,7 +49,6 @@ class NotAccepted(Exception):  # noqa: N818 -- it reads as the answer: not accep
     for the member, in each language."""
 
     def __init__(self, status: int, said: Words) -> None:
-        super().__init__(str(said))
         self.status = status
         self.said = said
 
