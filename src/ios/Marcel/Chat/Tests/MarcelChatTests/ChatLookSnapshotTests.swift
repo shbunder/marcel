@@ -6,7 +6,7 @@ import XCTest
 
 @testable import MarcelChat
 
-/// The look of the conversation's small labels and of the sheet behind the avatar, compared with the
+/// The look of the conversation's small labels and of the avatar's menu mark, compared with the
 /// PNGs in `__Snapshots__`.
 @MainActor
 final class ChatLookSnapshotTests: XCTestCase {
@@ -49,17 +49,6 @@ final class ChatLookSnapshotTests: XCTestCase {
     func testOutOfReachInPlainWords() {
         Snapshot.assert(Ground(content: OutOfReachLine(text: "Can't reach Marcel at home. Your messages are safe. Trying again.")),
                         named: "ChatOutOfReach", variants: Snapshot.Variant.allCases, padding: 0)
-    }
-
-    func testTheSheetBehindTheAvatar() {
-        let phone = PairedBackend(address: URL(string: "https://marcel.example")!,
-                                  pairedAt: Date(timeIntervalSince1970: 1_797_066_000))
-        let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: "1 needs signing in again",
-                                      locale: Locale(identifier: "en_GB"),
-                                      timeZone: TimeZone(identifier: "Europe/Brussels")!)
-        Snapshot.assert(Ground(content: PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in })),
-                        named: "PhoneSheet", variants: Snapshot.Variant.allCases + [.largestOrdinaryText, .firstLargeText],
-                        padding: 0)
     }
 
     /// MAR-210: the small mark on the avatar that says it opens the menu, quiet, and orange when a connection needs

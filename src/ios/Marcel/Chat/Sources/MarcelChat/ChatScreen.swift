@@ -8,27 +8,27 @@ import SwiftUI
 /// A plain background, no lines, one accent colour (the member's). Older messages run up under the avatar.
 public struct ChatScreen: View {
     @Bindable var model: ChatModel
-    /// This phone's pairing, for the sheet behind the avatar.
+    /// This phone's pairing, for "This phone" behind the avatar.
     var phone: PairedBackend?
-    /// The member's connections, for the "Connections" row of the sheet and the screens behind it. Nil: no row.
+    /// The member's connections, for the "Connections" row of "Your Marcel" and the screens behind it. Nil: no row.
     var connections: ConnectionsModel?
-    /// The member's own assistant, for Settings behind the avatar.
+    /// The member's own assistant, for "Your Marcel" behind the avatar.
     var yours: YourMarcelModel
+    /// Notifications and Face ID on this phone, for "This phone".
+    var settings: PhoneSettings
     /// Where "Ask Marcel" (Siri, Shortcuts, the Action button) leaves what was said, for the message box (MAR-235).
     var inbox: AskInbox
     var disconnect: () -> Void
 
-    /// The full screens behind the sheet, and the sign-in a connection card opens (MAR-8).
+    /// The full screens over the conversation: "Your Marcel" behind the avatar (PROFILE-1), and the sign-in a
+    /// connection card opens (MAR-8).
     private enum Place: Hashable, Identifiable {
-        case connections, settings
+        case yourMarcel
         case connect(ConnectionRoute)
         var id: Self { self }
     }
 
-    @State private var showsSheet: Bool
     @State private var place: Place?
-    /// What was tapped in the sheet: the sheet closes first, then this opens.
-    @State private var opens: Place?
     /// How tall the status bar is: the blur band carries on behind it.
     @State private var statusBar: CGFloat = 0
     /// Whether new words are scrolled to: not while the member reads further up.
@@ -51,22 +51,23 @@ public struct ChatScreen: View {
     private static let end = "chat.end"
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, inbox: AskInbox = .shared, showsSheet: Bool = false,
-                disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, settings: PhoneSettings = .standIn(), inbox: AskInbox = .shared,
+                showsYourMarcel: Bool = false, disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.settings = settings
         self.inbox = inbox
         self.disconnect = disconnect
-        _showsSheet = State(initialValue: showsSheet)
+        _place = State(initialValue: showsYourMarcel ? .yourMarcel : nil)
     }
 
     public var body: some View {
         feed
             .safeAreaInset(edge: .top, spacing: 0) {
                 ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord,
-                                 needsYou: connections?.needsYou ?? 0) { showsSheet = true }
+                                 needsYou: connections?.needsYou ?? 0) { place = .yourMarcel }
                     // Under the avatar, over the messages: they blur as they scroll up behind it.
                     .background(alignment: .top) { BlurBand(statusBar: statusBar) }
             }
@@ -81,32 +82,12 @@ public struct ChatScreen: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
             // So the avatar's mark turns orange when a connection needs the member, before the menu is opened (MAR-210).
             .task { await connections?.load() }
-            .sheet(isPresented: $showsSheet, onDismiss: {
-                place = opens
-                opens = nil
-            }) {
-                PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
-                    opens = .connections
-                    showsSheet = false
-                }, openSettings: {
-                    opens = .settings
-                    showsSheet = false
-                }, close: { showsSheet = false }) {
-                    showsSheet = false
-                    disconnect()
-                }
-                .memberAvatar(avatar)
-                .onOpenURL(perform: openedFromWidget)
-            }
             .fullScreenCover(item: $place) { open in
                 Group {
                     switch open {
-                    case .connections:
-                        if let connections {
-                            ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
-                        }
-                    case .settings:
-                        SettingsScreen(model: yours) { place = nil }
+                    case .yourMarcel:
+                        YourMarcelScreen(model: yours, connections: connections, phone: phone, settings: settings,
+                                         disconnect: disconnect) { place = nil }
                     case .connect(let route):
                         // The same screens as Connections, opened at the offered connection's sign-in.
                         if let connections {
@@ -124,15 +105,15 @@ public struct ChatScreen: View {
     /// shared in the message box, the keyboard up so it can be changed before it is sent.
     private func askedMarcel() {
         guard inbox.deliver(to: model) else { return }
-        (showsSheet, place, opens) = (false, nil, nil)
+        place = nil
         typing = true
     }
 
     /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
-    /// the link to the screen in front, so the sheet and the full screens listen too.
+    /// the link to the screen in front, so the full screens listen too.
     private func openedFromWidget(_ url: URL) {
         guard url == AskWidget.url else { return }
-        (showsSheet, place, opens) = (false, nil, nil)
+        place = nil
     }
 
     /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259). The plus adds a photo or
@@ -312,7 +293,7 @@ enum FeedMetrics {
 }
 
 /// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
-/// here. It is the one button: it opens the menu (the sheet), and a small mark on it says so (MAR-210). The blur band
+/// here. It is the one button: it opens "Your Marcel" (PROFILE-1), and a small mark on it says so (MAR-210). The blur band
 /// behind it is see-through, not a backdrop.
 struct ChatAvatarButton: View {
     var name: String
@@ -339,8 +320,13 @@ struct ChatAvatarButton: View {
         // status word inside the button, as buttons of their own.
         .accessibilityRepresentation { Button(word.map { "\(name), \($0)" } ?? name, action: open) }
         .accessibilityValue(Self.needsYouSentence(needsYou))
-        .accessibilityHint(String(localized: "Opens the menu: your connections, settings and this phone", bundle: .module))
+        .accessibilityHint(Self.hint)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// What VoiceOver says the avatar does.
+    static var hint: String {
+        String(localized: "Opens Your Marcel: look and name, behaviour, connections and this phone", bundle: .module)
     }
 
     static func needsYouSentence(_ count: Int) -> String {

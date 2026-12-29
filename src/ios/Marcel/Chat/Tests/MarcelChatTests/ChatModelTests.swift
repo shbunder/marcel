@@ -1705,14 +1705,6 @@ final class ChatModelTests: XCTestCase {
         await turn?.value
         XCTAssertTrue(model.canRetry)
     }
-
-    // MARK: The sheet
-
-    func testTheSheetShowsTheBackendAddressAsAPersonReadsIt() {
-        XCTAssertEqual(PhoneSheet.address(URL(string: "https://marcel.example.org")!), "marcel.example.org")
-        XCTAssertEqual(PhoneSheet.address(URL(string: "http://127.0.0.1:7499")!), "http://127.0.0.1:7499")
-        XCTAssertEqual(PhoneSheet.address(URL(string: "https://example.org:8443/marcel")!), "example.org:8443/marcel")
-    }
 }
 
 /// The waits for the daily limit a test was asked for.

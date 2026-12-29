@@ -13,7 +13,7 @@ public final class AppLock {
     public private(set) var locked: Bool
     /// Why the last unlock did not work, in plain words.
     public private(set) var problem: String?
-    /// On by default; a setting will turn it off. Kept between launches.
+    /// On by default; the switch "Face ID" on "This phone" turns it off. Kept between launches.
     public var enabled: Bool {
         didSet {
             defaults.set(enabled, forKey: Self.enabledKey)

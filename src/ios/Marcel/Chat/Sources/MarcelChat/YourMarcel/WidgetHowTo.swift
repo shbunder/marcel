@@ -4,16 +4,10 @@ import MarcelWidget
 import PixelKit
 import SwiftUI
 
-/// How to put your Marcel on the Home Screen (APP-WIDGET): a row in Settings, and the short screen behind it with the
+/// How to put your Marcel on the Home Screen (APP-WIDGET): a row on "This phone", and the short screen behind it with the
 /// widget as it will look and the three steps to add it. The app cannot add a widget itself; iOS leaves that to the
 /// person.
 enum WidgetHowTo {
-    /// The row in Settings, under "On this phone".
-    static func row(_ assistant: Assistant) -> PhoneSheetRow {
-        PhoneSheetRow(id: .widget, sign: "square.grid.2x2", title: String(localized: "Home Screen widget", bundle: .module),
-                      line: String(localized: "Ask \(assistant.name) from your Home Screen", bundle: .module), opens: true)
-    }
-
     /// The steps, in order: iOS 18's way to add a widget.
     static var steps: [String] {
         [

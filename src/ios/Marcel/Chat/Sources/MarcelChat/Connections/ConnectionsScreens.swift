@@ -6,8 +6,8 @@ import SwiftUI
 import SafariServices
 #endif
 
-/// Connections as a full screen, opened from the sheet behind the avatar (experience.md, "Building the connection
-/// screens (KIT-4b)"). Every screen is drawn from the `GET /connections` answer; none knows any one connection.
+/// Connections as a full screen of its own, opened at a sign-in from a card in the conversation (MAR-8). From "Your
+/// Marcel" the same screens are pages of that stack (PROFILE-1). Every screen is drawn from the `GET /connections` answer; none knows any one connection.
 public struct ConnectionsScreen: View {
     @Bindable var model: ConnectionsModel
     /// Back to the conversation.
@@ -37,20 +37,33 @@ public struct ConnectionsScreen: View {
             .task { await model.load() }
             .screenFrame(scheme)
             .navigationDestination(for: ConnectionRoute.self) { route in
-                switch route {
-                case .connection(let id):
-                    ConnectionDetailScreen(model: model, id: id, back: { path.removeLast() },
-                                           openForm: { path.append(.form(id)) },
-                                           openList: { path.append(.list(id, $0)) })
-                case .form(let id):
-                    SignInFormScreen(model: model, id: id, back: { path.removeLast() }, close: close)
-                case .list(let id, let list):
-                    EntryListScreen(model: model, id: id, list: list, back: { path.removeLast() },
-                                    open: { path.append(.entry(id, list, $0)) })
-                case .entry(let id, let list, let entry):
-                    EntryEditorScreen(model: model, id: id, list: list, entry: entry, back: { path.removeLast() })
-                }
+                ConnectionDestination(model: model, route: route, open: { path.append($0) },
+                                      back: { path.removeLast() }, close: close)
             }
+        }
+    }
+}
+
+/// The screen a route leads to, in whichever stack it is: this one, or "Your Marcel" (PROFILE-1).
+struct ConnectionDestination: View {
+    var model: ConnectionsModel
+    var route: ConnectionRoute
+    var open: (ConnectionRoute) -> Void
+    var back: () -> Void
+    /// Back to the conversation.
+    var close: () -> Void
+
+    var body: some View {
+        switch route {
+        case .connection(let id):
+            ConnectionDetailScreen(model: model, id: id, back: back, openForm: { open(.form(id)) },
+                                   openList: { open(.list(id, $0)) })
+        case .form(let id):
+            SignInFormScreen(model: model, id: id, back: back, close: close)
+        case .list(let id, let list):
+            EntryListScreen(model: model, id: id, list: list, back: back, open: { open(.entry(id, list, $0)) })
+        case .entry(let id, let list, let entry):
+            EntryEditorScreen(model: model, id: id, list: list, entry: entry, back: back)
         }
     }
 }

@@ -151,12 +151,12 @@
         }
       }
     },
-    "%lld need signing in again": {
+    "%lld need you": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld vragen om opnieuw in te loggen"
+            "value": "%lld hebben je nodig"
           }
         }
       }
@@ -171,12 +171,12 @@
         }
       }
     },
-    "1 needs signing in again": {
+    "1 needs you": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "1 vraagt om opnieuw in te loggen"
+            "value": "1 heeft je nodig"
           }
         }
       }
@@ -207,16 +207,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Een foto of bestand toevoegen"
-          }
-        }
-      }
-    },
-    "Ask %@ from your Home Screen": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vraag het %@ vanaf je beginscherm"
           }
         }
       }
@@ -297,6 +287,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terug naar het gesprek"
+          }
+        }
+      }
+    },
+    "Behaviour": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gedrag"
           }
         }
       }
@@ -481,6 +481,9 @@
         }
       }
     },
+    "Face ID": {
+      "shouldTranslate": false
+    },
     "For the adults in the family": {
       "localizations": {
         "nl": {
@@ -557,6 +560,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Widget op het beginscherm"
+          }
+        }
+      }
+    },
+    "Home server": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thuisserver"
           }
         }
       }
@@ -661,12 +674,12 @@
         }
       }
     },
-    "Look": {
+    "Look and name": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uiterlijk"
+            "value": "Uiterlijk en naam"
           }
         }
       }
@@ -827,6 +840,16 @@
         }
       }
     },
+    "Not asked yet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog niet gevraagd"
+          }
+        }
+      }
+    },
     "Not connected": {
       "localizations": {
         "nl": {
@@ -847,6 +870,26 @@
         }
       }
     },
+    "Notifications": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen"
+          }
+        }
+      }
+    },
+    "Off": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit"
+          }
+        }
+      }
+    },
     "Older messages did not load. Try again": {
       "localizations": {
         "nl": {
@@ -863,16 +906,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aan"
-          }
-        }
-      }
-    },
-    "On this phone": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Op deze telefoon"
           }
         }
       }
@@ -917,12 +950,12 @@
         }
       }
     },
-    "Opens the menu: your connections, settings and this phone": {
+    "Opens Your Marcel: look and name, behaviour, connections and this phone": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opent het menu: je verbindingen, instellingen en deze telefoon"
+            "value": "Opent Jouw Marcel: uiterlijk en naam, gedrag, verbindingen en deze telefoon"
           }
         }
       }
@@ -1485,16 +1518,6 @@
         }
       }
     },
-    "Tone": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toon"
-          }
-        }
-      }
-    },
     "Touch and hold an empty spot on your Home Screen until the apps jiggle.": {
       "localizations": {
         "nl": {
@@ -1651,12 +1674,12 @@
         }
       }
     },
-    "You can change the name later in Settings.": {
+    "You can change it later: tap your Marcel.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Je kunt de naam later wijzigen in Instellingen."
+            "value": "Je kunt het later wijzigen: tik op je Marcel."
           }
         }
       }
@@ -1797,32 +1820,12 @@
         }
       }
     },
-    "Your Marcel": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jouw Marcel"
-          }
-        }
-      }
-    },
     "Your sign-in goes straight to your family's Marcel at home and is kept locked there. The AI never sees it.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Je inloggegevens gaan rechtstreeks naar de Marcel van je gezin thuis en blijven daar veilig bewaard. De AI ziet ze nooit."
-          }
-        }
-      }
-    },
-    "Your sign-ins": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Je inloggegevens"
           }
         }
       }

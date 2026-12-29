@@ -110,12 +110,11 @@ final class ConnectionsListTests: XCTestCase {
         XCTAssertEqual(ConnectionRow.symbol(for: "", exists: phone), "powerplug")
     }
 
-    func testTheSheetsLineCountsTheStoppedConnections() async {
-        XCTAssertEqual(model.sheetLine, "Your sign-ins")
+    func testNeedsYouCountsTheStoppedConnections() async {
+        XCTAssertEqual(model.needsYou, 0)
         _ = await loaded([Sample.make("vault", .off), Sample.make("bank", .stopped, stopped: twelfth)])
-        XCTAssertEqual(model.sheetLine, "1 needs signing in again")
+        XCTAssertEqual(model.needsYou, 1)
         _ = await loaded([Sample.make("a", .stopped), Sample.make("b", .stopped), Sample.make("c", .on)])
-        XCTAssertEqual(model.sheetLine, "2 need signing in again")
         XCTAssertEqual(model.needsYou, 2)
     }
 

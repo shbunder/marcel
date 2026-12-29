@@ -6,7 +6,7 @@ import XCTest
 
 @testable import MarcelChat
 
-/// The conversation, the sheet, Settings and the connection screens on a phone set to Dutch (MAR-250): nothing on them
+/// The conversation, Your Marcel, This phone and the connection screens on a phone set to Dutch (MAR-250): nothing on them
 /// is English from the app's catalogs, and every large-text check of `LargeTextTests` holds in Dutch too.
 ///
 /// Run in Dutch by `make -C src/ios test-dutch` (the runner is told `MARCEL_LANGUAGE=nl`); in the English run they skip.
@@ -111,22 +111,29 @@ final class InDutchTests: LargeTextTests {
         XCTAssertEqual(FailureLine(failed).sentence, String(localized: "That didn't work. Your message is kept on this phone, so you can try again.", bundle: AppLanguage.bundle))
     }
 
-    // MARK: The sheet and Settings
+    // MARK: Your Marcel and This phone
 
-    func testTheSheetIsDutch() {
+    func testYourMarcelAndThisPhoneAreDutch() {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!, pairedAt: Date())
-        let connections = ConnectionsModel(client: HandConnections())
-        let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: connections.sheetLine)
-        let texts = rows.flatMap { [$0.title, $0.line] }
-            + read(PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in }))
-        assertDutch(texts, "the sheet")
-        XCTAssertTrue(rows.contains { $0.line.contains("sinds") }, "\(rows.map(\.line))")
+        let settings = PhoneSettings.standIn()
+        var texts = YourMarcelRow.rows(.marcel, needsYou: 2).flatMap { [$0.title, $0.value] }
+            + read(YourMarcelContent(assistant: .marcel, needsYou: 1, back: {}, open: { _ in }))
+        for shown: PhoneSettings.Notifications? in [.on, .off, .notAsked] {
+            texts += ThisPhoneRow.rows(notifications: shown, phone: phone).flatMap { [$0.title, $0.value] }
+        }
+        texts += ThisPhoneRow.rows(notifications: nil, phone: nil).map(\.value)
+        texts += read(ThisPhoneContent(settings: settings, phone: phone, back: {}, widget: {}, disconnect: {}))
+        texts.append(ChatAvatarButton.hint)
+        assertDutch(texts.filter { $0 != "Marcel" && $0 != "marcel.example" && $0 != "Face ID" }, "Your Marcel")
+        XCTAssertTrue(texts.contains("Uiterlijk en naam"), "\(texts)")
+        XCTAssertTrue(texts.contains("Thuisserver, marcel.example"), "\(texts)")
     }
 
-    func testSettingsAndCreatingYourMarcelAreDutch() async {
+    func testThePagesAndCreatingYourMarcelAreDutch() async {
         let model = YourMarcelModel(assistant: .marcel, client: HandAssistant()) { _ in }
-        var texts = SettingsRow.rows(.marcel).flatMap { [$0.title] }
-            + read(SettingsContent(assistant: .marcel, back: {}, open: { _ in }))
+        var texts = [YourMarcelModel.Page.lookAndName.title, YourMarcelModel.Page.behaviour.title]
+        texts += read(ChoicePageContent(page: .lookAndName, model: model, back: {}).environment(\.fieldsDrawnStill, true))
+        texts += read(ChoicePageContent(page: .behaviour, model: model, back: {}))
         let create = CreateMarcel(model: model)
         for _ in 0..<3 {
             texts += read(CreateStepContent(create: create).environment(\.fieldsDrawnStill, true))
@@ -135,7 +142,7 @@ final class InDutchTests: LargeTextTests {
             model.name = "Juno"
         }
         texts += Tone.allCases.flatMap { [$0.title, $0.about, $0.example, $0.spoken] }
-        assertDutch(texts.filter { $0 != "Marcel" && $0 != "Juno" }, "Settings")
+        assertDutch(texts.filter { $0 != "Marcel" && $0 != "Juno" }, "the pages of Your Marcel")
     }
 
     // MARK: The connection screens
@@ -153,7 +160,7 @@ final class InDutchTests: LargeTextTests {
         let model = await connections([Sample.vault, Sample.make("mail", .on), stopped,
                                        Sample.make("media", .waitingForOwner), Sample.make("admin", .ownerOnly),
                                        Sample.make("bank", .notForChildren)])
-        var texts = [model.title, model.subtitle, model.sheetLine, model.emptySentence]
+        var texts = [model.title, model.subtitle, model.emptySentence]
         texts += model.groups.compactMap(\.label)
         texts += model.groups.flatMap(\.rows).map(\.secondLine)
         texts += read(ConnectionsListContent(model: model, back: {}, open: { _ in }))
@@ -208,7 +215,7 @@ final class InDutchTests: LargeTextTests {
         }
         texts += AttachmentSource.allCases.map(\.title) + [AttachmentMaking.unreadable]
         texts += [ChatAvatarButton.needsYouSentence(1), ChatAvatarButton.needsYouSentence(2)]
-        texts += WidgetHowTo.steps + [WidgetHowTo.after(.marcel), WidgetHowTo.row(.marcel).title]
+        texts += WidgetHowTo.steps + [WidgetHowTo.after(.marcel)]
         texts += read(WidgetHowToContent(assistant: .marcel, back: {}))
         texts += YourMarcelModel.avatarRows.map(\.name)
         assertDutch(texts.filter { !$0.hasPrefix("Vault") && $0 != "Marcel" }, "the cards and the widget")

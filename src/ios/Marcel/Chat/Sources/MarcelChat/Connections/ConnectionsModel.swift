@@ -89,15 +89,6 @@ public final class ConnectionsModel {
     /// How many connections need signing in again.
     public var needsYou: Int { connections.filter { $0.state == .stopped && $0.isUnderstood }.count }
 
-    /// Under "Connections" in the sheet behind the avatar.
-    public var sheetLine: String {
-        switch needsYou {
-        case 0: String(localized: "Your sign-ins", bundle: .module)
-        case 1: String(localized: "1 needs signing in again", bundle: .module)
-        case let count: String(localized: "\(count) need signing in again", bundle: .module)
-        }
-    }
-
     /// At most three groups (MAR-210): Needs you, On, Available, each only when it has a connection, rows in the
     /// answer's order. What is not for this member (only for the owner, not for children) is not shown at all.
     /// Connections this version does not understand come last under Available, greyed: their page says to update.
