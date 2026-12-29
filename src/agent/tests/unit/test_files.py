@@ -77,11 +77,14 @@ def data_dir(tmp_path: Path) -> Path:
 
 
 def _this_turn(messages: list[ModelMessage]) -> list[ModelMessage]:
-    """The messages since the member's latest message: earlier turns do not count."""
+    """The messages since the member's latest message: earlier turns do not count. What Marcel is told in the user's
+    place, marked <system>, is no message of theirs: the hour, when it changes while a tool works, comes beside that
+    tool's result (MAR-378)."""
     starts = [
         index
         for index, message in enumerate(messages)
-        if isinstance(message, ModelRequest) and any(type(part) is UserPromptPart for part in message.parts)
+        if isinstance(message, ModelRequest)
+        and any(type(part) is UserPromptPart and not str(part.content).startswith('<system>') for part in message.parts)
     ]
     return messages[starts[-1] :]
 

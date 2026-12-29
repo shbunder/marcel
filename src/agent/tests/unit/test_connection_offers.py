@@ -9,13 +9,14 @@ The service is a stand-in here (it is the outside world), as in test_connection_
 
 import json
 from collections.abc import Generator
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import jwt
 import pytest
+from pydantic_ai import _agent_graph
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MARCELS_OWN_TOOLS, TAKEN_TOOL_NAMES
 from marcel_agent.connections import CONNECTION_OFFER, KitService, OfferConnections, not_answering
@@ -206,6 +207,21 @@ def test_a_refusal_is_said_even_when_the_member_can_have_none(marcel: AppDriver,
     told = told_marcel(offer(marcel, 'bank'))
 
     assert told == refusal('bank', 'none')
+
+
+def test_an_offer_is_made_once_when_the_hour_changes_meanwhile(
+    marcel: AppDriver, kit: StandIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Marcel is then told the new hour beside the tool's result, in the user's place: no new message of Ann's
+    # (MAR-378).
+    kit.answer = listed(('bank', 'Bank', 'owner-only'))
+    just_before_ten = datetime(2026, 12, 13, 9, 59, tzinfo=UTC)
+    monkeypatch.setattr(_agent_graph, 'now_utc', lambda: just_before_ten + timedelta(minutes=2 * len(kit.requests)))
+
+    events = offer(marcel, 'bank')
+
+    assert told_marcel(events) == refusal('bank', 'none')
+    assert len(kit.requests) == 1
 
 
 @pytest.mark.parametrize(
