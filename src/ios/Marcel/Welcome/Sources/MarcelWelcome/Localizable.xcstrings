@@ -141,6 +141,16 @@
         }
       }
     },
+    "Scan the code or paste the link you got from whoever runs Marcel at home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan de code of plak de link die je kreeg van wie Marcel thuis beheert."
+          }
+        }
+      }
+    },
     "The camera cannot read codes.": {
       "localizations": {
         "nl": {
@@ -197,16 +207,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Welkom bij Marcel"
-          }
-        }
-      }
-    },
-    "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home.": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waar is de Marcel van je gezin? Scan de code of plak de link die je kreeg van wie Marcel thuis beheert."
           }
         }
       }

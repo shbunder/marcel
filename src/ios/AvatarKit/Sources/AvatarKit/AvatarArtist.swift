@@ -92,10 +92,10 @@ struct AvatarArtist: Sendable {
         for y in -8..<(PixelCanvas.size - 8) {
             for x in -5..<(PixelCanvas.size - 5) { canvas.put(x, y, ink("G")) }
         }
-        // The app icon's eyes: 8 by 12, with a white square of 4 by 4 at the top right of each.
-        let eye = pixels((0..<12).map { $0 < 4 ? "oooowwww" : "oooooooo" })
-        canvas.stamp(eye, 1, 7)
-        canvas.stamp(eye, 22, 7)
+        // The app icon's eyes (MAR-371): twice as high as wide, about an eye apart, a white square at the top right of each.
+        let eye = pixels((0..<14).map { $0 < 4 ? "ooowwww" : "ooooooo" })
+        canvas.stamp(eye, 5, 6)
+        canvas.stamp(eye, 20, 6)
     }
 
     /// The animal without its face.

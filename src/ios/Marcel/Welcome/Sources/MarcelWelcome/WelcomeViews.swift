@@ -8,12 +8,15 @@ extension EnvironmentValues {
     @Entry public var welcomeStill = false
 }
 
-/// The welcome screen (wireframes, Welcome): the avatar, "Welcome to Marcel" in bold, one grey line, and one thing at a
-/// time: first "Scan the code", "Paste" and "Type the link", then the camera, or the link field with "Connect". "Back"
+/// The start page (MAR-371): the logo fills the top and its eyes live; under it "Welcome to Marcel", one grey line, and one
+/// thing at a time: first "Scan the code", "Paste" and "Type the link", then the camera, or the link field with "Connect". "Back"
 /// returns to the choices. `pair` gets what was scanned or pasted and throws the reason it did not work. "Paste" is the
 /// system's paste button, which pairs at once with what is copied, with no question from iOS (MAR-209).
 public struct WelcomeView: View {
     @State private var flow: WelcomeFlow
+    @State private var face = StartEyes()
+    /// The gold's place in the window, to know where a finger is from the eyes.
+    @State private var gold = CGRect.zero
     private let note: String?
 
     /// After disconnecting from a home server that could not be reached (MAR-261).
@@ -30,6 +33,7 @@ public struct WelcomeView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `note`: one sentence shown under the grey line, such as `serverNotTold`.
     public init(note: String? = nil, pair: @escaping (String) async throws -> Void) {
@@ -45,51 +49,67 @@ public struct WelcomeView: View {
 
     public var body: some View {
         Scrolling(still: still) {
-            VStack(spacing: PixelMetrics.steps(5)) {
-                WelcomeAvatar(still: still)
-                WelcomeTitle(text: String(localized: "Welcome to Marcel", bundle: .module))
-                Text(line)
-                    .font(.subheadline)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Neutral.quiet(scheme).color)
-                    .frame(maxWidth: 300)
-                if let note {
-                    Text(note)
-                        .font(.subheadline)
-                        .foregroundStyle(Neutral.text(scheme).color)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 300)
-                }
-                step
-                if let problem = flow.problem {
-                    Text(problem)
-                        .font(.subheadline)
-                        .foregroundStyle(Neutral.text(scheme).color)
-                        .multilineTextAlignment(.center)
-                }
-                if flow.step != .choose {
-                    // Quiet grey words: going back should not compete with the step itself.
-                    Button(String(localized: "Back", bundle: .module)) { flow.back() }
-                        .font(.subheadline)
-                        .foregroundStyle(Neutral.quiet(scheme).color)
-                        .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
-                        .buttonStyle(.plain)
-                }
+            VStack(spacing: 0) {
+                StartFace(face: face, share: StartFace.share(flow.step, largeText: textSize.isAccessibilitySize))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gold = $0 }
+                    .onTapGesture { Task { await face.smile { try await Task.sleep(for: $0) } } }
+                words
+                    .padding(.horizontal, 24)
+                    .padding(.top, 28)
+                    .padding(.bottom, 20)
             }
-            .padding(20)
-            .frame(maxWidth: 360)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // Plain, like the conversation: the avatar is the only ornament.
+        .gesture(FingerWatcher(moved: follow))
+        .animation(moves ? .smooth(duration: 0.35) : nil, value: flow.step)
+        .onChange(of: flow.step) { _, step in face.looksDown = step != .choose }
+        .task(id: moves) {
+            guard moves else { return }
+            await face.live { try await Task.sleep(for: $0) }
+        }
+        // Plain, like the conversation: the logo is the only ornament.
         .background(Neutral.background(scheme).color.ignoresSafeArea())
+    }
+
+    private var moves: Bool { StartEyes.movesByItself(reduceMotion: reduceMotion, still: still) }
+
+    /// The eyes follow a finger anywhere on the page.
+    private func follow(_ finger: CGPoint?) {
+        guard moves, let finger else { return face.rest() }
+        face.look(at: CGPoint(x: finger.x - gold.midX, y: finger.y - gold.midY), width: gold.width)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: PixelMetrics.steps(5)) {
+            Text("Welcome to Marcel", bundle: .module)
+                .font(.title.bold())
+                .foregroundStyle(Neutral.text(scheme).color)
+                .accessibilityAddTraits(.isHeader)
+            Text(line)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+            if let note {
+                Text(note)
+                    .font(.subheadline)
+                    .foregroundStyle(Neutral.text(scheme).color)
+            }
+            step
+                .padding(.top, PixelMetrics.steps(5))
+            if let problem = flow.problem {
+                Text(problem)
+                    .font(.subheadline)
+                    .foregroundStyle(Neutral.text(scheme).color)
+            }
+            if flow.step != .choose {
+                // Quiet grey words: going back should not compete with the step itself.
+                QuietButton(title: String(localized: "Back", bundle: .module)) { flow.back() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var line: String {
         switch flow.step {
         case .choose:
-            String(localized: "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home.", bundle: .module)
+            String(localized: "Scan the code or paste the link you got from whoever runs Marcel at home.", bundle: .module)
         case .scan: String(localized: "Point the camera at the code.", bundle: .module)
         case .paste: String(localized: "Paste the link you were sent.", bundle: .module)
         }
@@ -99,17 +119,13 @@ public struct WelcomeView: View {
         switch flow.step {
         case .choose:
             VStack(spacing: PixelMetrics.steps(3)) {
-                WelcomeButton(title: String(localized: "Scan the code", bundle: .module), fills: true, enabled: true) { flow.scan() }
+                WelcomeButton(title: String(localized: "Scan the code", bundle: .module), fills: true, colour: StartFace.gold, enabled: true) { flow.scan() }
                 WelcomePasteButton(still: still, enabled: !flow.working) { copied in
                     Task { await flow.paste(copied) }
                 }
                 // Quiet grey words, as "Back": for a link that cannot be copied, or nothing is copied yet (iOS greys
                 // "Paste" out then).
-                Button(String(localized: "Type the link", bundle: .module)) { flow.type() }
-                    .font(.subheadline)
-                    .foregroundStyle(Neutral.quiet(scheme).color)
-                    .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
-                    .buttonStyle(.plain)
+                QuietButton(title: String(localized: "Type the link", bundle: .module)) { flow.type() }
             }
         case .scan:
             Group {
@@ -125,6 +141,7 @@ public struct WelcomeView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
+            .frame(maxWidth: .infinity)
             .accessibilityLabel(String(localized: "Camera, looking for the code", bundle: .module))
         case .paste:
             VStack(spacing: PixelMetrics.steps(3)) {
@@ -133,7 +150,7 @@ public struct WelcomeView: View {
                              still: still) {
                     Task { await flow.connect() }
                 }
-                WelcomeButton(title: flow.buttonTitle, fills: true, enabled: flow.canConnect) {
+                WelcomeButton(title: flow.buttonTitle, fills: true, colour: StartFace.gold, enabled: flow.canConnect) {
                     Task { await flow.connect() }
                 }
             }
@@ -252,17 +269,17 @@ struct WelcomeField: View {
 }
 
 /// "Paste": the system's paste button, so iOS asks nothing before it hands over what is copied (an app reading the
-/// clipboard itself gets the "Allow Paste" question first). Its words and icon are the system's; it gets the colour and
-/// shape of the screen's other buttons. Still, for the pictures, a stand-in of the same size and look: `ImageRenderer`
+/// clipboard itself gets the "Allow Paste" question first). Its words and icon are the system's; it gets the shape
+/// of the screen's other buttons and a grey its white words read well on, so that "Scan the code" is the one that pops. Still, for the pictures, a stand-in of the same size and look: `ImageRenderer`
 /// does not draw the system's button. The real one is in the simulator screenshots the owner approved (MAR-209).
 struct WelcomePasteButton: View {
     var still: Bool
     var enabled: Bool
     var paste: ([String]) -> Void
 
-    @Environment(\.memberLook) private var look
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
+
+    static let tint = Neutral.quiet(.light)
 
     var body: some View {
         Group {
@@ -271,19 +288,36 @@ struct WelcomePasteButton: View {
                 Button {} label: { Label { Text("Paste", bundle: .module) } icon: { Image(systemName: "doc.on.clipboard") } }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
-                    .tint(look.button.color)
+                    .tint(Self.tint.color)
                     // At xxxLarge the paste button stays about as small as at xxLarge (WelcomeLargeTextTests).
                     .dynamicTypeSize(textSize == .xxxLarge ? .xxLarge : textSize)
                     .frame(minHeight: PixelMetrics.minTapTarget)
             } else {
                 PasteButton(payloadType: String.self, onPaste: paste)
                     .buttonBorderShape(.capsule)
-                    .tint(look.button.color)
+                    .tint(Self.tint.color)
                     .frame(minHeight: PixelMetrics.minTapTarget)
                     .disabled(!enabled)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Quiet grey words in the middle of the page, for what is not the step itself.
+struct QuietButton: View {
+    var title: String
+    var action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(title, action: action)
+            .font(.subheadline)
+            .foregroundStyle(Neutral.quiet(scheme).color)
+            .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -295,6 +329,8 @@ struct WelcomeButton: View {
     var isMain = true
     /// Full width, for the choices and "Connect"; otherwise as wide as its words.
     var fills = false
+    /// The main button's colour instead of the member's second one: gold on the start page, where the logo is the one colour.
+    var colour: PixelColor?
     var enabled: Bool
     var action: () -> Void
 
@@ -309,7 +345,7 @@ struct WelcomeButton: View {
                 .foregroundStyle((isMain ? look.buttonText : Neutral.text(scheme)).color)
                 .padding(.horizontal, 24)
                 .frame(maxWidth: fills ? .infinity : nil, minHeight: PixelMetrics.minTapTarget)
-                .background((isMain ? look.button : Neutral.field(scheme)).color, in: Capsule())
+                .background((isMain ? colour ?? look.button : Neutral.field(scheme)).color, in: Capsule())
                 .opacity(enabled ? 1 : 0.5)
                 .frame(maxWidth: .infinity)
         }
