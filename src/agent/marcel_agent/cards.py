@@ -195,7 +195,8 @@ def _plain(component: str, props: Mapping[str, Any], key: str) -> str:
 
 
 def _one_of(component: str, props: Mapping[str, Any], key: str, allowed: frozenset[str]) -> None:
-    if key in props and props[key] not in allowed:
+    # A list or an object cannot be looked up in the set: it is refused as any other wrong choice.
+    if key in props and (not isinstance(props[key], str) or props[key] not in allowed):
         raise _RefusedError(f'{component}: {key} is one of {", ".join(sorted(allowed))}.')
 
 

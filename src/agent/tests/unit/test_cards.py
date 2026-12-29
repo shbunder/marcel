@@ -26,7 +26,7 @@ from tests.unit.test_files import streaming
 ANN = {'Authorization': 'Bearer ann-app-token'}
 
 
-def text(key: str, words: object, variant: str | None = None) -> dict[str, Any]:
+def text(key: str, words: object, variant: object = None) -> dict[str, Any]:
     return {'id': key, 'component': 'Text', 'text': words, **({'variant': variant} if variant else {})}
 
 
@@ -142,6 +142,14 @@ def test_an_invalid_card_is_refused_without_breaking_the_turn(marcel: AppDriver)
     assert 'TextField' in told
 
 
+def test_a_card_with_a_choice_given_as_a_list_is_refused_without_breaking_the_turn(marcel: AppDriver) -> None:
+    events = show(marcel, [text('root', 'hi', variant=['h1'])])
+
+    assert cards_in(events) == []
+    assert events[-1]['type'] == 'RUN_FINISHED'
+    assert told_marcel(events).startswith('The card was not shown: root: variant is one of')
+
+
 def label_is(words: str) -> list[dict[str, Any]]:
     return [column('root', 'b'), button('b', 'l'), text('l', words)]
 
@@ -254,6 +262,28 @@ def nested(depth: int) -> list[dict[str, Any]]:
             'i: variant is one of avatar, header, icon, largeFeature, mediumFeature, smallFeature.',
         ),
         ([column('root', 'i'), {**image('i', 'https://a.b/c.png'), 'alt': 'x'}], 'i: alt is not taken here.'),
+        # A choice given as a list or an object is refused like any other wrong choice.
+        ([text('root', 'hi', variant=['h1'])], 'root: variant is one of body, caption, h1, h2, h3, h4, h5.'),
+        (
+            [column('root', 'i'), {**image('i', 'https://a.b/c.png'), 'fit': {'x': 1}}],
+            'i: fit is one of contain, cover, fill, none, scaleDown.',
+        ),
+        (
+            [column('root', 'r'), row('r', 'a', justify=['start']), text('a', 'x')],
+            'r: justify is one of center, end, spaceAround, spaceBetween, spaceEvenly, start, stretch.',
+        ),
+        (
+            [column('root', 'r'), row('r', 'a', align={'v': 'top'}), text('a', 'x')],
+            'r: align is one of center, end, start, stretch.',
+        ),
+        (
+            [column('root', 'l'), a_list('l', 'a', direction=['up']), text('a', 'x')],
+            'l: direction is one of horizontal, vertical.',
+        ),
+        (
+            with_button(action={'event': {'name': 'go'}}, variant=['primary']),
+            'b: variant is one of borderless, default, primary.',
+        ),
         ([button('root', 'l')], "root: there is no component l for the button's words."),
         ([button('root', 'l'), column('l')], "root: a button's child is a Text, its words."),
         ([column('root', 'b'), button('b', 'l'), text('l', {'@path': '/x'})], PLAIN.format('l', 'text')),
