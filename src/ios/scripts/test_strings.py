@@ -155,6 +155,20 @@ class TheCheck(unittest.TestCase):
         swift = 'Text("\\(ok ? "yes" : "no") done", bundle: .module)\n'
         self.assertEqual(self.package(swift, [("%@ done", 1, 6)], {"%@ done": entry("%@ klaar")}).problems(), [])
 
+    def test_the_newest_compile_counts_not_the_newest_stringsdata(self) -> None:
+        # Another build (a package's tests) wrote its .stringsdata later, but the app's build compiled the file since,
+        # leaving its own .stringsdata as it was because the texts did not change.
+        package = self.package('Text("Close", bundle: .module)\n', [("Close", 1, 6)], {"Close": entry("Sluiten")})
+        other = package.root / ".build/spm"
+        other.mkdir(parents=True)
+        (other / "View.stringsdata").write_text((package.build / "View.stringsdata").read_text())
+        now = time.time()
+        os.utime(other / "View.stringsdata", (now + 10, now + 10))
+        os.utime(package.swift, (now + 20, now + 20))
+        (package.build / "View.d").write_text("")
+        os.utime(package.build / "View.d", (now + 30, now + 30))
+        self.assertEqual(package.problems(), [])
+
     def test_a_file_changed_since_the_build_fails(self) -> None:
         package = self.package('Text("Close", bundle: .module)\n', [("Close", 1, 6)], {"Close": entry("Sluiten")})
         later = time.time() + 60
@@ -192,11 +206,24 @@ class TheCheck(unittest.TestCase):
         (package.sources / "InfoPlist.xcstrings").write_text(
             json.dumps({"strings": {"NSCameraUsageDescription": entry("De camera")}})
         )
-        problems = [p.what for p in strings.check(package.root, package.root / ".build",
-                                                  {"Kit": ("Kit/Sources/Kit", ["Localizable.xcstrings",
-                                                                               "InfoPlist.xcstrings"])})]
+        both = ("Kit/Sources/Kit", ["Localizable.xcstrings", "InfoPlist.xcstrings"])
+        problems = [p.what for p in strings.check(package.root, package.root / ".build", {"Marcel": both})]
         self.assertIn("no NSFaceIDUsageDescription", problems)
+        self.assertIn("no NSContactsUsageDescription", problems)
         self.assertNotIn("no NSCameraUsageDescription", problems)
+
+    def test_the_share_sheet_needs_its_name_in_dutch(self) -> None:
+        package = self.package("let x = 1\n", [], {})
+        (package.sources / "InfoPlist.xcstrings").write_text(json.dumps({"strings": {}}))
+        both = ("Kit/Sources/Kit", ["Localizable.xcstrings", "InfoPlist.xcstrings"])
+        problems = [p.what for p in strings.check(package.root, package.root / ".build", {"MarcelShareExtension": both})]
+        self.assertEqual(problems, ["no CFBundleDisplayName"])
+
+    def test_the_extensions_own_texts_need_no_bundle_either(self) -> None:
+        package = self.package('Button("Close") {}\n', [("Close", 1, 8)], {"Close": entry("Sluiten")})
+        for target in ("MarcelWidgetExtension", "MarcelShareExtension"):
+            problems = strings.check(package.root, package.root / ".build", {target: PARTS["Kit"]})
+            self.assertEqual(problems, [], target)
 
     def test_dutch_is_filled_in_from_a_file_of_translations(self) -> None:
         package = self.package('Text("Close", bundle: .module)\n', [("Close", 1, 6)], {"Close": entry()})
@@ -210,9 +237,36 @@ class TheCheck(unittest.TestCase):
         self.assertIs(data["‹"]["shouldTranslate"], False)
         self.assertEqual(package.problems(), [])
 
+    def shortcut(self, package: Package, phrases: dict | None) -> list[str]:
+        """The package with an App Shortcut on line 1 ("Ask ${applicationName}"), and an AppShortcuts catalog holding
+        `phrases` as its Dutch (none when `phrases` is None)."""
+        entry_ = {"key": "Ask ${applicationName}", "location": {"startingLine": 1, "startingColumn": 0},
+                  "values": ["Ask ${applicationName}", "Tell ${applicationName}"]}
+        data = package.build / "ExtractedAppShortcutsMetadata.stringsdata"
+        data.write_text(json.dumps({"source": str(package.swift), "tables": {"AppShortcuts": [entry_]}, "version": 2}))
+        if phrases is not None:
+            (package.sources / "AppShortcuts.xcstrings").write_text(json.dumps({"strings": phrases}))
+        three = ("Kit/Sources/Kit", ["Localizable.xcstrings", "AppShortcuts.xcstrings"])
+        return [p.what for p in strings.check(package.root, package.root / ".build", {"Marcel": three})]
+
+    def test_app_shortcut_phrases_with_dutch_pass_and_are_not_taken_for_english(self) -> None:
+        package = self.package('let p = ["Ask \\(.applicationName)", "Tell \\(.applicationName)"]\n', [], {})
+        dutch = {"nl": {"stringSet": {"state": "translated", "values": ["Vraag ${applicationName}"]}}}
+        self.assertEqual(self.shortcut(package, {"Ask ${applicationName}": {"localizations": dutch}}), [])
+
+    def test_app_shortcut_phrases_without_dutch_or_a_catalog_fail(self) -> None:
+        package = self.package("let x = 1\n", [], {})
+        self.assertIn("Marcel has App Shortcuts but no AppShortcuts catalog", self.shortcut(package, None))
+        self.assertEqual(self.shortcut(package, {}), ["'Ask ${applicationName}' is not in Marcel's AppShortcuts catalog"])
+        empty = {"nl": {"stringSet": {"state": "translated", "values": []}}}
+        self.assertEqual(self.shortcut(package, {"Ask ${applicationName}": {"localizations": empty}}),
+                         ["no Dutch for 'Ask ${applicationName}'"])
+
     def test_the_real_app_lists_each_of_its_parts(self) -> None:
         self.assertEqual(
-            set(strings.PARTS), {"PixelKit", "AvatarKit", "MarcelCore", "MarcelChat", "MarcelWelcome", "Marcel"}
+            set(strings.PARTS),
+            {"PixelKit", "AvatarKit", "MarcelCore", "MarcelChat", "MarcelWelcome", "MarcelWidget", "Marcel",
+             "MarcelWidgetExtension", "MarcelShareExtension"},
         )
 
 

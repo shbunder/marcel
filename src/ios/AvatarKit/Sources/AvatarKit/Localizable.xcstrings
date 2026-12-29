@@ -1,26 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "%@ feet": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ poten"
-          }
-        }
-      }
-    },
-    "%@ gills": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ kieuwen"
-          }
-        }
-      }
-    },
     "%@ is done": {
       "localizations": {
         "nl": {
@@ -131,104 +111,162 @@
         }
       }
     },
-    "%@ spots": {
+    "A brown hedgehog with a scarf": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ vlekken"
+            "value": "Een bruine egel met een sjaal"
           }
         }
       }
     },
-    "%@ toes": {
+    "A brown owl with a cream face in a woolly hat": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ tenen"
+            "value": "Een bruine uil met een crèmekleurig gezicht en een wollen muts"
           }
         }
       }
     },
-    "%@ wing tips": {
+    "A dusky violet bat with a scarf": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ vleugelpunten"
+            "value": "Een donkerpaarse vleermuis met een sjaal"
           }
         }
       }
     },
-    "A %@ with %@": {
+    "A golden giraffe with chestnut patches and a bow": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "A %1$@ with %2$@"
-          }
-        },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Een %1$@ met %2$@"
+            "value": "Een goudgele giraf met kastanjebruine vlekken en een strik"
           }
         }
       }
     },
-    "An %@ with %@": {
+    "A golden lion with a bandana": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "An %1$@ with %2$@"
-          }
-        },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Een %1$@ met %2$@"
+            "value": "Een goudgele leeuw met een bandana"
           }
         }
       }
     },
-    "a %@ bill": {
+    "A green crocodile with a bandana": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "een %@ snavel"
+            "value": "Een groene krokodil met een bandana"
           }
         }
       }
     },
-    "a %@ scarf": {
+    "A green frog with a scarf": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "een %@ sjaal"
+            "value": "Een groene kikker met een sjaal"
           }
         }
       }
     },
-    "an %@ bill": {
+    "A grey elephant in a woolly hat": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "een %@ snavel"
+            "value": "Een grijze olifant met een wollen muts"
           }
         }
       }
     },
-    "an %@ scarf": {
+    "A grey raccoon with a bandit mask and a bandana": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "een %@ sjaal"
+            "value": "Een grijze wasbeer met een boevenmasker en een bandana"
+          }
+        }
+      }
+    },
+    "A grey rhino with a bandana": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een grijze neushoorn met een bandana"
+          }
+        }
+      }
+    },
+    "A grey-blue narwhal with a cream tusk and a bow on its head": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een grijsblauwe narwal met een crèmekleurige slagtand en een strik op zijn kop"
+          }
+        }
+      }
+    },
+    "A pale pink axolotl with deep pink gills and a flower": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een lichtroze axolotl met donkerroze kieuwen en een bloem"
+          }
+        }
+      }
+    },
+    "A white unicorn with a lilac and pink mane, a golden horn and a flower": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een witte eenhoorn met lila en roze manen, een gouden hoorn en een bloem"
+          }
+        }
+      }
+    },
+    "A yellow duck with an orange bill and a bow": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een gele eend met een oranje snavel en een strik"
+          }
+        }
+      }
+    },
+    "An orange tiger with a bow": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een oranje tijger met een strik"
+          }
+        }
+      }
+    },
+    "No avatar picked yet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen avatar gekozen"
           }
         }
       }
@@ -253,58 +291,6 @@
         }
       }
     },
-    "blue": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "blauw"
-          }
-        }
-      }
-    },
-    "blue (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "blue"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "blauwe"
-          }
-        }
-      }
-    },
-    "coral": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "koraalrood"
-          }
-        }
-      }
-    },
-    "coral (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "coral"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "koraalrode"
-          }
-        }
-      }
-    },
     "crocodile": {
       "localizations": {
         "nl": {
@@ -321,6 +307,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "eend"
+          }
+        }
+      }
+    },
+    "elephant": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "olifant"
           }
         }
       }
@@ -345,54 +341,22 @@
         }
       }
     },
-    "gold": {
+    "hedgehog": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "goudgeel"
+            "value": "egel"
           }
         }
       }
     },
-    "gold (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "gold"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "goudgele"
-          }
-        }
-      }
-    },
-    "green": {
+    "lion": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "groen"
-          }
-        }
-      }
-    },
-    "green (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "green"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "groene"
+            "value": "leeuw"
           }
         }
       }
@@ -407,320 +371,52 @@
         }
       }
     },
-    "octopus": {
+    "owl": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "octopus"
+            "value": "uil"
           }
         }
       }
     },
-    "orange": {
+    "raccoon": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "oranje"
+            "value": "wasbeer"
           }
         }
       }
     },
-    "orange (before a noun)": {
+    "rhino": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "orange"
-          }
-        },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "oranje"
+            "value": "neushoorn"
           }
         }
       }
     },
-    "pink": {
+    "tiger": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "roze"
+            "value": "tijger"
           }
         }
       }
     },
-    "pink (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "pink"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "roze"
-          }
-        }
-      }
-    },
-    "purple": {
+    "unicorn": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "paars"
-          }
-        }
-      }
-    },
-    "purple (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "purple"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "paarse"
-          }
-        }
-      }
-    },
-    "rabbit": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "konijn"
-          }
-        }
-      }
-    },
-    "sky blue": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "hemelsblauw"
-          }
-        }
-      }
-    },
-    "sky blue (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "sky blue"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "hemelsblauwe"
-          }
-        }
-      }
-    },
-    "teal": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "blauwgroen"
-          }
-        }
-      }
-    },
-    "teal (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "teal"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "blauwgroene"
-          }
-        }
-      }
-    },
-    "the %@ axolotl": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ axolotl"
-          }
-        }
-      }
-    },
-    "the %@ bat": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ vleermuis"
-          }
-        }
-      }
-    },
-    "the %@ crocodile": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ krokodil"
-          }
-        }
-      }
-    },
-    "the %@ duck": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ eend"
-          }
-        }
-      }
-    },
-    "the %@ frog": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ kikker"
-          }
-        }
-      }
-    },
-    "the %@ giraffe": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ giraf"
-          }
-        }
-      }
-    },
-    "the %@ narwhal": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ narwal"
-          }
-        }
-      }
-    },
-    "the %@ octopus": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "de %@ octopus"
-          }
-        }
-      }
-    },
-    "the %@ rabbit": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "het %@ konijn"
-          }
-        }
-      }
-    },
-    "turquoise": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "turquoise"
-          }
-        }
-      }
-    },
-    "turquoise (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "turquoise"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "turquoise"
-          }
-        }
-      }
-    },
-    "violet": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "violet"
-          }
-        }
-      }
-    },
-    "violet (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "violet"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "violette"
-          }
-        }
-      }
-    },
-    "yellow": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "geel"
-          }
-        }
-      }
-    },
-    "yellow (before a noun)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "yellow"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "gele"
+            "value": "eenhoorn"
           }
         }
       }

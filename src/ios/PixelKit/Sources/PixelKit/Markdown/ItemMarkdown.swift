@@ -176,6 +176,70 @@ public enum ItemMarkdown {
         return url
     }
 
+    /// The answer as a person would read it, for Copy and Share (MAR-140): the words without Markdown signs; a list as
+    /// one line an item, with "• " or "1. " before it; a table as one line a row, "Who: Nora, How many: 3"; a link as
+    /// its words and then its address in brackets. Blocks are separated by a blank line, list items and table rows
+    /// by a line break.
+    public static func copyText(_ parts: [Part]) -> String {
+        enum Line { case block, listItem, tableRow }
+        var out = ""
+        var previous: Line?
+        for part in parts {
+            let lines: [String]
+            let kind: Line
+            switch part.block {
+            case .heading(_, let text), .paragraph(let text), .quote(let text):
+                kind = .block
+                lines = [words(part.spans, fallback: text)]
+            case .code(let text):
+                kind = .block
+                lines = [text]
+            case .listItem(let marker, let text, let depth):
+                kind = .listItem
+                lines = [String(repeating: "  ", count: depth) + marker + words(part.spans, fallback: text)]
+            case .table(let header, let rows):
+                kind = .tableRow
+                let grid = part.cells.isEmpty ? ([header] + rows).map { $0.map { [Span($0)] } } : part.cells
+                let names = (grid.first ?? []).map { words($0, fallback: "") }
+                lines = grid.dropFirst().map { row in
+                    zip(names, row).compactMap { name, cell -> String? in
+                        let value = words(cell, fallback: "")
+                        guard !value.isEmpty else { return nil }
+                        return name.isEmpty ? value : "\(name): \(value)"
+                    }
+                    .joined(separator: ", ")
+                }
+            case .rule:
+                kind = .block
+                lines = []
+            }
+            let filled = lines.filter { !$0.isEmpty }
+            guard !filled.isEmpty else { continue }
+            if !out.isEmpty { out += kind != .block && kind == previous ? "\n" : "\n\n" }
+            out += filled.joined(separator: "\n")
+            previous = kind
+        }
+        return out
+    }
+
+    /// The spans' words, a link followed by its address in brackets, unless its words already are the address.
+    private static func words(_ spans: [Span], fallback: String) -> String {
+        guard !spans.isEmpty else { return fallback }
+        var out = ""
+        var index = 0
+        while index < spans.count {
+            let link = spans[index].link
+            var run = ""
+            while index < spans.count, spans[index].link == link {
+                run += spans[index].text
+                index += 1
+            }
+            out += run
+            if let link, run != link.absoluteString { out += " (\(link.absoluteString))" }
+        }
+        return out
+    }
+
     /// The document's words, for VoiceOver and for the first lines of a still.
     public static func plainText(_ parts: [Part]) -> String {
         parts.map { part in

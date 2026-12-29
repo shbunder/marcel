@@ -73,7 +73,13 @@ service = serve('our-family', media, kit=1)
 - Other words for a changing tool: `may_stand` (may "yes, and do not ask again" be offered),
   `destructive` (True unless said otherwise, the careful side, as in MCP) and `idempotent`.
   `open_world` (whether it reaches outside the family) and `title` fit both kinds;
-  `starts_loaded` only a read-only one.
+  `own_source` and `starts_loaded` only a read-only one.
+- `own_source=True` says that a tool reads only what is the member's own: their mail, calendar or notes.
+  Once a turn has read text from outside, Marcel asks before any other `open_world` read, because a web
+  address or a search can carry private text out. A tool with `own_source=True` is read without asking,
+  also in a job. Its answers still count as text from outside, so keep `open_world=True` for mail and
+  shared calendars. Never declare it on a tool that opens an address or searches a place the AI picks,
+  such as a web page, a web search or a link in a mail. Left out, Marcel asks.
 - The AI reads the docstring, and the member sees the `summary`.
 - Every answer is checked against the return type (a `TypedDict` or a pydantic model) before it is sent.
   If it doesn't match, the caller gets an error that says where, without the value itself. For a tool
@@ -94,6 +100,52 @@ The rules, checked the moment a connector or tool is declared, and by `serve` fo
 | `ask` | at most 200 characters; `{blanks}` name the tool's own arguments; `[optional parts]` in pairs, not nested |
 | `button` | at most 3 words and 24 characters; not a negation ("No", "Cancel", "Don't ...") |
 | Starts loaded | at most one reading tool in the whole service |
+| Own source | only a reading tool |
+| `helper` | `tool` lowercase letters, digits and `_`, starts with a letter, not the name of another tool; a description and a `how`; `ends` one of the connector's reading tools |
+
+### Steps for a helper
+
+A connector whose tools are small steps, such as clicking in a browser, is not for a conversation: its answers would
+fill it. Declare it with `helper=`, and Marcel sees one tool in place of the steps. When the AI calls that with a goal,
+marcel-agent starts a second, short conversation that has only these steps. Another MCP client sees ordinary tools.
+
+```python
+from marcel_kit import Connector, Helper
+
+browser = Connector(
+    'browser',
+    'A browser for public web pages',
+    for_='adults',
+    png=Path(__file__).with_name('browser.png'),
+    helper=Helper(
+        tool='browse',
+        description='Have a browser do something on public web pages. Give the goal in full.',
+        how='A page is given as its outline: act on something by its ref.',
+        ends='browser_close',
+    ),
+)
+```
+
+- `tool` and `description`: the one tool Marcel sees. Its name may not be that of another tool of the service.
+- `how`: what the helper is told of the steps.
+- `ends`: the reading tool of this connector, without arguments, that ends a task. marcel-agent calls it before and
+  after every task; the helper does not get it.
+
+A tool that returns a `Picture(address=..., png=...)` gives the AI the picture itself, with the address beside it.
+
+### The browser
+
+`marcel_kit.browser.browser()` is such a connector, ready to add to a service: it reads public web pages and clicks
+around in them, without signing in. It needs the extra `marcel-kit[browser]`, a Playwright server
+(`MARCEL_KIT_BROWSER`) and the gate (`python -m marcel_kit.gate`, `MARCEL_KIT_GATE`). The gate is a small web proxy
+that looks up each name itself and connects only to public addresses. The template's `compose.yml` puts both in place,
+on networks where the gate is Chromium's only way out. The guide says
+[how to add it](../../docs/make-your-family-service.md#a-browser-for-web-pages).
+
+Each member's task has a Chromium of its own with an empty profile. It is closed at the end of the task, or after 30
+minutes without a step, and nothing is kept. A click or Enter that would send a form is refused; `browser_send` sends
+it after the member's yes, and only when the form holds exactly what the member was shown. What a page's own code
+sends without a form is not stopped.
 
 ## Running a service
 
@@ -237,6 +289,8 @@ def icloud_calendar(day: str, sign_in: SignIn) -> Events:
 - **Stopped working.** A tool raises `SignInRefused('the password was refused')` when the outside
   refuses the values. The kit marks the member's sign-in as stopped, with the time and that
   reason, and answers as above. Until the member signs in again, the connector's tools do not run.
+  The mark is set only while the sign-in is still the one the call was given: a member who signed in
+  again while the call was going keeps the new sign-in on, and the call's answer says so.
 
 ### The client
 
@@ -370,6 +424,20 @@ changed. The owner needs to set it back, or everyone signs in again. Nothing was
 connection screens answer 500 `{"error": "The service cannot read its kept sign-ins: the
 service's key changed. The owner needs to set it back, or everyone signs in again."}`. The
 server's log (logger `marcel_kit`, level error) holds the file's full path.
+
+**One unreadable file** (an empty one, after a power cut, say) leaves out only its member: the other
+members' tasks still run, and the server's log names the file's full path, never its content.
+
+### Backing them up
+
+`python -m marcel_kit.backup <copies> --stamp-in <backups> --name <name> [--keep 14]`, run where the
+service's settings are, first checks that `MARCEL_KIT_SECRET_KEY` opens every file under `sign-ins/`. If
+it cannot open one, the command copies nothing, says how many it could not open (on standard error), and
+exits with 1. Otherwise it copies the data folder and the key into `<copies>/<day>/data` and
+`<copies>/<day>/key` (mode 700 and 600). The copy is made beside it and takes the day's place only
+when whole, and only the newest `--keep` days stay. Last, it touches `<backups>/<name>.last-backup`,
+the stamp marcel-agent watches (OPS-8). A run that fails touches no stamp. How to run it on the home
+server: [A nightly backup](../../docs/make-your-family-service.md#a-nightly-backup).
 
 ### The connection screens
 
@@ -537,10 +605,12 @@ outside; it goes when they switch it off.
 - Also standard: `icons` in serverInfo, the PNG of the address's connector, as a `data:` address, so
   there is nothing more to fetch. `/mcp` sends that of the `main` connector, or without one, of the first.
 - In the tool's `_meta`: `marcel/summary`, `marcel/group`, `marcel/for`, `marcel/startsLoaded`,
+  for a reading tool declared so `marcel/ownSource` (true; otherwise it is not sent),
   and for a writing tool `marcel/asks`, `marcel/button`, `marcel/mayStand`. Yes/no as JSON true/false.
 - The service's description, in the `experimental` capability under `marcel/kit`:
   `{"kit": 1, "groups": [{"id", "description", "for", "main", "optIn"}]}`. Each connector address
-  describes only its own connector.
+  describes only its own connector. A connector for a helper also has `"helper"`: `{"tool", "description", "how",
+  "ends"}`.
 
 ## Checking a service
 
@@ -573,9 +643,10 @@ on the way. Pass it as `running(service, keep=keep, clock=clock)` or `connect(..
 
 | Command | What it does |
 |---|---|
-| `make install` | Install the pinned libraries |
+| `make install` | Install the pinned libraries, and the Chromium the browser's tests open |
 | `make check` | Format, lint, types, tests with branch coverage (at least 95%) |
 | `make fmt` | Format and auto-fix |
+| `make check-browser` | Try the template's browser and gate in Docker: that Chromium reaches nothing but the gate. Not part of `make check`; opens `https://example.com` |
 | `make run-example` | Serve the example service at `http://127.0.0.1:7430/mcp` (set `MARCEL_KIT_AGENT_KEYS` or `MARCEL_KIT_PERSONAL_TOKENS` first, or it lets no one in, and `MARCEL_KIT_SECRET_KEY` and `MARCEL_KIT_DATA` for its vault) |
 
 `example/service.py` is a tiny family service (two connectors for the family, a reading and a

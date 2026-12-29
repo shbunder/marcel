@@ -11,16 +11,6 @@
         }
       }
     },
-    "%@ wants to do something; approvals come later.": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ wil iets doen; goedkeuren komt later."
-          }
-        }
-      }
-    },
     "%@ was still answering an earlier message, so this one was not sent.": {
       "localizations": {
         "nl": {
@@ -107,12 +97,42 @@
         }
       }
     },
+    "A message can carry at most 5 photos or files. Send the rest in another one.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een bericht kan hoogstens 5 foto's of bestanden meenemen. Stuur de rest in een ander bericht."
+          }
+        }
+      }
+    },
     "Marcel could not be reached. Check that this phone is online, then try again.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Marcel is niet bereikbaar. Kijk of deze telefoon online is en probeer het opnieuw."
+          }
+        }
+      }
+    },
+    "Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel neemt foto's (JPEG, PNG, GIF of WebP) en pdf-bestanden aan. Dit is een ander soort bestand, dus het is niet verstuurd."
+          }
+        }
+      }
+    },
+    "Marcel wants to do something.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel wil iets doen."
           }
         }
       }
@@ -147,6 +167,26 @@
         }
       }
     },
+    "PDF document": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pdf-document"
+          }
+        }
+      }
+    },
+    "Photo": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto"
+          }
+        }
+      }
+    },
     "That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who runs Marcel at home.": {
       "localizations": {
         "nl": {
@@ -173,6 +213,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "De sleutelhanger van de telefoon wilde de aanmelding niet bewaren (fout %@). Start de app opnieuw en koppel nog eens."
+          }
+        }
+      }
+    },
+    "This file is larger than 5 MB, so Marcel cannot take it. Send a smaller one.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit bestand is groter dan 5 MB, dus Marcel kan het niet aannemen. Stuur een kleiner bestand."
           }
         }
       }
@@ -217,12 +267,32 @@
         }
       }
     },
+    "This phone could not read its sign-in just now. It tries again by itself.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon kon zijn aanmelding net niet lezen. Hij probeert het vanzelf opnieuw."
+          }
+        }
+      }
+    },
     "This phone is no longer connected to Marcel. Ask for a new link to connect it again.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Deze telefoon is niet meer met Marcel verbonden. Vraag een nieuwe link om hem opnieuw te verbinden."
+          }
+        }
+      }
+    },
+    "Value": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waarde"
           }
         }
       }
@@ -275,6 +345,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bezig · %@ · %@"
+          }
+        }
+      }
+    },
+    "You stopped this reply.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je stopte dit antwoord."
           }
         }
       }

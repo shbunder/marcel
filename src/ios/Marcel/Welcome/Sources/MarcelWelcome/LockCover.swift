@@ -56,7 +56,7 @@ struct AppLockModifier: ViewModifier {
 final class LockWindow {
     private(set) var window: UIWindow?
 
-    func show(_ cover: LockCover, lock: AppLock, avatar: AvatarLook = .pinkGiraffe, look: MemberLook = .pinkGiraffe) {
+    func show(_ cover: LockCover, lock: AppLock, avatar: AvatarLook = .standIn, look: MemberLook = .standIn) {
         guard cover != .none else {
             window?.isHidden = true
             window = nil

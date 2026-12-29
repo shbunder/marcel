@@ -17,34 +17,36 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic_ai import ApprovalRequired, RunContext
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.messages import BinaryContent, ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.profiles import ModelProfile
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai_harness.memory import InMemoryMemoryStore
+from pydantic_ai_harness.spend_limits import InMemorySpendStore
 
 from marcel_agent.agent import Kept, MarcelAgent, MemberDeps, build_agent
 from marcel_agent.api import Answering, create_app
 from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations
-from marcel_agent.family import FamilyFile, Member, hash_token
+from marcel_agent.family import FamilyFile, Member, Phone, hash_token
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, Push, PushAddress, PushAddresses
 from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
 
 FAMILY = (
-    Member('ann', 'Ann', 'owner', hash_token('ann-app-token'), None),
-    Member('ben', 'Ben', 'member', hash_token('ben-app-token'), Decimal('2.50')),
+    Member('ann', 'Ann', 'owner', (Phone('1', hash_token('ann-app-token')),), None),
+    Member('ben', 'Ben', 'member', (Phone('1', hash_token('ben-app-token')),), Decimal('2.50')),
 )
 
 
@@ -100,26 +102,42 @@ class ScriptedModel:
         self.sent.append((info.instructions, list(messages)))
         self.offered.append({tool.name for tool in info.function_tools})
         return [
-            part.content
+            said
             for message in messages
             if isinstance(message, ModelRequest)
             for part in message.parts
             # Only what the member typed. Marcel's own memory excerpt also arrives as user text, marked <system>.
-            if type(part) is UserPromptPart
-            and isinstance(part.content, str)
-            and not part.content.startswith('<system>')
+            if type(part) is UserPromptPart and (said := _said(part)) is not None and not said.startswith('<system>')
         ]
+
+
+def _said(part: UserPromptPart) -> str | None:
+    """What the member sent in one message: their words, then each photo or file they sent with it by its media type,
+    as `What is this? [image/jpeg]` (MAR-242). None when it holds neither."""
+    if isinstance(part.content, str):
+        return part.content
+    pieces = [
+        item if isinstance(item, str) else f'[{item.media_type}]'
+        for item in part.content
+        if isinstance(item, str | BinaryContent)
+    ]
+    return ' '.join(pieces) if pieces else None
 
 
 MAIN_MODEL = 'scripted-main'
 SIDE_CHAT_MODEL = 'scripted-side-chat'
-"""The names the stand-in model answers under, in the main conversation and in side chats."""
+JOB_MODEL = 'scripted-job'
+"""The names the stand-in model answers under, in the main conversation, in side chats and in jobs."""
 
 ADDRESS = 'https://marcel.test'
 """Where phones reach this Marcel, as the owner would set it."""
 
-SEEN_WITHIN = 0.5
-"""A reply the test does not say was shown is announced after this many seconds, not the server's ten."""
+SEEN_WITHIN = 3600
+"""A reply the test does not say was shown is announced after this many seconds of the server's own clock.
+
+More than a test ever takes, so how slow the machine is between a reply's end and the app's word decides nothing
+(MAR-301). `AppDriver.wait_for` moves the server's clock on by it once the reply has ended and nothing else moves:
+everything the test says about the reply has been said by then."""
 
 
 class StandInApple:
@@ -148,11 +166,19 @@ class Clock:
         self.now += timedelta(**how_long)
 
 
+PATIENCE = 120
+"""How many seconds a request, or a wait for a turn's end, may take before the test fails instead of hanging.
+
+Only a guard against a mistake that keeps a reply going for ever, never what a test decides on: a very busy
+machine can take many seconds over a request that a quiet one answers at once (MAR-196). Five seconds was
+too few: with the agent's tests running side by side on a loaded machine, ordinary requests ran out of it."""
+
+
 @dataclass
 class Patience:
-    """How long a request may stay unanswered before it fails, see `impatient`. A test can change it."""
+    """How long a request may stay unanswered before it fails, see `impatient`."""
 
-    seconds: float = 5
+    seconds: float = PATIENCE
 
 
 @dataclass
@@ -165,8 +191,8 @@ class AppDriver:
     clock: Clock
     # What Marcel has really done with its tools that need the member's say-so.
     outbox: list[str]
-    # What marcel-agent signs its notes to connection services with.
-    notes: Notes
+    # What marcel-agent signs its proofs to connection services with.
+    proofs: Proofs
     # Apple's push service, standing in: what it was asked to show on which phone.
     apple: 'StandInApple'
     # The app as create_app made it, before the test's own wrapping.
@@ -174,10 +200,20 @@ class AppDriver:
     # The members' jobs (JOB-1), on the test's clock.
     jobs: Jobs
     patience: Patience
+    # How long the server waits for the app's word that a reply was shown (`SEEN_WITHIN`).
+    seen_within: float = SEEN_WITHIN
 
     @property
     def pushed(self) -> list[tuple[PushAddress, str, str]]:
         return self.apple.sent
+
+    def settle(self) -> None:
+        """Wait until everything the server is doing now is done, or waits for something that has not happened.
+        Counted in turns of its event loop, not in seconds, so a busy machine changes how long, not the result.
+        What waits on the loop's clock is not due by this: `let_the_server_wait` makes it so."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(nothing_else_moves)
 
     def run_due_jobs(self) -> None:
         """What the server does every minute: run the jobs whose time has come, and wait for them."""
@@ -190,6 +226,12 @@ class AppDriver:
         portal = self.client.portal
         assert portal is not None
         portal.call(self.server.state.tasks.look)
+
+    def look_at_the_cut_offs(self) -> None:
+        """What the server does every minute: tell what could not be told yet of turns a restart cut off."""
+        portal = self.client.portal
+        assert portal is not None
+        portal.call(_within, self.server.state.cut_off.look, self.patience.seconds)
 
     def apple_forgets(self, address: str) -> None:
         """Apple no longer knows this phone's address, as when the app was deleted."""
@@ -279,15 +321,24 @@ class AppDriver:
         return self.client.post('/agent', json=body, headers=headers)
 
     def say_and_lose_the_connection(
-        self, member: str, text: str, *, marcel_finishes: bool = True, token: str | None = None
+        self,
+        member: str,
+        text: str,
+        *,
+        marcel_finishes: bool = True,
+        token: str | None = None,
+        language: str | None = None,
     ) -> str:
         """Send a message and hang up as soon as Marcel's first words arrive. Returns those words.
 
         Marcel is kept mid-sentence until the connection is gone, so the cut is always mid-reply.
-        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`.
+        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`. `language`: the phone's, sent
+        as `Accept-Language`.
         """
         self.model.hold()
         headers = {'Authorization': f'Bearer {token or f"{member}-app-token"}'}
+        if language is not None:
+            headers['Accept-Language'] = language
         arrived = ''
         with self.client.stream('POST', '/agent', json=turn_body(text), headers=headers) as response:
             assert response.status_code == 200, response.read()
@@ -310,7 +361,7 @@ class AppDriver:
         itself has taken then decides nothing. `clock` is something else: the date and time Marcel goes by."""
         portal = self.client.portal
         assert portal is not None
-        portal.call(_move_the_loops_clock, seconds)
+        portal.call(move_the_loops_clock, seconds)
 
     def wait_for_the_reply(self, member: str) -> None:
         """Wait, as a phone in a pocket does, until Marcel's latest reply has ended, without asking for it."""
@@ -319,11 +370,12 @@ class AppDriver:
         self.wait_for(self.server.state.turns.latest(member))
 
     def wait_for(self, turn: Turn) -> None:
-        """Wait until this turn has ended and what its end set off is done. At most five seconds: a turn that
-        would never end fails the test rather than hold it up."""
+        """Wait until this turn has ended and what its end set off is done. A reply the test has not said was shown
+        is then announced (`SEEN_WITHIN`). A turn that would never end fails the test after the patience
+        (`PATIENCE`) rather than hold it up."""
         portal = self.client.portal
         assert portal is not None
-        portal.call(_within_five_seconds, turn.ended)
+        portal.call(_until_told, turn, self.seen_within, self.patience.seconds)
 
     def catch_up(self, member: str, *, token: str | None = None) -> str:
         """Ask, as the app does after reconnecting, for Marcel's latest reply. Waits until it is complete, and says it
@@ -359,15 +411,43 @@ class AppDriver:
         return self.client.post(f'/side-chats/{side_chat}/to-conversation', json={'text': text}, headers=headers)
 
 
-def _move_the_loops_clock(seconds: float) -> None:
-    """Every timer of an event loop goes by the loop's `time`, so moving that on makes them due."""
+def move_the_loops_clock(seconds: float) -> None:
+    """Every timer of an event loop goes by the loop's `time`, so moving that on makes them due. Also for a test that
+    runs its own event loop."""
     loop = asyncio.get_running_loop()
     so_far = loop.time
     loop.time = lambda: so_far() + seconds
 
 
-async def _within_five_seconds(wait: Callable[[], Awaitable[None]]) -> None:
-    await asyncio.wait_for(wait(), 5)
+async def _within(wait: Callable[[], Awaitable[None]], seconds: float) -> None:
+    await asyncio.wait_for(wait(), seconds)
+
+
+async def _until_told(turn: Turn, seen_within: float, patience: float) -> None:
+    """The turn's end, and what it set off. When its end then only waits for the app's word that it was shown,
+    the server's clock is moved past that wait, so a reply nobody said was shown is announced now (MAR-301)."""
+    ending = asyncio.ensure_future(turn.ended())
+    async with asyncio.timeout(patience):
+        async for _ in turn.follow():
+            pass
+    await nothing_else_moves()
+    if not ending.done():
+        move_the_loops_clock(seen_within)
+    await asyncio.wait_for(ending, patience)
+
+
+async def nothing_else_moves() -> None:
+    """Returns once everything else in the server waits for the caller, however slow the machine is (TEST-1).
+
+    Counted in turns of the event loop, not in seconds. A busy machine makes each one longer, not more of them.
+    Only work in a worker thread (the conversation store's) takes a number of turns that depends on the
+    machine, so while there is any the count starts again.
+    """
+    threads = anyio.to_thread.current_default_thread_limiter()
+    quiet_turns = 0
+    while quiet_turns < 1000:
+        await asyncio.sleep(0)
+        quiet_turns = 0 if threads.borrowed_tokens else quiet_turns + 1
 
 
 def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
@@ -385,24 +465,34 @@ def turn_body(text: str, *, thread: str = 'from-the-app') -> dict[str, object]:
 
 def members_folder() -> Path:
     """Where a Marcel keeps its members' folders: a new place each. A test of a restart replaces this, so the
-    second Marcel finds what the first one left."""
-    return Path(tempfile.mkdtemp())
+    second Marcel finds what the first one left. In a data folder of its own, where the family's jobs go (JOB-6)."""
+    folder = Path(tempfile.mkdtemp()) / 'members'
+    folder.mkdir()
+    return folder
+
+
+type _Connections = (
+    Sequence[AbstractCapability[MemberDeps]] | Callable[[InMemorySpendStore], Sequence[AbstractCapability[MemberDeps]]]
+)
 
 
 @contextmanager
 def start_marcel(
     settings: Settings | None = None,
     *,
-    kit: Callable[[Notes], KitService] | None = None,
+    kit: Callable[[Proofs], KitService] | None = None,
     run_jobs_every: float | None = None,
     window: int | None = None,
-    connections: Sequence[AbstractCapability[MemberDeps]] = (),
+    connections: _Connections = (),
+    seen_within: float = SEEN_WITHIN,
 ) -> Generator[AppDriver]:
     """`kit`: makes the family's connection service the app's connection screens are relayed to,
-    given the notes marcel-agent signs with. Left out, the family has none.
+    given the proofs marcel-agent signs with. Left out, the family has none.
     `run_jobs_every`: seconds between the server's own runs of due jobs. Left out, a test runs them
     itself with `run_due_jobs`. `window`: the stand-in model's window in tokens, as a real model's is
-    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does."""
+    known; left out, none is known. `connections`: capabilities handed to the agent, as main.py does,
+    or what makes them, given where the members' spending is counted.
+    `seen_within`: seconds the server waits for the app's word that a reply was shown (`SEEN_WITHIN`)."""
     settings = settings or Settings()
     outbox: list[str] = []
     tools = FunctionToolset[MemberDeps]()
@@ -426,12 +516,13 @@ def start_marcel(
     members = members_folder()
     jobs = Jobs(members, settings.timezone, now=clock)
     conversations = MemberConversations(members, two_copies=writes_its_own(settings.model))
+    spending = InMemorySpendStore()
     agent = build_agent(
         settings,
         memory_store=InMemoryMemoryStore(),
         toolsets=[tools],
-        connections=connections,
-        kept=Kept(jobs=jobs, conversations=conversations),
+        connections=connections(spending) if callable(connections) else connections,
+        kept=Kept(jobs=jobs, conversations=conversations, spending=spending),
     )
     model = ScriptedModel()
     # The agent's own model, not an override: an override would also replace the model a side
@@ -439,26 +530,32 @@ def start_marcel(
     profile: ModelProfile | None = None if window is None else {'context_window': window}
     agent.model = FunctionModel(model.answer, stream_function=model.reply, model_name=MAIN_MODEL, profile=profile)
     family = FamilyFile(family_file(FAMILY), clock=clock)
-    notes = Notes.in_folder(Path(tempfile.mkdtemp()))
+    proofs = Proofs.in_folder(Path(tempfile.mkdtemp()))
     side_chat_model = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    job_model = FunctionModel(model.answer, stream_function=model.reply, model_name=JOB_MODEL)
     apple = StandInApple()
     app = create_app(
         answering=Answering(
             agent,
             settings.max_seconds_per_turn,
             side_chat_model=side_chat_model,
+            job_model=job_model,
             jobs=jobs,
             run_jobs_every=run_jobs_every,
-            seen_within=SEEN_WITHIN,
+            seen_within=seen_within,
             # A test looks at the connection services' tasks itself, with `look_at_the_tasks`.
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
+            get_the_app=settings.get_the_app,
+            cut_off_shown_within=0,
+            # A test looks itself, with `look_at_the_cut_offs`.
+            look_at_cut_offs_every=None,
         ),
         family=family,
-        notes=notes,
+        proofs=proofs,
         conversations=conversations,
         push=Push(PushAddresses(Path(tempfile.mkdtemp()) / 'push.json'), apple),
-        services=[] if kit is None else [kit(notes)],
+        services=[] if kit is None else [kit(proofs)],
     )
     app.state.tasks.clock = clock
     # Entering the client keeps one event loop for the whole test, as the real server has, so a
@@ -474,11 +571,12 @@ def start_marcel(
             family=family,
             clock=clock,
             outbox=outbox,
-            notes=notes,
+            proofs=proofs,
             apple=apple,
             server=app,
             jobs=jobs,
             patience=patience,
+            seen_within=seen_within,
         )
 
 
@@ -503,7 +601,7 @@ type _App = Callable[
 
 
 def impatient(app: FastAPI, patience: Patience | None = None) -> _App:
-    """The app, except that a request still unanswered when its patience is over (five seconds) fails.
+    """The app, except that a request still unanswered when its patience is over (`PATIENCE`) fails.
 
     A mistake in the code that keeps a turn going shows up as a reply that never ends. Without
     this, such a mistake would hang the test run instead of failing a test.

@@ -40,9 +40,15 @@ public struct ConnectionsScreen: View {
                 switch route {
                 case .connection(let id):
                     ConnectionDetailScreen(model: model, id: id, back: { path.removeLast() },
-                                           openForm: { path.append(.form(id)) })
+                                           openForm: { path.append(.form(id)) },
+                                           openList: { path.append(.list(id, $0)) })
                 case .form(let id):
                     SignInFormScreen(model: model, id: id, back: { path.removeLast() }, close: close)
+                case .list(let id, let list):
+                    EntryListScreen(model: model, id: id, list: list, back: { path.removeLast() },
+                                    open: { path.append(.entry(id, list, $0)) })
+                case .entry(let id, let list, let entry):
+                    EntryEditorScreen(model: model, id: id, list: list, entry: entry, back: { path.removeLast() })
                 }
             }
         }
@@ -52,11 +58,15 @@ public struct ConnectionsScreen: View {
 enum ConnectionRoute: Hashable {
     case connection(String)
     case form(String)
+    /// A connection's list: the connection, then the list.
+    case list(String, String)
+    /// One entry of it, or a new one when the entry is nil.
+    case entry(String, String, String?)
 }
 
 extension View {
     /// Plain background, no navigation bar: every connection screen draws its own back button.
-    fileprivate func screenFrame(_ scheme: ColorScheme) -> some View {
+    func screenFrame(_ scheme: ColorScheme) -> some View {
         self
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -87,7 +97,7 @@ struct ConnectionsListContent: View {
             case .loaded:
                 ForEach(model.groups) { group in
                     VStack(alignment: .leading, spacing: 8) {
-                        if let label = group.label { GroupLabel(text: label, needsYou: group.isNeedsYou) }
+                        GroupLabel(text: group.label, needsYou: group.isNeedsYou)
                         RowCard(items: group.rows) { row in ConnectionRowView(row: row, open: open) }
                     }
                 }
@@ -120,9 +130,7 @@ struct ConnectionRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!row.isAvailable)
             .accessibilityElement(children: .combine)
-            .accessibilityValue(row.isAvailable ? "" : String(localized: "not available", bundle: .module))
         } second: {
             if row.trailing == .signIn {
                 Button { open(.form(row.id)) } label: {
@@ -152,6 +160,7 @@ struct ConnectionDetailScreen: View {
     var id: String
     var back: () -> Void
     var openForm: () -> Void
+    var openList: (String) -> Void = { _ in }
 
     @State private var asking = false
     @Environment(\.colorScheme) private var scheme
@@ -165,7 +174,7 @@ struct ConnectionDetailScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if large { backRow }
-                        ConnectionDetailContent(page: page).padding(ConnectionMetrics.inset)
+                        ConnectionDetailContent(page: page, openList: openList).padding(ConnectionMetrics.inset)
                         // Large buttons would cover most of the page, so they come after the text instead.
                         if large { buttons(page) }
                     }
@@ -208,12 +217,17 @@ struct ConnectionDetailScreen: View {
 /// Everything of a connection's screen above its buttons.
 struct ConnectionDetailContent: View {
     var page: ConnectionPage
+    var openList: (String) -> Void = { _ in }
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             ScreenHeader(title: page.title, subtitle: page.subtitle, back: nil)
             switch page.body {
+            case .lists(let lock):
+                WhatItDoes(tools: page.tools)
+                ListLines(lines: page.lists, open: openList)
+                LockLine(text: lock)
             case .off(let signing, let lock, _):
                 WhatItDoes(tools: page.tools)
                 VStack(alignment: .leading, spacing: 8) {
@@ -244,6 +258,7 @@ struct ConnectionDetailContent: View {
                 WhatItDoes(tools: page.tools)
                 Text(sentence).foregroundStyle(Neutral.quiet(scheme).color)
             }
+            if !page.body.isLists { ListLines(lines: page.lists, open: openList) }
         }
     }
 

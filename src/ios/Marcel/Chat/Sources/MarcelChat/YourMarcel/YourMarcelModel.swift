@@ -56,12 +56,8 @@ public final class YourMarcelModel {
     /// As saved on the backend.
     public private(set) var assistant: Assistant
 
-    /// What is chosen on screen.
+    /// What is chosen on screen; the stand-in while none of the fifteen is.
     public private(set) var avatar: AvatarLook
-    /// Three more, to take instead.
-    public private(set) var others: [AvatarLook] = []
-    /// What a shuffle leaves as it is; nil: nothing.
-    public private(set) var kept: AvatarLook.Kept?
     public var name: String
     public var tone: Tone
 
@@ -83,18 +79,15 @@ public final class YourMarcelModel {
         self.assistant = assistant
         self.client = client
         self.saved = saved
-        avatar = assistant.look
+        avatar = Self.startingAvatar(for: assistant)
         name = assistant.name
         tone = assistant.knownTone
-        others = threeOthers()
     }
 
     /// Forgets what was chosen but not saved.
     public func startOver() {
-        (avatar, name, tone) = (assistant.look, assistant.name, assistant.knownTone)
-        kept = nil
+        (avatar, name, tone) = (Self.startingAvatar(for: assistant), assistant.name, assistant.knownTone)
         problem = nil
-        others = threeOthers()
     }
 
     /// The assistant as the backend now says it is, perhaps changed on another phone. What the member is in the middle
@@ -104,55 +97,47 @@ public final class YourMarcelModel {
         assistant = new
         if name == old.name { name = new.name }
         if tone == old.knownTone { tone = new.knownTone }
-        if avatar == old.look, new.look != old.look {
-            avatar = new.look
-            others = threeOthers()
-        }
+        if avatar == old.look { avatar = new.look }
     }
 
     // MARK: The avatar
 
-    public func shuffle() {
-        guard !saving else { return }
-        avatar = another(not: [avatar])
-        others = threeOthers()
+    /// The fifteen in their three rows, each with its name (FIRST-2).
+    static var avatarRows: [(name: String, looks: [AvatarLook])] {
+        let names = [
+            String(localized: "Savanna", bundle: .module), String(localized: "Water", bundle: .module),
+            String(localized: "Night and stories", bundle: .module),
+        ]
+        return zip(names, AvatarLook.readyMade).map { (name: $0, looks: $1) }
     }
 
-    /// Keeps this in the next shuffles, or lets it go again. One at a time: keeping both leaves nothing to shuffle.
-    public func keep(_ part: AvatarLook.Kept) {
-        guard !saving else { return }
-        kept = kept == part ? nil : part
+    /// Chooses one of the fifteen. The screen takes its colours at once.
+    public func choose(_ look: AvatarLook) {
+        guard !saving, !look.isStandIn else { return }
+        avatar = look
     }
 
-    /// Takes one of the others. The one shown goes in its place, so there is a way back.
-    public func take(_ other: AvatarLook) {
-        guard !saving, let at = others.firstIndex(of: other) else { return }
-        others[at] = avatar
-        avatar = other
-    }
+    /// Whether one of the fifteen is chosen. A member without one, or with a code this version does not know, starts
+    /// with none: the stand-in is never offered to save.
+    public var hasChosenAvatar: Bool { !avatar.isStandIn }
 
-    /// Exactly these, for the snapshot tests.
-    func shows(_ avatar: AvatarLook, others: [AvatarLook]) { (self.avatar, self.others) = (avatar, others) }
-
-    private func threeOthers() -> [AvatarLook] {
-        (0..<3).reduce(into: []) { others, _ in others.append(another(not: [avatar] + others)) }
-    }
-
-    /// An avatar a person sees as another one than all of these: not only a different code.
-    private func another(not these: [AvatarLook]) -> AvatarLook {
-        while true {
-            let new = kept.map { avatar.shuffled(keeping: $0) } ?? .shuffled()
-            let looksLikeOne = these.contains { $0.species == new.species && $0.main == new.main && $0.second == new.second }
-            let sameAnimal = kept == .colours && these.contains { $0.species == new.species }
-            if !looksLikeOne && !sameAnimal { return new }
-        }
-    }
+    /// The avatar a member starts on: their own, or the stand-in when they have none this version knows.
+    static func startingAvatar(for assistant: Assistant) -> AvatarLook { assistant.look }
 
     // MARK: Saving
 
     var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     public var canSaveName: Bool { !trimmedName.isEmpty && nameLine == nil }
+
+    /// Whether this part can be saved as it is chosen now.
+    func canSave(_ part: Part) -> Bool {
+        switch part {
+        case .avatar: hasChosenAvatar
+        case .name: canSaveName
+        case .tone: true
+        }
+    }
 
     /// Why this name cannot be saved, when it is too long. Counted as the backend counts.
     var nameLine: String? {
@@ -161,7 +146,7 @@ public final class YourMarcelModel {
 
     /// Saves one part. True when the backend has it, also when it had it already.
     public func save(_ part: Part) async -> Bool {
-        guard !saving else { return false }
+        guard !saving, canSave(part) else { return false }
         problem = nil
         guard let change = change(part) else { return true }
         saving = true
@@ -180,6 +165,16 @@ public final class YourMarcelModel {
         return false
     }
 
+    /// Asks the backend for the assistant's introduction, the first message of the conversation (MAR-6). It is a
+    /// welcome, not a step: when it does not come, the member goes on to their conversation all the same.
+    public func introduce() async {
+        do {
+            try await client.introduce()
+        } catch AssistantError.signedOut {
+            signedOut = true
+        } catch {}
+    }
+
     /// What to ask of the backend for this part; nil when it has it already.
     private func change(_ part: Part) -> AssistantChange? {
         switch part {
@@ -191,8 +186,8 @@ public final class YourMarcelModel {
 }
 
 extension Assistant {
-    /// The avatar to draw: the pink giraffe until one is picked, and for an animal this version does not know.
-    public var look: AvatarLook { avatar.flatMap(AvatarLook.init(code:)) ?? .pinkGiraffe }
+    /// The avatar to draw: the stand-in until one is picked, and for a code this version does not know.
+    public var look: AvatarLook { AvatarLook.forCode(avatar) }
 
     var knownTone: Tone { Tone(rawValue: tone) ?? .plain }
 }
@@ -222,7 +217,13 @@ public final class CreateMarcel {
 
     func next() async {
         guard await model.save(part) else { return }
-        if at + 1 < Self.parts.count { part = Self.parts[at + 1] } else { done = true }
+        guard at + 1 == Self.parts.count else {
+            part = Self.parts[at + 1]
+            return
+        }
+        // Before the conversation opens, so it opens on the introduction.
+        await model.introduce()
+        done = true
     }
 
     func back() { if canGoBack, !model.saving { part = Self.parts[at - 1] } }
@@ -240,7 +241,7 @@ struct SettingsRow: Identifiable, Equatable {
     static func rows(_ assistant: Assistant) -> [SettingsRow] {
         let avatar = assistant.look.shortName
         return [
-            SettingsRow(part: .avatar, title: String(localized: "Avatar", bundle: .module),
+            SettingsRow(part: .avatar, title: String(localized: "Look", bundle: .module),
                         value: avatar.prefix(1).uppercased() + avatar.dropFirst()),
             SettingsRow(part: .name, title: String(localized: "Name", bundle: .module), value: assistant.name),
             SettingsRow(part: .tone, title: String(localized: "Tone", bundle: .module), value: assistant.knownTone.title),

@@ -222,6 +222,16 @@
         }
       }
     },
+    "Stop": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stoppen"
+          }
+        }
+      }
+    },
     "Stopped": {
       "localizations": {
         "nl": {

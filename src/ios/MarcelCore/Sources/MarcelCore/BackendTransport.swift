@@ -8,11 +8,13 @@ import Foundation
 ///   the latest turn is an earlier one, the message never arrived.
 /// - A message sent before is looked up in the conversation first (`lookUp`). When it waits there for the phone's
 ///   answer, the phone is asked again and only that answer is posted (MAR-113).
-/// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107).
-public struct BackendTransport: ChatTransport {
+/// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107);
+///   `changes` asks what came after a change number, with `after=` (MAR-141).
+/// - `liveChanges` keeps `GET /conversation/changes` open and gives each number it sends (MAR-160).
+public struct BackendTransport: ConversationServer {
     public let address: URL
     private let tokens: any TokenSource
-    private let session: URLSession
+    let session: URLSession
     private let retryDelays: [Duration]
     /// Answers what Marcel asks the phone itself (LOC-1). Without it, a turn that asks ends with the question.
     private let phone: (any PhoneAnswering)?
@@ -27,12 +29,13 @@ public struct BackendTransport: ChatTransport {
 
     /// How many stored messages the app shows, and how many it looks through for a message sent before: the most the
     /// backend gives.
-    static let shownMessages = 50, searchedMessages = 200
+    public static let shownMessages = 50
+    static let searchedMessages = 200
 
     /// How often one message may go back and forth with the phone's answers before the turn is left as it is.
     static let mostRoundsWithThePhone = 3
 
-    public init(address: URL, tokens: any TokenSource, session: URLSession = .shared,
+    public init(address: URL, tokens: any TokenSource, session: URLSession = URLSession(configuration: .ephemeral),
                 retryDelays: [Duration] = BackendTransport.retryDelays, phone: (any PhoneAnswering)? = nil) {
         self.address = address
         self.tokens = tokens
@@ -54,10 +57,22 @@ public struct BackendTransport: ChatTransport {
         return Set(soFar.messages.map(\.id)).intersection(ids).subtracting([soFar.waiting?.asked].compactMap(\.self))
     }
 
+    public func changes(after mark: ConversationMark) async throws -> ConversationChanges {
+        var query = [URLQueryItem(name: "after", value: String(mark.number))]
+        if let entry = mark.entry { query.append(URLQueryItem(name: "after_entry", value: entry)) }
+        return try ConversationHistory.changes(from: try await load(query))
+    }
+
     private func conversation(newest limit: Int, before cursor: String? = nil) async throws -> Conversation {
-        var request = try request("conversation")
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+        let data = try await load(query)
+        return cursor == nil ? try ConversationHistory.conversation(from: data) : try ConversationHistory.earlier(from: data)
+    }
+
+    /// `GET /conversation` with this query.
+    private func load(_ query: [URLQueryItem]) async throws -> Data {
+        var request = try request("conversation")
         request.url = request.url?.appending(queryItems: query)
         let (data, response): (Data, URLResponse)
         do {
@@ -65,24 +80,81 @@ public struct BackendTransport: ChatTransport {
         } catch let error as URLError where error.code != .cancelled {
             throw TransportError.unreachable
         }
+        if HomeServer.outOfReach(response) { throw TransportError.unreachable }
         switch Self.status(response) {
-        case 200:
-            return cursor == nil ? try ConversationHistory.conversation(from: data) : try ConversationHistory.earlier(from: data)
+        case 200: return data
         case 401: throw TransportError.signedOut
         case let status: throw TransportError.refused(status)
         }
     }
 
+    // MARK: The live stream
+
+    public func liveChanges() -> AsyncThrowingStream<Int, Error>? {
+        let (stream, continuation) = AsyncThrowingStream<Int, Error>.makeStream()
+        let task = Task {
+            do {
+                for try await line in try await openChanges().lines {
+                    if let number = Self.changedNumber(in: line) { continuation.yield(number) }
+                }
+                continuation.finish()
+            } catch is URLError {
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    /// The stream, open. A connection that fails before it opens is out of reach; one that breaks once open, or is let
+    /// go of, only ends: the app connects again when it wants to.
+    private func openChanges() async throws -> URLSession.AsyncBytes {
+        // The backend sends a keep-alive every 15 seconds, so the quiet limit of a request holds here too.
+        let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+        do {
+            (bytes, response) = try await session.bytes(for: request("conversation/changes"))
+        } catch let error as URLError where error.code != .cancelled {
+            throw TransportError.unreachable
+        }
+        // The tunnel's error page: out of reach, opened again after a wait (MAR-205).
+        if HomeServer.outOfReach(response) { throw TransportError.unreachable }
+        switch Self.status(response) {
+        case 200: return bytes
+        case 401: throw TransportError.signedOut
+        case let status: throw TransportError.refused(status)
+        }
+    }
+
+    /// The number in a `data:` line of the change stream; nil for any other line.
+    static func changedNumber(in line: String) -> Int? {
+        guard line.hasPrefix("data:") else { return nil }
+        struct Changed: Decodable { var number: Int }
+        return try? JSONDecoder().decode(Changed.self, from: Data(line.dropFirst(5).utf8)).number
+    }
+
     // MARK: A turn
 
-    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    public func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         stream { yield in
             if !earlier.isEmpty, let waiting = try await lookUp(earlier, yield) {
                 try await answerThePhonesQuestions(in: waiting.reply, yield)
             } else {
-                let reply = try await post([["id": id, "role": "user", "content": text]], runId: id, after: Reply(), yield)
+                let content = MemberContent.sent(text, attachments)
+                let reply = try await post([["id": id, "role": "user", "content": content]], runId: id, after: Reply(), yield)
                 try await answerThePhonesQuestions(in: reply, yield)
             }
+        }
+    }
+
+    public func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        stream { yield in
+            // AG-UI's resume, as the backend's model library reads it. No message: the question's id stands for it.
+            let resume: [String: Any] = ["interruptId": question, "status": "resolved", "payload": ["approved": yes]]
+            let reply = try await post([], runId: UUID().uuidString, after: Reply(), yield, resume: [resume])
+            try await answerThePhonesQuestions(in: reply, yield)
         }
     }
 
@@ -129,6 +201,11 @@ public struct BackendTransport: ChatTransport {
         _ = try? await session.data(for: request)
     }
 
+    public func stopTurn() async {
+        guard let request = try? request("agent/stop", method: "POST") else { return }
+        _ = try? await session.data(for: request)
+    }
+
     private typealias Yield = @Sendable (TurnUpdate) -> Void
 
     private enum Heard: Equatable {
@@ -164,27 +241,33 @@ public struct BackendTransport: ChatTransport {
         }
     }
 
-    /// Posts one turn and follows it to its end, going on from `earlier`. Gives the reply as it ended.
-    private func post(_ messages: [[String: Any]], runId: String, after earlier: Reply, _ yield: Yield)
-        async throws -> Reply {
+    /// Posts one turn and follows it to its end, going on from `earlier`. Gives the reply as it ended. `resume`: the
+    /// member's answers to questions, which the turn carries out.
+    private func post(_ messages: [[String: Any]], runId: String, after earlier: Reply, _ yield: Yield,
+                      resume: [[String: Any]] = []) async throws -> Reply {
         var request = try request("agent", method: "POST")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
+        var body: [String: Any] = [
             "threadId": Self.thread,
             "runId": runId,
             "messages": messages,
             "tools": [Any](),
             "context": [Any](),
-        ])
+        ]
+        if !resume.isEmpty { body["resume"] = resume }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         do {
             let (bytes, response) = try await session.bytes(for: request)
-            switch Self.status(response) {
+            // The tunnel's error page: out of reach, and the message may still have arrived. Found out below.
+            switch HomeServer.outOfReach(response) ? nil : Self.status(response) {
+            case nil: break
             case 200:
                 let (heard, reply) = try await read(bytes, runId: runId, from: earlier, yield)
                 if heard == .ended { return reply }
             case 401: throw TransportError.signedOut
             case 409: throw TransportError.busy
-            case let status: throw TransportError.refused(status)
+            case 413, 415, 422: throw await Self.notTaken(bytes, status: Self.status(response))
+            case let status?: throw TransportError.refused(status)
             }
         } catch let error as URLError where error.code != .cancelled {
             // Broken before or during the answer; the message may well have arrived. Find out below.
@@ -212,6 +295,7 @@ public struct BackendTransport: ChatTransport {
     private func catchUp(runId: String?, _ yield: Yield) async throws -> (Heard, Reply) {
         do {
             let (bytes, response) = try await session.bytes(for: request("agent"))
+            if HomeServer.outOfReach(response) { return (.broken, Reply()) }
             switch Self.status(response) {
             case 200: return try await read(bytes, runId: runId, from: Reply(), yield)
             case 204: return (.nothing, Reply())
@@ -243,10 +327,45 @@ public struct BackendTransport: ChatTransport {
         return (.broken, reply)
     }
 
+    /// The backend's own sentence for a message it did not take (`{"detail": "…"}`), or the plain status without one.
+    private static func notTaken(_ bytes: URLSession.AsyncBytes, status: Int) async -> TransportError {
+        var data = Data()
+        do {
+            for try await byte in bytes where data.count < 4096 { data.append(byte) }
+        } catch {
+            return .refused(status)
+        }
+        let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+        return detail.map(TransportError.notTaken) ?? .refused(status)
+    }
+
+    // MARK: A photo or file
+
+    public func attachment(at address: String) async throws -> Data {
+        // Only an address in the member's own inbox, as the backend gives it: never another place, nor another server.
+        guard address.hasPrefix("/files/inbox/"), !address.contains(".."), !address.contains("?") else {
+            throw TransportError.refused(404)
+        }
+        let request = try request(String(address.dropFirst()))
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code != .cancelled {
+            throw TransportError.unreachable
+        }
+        switch Self.status(response) {
+        case 200: return data
+        case 401: throw TransportError.signedOut
+        case let status: throw TransportError.refused(status)
+        }
+    }
+
     // MARK: Requests
 
     private func request(_ path: String, method: String = "GET") throws -> URLRequest {
-        guard let token = try? tokens.token() else { throw TransportError.signedOut }
+        let token: String?
+        do { token = try tokens.appToken() } catch { throw TransportError.tokenUnreadable }
+        guard let token else { throw TransportError.signedOut }
         var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.quietLimit)
         request.sayLanguage()
         request.httpMethod = method

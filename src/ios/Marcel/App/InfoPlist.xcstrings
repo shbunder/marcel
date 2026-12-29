@@ -33,19 +33,37 @@
       }
     },
     "NSCameraUsageDescription": {
-      "comment": "Marcel uses the camera once, to read the pairing code.",
+      "comment": "Marcel uses the camera to read the pairing code, and to take a photo or scan a document when you add one to a message.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marcel uses the camera once, to read the pairing code."
+            "value": "Marcel uses the camera to read the pairing code, and to take a photo or scan a document when you add one to a message."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marcel gebruikt de camera één keer, om de koppelcode te lezen."
+            "value": "Marcel gebruikt de camera om de koppelcode te lezen, en om een foto te maken of een document te scannen als je er een aan een bericht toevoegt."
+          }
+        }
+      }
+    },
+    "NSContactsUsageDescription": {
+      "comment": "Marcel looks in your contacts only when you ask about someone, such as to text Anna. It gets only the people with that name, never your whole address book, and changes nothing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel looks in your contacts only when you ask about someone, such as to text Anna. It gets only the people with that name, never your whole address book, and changes nothing."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel kijkt alleen in je contacten als je naar iemand vraagt, zoals om Anna een bericht te sturen. Het krijgt alleen de mensen met die naam, nooit je hele adresboek, en verandert niets."
           }
         }
       }

@@ -31,14 +31,15 @@ APP_PATH := $(BUILD)/xcode/Debug-iphonesimulator/Marcel.app
 BUNDLE_ID := com.shbunder.marcel
 
 # Every package with tests, by its package name, and the folder it lives in.
-PACKAGES := PixelKit AvatarKit MarcelCore MarcelChat MarcelWelcome
+PACKAGES := PixelKit AvatarKit MarcelCore MarcelChat MarcelWelcome MarcelWidget
 path_PixelKit      := PixelKit
 path_AvatarKit     := AvatarKit
 path_MarcelCore    := MarcelCore
 path_MarcelChat    := Marcel/Chat
 path_MarcelWelcome := Marcel/Welcome
+path_MarcelWidget  := Marcel/Widget
 # The packages whose tests compare pictures with the PNGs in their `__Snapshots__` folder.
-SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome
+SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome MarcelWidget
 # The packages with a class `InDutchTests`, run in Dutch by `make test-dutch`.
 DUTCH_PACKAGES := MarcelCore MarcelChat MarcelWelcome
 
@@ -141,7 +142,7 @@ test-scripts:
 	@echo "== scripts"
 	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile test_simulator test_strings
 
-# The seventeen fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
+# The twenty-one fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
 # ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See
 # docs/testing-the-app.md.
 journeys:

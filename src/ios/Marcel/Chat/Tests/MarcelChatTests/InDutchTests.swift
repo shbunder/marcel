@@ -91,6 +91,7 @@ final class InDutchTests: LargeTextTests {
         }
         XCTAssertEqual(model.status, .outOfReach)
         texts.append(model.statusWord ?? "")
+        texts.append(model.outOfReachLine ?? "")
         texts += read(ChatAvatarButton(name: "Juno", avatar: .thinking, word: model.statusWord) {})
         turn?.cancel()
 
@@ -101,7 +102,7 @@ final class InDutchTests: LargeTextTests {
         texts += read(DayLineView(text: DayLine.text(for: now, now: now, calendar: calendar)))
 
         let failed = UnsentMessage(text: "Boek de tandarts", reason: "De verbinding brak af.")
-        texts += read(UnsentRow(message: failed, look: .pinkGiraffe, canRetry: true, retry: {}, dismiss: {}))
+        texts += read(UnsentRow(message: failed, look: .standIn, canRetry: true, retry: {}, dismiss: {}))
         texts.append(FailureLine(failed).sentence)
 
         let work = Work(steps: ["agenda"], started: now.addingTimeInterval(-6), finished: now)
@@ -192,6 +193,41 @@ final class InDutchTests: LargeTextTests {
             if id == "family" { texts.append(form.subtitle) }
             assertDutch(texts.filter { !$0.hasPrefix("Vault") && !$0.hasPrefix("Family") }, "the form of \(id)")
         }
+    }
+
+    // MARK: What came after (MAR-10, MAR-8, KIT-12c, APP-WIDGET, MAR-242)
+
+    func testTheCardsTheAttachmentsAndTheWidgetHowToAreDutch() async throws {
+        // The card's own words; its sentence, details and button ("Send") are the server's, in the server's language.
+        var texts = read(ApprovalCard(approval: ApprovalCardSnapshotTests.mail, look: .standIn, isSending: false,
+                                      answer: { _ in })).filter { !$0.hasPrefix("Send") }
+        for connection in [Sample.vault, Sample.make("vault", .on), Sample.make("vault", .stopped)] {
+            let card = OfferCard(ConnectionOffer(connection: "vault", name: "Vault"), connection: connection, assistant: "Juno")
+            texts += [card.title, card.line] + [card.button].compactMap { $0 }
+            texts += read(ConnectionOfferCard(card: card, look: .standIn) {})
+        }
+        texts += AttachmentSource.allCases.map(\.title) + [AttachmentMaking.unreadable]
+        texts += [ChatAvatarButton.needsYouSentence(1), ChatAvatarButton.needsYouSentence(2)]
+        texts += WidgetHowTo.steps + [WidgetHowTo.after(.marcel), WidgetHowTo.row(.marcel).title]
+        texts += read(WidgetHowToContent(assistant: .marcel, back: {}))
+        texts += YourMarcelModel.avatarRows.map(\.name)
+        assertDutch(texts.filter { !$0.hasPrefix("Vault") && $0 != "Marcel" }, "the cards and the widget")
+    }
+
+    func testAConnectionsListsAreDutch() async throws {
+        let model = await connections([Sample.calendars()])
+        let page = try XCTUnwrap(model.listPage("ics_calendar", list: "calendars"))
+        var texts = [page.groupLabel, page.addTitle] + read(EntryListContent(page: page, back: {}, open: { _ in }))
+        for entry in [nil] + page.rows.map(\.id) {
+            let editor = try XCTUnwrap(model.editor("ics_calendar", list: "calendars", entry: entry))
+            texts += [editor.title, editor.buttonTitle, editor.removeTitle, editor.removeQuestion, editor.valueNote]
+            texts += [editor.nameLabel, editor.nameExample, editor.valueShown]
+        }
+        let names = Set(page.rows.map(\.name))
+        // The entries' names ("Work") and the list's own words are the connection's.
+        let own = texts.filter { text in !names.contains { text.hasPrefix($0) } && !text.hasPrefix("Calendars") }
+        assertDutch(own, "a connection's lists")
+        XCTAssertEqual(page.addTitle, "Toevoegen")
     }
 
     func testTheSwitchOffSheetIsDutch() async throws {

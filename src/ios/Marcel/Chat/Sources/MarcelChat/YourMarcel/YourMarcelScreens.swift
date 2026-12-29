@@ -68,7 +68,7 @@ struct CreateStepContent: View {
 
     private var line: String {
         switch create.part {
-        case .avatar: String(localized: "Shuffle until one feels right.", bundle: .module)
+        case .avatar: String(localized: "Tap the one that feels right.", bundle: .module)
         case .name: String(localized: "Most people keep Marcel. Any name works.", bundle: .module)
         case .tone: String(localized: "You can change this any time.", bundle: .module)
         }
@@ -87,8 +87,7 @@ struct CreateStepButtons: View {
 
     private var title: String {
         switch create.part {
-        case .avatar: String(localized: "This is my Marcel", bundle: .module)
-        case .name: String(localized: "Continue", bundle: .module)
+        case .avatar, .name: String(localized: "Continue", bundle: .module)
         case .tone: String(localized: "Start talking", bundle: .module)
         }
     }
@@ -97,13 +96,14 @@ struct CreateStepButtons: View {
 // MARK: Settings
 
 /// Settings, a full screen opened from the sheet behind the avatar: your Marcel's avatar, name and tone, each behind a
-/// row.
+/// row, and how to put your Marcel on the Home Screen.
 public struct SettingsScreen: View {
     @Bindable var model: YourMarcelModel
     /// Back to the conversation.
     var close: () -> Void
 
     @State private var path: [YourMarcelModel.Part] = []
+    @State private var showsHowTo = false
     @Environment(\.colorScheme) private var scheme
 
     public init(model: YourMarcelModel, close: @escaping () -> Void) {
@@ -114,16 +114,19 @@ public struct SettingsScreen: View {
     public var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                SettingsContent(assistant: model.assistant, back: close) { part in
+                SettingsContent(assistant: model.assistant, back: close, open: { part in
                     model.startOver()
                     path.append(part)
-                }
+                }, howTo: { showsHowTo = true })
                 .padding(ConnectionMetrics.inset)
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: YourMarcelModel.Part.self) { part in
                 SettingsPartScreen(part: part, model: model) { path = [] }
+            }
+            .navigationDestination(isPresented: $showsHowTo) {
+                WidgetHowToScreen(assistant: model.assistant) { showsHowTo = false }
             }
         }
         .memberAvatar(model.assistant.look)
@@ -135,6 +138,8 @@ struct SettingsContent: View {
     var assistant: Assistant
     var back: () -> Void
     var open: (YourMarcelModel.Part) -> Void
+    /// Opens how to add the Home Screen widget.
+    var howTo: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -143,6 +148,12 @@ struct SettingsContent: View {
                 GroupLabel(text: String(localized: "Your Marcel", bundle: .module))
                 RowCard(items: SettingsRow.rows(assistant)) { row in
                     SettingsRowView(row: row, avatar: assistant.look) { open(row.part) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                GroupLabel(text: String(localized: "On this phone", bundle: .module))
+                RowCard(items: [WidgetHowTo.row(assistant)]) { row in
+                    SheetRowView(row: row, tap: howTo)
                 }
             }
         }
@@ -215,7 +226,7 @@ struct SettingsPartScreen: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
-                PartButtons(part: part, model: model, title: part == .avatar ? String(localized: "This is my Marcel", bundle: .module) : String(localized: "Save", bundle: .module)) {
+                PartButtons(part: part, model: model, title: String(localized: "Save", bundle: .module)) {
                     Task { if await model.save(part) { back() } }
                 }
                 .padding(ConnectionMetrics.inset)
@@ -270,8 +281,7 @@ struct PartButtons: View {
     var body: some View {
         VStack(spacing: 10) {
             if let problem = model.problem { WarningBox(text: problem) }
-            if part == .avatar { WideButton(title: String(localized: "Shuffle", bundle: .module), isMain: false, isEnabled: !model.saving) { model.shuffle() } }
-            WideButton(title: title, isMain: true, isEnabled: part != .name || model.canSaveName, isBusy: model.saving,
+            WideButton(title: title, isMain: true, isEnabled: model.canSave(part), isBusy: model.saving,
                        action: save)
             if let later { WideButton(title: String(localized: "Do this later", bundle: .module), isMain: false, action: later) }
         }
@@ -279,80 +289,50 @@ struct PartButtons: View {
     }
 }
 
-/// The avatar chosen now, alive; what to keep in the next shuffle; and three others to take instead.
+/// The fifteen in three named rows, still. A tap chooses one; the chosen one has a ring in the button colour (FIRST-2).
 struct AvatarChoice: View {
     var model: YourMarcelModel
-    @State private var taps = 0
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.fieldsDrawnStill) private var still
+
+    /// About 56 points each, as drawn. They do not grow with the text: a row that does not fit wraps.
+    static let box: CGFloat = 56
 
     var body: some View {
-        VStack(spacing: 12) {
-            Group {
-                if still {
-                    AvatarStillView(look: model.avatar, box: 168)
-                } else {
-                    LivingAvatarView(look: model.avatar, state: .idle, box: 168, dozes: false, taps: taps)
-                        .onTapGesture { taps += 1 }
-                }
-            }
-            .accessibilityHidden(true)
-            Text(model.avatar.inWords)
-                .font(.subheadline)
-                .foregroundStyle(Neutral.quiet(scheme).color)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { keeps }.fixedSize()
-                VStack(spacing: 8) { keeps }
-            }
-            VStack(spacing: 8) {
-                GroupLabel(text: String(localized: "Or one of these", bundle: .module))
-                HStack(spacing: 10) {
-                    ForEach(model.others, id: \.self) { other in
-                        Button { model.take(other) } label: {
-                            AvatarStillView(look: other, box: 84)
-                                .background(ConnectionColors.surface(scheme).color,
-                                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(YourMarcelModel.avatarRows, id: \.name) { row in
+                VStack(alignment: .leading, spacing: 8) {
+                    GroupLabel(text: row.name)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.box + 4), spacing: 6, alignment: .leading)],
+                              alignment: .leading, spacing: 10) {
+                        ForEach(row.looks, id: \.self) { look in
+                            AvatarCell(look: look, isOn: look == model.avatar) { model.choose(look) }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Take \(other.shortNameWithThe)", bundle: .module))
                     }
                 }
             }
-            .padding(.top, 8)
         }
-        .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder private var keeps: some View {
-        KeepButton(title: String(localized: "Keep this animal", bundle: .module), isOn: model.kept == .animal) { model.keep(.animal) }
-        KeepButton(title: String(localized: "Keep these colours", bundle: .module), isOn: model.kept == .colours) { model.keep(.colours) }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// A switch in the form of a pill: dark with a tick when on.
-struct KeepButton: View {
-    var title: String
+/// One of the fifteen: a button read by its words, "Selected" when it is the chosen one.
+struct AvatarCell: View {
+    var look: AvatarLook
     var isOn: Bool
-    var toggle: () -> Void
+    var choose: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.memberLook) private var member
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                if isOn { Image(systemName: "checkmark").font(.footnote.weight(.bold)) }
-                Text(title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline)
-            .foregroundStyle((isOn ? Neutral.background(scheme) : Neutral.text(scheme)).color)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .frame(minHeight: PixelMetrics.minTapTarget)
-            .background((isOn ? Neutral.text(scheme) : ConnectionColors.surface(scheme)).color, in: Capsule())
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        Button(action: choose) {
+            AvatarStillView(look: look, box: AvatarChoice.box)
+                .background(ConnectionColors.surface(scheme).color, in: shape)
+                .padding(2)
+                .overlay { if isOn { shape.strokeBorder(member.button.color, lineWidth: 3) } }
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityRepresentation { Button(look.inWords, action: choose) }
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

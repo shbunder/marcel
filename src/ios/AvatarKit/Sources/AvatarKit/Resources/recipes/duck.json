@@ -1,0 +1,184 @@
+{
+ "version": 1,
+ "name": "duck",
+ "words": "a yellow duck with an orange bill and a bow",
+ "colours": {
+  "main": "#f2c43c",
+  "extra": {
+   "e": "#f08a2c"
+  },
+  "app": {
+   "wheel": 45,
+   "shift": -15
+  }
+ },
+ "mouth": "bill",
+ "arms": false,
+ "face": {
+  "eyeL": [
+   10,
+   7
+  ],
+  "eyeR": [
+   20,
+   7
+  ],
+  "mouth": [
+   16,
+   13
+  ]
+ },
+ "accessory": {
+  "kind": "bow",
+  "w": 6,
+  "x": 13,
+  "y": 18
+ },
+ "parts": [
+  {
+   "x": 7,
+   "y": 29,
+   "blob": {
+    "w": 18,
+    "h": 3,
+    "letter": "S",
+    "top": [
+     3
+    ],
+    "bottom": [
+     3
+    ]
+   },
+   "outline": "none"
+  },
+  {
+   "x": 23,
+   "y": 17,
+   "rows": [
+    "..b",
+    ".bb",
+    "bbb",
+    "bb."
+   ],
+   "tag": "tail"
+  },
+  {
+   "x": 7,
+   "y": 17,
+   "blob": {
+    "w": 18,
+    "h": 12,
+    "letter": "b",
+    "top": [
+     4,
+     2,
+     1
+    ],
+    "bottom": [
+     1,
+     2,
+     3
+    ]
+   }
+  },
+  {
+   "x": 11,
+   "y": 20,
+   "blob": {
+    "w": 10,
+    "h": 8,
+    "letter": "c",
+    "top": [
+     2,
+     1
+    ],
+    "bottom": [
+     1,
+     2
+    ]
+   },
+   "outline": "none"
+  },
+  {
+   "x": 5,
+   "y": 20,
+   "blob": {
+    "w": 4,
+    "h": 6,
+    "letter": "b",
+    "top": [
+     1
+    ],
+    "bottom": [
+     1
+    ]
+   },
+   "mirror": true,
+   "tag": "wing"
+  },
+  {
+   "x": 9,
+   "y": 28,
+   "rows": [
+    ".eee.",
+    "eeeee"
+   ],
+   "mirror": true
+  },
+  {
+   "x": 14,
+   "y": 2,
+   "rows": [
+    ".bb.",
+    "bbbb"
+   ],
+   "group": "head"
+  },
+  {
+   "x": 8,
+   "y": 3,
+   "blob": {
+    "w": 16,
+    "h": 15,
+    "letter": "b",
+    "top": [
+     4,
+     2,
+     1
+    ],
+    "bottom": [
+     1,
+     2,
+     4
+    ]
+   },
+   "group": "head"
+  },
+  {
+   "x": 11,
+   "y": 12,
+   "rows": [
+    ".eeeeeeee.",
+    "eeeeeeeeee",
+    ".eeeeeeee."
+   ],
+   "group": "head"
+  },
+  {
+   "x": 14,
+   "y": 12,
+   "rows": [
+    "E..E"
+   ],
+   "outline": "none"
+  },
+  {
+   "x": 12,
+   "y": 13,
+   "rows": [
+    "EEEEEEEE"
+   ],
+   "outline": "none"
+  }
+ ]
+}

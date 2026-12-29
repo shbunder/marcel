@@ -22,9 +22,12 @@ public struct Connection: Equatable, Sendable, Identifiable {
     public var reads: [Tool]
     public var writes: [Tool]
     public var signIn: SignIn
+    /// The member's own lists, such as the calendars they subscribe to by link (KIT-12). Empty for most connections.
+    public var lists: [EntryList]
 
     public init(id: String, name: String, description: String = "", audience: String = "", icon: String? = nil,
-                state: State, stopped: Stop? = nil, reads: [Tool] = [], writes: [Tool] = [], signIn: SignIn) {
+                state: State, stopped: Stop? = nil, reads: [Tool] = [], writes: [Tool] = [], signIn: SignIn,
+                lists: [EntryList] = []) {
         self.id = id
         self.name = name
         self.description = description
@@ -35,6 +38,7 @@ public struct Connection: Equatable, Sendable, Identifiable {
         self.reads = reads
         self.writes = writes
         self.signIn = signIn
+        self.lists = lists
     }
 
     public enum State: Hashable, Sendable {
@@ -142,6 +146,60 @@ public struct Connection: Equatable, Sendable, Identifiable {
         }
     }
 
+    /// A list of named entries the member keeps after connecting: each entry a name and a value ("Work", a calendar's
+    /// link). No one else sees or changes them (src/kit/README.md, "Lists").
+    public struct EntryList: Equatable, Sendable, Identifiable {
+        public var id: String
+        /// "Calendars".
+        public var label: String
+        public var help: String
+        /// What each entry's value is: "Link", with its help line.
+        public var value: Value
+        /// In the order they were added.
+        public var entries: [Entry]
+
+        public init(id: String, label: String, help: String = "", value: Value, entries: [Entry] = []) {
+            self.id = id
+            self.label = label
+            self.help = help
+            self.value = value
+            self.entries = entries
+        }
+
+        /// What an entry's value is, described as a form's field is.
+        public struct Value: Equatable, Sendable {
+            public var label: String
+            public var help: String
+            public var example: String?
+            /// A page on how to get one. https only.
+            public var link: URL?
+            /// Kept locked at home: an entry's value never comes back.
+            public var secret: Bool
+
+            public init(label: String, help: String = "", example: String? = nil, link: URL? = nil,
+                        secret: Bool = false) {
+                self.label = label
+                self.help = help
+                self.example = example
+                self.link = link
+                self.secret = secret
+            }
+        }
+
+        public struct Entry: Equatable, Sendable, Identifiable {
+            public var id: String
+            public var name: String
+            /// Nil when the list is secret.
+            public var value: String?
+
+            public init(id: String, name: String, value: String? = nil) {
+                self.id = id
+                self.name = name
+                self.value = value
+            }
+        }
+    }
+
     /// Whether this version of the app knows everything it needs to show and switch on this connection. When not,
     /// the screens show it greyed, and say this version cannot switch it on yet.
     public var isUnderstood: Bool {
@@ -182,7 +240,7 @@ extension Connection {
 
     private enum Key: String, CodingKey {
         case id, name, description, icon, state, stopped, reads, writes, signIn, kind, fields, at, reason, tool,
-             summary, label, help, example, link, secret, per
+             summary, label, help, example, link, secret, per, lists, value, entries
         case audience = "for"
     }
 
@@ -199,7 +257,49 @@ extension Connection {
             stopped: Self.stop(c),
             reads: Self.tools(c, .reads),
             writes: Self.tools(c, .writes),
-            signIn: Self.signIn(c))
+            signIn: Self.signIn(c),
+            lists: Self.lists(c))
+    }
+
+    /// The lists, each one that has an id; an entry without an id is left out.
+    private static func lists(_ c: KeyedDecodingContainer<Key>) -> [EntryList] {
+        objects(c, .lists).compactMap { l in
+            guard let id = l.text(.id) else { return nil }
+            let v = try? l.nestedContainer(keyedBy: Key.self, forKey: .value)
+            let value = EntryList.Value(label: v?.text(.label) ?? String(localized: "Value", bundle: .module), help: v?.text(.help) ?? "",
+                                        example: v?.text(.example), link: v.flatMap(httpsLink),
+                                        secret: v.map(isSecret) ?? false)
+            let entries = objects(l, .entries).compactMap { e in
+                e.text(.id).map { EntryList.Entry(id: $0, name: e.text(.name) ?? $0, value: e.text(.value)) }
+            }
+            return EntryList(id: id, label: l.text(.label) ?? id, help: l.text(.help) ?? "", value: value,
+                             entries: entries)
+        }
+    }
+
+    /// The objects of a list at `key`, stepping over anything that is not one.
+    private static func objects(_ c: KeyedDecodingContainer<Key>, _ key: Key) -> [KeyedDecodingContainer<Key>] {
+        guard var list = try? c.nestedUnkeyedContainer(forKey: key) else { return [] }
+        var objects: [KeyedDecodingContainer<Key>] = []
+        while !list.isAtEnd {
+            if let object = try? list.nestedContainer(keyedBy: Key.self) {
+                objects.append(object)
+            } else {
+                _ = try? list.decode(Skip.self)
+            }
+        }
+        return objects
+    }
+
+    /// A secret flag that cannot be read counts as secret: dots never do harm, plain text might.
+    private static func isSecret(_ f: KeyedDecodingContainer<Key>) -> Bool {
+        f.contains(.secret) && (try? f.decodeNil(forKey: .secret)) != true
+            ? ((try? f.decode(Bool.self, forKey: .secret)) ?? true)
+            : false
+    }
+
+    private static func httpsLink(_ f: KeyedDecodingContainer<Key>) -> URL? {
+        f.text(.link).flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host() != nil ? $0 : nil }
     }
 
     private static func stop(_ c: KeyedDecodingContainer<Key>) -> Stop? {
@@ -243,13 +343,8 @@ extension Connection {
     }
 
     private static func field(_ f: KeyedDecodingContainer<Key>, name: String) -> Field {
-        // A secret flag that cannot be read counts as secret: dots never do harm, plain text might.
-        let secret = f.contains(.secret) && (try? f.decodeNil(forKey: .secret)) != true
-            ? ((try? f.decode(Bool.self, forKey: .secret)) ?? true)
-            : false
-        let link = f.text(.link).flatMap(URL.init(string:)).flatMap { $0.scheme == "https" && $0.host() != nil ? $0 : nil }
-        return Field(name: name, label: f.text(.label) ?? name, help: f.text(.help) ?? "", example: f.text(.example),
-                     link: link, secret: secret, per: Field.Per(f.text(.per) ?? "member"))
+        Field(name: name, label: f.text(.label) ?? name, help: f.text(.help) ?? "", example: f.text(.example),
+              link: httpsLink(f), secret: isSecret(f), per: Field.Per(f.text(.per) ?? "member"))
     }
 
     /// Anything, to step over an entry that cannot be read.

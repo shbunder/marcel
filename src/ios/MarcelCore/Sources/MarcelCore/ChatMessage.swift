@@ -1,8 +1,8 @@
 import Foundation
 
 /// One message in the member's conversation with Marcel.
-public struct ChatMessage: Identifiable, Equatable, Sendable {
-    public enum Author: Equatable, Sendable {
+public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
+    public enum Author: String, Codable, Equatable, Sendable {
         /// The person holding the phone.
         case member
         case marcel
@@ -19,9 +19,18 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var work: Work?
     /// The jobs this reply added or cancelled, in the backend's own words, never Marcel's (JOB-3).
     public var jobLines: [String]
+    /// What Marcel asked the member's yes for in this reply, each a card under its words (MAR-10).
+    public var approvals: [Approval]
+    /// The member stopped this reply while it was being written: it is only what was written by then (MAR-259).
+    public var stopped: Bool
+    /// The connections Marcel offered in this reply, each a card under its words (MAR-8).
+    public var offers: [ConnectionOffer]
+    /// The photos and files the member sent with it (MAR-242). Empty for Marcel's messages.
+    public var attachments: [Attachment]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
-                time: Date? = nil, work: Work? = nil, jobLines: [String] = []) {
+                time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
+                stopped: Bool = false, offers: [ConnectionOffer] = [], attachments: [Attachment] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -29,11 +38,40 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
         self.time = time
         self.work = work
         self.jobLines = jobLines
+        self.approvals = approvals
+        self.stopped = stopped
+        self.offers = offers
+        self.attachments = attachments
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, attachments
+    }
+
+    /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
+    /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8). One kept
+    /// before photos and files could be sent has no `attachments` (MAR-242).
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        author = try values.decode(Author.self, forKey: .author)
+        text = try values.decode(String.self, forKey: .text)
+        isArriving = try values.decode(Bool.self, forKey: .isArriving)
+        time = try values.decodeIfPresent(Date.self, forKey: .time)
+        work = try values.decodeIfPresent(Work.self, forKey: .work)
+        jobLines = try values.decode([String].self, forKey: .jobLines)
+        approvals = try values.decodeIfPresent([Approval].self, forKey: .approvals) ?? []
+        stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+        offers = try values.decodeIfPresent([ConnectionOffer].self, forKey: .offers) ?? []
+        attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
+    }
+
+    /// The small grey line under a reply the member stopped.
+    public static var stoppedLine: String { String(localized: "You stopped this reply.", bundle: .module) }
 }
 
 /// What Marcel did for one reply besides writing: the tools it used, and how long the reply took.
-public struct Work: Equatable, Sendable {
+public struct Work: Codable, Equatable, Sendable {
     /// The tools' names, in the order they were used.
     public var steps: [String]
     public var started: Date?

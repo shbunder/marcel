@@ -47,6 +47,7 @@ def test_before_the_first_message_there_is_nothing_to_show(marcel: AppDriver) ->
         'assistant': {'name': 'Marcel', 'tone': 'plain', 'avatar': None},
         'older': None,  # MAR-107: nothing before the first message
         'latest': {'number': 0, 'entry': None},  # MAR-161: no change to the conversation yet
+        'questions': [],  # MAR-10: nothing asked yet
     }
 
 
@@ -236,7 +237,9 @@ def test_a_turn_that_ends_while_the_conversation_is_read_is_not_taken_for_one_th
         entries = await read(conversation_id, limit=limit, scope=scope)
         marcel.model.release()
         turn = marcel.server.state.turns.latest('ann')
-        await turn.ended()
+        # To the reply's end, which saves it; not to the announcement its end may set off, which waits for the app.
+        async for _ in turn.follow():
+            pass
         return entries
 
     monkeypatch.setattr(store, 'load_entries', read_just_before_the_end)

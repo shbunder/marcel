@@ -27,13 +27,58 @@ public protocol ChatTransport: Sendable {
     /// `alreadyArrived` and sends nothing, unless that one still waits for the phone's answer: then only that answer is
     /// sent, asked of the phone afresh (MAR-113). The stream ends when the turn is over (finished, waiting for an
     /// approval, or failed: see `Reply.outcome`), and throws a `TransportError` when it could not be followed to its end.
-    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error>
+    /// `attachments`: the photos and files that go with it, with their bytes (MAR-242).
+    func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error>
+    /// The bytes of a photo or file the backend keeps, by the address the conversation gave it (MAR-242).
+    func attachment(at address: String) async throws -> Data
+    /// Sends the member's yes or no to the question by this id (MAR-10), and follows the turn that carries it out, or
+    /// in which Marcel answers on a no. The backend carries out a yes once, however often it is sent: the same yes again
+    /// gets the turn it started, which throws `notDelivered` here, and an answer to a question answered otherwise before
+    /// throws `busy` or ends the turn as failed. The conversation, loaded after it, shows what was answered.
+    func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error>
     /// The latest turn again, from its first event, following it to its end if it is still running. Ends at once
     /// when there is none.
     func follow() -> AsyncThrowingStream<TurnUpdate, Error>
     /// The app has shown the end of the turn by this run id, so the backend does not announce it on the phone
     /// (PUSH-3). Never fails: a word that does not arrive only means the phone is told about a reply already seen.
     func seen(_ runId: String) async
+    /// Stops the turn that is running, and returns once it is over (MAR-259): the stream of `send` then ends with the
+    /// outcome `stopped`. Never fails: a stop that does not arrive leaves the reply to go on.
+    func stopTurn() async
+    /// The newest messages of the copy on this phone, to show before the backend answers (MAR-141). Nil without a copy.
+    func held() -> Conversation?
+    /// The phone is disconnected: the copy is gone when this returns, and nothing is kept any more.
+    func forget()
+    /// The backend's live stream of changes while the app is open (MAR-160, ADR-026 point 8): the number of the newest
+    /// change to the member's conversation, once on connecting and again each time it moves. It carries no messages:
+    /// the app loads the conversation for those. Ends when the connection ends; throws `signedOut` for a token taken
+    /// back. Nil for a transport with no live stream.
+    func liveChanges() -> AsyncThrowingStream<Int, Error>?
+}
+
+extension ChatTransport {
+    /// Sends words alone.
+    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+        send(text, attachments: [], id: id, earlier: earlier)
+    }
+
+    public func attachment(at address: String) async throws -> Data { throw TransportError.refused(404) }
+
+    /// A transport without questions has nothing to answer.
+    public func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    public func held() -> Conversation? { nil }
+    public func forget() {}
+    public func stopTurn() async {}
+    public func liveChanges() -> AsyncThrowingStream<Int, Error>? { nil }
+}
+
+/// A transport that can also say what changed in the conversation after a mark, for the phone's copy (ADR-026).
+public protocol ConversationServer: ChatTransport {
+    func changes(after mark: ConversationMark) async throws -> ConversationChanges
 }
 
 /// Why a turn or a load did not work, in plain words.
@@ -52,6 +97,11 @@ public enum TransportError: Error, LocalizedError, Equatable {
     case alreadyArrived
     /// The backend answered with a status the app does not expect.
     case refused(Int)
+    /// The phone's Keychain could not give the app token just now. The phone stays paired and tries again later.
+    case tokenUnreadable
+    /// The backend did not take the message, and said why in its own words: a photo or file too large, or of a kind it
+    /// does not take (MAR-242).
+    case notTaken(String)
 
     /// What went wrong, naming the member's assistant where it is the one that did not answer. The home server stays
     /// "Marcel".
@@ -72,8 +122,14 @@ public enum TransportError: Error, LocalizedError, Equatable {
         // The status as plain digits: a number would be written "1.234" in Dutch.
         case .refused(let status):
             String(localized: "Marcel's server could not take this (error \(String(status))).", bundle: .module)
+        case .tokenUnreadable:
+            String(localized: "This phone could not read its sign-in just now. It tries again by itself.", bundle: .module)
+        case .notTaken(let why): why
         }
     }
+
+    /// Whether it passes by itself, so the app tries again later: out of reach, or a Keychain that could not be read.
+    public var passes: Bool { self == .unreachable || self == .tokenUnreadable }
 
     public var errorDescription: String? { sentence(assistant: Assistant.marcel.name) }
 }
@@ -113,7 +169,8 @@ public struct CannedTransport: ChatTransport {
 
     public func seen(_ runId: String) async {}
 
-    public func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    public func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         let pieces = Self.pieces(of: reply(text))
         let thinking = thinking, between = between
         return AsyncThrowingStream { continuation in

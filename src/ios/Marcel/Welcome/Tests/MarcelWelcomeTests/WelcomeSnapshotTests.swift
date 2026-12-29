@@ -18,11 +18,17 @@ final class WelcomeSnapshotTests: XCTestCase {
 
     func testThePastedLinkThatNoLongerWorks() {
         let flow = WelcomeFlow { _ in }
-        flow.paste()
+        flow.step = .paste
         flow.pasted = "https://marcel.example/pair#old"
         flow.problem = "This link no longer works. Ask for a new one."
         Snapshot.assert(WelcomeView(flow: flow).environment(\.welcomeStill, true), named: "WelcomePaste",
                         variants: [.light, .dark], padding: 0)
+    }
+
+    /// After Marcel's server refused this phone (MAR-205): the welcome screen says why.
+    func testTheWelcomeScreenAfterARefusal() {
+        Snapshot.assert(WelcomeView(note: WelcomeView.noLongerConnected) { _ in }.environment(\.welcomeStill, true),
+                        named: "WelcomeNoLongerConnected", variants: [.light, .dark], padding: 0)
     }
 
     func testTheLock() {

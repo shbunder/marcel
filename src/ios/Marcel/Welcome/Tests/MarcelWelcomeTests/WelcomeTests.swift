@@ -106,21 +106,23 @@ final class WelcomeTests: XCTestCase {
     /// The lock and the app switcher's cover show the member's own avatar. Their window does not inherit it.
     func testTheCoversShowTheMembersOwnAvatar() throws {
         let lock = lock(FakeAuthenticator(), FakeClock())
-        let duck = try XCTUnwrap(AvatarLook(code: "duck-0000-0001")), giraffe = AvatarLook.pinkGiraffe
+        let frog = try XCTUnwrap(AvatarLook(code: "frog")), standIn = AvatarLook.standIn
+        // The frog's green as it is drawn (its recipe's main colour, #6dbf5b), not the bubble's computed one.
+        let drawn: (UInt8, UInt8, UInt8) = (0x6d, 0xbf, 0x5b)
         // The button's colour, from neither avatar.
         let look = MemberLook(main: PixelColor(0x123456), second: PixelColor(0x9A37C8))
         for cover in [LockCover.lock, .privacy] {
             let windows = LockWindow()
-            windows.show(cover, lock: lock, avatar: duck, look: look)
+            windows.show(cover, lock: lock, avatar: frog, look: look)
             let window = try XCTUnwrap(windows.window)
             // The avatar is drawn a moment after the window shows.
-            for _ in 0..<50 where !shows(duck.main, in: window) {
+            for _ in 0..<50 where !shows(drawn, in: window) {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             }
-            XCTAssertTrue(shows(duck.main, in: window), "\(cover)")
-            XCTAssertFalse(shows(giraffe.main, in: window), "\(cover)")
+            XCTAssertTrue(shows(drawn, in: window), "\(cover)")
+            XCTAssertFalse(shows(standIn.main, in: window), "\(cover)")
             if cover == .lock { XCTAssertTrue(shows((0x9A, 0x37, 0xC8), in: window), "the Unlock button") }
-            windows.show(.none, lock: lock, avatar: duck, look: look)
+            windows.show(.none, lock: lock, avatar: frog, look: look)
         }
     }
 

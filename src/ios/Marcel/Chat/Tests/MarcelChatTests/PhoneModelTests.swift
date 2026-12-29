@@ -10,7 +10,7 @@ import XCTest
 @MainActor
 final class PhoneModelTests: XCTestCase {
     private let link = "https://marcel.example.org/pair#code"
-    private let frog = "frog-00k8-0jeq"
+    private let frog = "frog"
     private var service: PhoneService!
     private var transport: HandTransport!
     private var client: HandAssistant!
@@ -24,18 +24,21 @@ final class PhoneModelTests: XCTestCase {
         (tokens, backends, unsent) = (PhoneTokens(), PhoneBackends(), MemoryUnsentStore())
     }
 
+    private var server: HandServer!
+
     private func phone(answering assistant: Assistant? = .marcel, creates: Bool = false) -> PhoneModel {
         service = PhoneService(assistant: assistant)
         let pairing = Pairing(service: service, tokens: tokens, backends: backends)
+        server = HandServer()
         return PhoneModel(pairing: pairing, unsent: unsent, creates: creates,
                           transport: { [transport] _ in transport! }, connections: { [connections] _ in connections! },
-                          assistant: { [client] _ in client! })
+                          assistant: { [client] _ in client! }, disconnecting: { [server] _ in server! })
     }
 
-    func testBeforePairingThereIsNoMemberAndTheAvatarIsThePinkGiraffe() {
+    func testBeforePairingThereIsNoMemberAndTheAvatarIsTheStandIn() {
         let phone = phone()
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertFalse(phone.signedOut)
     }
 
@@ -75,7 +78,7 @@ final class PhoneModelTests: XCTestCase {
         let phone = phone()
         try await phone.pair(link)
         let member = try XCTUnwrap(phone.member)
-        member.yours.take(member.yours.others[0])
+        member.yours.choose(AvatarLook(code: "owl")!)
         _ = await member.yours.save(.avatar)
         member.yours.name = "Juno"
         _ = await member.yours.save(.name)
@@ -188,6 +191,7 @@ final class PhoneModelTests: XCTestCase {
                 await member.chat.reload()
             case "yours":
                 client.fails(.signedOut)
+                member.yours.choose(AvatarLook(code: "owl")!)
                 _ = await member.yours.save(.avatar)
             default:
                 connections.listFails(.signedOut)
@@ -205,10 +209,160 @@ final class PhoneModelTests: XCTestCase {
         phone.forget()
 
         XCTAssertNil(phone.member)
-        XCTAssertEqual(phone.avatar, .pinkGiraffe)
+        XCTAssertEqual(phone.avatar, .standIn)
         XCTAssertEqual(unsent.load(), [])
         XCTAssertNil(try tokens.token())
         XCTAssertNil(self.phone().member, "nor after a restart")
+    }
+
+    // MARK: Disconnect tells the home server (MAR-261)
+
+    func testDisconnectingTellsTheServerWithTheTokenThePhoneHad() async throws {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        try await phone.pair(link)
+        let token = try XCTUnwrap(try tokens.token())
+        unsent.save([UnsentMessage(text: "Hi", reason: "lost")])
+
+        await phone.disconnect()
+
+        XCTAssertEqual(server.told, [token])
+        XCTAssertNil(phone.member)
+        XCTAssertEqual(unsent.load(), [])
+        XCTAssertNil(try tokens.token())
+        XCTAssertFalse(phone.serverNotTold, "nothing to say on screen")
+    }
+
+    func testWithTheServerOutOfReachThePhoneDisconnectsAnywayAndSaysSo() async throws {
+        let phone = phone()
+        try await phone.pair(link)
+        server.reachable = false
+
+        await phone.disconnect()
+
+        XCTAssertEqual(server.told.count, 1)
+        XCTAssertNil(phone.member)
+        XCTAssertNil(try tokens.token())
+        XCTAssertNil(self.phone().member, "nor after a restart")
+        XCTAssertTrue(phone.serverNotTold)
+
+        try await phone.pair(link)
+        XCTAssertFalse(phone.serverNotTold, "a new pairing is not the one the server was not told of")
+    }
+
+    func testThePhoneIsForgottenBeforeTheServerAnswers() async throws {
+        let phone = phone()
+        try await phone.pair(link)
+        server.waits = true
+
+        let disconnecting = Task { await phone.disconnect() }
+        for _ in 0..<2000 where server.told.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNil(phone.member)
+        XCTAssertNil(try tokens.token())
+        server.reachable = false
+        server.waits = false
+        await disconnecting.value
+        XCTAssertTrue(phone.serverNotTold)
+    }
+
+    func testAPhonePairedAgainBeforeTheServerAnswersSaysNothingOfTheOldOne() async throws {
+        let phone = phone()
+        try await phone.pair(link)
+        server.reachable = false
+        server.waits = true
+
+        let disconnecting = Task { await phone.disconnect() }
+        for _ in 0..<2000 where server.told.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        try await phone.pair(link)
+        server.waits = false
+        await disconnecting.value
+
+        XCTAssertNotNil(phone.member)
+        XCTAssertFalse(phone.serverNotTold)
+    }
+
+    // MARK: A Keychain error or a refusal keeps the unsent messages (MAR-205)
+
+    private let mine = UnsentMessage(id: "u1", text: "Only for my own Marcel", reason: "lost")
+
+    /// Ben's phone, paired, with one message he wrote that Marcel did not answer.
+    private func bensPhoneWithAnUnsentMessage() async throws -> PhoneModel {
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        service.member = "ben"
+        try await phone.pair(link)
+        unsent.save([mine])
+        // After a restart; the backend still pairs Ben.
+        let restarted = self.phone(answering: Assistant(name: "Juno", avatar: frog))
+        service.member = "ben"
+        return restarted
+    }
+
+    func testAKeychainThatCannotBeReadKeepsThePairingAndTheMessagesAndIsTriedAgain() async throws {
+        _ = try await bensPhoneWithAnUnsentMessage()
+        tokens.unreadable = true
+
+        let phone = phone(answering: Assistant(name: "Juno", avatar: frog))
+        let chat = try XCTUnwrap(phone.member?.chat, "still paired after a restart with the Keychain locked")
+        transport.conversationFails(TransportError.tokenUnreadable)
+        await chat.reload()
+
+        XCTAssertFalse(phone.signedOut)
+        XCTAssertEqual(chat.status, .outOfReach, "tried again later")
+        XCTAssertEqual(chat.unsent.map(\.text), [mine.text])
+        tokens.unreadable = false
+        XCTAssertEqual(try tokens.token(), "t")
+    }
+
+    func testARefusalUnpairsThePhoneSaysWhyAndKeepsTheMessages() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+        transport.conversationFails(TransportError.signedOut)
+        await phone.member?.chat.reload()
+        XCTAssertTrue(phone.signedOut)
+
+        phone.refused()
+
+        XCTAssertNil(phone.member)
+        XCTAssertTrue(phone.noLongerConnected)
+        XCTAssertNil(try tokens.token())
+        XCTAssertNil(backends.load())
+        XCTAssertTrue(transport.copyIsForgotten, "the copy of the conversation goes")
+        XCTAssertEqual(unsent.load().map(\.text), [mine.text], "kept, for Ben only")
+        XCTAssertNil(self.phone().member, "nor paired after a restart")
+    }
+
+    func testTheSameMemberPairingAgainGetsTheirMessagesBack() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+        phone.refused()
+
+        try await phone.pair(link)
+
+        XCTAssertFalse(phone.noLongerConnected)
+        XCTAssertEqual(phone.member?.chat.unsent.map(\.text), [mine.text])
+        XCTAssertEqual(self.phone().member?.chat.unsent.map(\.text), [mine.text], "and after a restart")
+    }
+
+    func testAnotherMemberPairingOnThePhoneNeverSeesTheMessages() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+        phone.refused()
+        service.member = "ann"
+
+        try await phone.pair(link)
+
+        XCTAssertEqual(phone.member?.chat.unsent, [])
+        XCTAssertEqual(unsent.load(), [], "gone from the phone")
+        service.member = "ben"
+        phone.forget()
+        try await phone.pair(link)
+        XCTAssertEqual(phone.member?.chat.unsent, [], "not back for Ben either")
+    }
+
+    func testDisconnectingStillForgetsTheMessages() async throws {
+        let phone = try await bensPhoneWithAnUnsentMessage()
+
+        await phone.disconnect()
+        try await phone.pair(link)
+
+        XCTAssertEqual(phone.member?.chat.unsent, [])
+        XCTAssertFalse(phone.noLongerConnected)
     }
 
     // MARK: A kept message belongs to one member (MAR-98)
@@ -237,7 +391,8 @@ final class PhoneModelTests: XCTestCase {
         unsent.save(sent)
         let restarted = phone()
         let chat = try XCTUnwrap(restarted.member?.chat)
-        XCTAssertEqual(chat.unsent, sent)
+        XCTAssertEqual(chat.unsent.map(\.id), sent.map(\.id))
+        XCTAssertEqual(chat.unsent.map(\.text), sent.map(\.text))
         transport.conversationIs([ChatMessage(id: "1", author: .member, text: "One")])
         transport.whileLoading = { @MainActor in restarted.forget() }
 
@@ -259,7 +414,7 @@ final class PhoneModelTests: XCTestCase {
 
     // MARK: An answer that arrives after disconnecting (MAR-117)
 
-    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck-00k8-0jeq")
+    private let pip = Assistant(name: "Pip", tone: "warm", avatar: "duck")
 
     /// Disconnects the phone and pairs it with the next member, whose assistant is Pip.
     private func handOver(_ phone: PhoneModel) async {
@@ -344,7 +499,7 @@ final class PhoneModelTests: XCTestCase {
             let phone = try await pairedPhone()
             let yours = try XCTUnwrap(phone.member?.yours)
             (yours.name, yours.tone) = ("Max", .playful)
-            yours.shuffle()
+            yours.choose(AvatarLook(code: "owl")!)
             let asked = client.asked.count
             client.hold()
             let saving = Task { await yours.save(part) }
@@ -413,13 +568,22 @@ final class PhoneModelTests: XCTestCase {
 private final class PhoneService: PairingService, @unchecked Sendable {
     /// What the next pairing is told.
     var assistant: Assistant?
+    /// The member the next pairing is for; nil as from an older backend.
+    var member: String?
     init(assistant: Assistant?) { self.assistant = assistant }
-    func answer(for link: PairingLink) async throws -> PairingAnswer { PairingAnswer(token: "t", assistant: assistant) }
+    func answer(for link: PairingLink) async throws -> PairingAnswer {
+        PairingAnswer(token: "t", assistant: assistant, member: member)
+    }
 }
 
 private final class PhoneTokens: TokenStore, @unchecked Sendable {
     private var kept: String?
-    func token() throws -> String? { kept }
+    /// The Keychain cannot be read just now: locked, or busy (MAR-205).
+    var unreadable = false
+    func token() throws -> String? {
+        if unreadable { throw TokenUnreadable() }
+        return kept
+    }
     func save(_ token: String) throws { kept = token }
     func delete() throws { kept = nil }
 }
@@ -429,4 +593,29 @@ private final class PhoneBackends: PairedBackendStore, @unchecked Sendable {
     func load() -> PairedBackend? { kept }
     func save(_ backend: PairedBackend) throws { kept = backend }
     func clear() { kept = nil }
+}
+
+/// The home server as Disconnect tells it (MAR-261): the tokens it was told of, reachable or not.
+private final class HandServer: DisconnectTelling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var heard: [String] = []
+    private var isReachable = true
+    private var isWaiting = false
+
+    var told: [String] { lock.withLock { heard } }
+    var reachable: Bool {
+        get { lock.withLock { isReachable } }
+        set { lock.withLock { isReachable = newValue } }
+    }
+    /// While true, the answer does not come.
+    var waits: Bool {
+        get { lock.withLock { isWaiting } }
+        set { lock.withLock { isWaiting = newValue } }
+    }
+
+    func disconnect(token: String) async -> Bool {
+        lock.withLock { heard.append(token) }
+        while waits { try? await Task.sleep(for: .milliseconds(1)) }
+        return reachable
+    }
 }

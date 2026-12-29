@@ -11,6 +11,8 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
     private let lock = NSLock()
     private var now: Assistant
     private var log: [AssistantChange] = []
+    private var introductions = 0
+    private var introductionFails: AssistantError?
     private var failure: AssistantError?
     private var holding = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -18,6 +20,9 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
     init(_ assistant: Assistant = .marcel) { now = assistant }
 
     var asked: [AssistantChange] { lock.withLock { log } }
+    /// How often the assistant was asked to introduce itself.
+    var introduced: Int { lock.withLock { introductions } }
+    func introductionFails(_ error: AssistantError?) { lock.withLock { introductionFails = error } }
     /// Answers nothing until `release()`, as on a slow connection.
     func hold() { lock.withLock { holding = true } }
     func release() {
@@ -38,12 +43,19 @@ final class HandAssistant: AssistantClient, @unchecked Sendable {
             return now
         }
     }
+
+    func introduce() async throws {
+        try lock.withLock {
+            introductions += 1
+            if let introductionFails { throw introductionFails }
+        }
+    }
 }
 
 /// "Create your Marcel" and the same three choices in Settings (AVATAR-3).
 @MainActor
 final class YourMarcelTests: XCTestCase {
-    private let frog = AvatarLook(code: "frog-00k8-0jeq")!
+    private let frog = AvatarLook(code: "frog")!
     private var client: HandAssistant!
     private var saved: [Assistant] = []
 
@@ -55,90 +67,53 @@ final class YourMarcelTests: XCTestCase {
 
     // MARK: Picking an avatar
 
-    func testItStartsFromTheMembersOwnAvatarOrThePinkGiraffe() {
-        XCTAssertEqual(model().avatar, .pinkGiraffe)
+    /// A member starts on their own avatar. With none, or with a code this version no longer knows, they see the
+    /// stand-in and nothing is chosen.
+    func testItStartsFromTheMembersOwnAvatarOrWithNothingChosen() {
         XCTAssertEqual(model(Assistant(name: "Juno", avatar: frog.code)).avatar, frog)
-        XCTAssertEqual(model(Assistant(name: "Juno", avatar: "unicorn-0000-0000")).avatar, .pinkGiraffe,
-                       "an animal this version cannot draw")
-    }
-
-    func testAShuffleGivesAnotherAvatarAndThreeOthersToTake() {
-        let model = model()
-        for _ in 0..<50 {
-            let before = model.avatar
-            model.shuffle()
-            XCTAssertNotEqual(model.avatar, before)
-            XCTAssertEqual(model.others.count, 3)
-            XCTAssertEqual(Set(model.others + [model.avatar]).count, 4, "all different")
+        XCTAssertTrue(model(Assistant(name: "Juno", avatar: frog.code)).hasChosenAvatar)
+        for code in [nil, "dragon", "duck-0000-0001"] {
+            let model = model(Assistant(name: "Juno", avatar: code))
+            XCTAssertTrue(model.avatar.isStandIn, "\(String(describing: code))")
+            XCTAssertFalse(model.hasChosenAvatar)
+            XCTAssertFalse(model.canSave(.avatar), "the stand-in is never saved")
         }
     }
 
-    /// Two codes can be the same animal in the same colours: to a person that is the same avatar.
-    func testTheFourLookDifferent() {
+    /// The three rows, each with its name, hold the fifteen in the owner's order.
+    func testTheFifteenAreInThreeNamedRows() {
+        XCTAssertEqual(YourMarcelModel.avatarRows.map(\.name), ["Savanna", "Water", "Night and stories"])
+        XCTAssertEqual(YourMarcelModel.avatarRows.map(\.looks), AvatarLook.readyMade)
+        XCTAssertTrue(YourMarcelModel.avatarRows.allSatisfy { $0.looks.count == 5 })
+    }
+
+    /// A tap chooses an avatar, and the screen's colours are that avatar's at once.
+    func testChoosingAnAvatarTakesItsColoursAtOnce() {
         let model = model()
-        model.keep(.animal)
-        for _ in 0..<200 {
-            model.shuffle()
-            XCTAssertEqual(Set((model.others + [model.avatar]).map { [$0.main, $0.second] }).count, 4)
-        }
+        let duck = AvatarLook(code: "duck")!
+        model.choose(duck)
+        XCTAssertEqual(model.avatar, duck)
+        XCTAssertTrue(model.hasChosenAvatar)
+        XCTAssertEqual(MemberLook(model.avatar), MemberLook(duck))
+        XCTAssertNotEqual(MemberLook(model.avatar), MemberLook(.standIn))
+        model.choose(.standIn)
+        XCTAssertEqual(model.avatar, duck, "the stand-in cannot be chosen")
     }
 
-    func testThereAreThreeOthersFromTheStart() {
-        XCTAssertEqual(Set(model().others + [.pinkGiraffe]).count, 4)
-    }
-
-    func testKeepingTheAnimalChangesOnlyTheColours() {
-        let model = model(Assistant(name: "Juno", avatar: frog.code))
-        model.keep(.animal)
-        for _ in 0..<30 {
-            let before = model.avatar
-            model.shuffle()
-            XCTAssertEqual(Set((model.others + [model.avatar]).map(\.species)), [.frog])
-            XCTAssertNotEqual([model.avatar.main, model.avatar.second], [before.main, before.second])
-        }
-    }
-
-    func testKeepingTheColoursChangesOnlyTheAnimal() {
-        let model = model(Assistant(name: "Juno", avatar: frog.code))
-        model.keep(.colours)
-        for _ in 0..<30 {
-            let before = model.avatar
-            model.shuffle()
-            XCTAssertEqual(Set((model.others + [model.avatar]).map(\.main)), [frog.main])
-            XCTAssertNotEqual(model.avatar.species, before.species)
-            XCTAssertFalse(model.others.contains { $0.species == model.avatar.species })
-        }
-    }
-
-    /// Keeping both would leave nothing to shuffle, so the second takes over from the first.
-    func testOneThingIsKeptAtATimeAndTappingItAgainLetsGo() {
-        let model = model()
-        XCTAssertNil(model.kept)
-        model.keep(.animal)
-        XCTAssertEqual(model.kept, .animal)
-        model.keep(.colours)
-        XCTAssertEqual(model.kept, .colours)
-        model.keep(.colours)
-        XCTAssertNil(model.kept)
-    }
-
-    /// The one you had takes its place, so you can go back to it.
-    func testTakingOneOfTheOthersSwapsThem() {
-        let model = model()
-        model.shuffle()
-        let (had, others) = (model.avatar, model.others)
-
-        model.take(others[1])
-
-        XCTAssertEqual(model.avatar, others[1])
-        XCTAssertEqual(model.others, [others[0], had, others[2]])
+    /// Nothing chosen: the avatar cannot be saved, and nothing is asked of the backend.
+    func testWithNothingChosenNothingIsSaved() async {
+        let model = model(Assistant(name: "Juno", avatar: "dragon"))
+        let went = await model.save(.avatar)
+        XCTAssertFalse(went)
+        XCTAssertEqual(client.asked, [])
+        XCTAssertNil(model.problem)
     }
 
     // MARK: Saving
 
     func testSavingTheAvatarSendsOnlyItsCodeAndTellsTheApp() async {
         let model = model(Assistant(name: "Juno", tone: "warm"))
-        model.take(model.others[0])
+        model.choose(AvatarLook(code: "owl")!)
 
         let went = await model.save(.avatar)
 
@@ -148,11 +123,14 @@ final class YourMarcelTests: XCTestCase {
         XCTAssertEqual(model.assistant, saved.last)
     }
 
-    /// Whoever keeps the giraffe has chosen it too: the server knows it, and nobody is asked again.
-    func testKeepingThePinkGiraffeIsSavedAsAChoice() async {
-        let went = await model().save(.avatar)
+    /// A member whose code this version no longer knows chooses another, and its code is saved.
+    func testAnUnknownCodeIsReplacedByTheOneChosen() async {
+        let model = model(Assistant(name: "Juno", avatar: "dragon"))
+        model.choose(frog)
+        let went = await model.save(.avatar)
         XCTAssertTrue(went)
-        XCTAssertEqual(client.asked, [AssistantChange(avatar: "giraffe-00k8-0jeq")])
+        XCTAssertEqual(client.asked, [AssistantChange(avatar: "frog")])
+        XCTAssertEqual(model.assistant.look, frog)
     }
 
     func testWhatDidNotChangeIsNotSent() async {
@@ -211,22 +189,17 @@ final class YourMarcelTests: XCTestCase {
     func testWhileItSavesNothingElseChanges() async {
         let model = model()
         client.hold()
-        let picked = model.others[0]
-        model.take(picked)
-        let others = model.others
+        let picked = AvatarLook(code: "bat")!
+        model.choose(picked)
         let first = Task { await model.save(.avatar) }
         await until { self.client.asked.count == 1 }
         XCTAssertTrue(model.saving)
 
-        model.shuffle()
-        model.take(others[1])
-        model.keep(.animal)
+        model.choose(frog)
         let second = await model.save(.avatar)
 
         XCTAssertFalse(second)
         XCTAssertEqual(model.avatar, picked)
-        XCTAssertEqual(model.others, others)
-        XCTAssertNil(model.kept)
         client.release()
         let went = await first.value
         XCTAssertTrue(went)
@@ -240,6 +213,7 @@ final class YourMarcelTests: XCTestCase {
 
     func testAPhoneTheServerNoLongerKnowsSignsOut() async {
         let model = model()
+        model.choose(frog)
         client.fails(.signedOut)
         let went = await model.save(.avatar)
         XCTAssertFalse(went)
@@ -253,8 +227,7 @@ final class YourMarcelTests: XCTestCase {
         model.tone = .playful
         _ = await model.save(.tone)
         XCTAssertNotNil(model.problem)
-        model.shuffle()
-        model.keep(.animal)
+        model.choose(AvatarLook(code: "lion")!)
         model.name = "Pip"
         model.tone = .plain
 
@@ -262,13 +235,12 @@ final class YourMarcelTests: XCTestCase {
 
         XCTAssertNil(model.problem, "an old problem is not shown on the next page")
         XCTAssertEqual(model.avatar, frog)
-        XCTAssertNil(model.kept)
         XCTAssertEqual(model.name, "Juno")
         XCTAssertEqual(model.tone, .warm)
     }
 
     func testANewAssistantFromTheServerIsShownUnlessTheMemberIsChoosing() {
-        let model = model()
+        let model = model(Assistant(name: "Juno", tone: "warm", avatar: "duck"))
         model.heard(Assistant(name: "Juno", tone: "warm", avatar: frog.code))
         XCTAssertEqual(model.name, "Juno")
         XCTAssertEqual(model.avatar, frog)
@@ -286,7 +258,10 @@ final class YourMarcelTests: XCTestCase {
         let create = CreateMarcel(model: model)
         XCTAssertEqual(create.part, .avatar)
         XCTAssertEqual(create.stepLabel, "Step 1 of 3")
+        await create.next()
+        XCTAssertEqual(create.part, .avatar, "nothing chosen yet")
 
+        model.choose(frog)
         await create.next()
         XCTAssertEqual(create.part, .name)
         XCTAssertEqual(create.stepLabel, "Step 2 of 3")
@@ -299,19 +274,54 @@ final class YourMarcelTests: XCTestCase {
         await create.next()
 
         XCTAssertTrue(create.done)
-        XCTAssertEqual(saved.last, Assistant(name: "Juno", tone: "warm", avatar: "giraffe-00k8-0jeq"))
+        XCTAssertEqual(saved.last, Assistant(name: "Juno", tone: "warm", avatar: "frog"))
+        XCTAssertEqual(client.introduced, 1, "the conversation opens on the assistant's introduction (MAR-6)")
+    }
+
+    /// The introduction is asked for only once the last step is saved, and not by the steps before it (MAR-6).
+    func testOnlyTheLastStepAsksForTheIntroduction() async {
+        let create = CreateMarcel(model: model())
+        create.model.choose(frog)
+        await create.next()
+        await create.next()
+        XCTAssertEqual(client.introduced, 0)
+        create.model.tone = .warm
+        client.fails(.outOfReach)
+        await create.next()
+        XCTAssertEqual(client.introduced, 0, "not while the tone is not saved")
+        XCTAssertFalse(create.done)
+    }
+
+    /// The introduction is a welcome, not a step: when it does not come, the conversation opens all the same.
+    func testAnIntroductionThatDoesNotComeDoesNotKeepTheMemberFromTheirConversation() async {
+        let create = CreateMarcel(model: model())
+        create.model.choose(frog)
+        client.introductionFails(.outOfReach)
+        for _ in 0..<3 { await create.next() }
+        XCTAssertTrue(create.done)
+        XCTAssertNil(create.model.problem)
+        XCTAssertFalse(create.model.signedOut)
+    }
+
+    func testAPhoneTheServerNoLongerKnowsSignsOutWhenItAsksForTheIntroduction() async {
+        let create = CreateMarcel(model: model())
+        create.model.choose(frog)
+        client.introductionFails(.signedOut)
+        for _ in 0..<3 { await create.next() }
+        XCTAssertTrue(create.model.signedOut)
     }
 
     func testGoingBackAStepKeepsWhatWasChosen() async {
         let create = CreateMarcel(model: model())
         XCTAssertFalse(create.canGoBack)
+        create.model.choose(frog)
         await create.next()
         XCTAssertTrue(create.canGoBack)
         create.model.name = "Juno"
         create.back()
         XCTAssertEqual(create.part, .avatar)
-        create.model.take(create.model.others[0])
-        let picked = create.model.avatar
+        let picked = AvatarLook(code: "owl")!
+        create.model.choose(picked)
         await create.next()
         XCTAssertEqual(create.part, .name)
         XCTAssertEqual(create.model.name, "Juno")
@@ -321,6 +331,7 @@ final class YourMarcelTests: XCTestCase {
     /// On a slow connection a second tap must not skip a step, nor "Back" be undone when the answer comes.
     func testTappingOnWhileAStepIsSavedDoesNothing() async {
         let create = CreateMarcel(model: model())
+        create.model.choose(frog)
         await create.next()
         create.model.name = "Juno"
         client.hold()
@@ -339,6 +350,7 @@ final class YourMarcelTests: XCTestCase {
     /// A server that cannot save must not keep the member from their conversation.
     func testWhenAStepCannotBeSavedTheMemberCanDoItLater() async {
         let create = CreateMarcel(model: model())
+        create.model.choose(frog)
         XCTAssertFalse(create.canDoItLater)
         client.fails(.unexpected(404))
 
@@ -375,18 +387,29 @@ final class YourMarcelTests: XCTestCase {
     }
 
     func testTheSettingsRows() {
-        let rows = SettingsRow.rows(Assistant(name: "Juno", tone: "warm", avatar: "frog-00k8-0jeq"))
-        XCTAssertEqual(rows.map(\.title), ["Avatar", "Name", "Tone"])
-        XCTAssertEqual(rows.map(\.value), ["Pink frog", "Juno", "Warm"])
-        XCTAssertEqual(SettingsRow.rows(.marcel).map(\.value), ["Pink giraffe", "Marcel", "Plain"])
+        let rows = SettingsRow.rows(Assistant(name: "Juno", tone: "warm", avatar: "frog"))
+        XCTAssertEqual(rows.map(\.title), ["Look", "Name", "Tone"])
+        XCTAssertEqual(rows.map(\.value), ["Frog", "Juno", "Warm"])
+        XCTAssertEqual(SettingsRow.rows(Assistant(name: "Marcel", avatar: "giraffe")).map(\.value), ["Giraffe", "Marcel", "Plain"])
         XCTAssertEqual(rows.map(\.part), [.avatar, .name, .tone])
+    }
+
+    /// Settings shows how to put your Marcel on the Home Screen (APP-WIDGET).
+    func testSettingsHasARowForTheHomeScreenWidget() {
+        let row = WidgetHowTo.row(Assistant(name: "Juno", avatar: "frog"))
+        XCTAssertEqual(row.title, "Home Screen widget")
+        XCTAssertEqual(row.line, "Ask Juno from your Home Screen")
+        XCTAssertTrue(row.opens)
+        XCTAssertEqual(WidgetHowTo.steps.count, 3)
+        XCTAssertTrue(WidgetHowTo.steps[2].contains("Ask your Marcel"), "the name the widget has in the gallery")
+        XCTAssertTrue(WidgetHowTo.after(Assistant(name: "Juno")).contains("Juno's name or avatar"))
     }
 
     // MARK: Everywhere else
 
     func testTheScreensTakeTheAvatarsColours() {
-        XCTAssertEqual(MemberLook(.pinkGiraffe), .pinkGiraffe)
-        let blue = AvatarLook(code: "duck-0000-0001")!
+        XCTAssertEqual(MemberLook(AvatarLook.standIn), .standIn)
+        let blue = AvatarLook(code: "duck")!
         XCTAssertEqual(MemberLook(blue).main, PixelColor(UInt32(blue.main.hex.dropFirst(), radix: 16)!))
         XCTAssertEqual(MemberLook(blue).second, PixelColor(UInt32(blue.second.hex.dropFirst(), radix: 16)!))
     }

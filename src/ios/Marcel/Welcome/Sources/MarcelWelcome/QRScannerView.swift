@@ -2,11 +2,11 @@
 import SwiftUI
 import UIKit
 
-/// The camera, reporting the first QR code it reads. Shows a plain note where there is no camera.
+/// The camera, reporting each QR code it reads, one at a time (`ScanGate`). Shows a plain note where there is no camera.
 struct QRScannerView: UIViewControllerRepresentable {
-    let onCode: (String) -> Void
+    let onCode: @MainActor (String) async -> Void
 
-    init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
+    init(onCode: @escaping @MainActor (String) async -> Void) { self.onCode = onCode }
 
     func makeUIViewController(context: Context) -> ScannerController {
         let controller = ScannerController()
@@ -17,10 +17,10 @@ struct QRScannerView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: ScannerController, context: Context) {}
 
     final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
-        var onCode: ((String) -> Void)?
+        var onCode: (@MainActor (String) async -> Void)?
         private let session = AVCaptureSession()
         private var preview: AVCaptureVideoPreviewLayer?
-        private var lastCode: String?
+        private var gate = ScanGate()
 
         override func viewDidLoad() {
             super.viewDidLoad()
@@ -61,9 +61,11 @@ struct QRScannerView: UIViewControllerRepresentable {
         ) {
             let code = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue
             MainActor.assumeIsolated {
-                guard let code, code != lastCode else { return }
-                lastCode = code
-                onCode?(code)
+                guard let code, gate.lets(code, at: Date()) else { return }
+                Task { @MainActor in
+                    await onCode?(code)
+                    gate.tried(at: Date())
+                }
             }
         }
 
@@ -83,5 +85,33 @@ struct QRScannerView: UIViewControllerRepresentable {
                 label.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
             ])
         }
+    }
+}
+
+/// Which codes the camera hands on. It reads the same code many times a second, so a code is handed on once, and
+/// nothing while it is being tried. After a try that did not work, the same code is handed on again once it was out of
+/// sight for a moment and is scanned a second time (MAR-205); before, it did nothing until the app was restarted.
+struct ScanGate {
+    /// How long a code must be out of sight before it counts as scanned again.
+    static let away: TimeInterval = 0.5
+
+    private var last: String?
+    private var lastSeen = Date.distantPast
+    private(set) var trying = false
+
+    /// Whether this read is handed on. Each read of the last code counts as seeing it.
+    mutating func lets(_ code: String, at now: Date) -> Bool {
+        let again = code == last
+        let sinceSeen = now.timeIntervalSince(lastSeen)
+        if again { lastSeen = now }
+        guard !trying, !again || sinceSeen >= Self.away else { return false }
+        (last, lastSeen, trying) = (code, now, true)
+        return true
+    }
+
+    /// The try of the code handed on is over.
+    mutating func tried(at now: Date) {
+        trying = false
+        lastSeen = now
     }
 }

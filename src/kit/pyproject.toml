@@ -1,6 +1,6 @@
 [project]
 name = "marcel-kit"
-version = "0.4.0"
+version = "0.5.0"
 description = "The connection kit: build a family's own connection service for Marcel, as a plain MCP server."
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -9,6 +9,11 @@ dependencies = [
     "pyjwt[crypto]>=2.15.1",
     "starlette>=1.10.0",
     "uvicorn>=0.56.0",
+]
+
+[project.optional-dependencies]
+browser = [
+    "playwright==1.66.1",
 ]
 
 [build-system]
@@ -23,6 +28,7 @@ dev = [
     "anyio>=4.16.0",
     "import-linter>=2.15",
     "mutmut>=3.10",
+    "playwright==1.66.1",
     "pyrefly>=1.5.3",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
@@ -95,16 +101,16 @@ root_packages = ["marcel_kit"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The kit is built in layers: the checks and the tokens command, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door and the rules"
+name = "The kit is built in layers: the checks, the tokens command, the backup and the browser, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door, the rules and the browser's gate"
 type = "layers"
 layers = [
-    "marcel_kit.testing | marcel_kit.tokens",
+    "marcel_kit.testing | marcel_kit.tokens | marcel_kit.backup | marcel_kit.browser",
     "marcel_kit.app",
     "marcel_kit.answers | marcel_kit.screens | marcel_kit.tasks",
     "marcel_kit.connections",
     "marcel_kit.declare",
     "marcel_kit.signins | marcel_kit.kept",
-    "marcel_kit.caller | marcel_kit.rules | marcel_kit.clock",
+    "marcel_kit.caller | marcel_kit.rules | marcel_kit.clock | marcel_kit.gate",
 ]
 # Service.app() is the one handle a family gives uvicorn. It imports the web app only when it is
 # called, inside the method, so declaring tools never loads the web app.

@@ -20,12 +20,12 @@ tool that changes something can never slip through without its question.
 import inspect
 import typing
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, overload
 
 import anyio
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.applications import Starlette
 
 from marcel_kit import rules
@@ -60,6 +60,7 @@ class Declared:
     destructive: bool
     idempotent: bool
     open_world: bool
+    own_source: bool = False
     starts_loaded: bool = False
     asks: str | None = None
     button: str | None = None
@@ -80,6 +81,35 @@ class Declared:
     @property
     def description(self) -> str:
         return inspect.getdoc(self.function) or ''
+
+
+class Picture(BaseModel):
+    """The answer of a tool that gives a picture. The client is sent it as a picture, never as text."""
+
+    address: str
+    """What it is a picture of, such as a page's address."""
+    png: bytes = Field(exclude=True, repr=False)
+
+
+@dataclass(frozen=True)
+class Helper:
+    """For a connector whose tools are small steps towards a goal, such as those of a browser. Marcel then sees one
+    tool, which takes a goal, and hands the steps to a helper: a short conversation apart, with these tools and
+    nothing else. To any other client the steps are ordinary tools.
+
+    A step's answer may say the web address it is about, under `address`: Marcel is then told which ones the helper's
+    answer came from.
+    """
+
+    tool: str
+    """The name of the one tool Marcel sees, such as `browse`."""
+    description: str
+    """What that tool is for, as Marcel reads it."""
+    how: str
+    """What the helper is told about its steps."""
+    ends: str
+    """The connector's own reading tool that ends a task and clears what it left. Called before a task and after it;
+    the helper is not offered it."""
 
 
 @dataclass(frozen=True)
@@ -108,7 +138,7 @@ class Connector:
     `Entries(...)`, the member changes after connecting; without a sign-in, the connection is on
     once a list has an entry. `client`: a function that builds the client the tools reach the
     outside with, from the member's `SignIn` (or from nothing, with neither a sign-in nor lists).
-    Its return type is how a tool asks for it.
+    Its return type is how a tool asks for it. `helper`: its tools are steps for a helper with a goal, `Helper(...)`.
     """
 
     def __init__(  # noqa: PLR0913 -- each argument is a separate, named part of the declaration
@@ -125,6 +155,7 @@ class Connector:
         client: Callable[..., Any] | None = None,
         main: bool = False,
         opt_in: bool = False,
+        helper: Helper | None = None,
     ) -> None:
         client_type, client_problems = _client(client, takes_sign_in=sign_in is not None or bool(lists))
         picture, png_problems = _picture(connector_id, png)
@@ -138,7 +169,8 @@ class Connector:
             + rules.icon_problems(icon)
             + _sign_in_problems(sign_in)
             + _lists_problems(lists)
-            + client_problems,
+            + client_problems
+            + ([] if helper is None else rules.helper_problems(asdict(helper))),
         )
         self.id = connector_id
         self.description = description
@@ -153,6 +185,7 @@ class Connector:
         self.client_type = client_type
         self.main = main
         self.opt_in = opt_in
+        self.helper = helper
         self.tools: list[Declared] = []
         self.tasks: list[Task] = []
 
@@ -213,6 +246,7 @@ class Connector:
         summary: str,
         title: str | None = None,
         open_world: bool = True,
+        own_source: bool = False,
         starts_loaded: bool = False,
     ) -> Callable[[F], F]: ...
 
@@ -242,6 +276,7 @@ class Connector:
         destructive: bool | None = None,
         idempotent: bool | None = None,
         open_world: bool = True,
+        own_source: bool = False,
         title: str | None = None,
         starts_loaded: bool = False,
     ) -> Callable[[F], F]:
@@ -252,8 +287,11 @@ class Connector:
         and do not ask again" may be offered; never for sending, deleting, paying or reaching
         outside. `destructive` starts at True, the careful side, as in MCP.
 
-        `open_world`: whether it reaches outside the family (a website, a shop). `starts_loaded`:
-        offer a reading tool to the AI from the start; at most one tool in a service may.
+        `open_world`: whether it reaches outside the family (a website, a shop). `own_source`: a
+        reading tool that reads only what is the member's own, such as their mail or calendar, never an
+        address or a place the AI picks. Marcel then reads it without asking, also after it read text from
+        outside. `starts_loaded`: offer a reading tool to the AI from the start; at most one tool in a
+        service may.
         """
 
         def declare(function: F) -> F:
@@ -269,12 +307,14 @@ class Connector:
                     destructive=False,
                     idempotent=True,
                     open_world=open_world,
+                    own_source=own_source,
                     starts_loaded=starts_loaded,
                 )
                 return function
             arguments = set(inspect.signature(function).parameters) - set(self._hidden(function).values())
             loaded = ['changes something, and only a reading tool may start loaded'] if starts_loaded else []
-            _refuse(where, rules.asks_problems(ask, arguments) + rules.button_problems(button) + loaded)
+            own = [rules.WRITES_NO_OWN_SOURCE] if own_source else []
+            _refuse(where, rules.asks_problems(ask, arguments) + rules.button_problems(button) + loaded + own)
             self._add(
                 function,
                 kind='writes',
@@ -463,9 +503,22 @@ def _across_connectors(connectors: Sequence[Connector]) -> list[str]:
     return problems
 
 
-def _across_tools(tools: Sequence[Declared]) -> list[str]:
-    """Each tool named once in the whole service, and at most one that starts loaded."""
-    problems = [f'two tools are named {name!r}' for name in _twice([tool.name for tool in tools])]
+def _helpers_problems(connectors: Sequence[Connector]) -> list[str]:
+    """The tool that ends a helper's task, which its connector must have by now."""
+    return [
+        f'connector {connector.id!r}: {problem}'
+        for connector in connectors
+        if connector.helper is not None
+        for problem in rules.ends_problems(
+            asdict(connector.helper), [tool.name for tool in connector.tools if tool.kind == 'reads']
+        )
+    ]
+
+
+def _across_tools(tools: Sequence[Declared], helpers: Sequence[str]) -> list[str]:
+    """Each tool named once in the whole service, a helper's one tool too, and at most one that starts loaded."""
+    names = [*(tool.name for tool in tools), *helpers]
+    problems = [f'two tools are named {name!r}' for name in _twice(names)]
     loaded = [tool.name for tool in tools if tool.starts_loaded]
     if len(loaded) > 1:
         problems.append(f'only one tool may start loaded, and these do: {", ".join(loaded)}')
@@ -507,7 +560,11 @@ class Service:
             rules.kit_problems(self.kit)
             + rules.one_line_problems('name', self.name)
             + _across_connectors(self.connectors)
-            + _across_tools([tool for connector in self.connectors for tool in connector.tools])
+            + _helpers_problems(self.connectors)
+            + _across_tools(
+                [tool for connector in self.connectors for tool in connector.tools],
+                [connector.helper.tool for connector in self.connectors if connector.helper is not None],
+            )
             + _clients_not_built(self.connectors),
         )
 

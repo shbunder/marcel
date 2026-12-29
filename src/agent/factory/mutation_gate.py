@@ -22,8 +22,10 @@ _ACCEPTED = ('killed', 'skipped')
 
 def uncaught(stats: dict[str, int]) -> dict[str, int]:
     """Every outcome that is not accepted, with its count. Empty means the gate passes."""
-    ignored = (*_ACCEPTED, 'total')
-    return {outcome: count for outcome, count in stats.items() if outcome not in ignored and count > 0}
+    outcomes = {outcome: count for outcome, count in stats.items() if outcome != 'total'}
+    # The tool leaves the bugs it never tried out of its report: they only show against the total.
+    outcomes['not tried'] = stats['total'] - sum(outcomes.values())
+    return {outcome: count for outcome, count in outcomes.items() if outcome not in _ACCEPTED and count > 0}
 
 
 def _results() -> str:

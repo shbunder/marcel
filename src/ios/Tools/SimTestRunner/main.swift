@@ -9,8 +9,10 @@ import XCTest
 
 let language = ProcessInfo.processInfo.environment["MARCEL_LANGUAGE"] ?? "en"
 // Before anything is looked up in a bundle: a bundle reads the preferred languages once.
+// British English, as the simulators the reference pictures were drawn on: the language picks how a long word is split
+// at the end of a line ("exam-ple" or "ex-ample"), so another English would change those pictures.
 UserDefaults.standard.setVolatileDomain(
-    ["AppleLanguages": [language], "AppleLocale": language == "nl" ? "nl_BE" : "en_US"],
+    ["AppleLanguages": [language == "nl" ? "nl" : "en-GB"], "AppleLocale": language == "nl" ? "nl_BE" : "en_US"],
     forName: UserDefaults.argumentDomain)
 let arguments = CommandLine.arguments
 guard arguments.count >= 2, let bundle = Bundle(path: arguments[1]), bundle.load() else {

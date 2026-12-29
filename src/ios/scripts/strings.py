@@ -8,6 +8,8 @@ Three checks, each a list of what is wrong, with file and line:
    its own package's catalog. That is every literal handed to `Text`, `Button`, `String(localized:)`,
    `LocalizedStringResource`, `accessibilityLabel` and the like. In a package the literal must be followed by
    `bundle: .module`: without it iOS looks in the app's own catalog, misses, and shows the English.
+   The phrases of an App Shortcut (what Siri and Spotlight offer) are marked apart, and belong in the target's
+   `AppShortcuts.xcstrings`.
 3. A sentence or a word in the code that the compiler did not mark: an English text passed around as a plain `String`
    never reaches a catalog and would show in English. Text that is not shown to the member (a log line, a header, words
    for the model) carries the comment `// not shown: <why>` on its line, or on the line above a literal that spans
@@ -33,28 +35,37 @@ IOS = Path(__file__).resolve().parents[1]
 LANGUAGE = "nl"
 NOT_SHOWN = "// not shown:"
 
-# Each part of the app with text: its Swift sources and its catalogs. The app's InfoPlist catalog holds the reasons iOS
-# shows when it asks a permission.
+# Each part of the app with text: its Swift sources and its catalogs. An InfoPlist catalog holds what iOS shows from a
+# target's Info.plist: the app's name and the reasons iOS gives when it asks a permission, the share sheet's name.
 PARTS = {
     "PixelKit": ("PixelKit/Sources/PixelKit", ["Localizable.xcstrings"]),
     "AvatarKit": ("AvatarKit/Sources/AvatarKit", ["Localizable.xcstrings"]),
     "MarcelCore": ("MarcelCore/Sources/MarcelCore", ["Localizable.xcstrings"]),
     "MarcelChat": ("Marcel/Chat/Sources/MarcelChat", ["Localizable.xcstrings"]),
     "MarcelWelcome": ("Marcel/Welcome/Sources/MarcelWelcome", ["Localizable.xcstrings"]),
-    "Marcel": ("Marcel/App", ["Localizable.xcstrings", "InfoPlist.xcstrings"]),
+    "MarcelWidget": ("Marcel/Widget/Sources/MarcelWidget", ["Localizable.xcstrings"]),
+    "Marcel": ("Marcel/App", ["Localizable.xcstrings", "InfoPlist.xcstrings", "AppShortcuts.xcstrings"]),
+    "MarcelWidgetExtension": ("Marcel/WidgetExtension", ["Localizable.xcstrings"]),
+    "MarcelShareExtension": ("Marcel/ShareExtension", ["Localizable.xcstrings", "InfoPlist.xcstrings"]),
 }
 
-# The permission reasons iOS shows: each must be in InfoPlist.xcstrings, in Dutch.
-INFO_PLIST_KEYS = [
-    "NSCalendarsFullAccessUsageDescription",
-    "NSCameraUsageDescription",
-    "NSFaceIDUsageDescription",
-    "NSLocationWhenInUseUsageDescription",
-    "NSRemindersFullAccessUsageDescription",
-]
+# What iOS shows from each target's Info.plist: each must be in its InfoPlist.xcstrings, in Dutch.
+INFO_PLIST_KEYS = {
+    "Marcel": [
+        "CFBundleDisplayName",
+        "NSCalendarsFullAccessUsageDescription",
+        "NSCameraUsageDescription",
+        "NSContactsUsageDescription",
+        "NSFaceIDUsageDescription",
+        "NSLocationWhenInUseUsageDescription",
+        "NSRemindersFullAccessUsageDescription",
+    ],
+    "MarcelShareExtension": ["CFBundleDisplayName"],
+}
 
-# The app's own target looks texts up in the app's bundle; every other part in its own (`bundle: .module`).
-APP = "Marcel"
+# The Xcode targets (the app and its extensions) look texts up in their own bundle; every package in its own
+# (`bundle: .module`).
+TARGETS = {"Marcel", "MarcelWidgetExtension", "MarcelShareExtension"}
 BUNDLE_AFTER = re.compile(r"\s*,\s*(?:table(?:Name)?:\s*[^,]+,\s*)?bundle:")
 
 # On a line with one of these, a literal is a name for a machine, not text for the member.
@@ -95,6 +106,9 @@ def _complete(localization: dict) -> bool:
     """Whether one language's entry is translated, in every plural or device form it has."""
     if "stringUnit" in localization and not _translated(localization["stringUnit"]):
         return False
+    if "stringSet" in localization:  # the phrases of an App Shortcut
+        phrases = localization["stringSet"]
+        return phrases.get("state") in ("translated", None) and any(v.strip() for v in phrases.get("values", []))
     for forms in localization.get("variations", {}).values():
         for form in forms.values():
             if not _complete(form):
@@ -139,18 +153,46 @@ def stale(catalog: Path) -> list[Problem]:
 
 
 def newest_data(build: Path, sources: Path) -> dict[Path, Path]:
-    """For each Swift file under `sources` that was built, the newest `.stringsdata` the build wrote for it."""
+    """For each Swift file under `sources` that was built, the `.stringsdata` of its newest build."""
     newest: dict[Path, Path] = {}
     for data in build.rglob("*.stringsdata"):
+        if data.name.startswith(SHORTCUTS_DATA):
+            continue
         try:
             source = Path(json.loads(data.read_text())["source"]).resolve()
         except (ValueError, KeyError, OSError):
             continue
-        if source.is_relative_to(sources) and (
-            source not in newest or data.stat().st_mtime > newest[source].stat().st_mtime
-        ):
+        # By when the file was last compiled, not when its .stringsdata was written: the compiler leaves that alone
+        # when the texts did not change, so an older build elsewhere (a package's tests) could look newer.
+        if source.is_relative_to(sources) and (source not in newest or _built_at(data) > _built_at(newest[source])):
             newest[source] = data
     return newest
+
+
+# The build writes the phrases of the app's App Shortcuts (Siri, Spotlight) to a file of their own, beside the one for
+# the Swift file they are in; they belong in the AppShortcuts catalog, not in Localizable.
+SHORTCUTS_DATA = "ExtractedAppShortcutsMetadata"
+
+
+def shortcut_phrases(build: Path, sources: Path) -> list[tuple[Path, str, int, list[str]]]:
+    """Each App Shortcut under `sources`, from the newest phrases file the build wrote: (file, key, line, phrases)."""
+    newest: dict[Path, tuple[Path, dict]] = {}
+    for data in build.rglob(f"{SHORTCUTS_DATA}*.stringsdata"):
+        try:
+            content = json.loads(data.read_text())
+            source = Path(content["source"]).resolve()
+        except (ValueError, KeyError, OSError):
+            continue
+        if source.is_relative_to(sources) and (
+            source not in newest or data.stat().st_mtime > newest[source][0].stat().st_mtime
+        ):
+            newest[source] = (data, content)
+    return [
+        (source, entry["key"], entry["location"]["startingLine"], entry.get("values", [entry["key"]]))
+        for source, (_, content) in sorted(newest.items())
+        for table in content.get("tables", {}).values()
+        for entry in table
+    ]
 
 
 def _built_at(data: Path) -> float:
@@ -319,15 +361,16 @@ def reads_as_text(text: str) -> bool:
     return True
 
 
-def unmarked(swift: Path, marks: list[tuple[str, int, int]]) -> list[Problem]:
-    """Each literal in the file that reads as text, is not marked for translation, and is not said to be not shown."""
+def unmarked(swift: Path, marks: list[tuple[str, int, int]], phrases: frozenset[str] = frozenset()) -> list[Problem]:
+    """Each literal in the file that reads as text, is not marked for translation, and is not said to be not shown.
+    `phrases` are the file's App Shortcut phrases, with the app's name as %@: the build marks them apart."""
     source = swift.read_text()
     lines = source.splitlines()
     at = {(line, column) for _, line, column in marks}
     found, _ = literals(source)
     problems = []
     for literal in found:
-        if (literal.line, literal.column) in at or not reads_as_text(literal.text):
+        if (literal.line, literal.column) in at or literal.text in phrases or not reads_as_text(literal.text):
             continue
         here = lines[literal.line - 1]
         above = lines[literal.line - 2] if literal.line > 1 else ""
@@ -364,6 +407,23 @@ def in_preview(swift: Path, line: int, cache: dict[Path, list[tuple[int, int]]])
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def shortcut_gaps(
+    name: str, sources: Path, catalogs: list[str], shortcuts: list[tuple[Path, str, int, list[str]]]
+) -> list[Problem]:
+    """Each App Shortcut whose phrases are not in the part's AppShortcuts catalog (whose Dutch `catalog_gaps` checks)."""
+    if not shortcuts:
+        return []
+    catalog = sources / "AppShortcuts.xcstrings"
+    if "AppShortcuts.xcstrings" not in catalogs or not catalog.exists():
+        return [Problem(str(catalog), f"{name} has App Shortcuts but no AppShortcuts catalog")]
+    keys = catalog_keys(catalog)
+    return [
+        Problem(f"{swift}:{line}", f"{key!r} is not in {name}'s AppShortcuts catalog")
+        for swift, key, line, _ in shortcuts
+        if key not in keys
+    ]
+
+
 def check(root: Path, build: Path, parts: dict[str, tuple[str, list[str]]] = PARTS) -> list[Problem]:
     problems: list[Problem] = []
     previews: dict[Path, list[tuple[int, int]]] = {}
@@ -379,19 +439,24 @@ def check(root: Path, build: Path, parts: dict[str, tuple[str, list[str]]] = PAR
         keys = catalog_keys(localizable) if localizable.exists() else set()
         found, not_built = marked(build, sources)
         problems += not_built
+        shortcuts = shortcut_phrases(build, sources)
+        problems += shortcut_gaps(name, sources, catalogs, shortcuts)
+        phrases: dict[Path, frozenset[str]] = {}
+        for swift, _, _, values in shortcuts:
+            phrases[swift] = phrases.get(swift, frozenset()) | {v.replace("${applicationName}", "%@") for v in values}
         for swift, marks in found.items():
             for key, line, _ in marks:
                 if key not in keys and not in_preview(swift, line, previews):
                     problems.append(Problem(f"{swift}:{line}", f"{key!r} is not in {name}'s catalog"))
-            problems += unmarked(swift, marks)
-            if name != APP:
+            problems += unmarked(swift, marks, phrases.get(swift, frozenset()))
+            if name not in TARGETS:
                 problems += without_bundle(swift, marks)
         if localizable.exists():
             problems += stale(localizable)
         info = sources / "InfoPlist.xcstrings"
         if "InfoPlist.xcstrings" in catalogs and info.exists():
             have = catalog_keys(info)
-            problems += [Problem(str(info), f"no {key}") for key in INFO_PLIST_KEYS if key not in have]
+            problems += [Problem(str(info), f"no {key}") for key in INFO_PLIST_KEYS.get(name, []) if key not in have]
     return problems
 
 

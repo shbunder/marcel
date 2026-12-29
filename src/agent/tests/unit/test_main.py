@@ -5,7 +5,6 @@ import os
 import sqlite3
 import subprocess
 import sys
-import time
 from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -35,14 +34,22 @@ from marcel_agent.conversations import MODELS_COPY
 from marcel_agent.family import FamilyFile, hash_token
 from marcel_agent.main import apple_push, assemble, build, build_backend
 from marcel_agent.members import main as add_member
-from marcel_agent.notes import Notes
+from marcel_agent.proofs import Proofs
 from marcel_agent.push import ApplePush, PushAddress, PushAddresses
-from tests.support.app_driver import events_in, impatient, reply_text, turn_body
+from tests.support.app_driver import events_in, impatient, nothing_else_moves, reply_text, turn_body
 
 ANN = {'Authorization': 'Bearer ann-token'}
 
 PRICED = 'claude-sonnet-4-5'
 """A model the price list knows, so a stand-in's reply costs money against a daily limit."""
+
+
+def settle(client: TestClient) -> None:
+    """Wait until what the started server does on its own is done, counted in turns of its event loop rather than
+    in seconds, so a busy machine decides nothing (MAR-24). Inside `with TestClient(...)`."""
+    portal = client.portal
+    assert portal is not None
+    portal.call(nothing_else_moves)
 
 
 @pytest.fixture(autouse=True)
@@ -208,8 +215,17 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
+MODEL_SETTINGS = [
+    'MARCEL_MODEL',
+    'MARCEL_FALLBACK_MODEL',
+    'MARCEL_SIDE_CHAT_MODEL',
+    'MARCEL_JOB_MODEL',
+    'MARCEL_HELPER_MODEL',
+]
+
+
 @pytest.mark.parametrize('key', [None, ''])
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_without_an_anthropic_key_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, key: str | None, setting: str
 ) -> None:
@@ -307,7 +323,7 @@ def test_a_family_using_no_anthropic_model_needs_no_anthropic_key(
     assert TestClient(build()).get('/health').json() == {'status': 'ok'}
 
 
-@pytest.mark.parametrize('setting', ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'])
+@pytest.mark.parametrize('setting', MODEL_SETTINGS)
 def test_starting_with_a_model_the_price_list_does_not_know_fails_with_one_sentence(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
@@ -387,6 +403,47 @@ def test_the_owners_command_and_the_running_backend_work_on_the_same_family(
     assert let_in.status_code == 204
 
 
+def test_a_new_member_never_gets_what_a_removed_member_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MAR-202: with the owner's own command, the running backend and a real folder on the disk."""
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
+    add_member(['add', 'Ann'])
+    backend = assemble(Settings(fallback_model='none', data_dir=tmp_path), toolsets=[])
+    phone = TestClient(backend.app)
+
+    def paired(*command: str) -> dict[str, str]:
+        capsys.readouterr()
+        add_member(['add', *command])
+        [link] = [line.strip() for line in capsys.readouterr().out.splitlines() if '/pair#' in line]
+        token = phone.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        return {'Authorization': f'Bearer {token}'}
+
+    ben = paired('Ben')
+    with backend.agent.override(model=TestModel(call_tools=['write_memory'])):
+        assert phone.post('/agent', json=turn_body('my secret'), headers=ben).status_code == 200
+    notes = {note: note.read_text() for note in (tmp_path / 'members/ben/memory').rglob('*.md')}
+    assert notes
+    add_member(['remove', 'ben'])
+
+    with pytest.raises(SystemExit) as stopped:
+        add_member(['add', 'Ben'])
+    assert str(stopped.value) == (
+        "Not added: the conversation and files of an earlier member with the id 'ben' are still on the server; "
+        'add --same-person if this is that person coming back, or choose another id with --id'
+    )
+    assert [member.id for member in FamilyFile(tmp_path / 'family.json').members()] == ['ann']
+
+    other = paired('Ben', '--id', 'ben-2')
+    assert phone.get('/conversation', headers=other).json()['messages'] == []
+    assert not list((tmp_path / 'members/ben-2').rglob('*.md'))
+
+    back = paired('Ben', '--same-person')
+    assert 'my secret' in phone.get('/conversation', headers=back).text
+    assert {note: note.read_text() for note in (tmp_path / 'members/ben/memory').rglob('*.md')} == notes
+
+
 def test_a_pairing_link_made_now_runs_out_a_day_from_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('MARCEL_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('MARCEL_PUBLIC_URL', 'https://marcel.example.org')
@@ -445,6 +502,13 @@ def test_side_chats_are_answered_by_the_configured_side_chat_model(
     assert '"toolCallName":"read_file"' in side_reply
     [main_error] = [str(record.exc_info[1]) for record in caplog.records if record.exc_info]
     assert 'Anthropic provider' in main_error
+
+
+def test_jobs_run_on_the_configured_job_model(data_dir: Path) -> None:
+    # That a run is answered by the model it is given here is tested in test_job_runs.py.
+    backend = assemble(Settings(data_dir=data_dir, job_model='anthropic:claude-haiku-5-5'), toolsets=[])
+
+    assert backend.app.state.jobs.model == 'anthropic:claude-haiku-5-5'
 
 
 # One connection service. Nothing listens at these addresses.
@@ -530,6 +594,21 @@ def test_a_settings_file_with_the_old_setting_stops_build_in_process_with_its_se
         build()
 
     assert stopped.value.code == ONE_SERVICE
+
+
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB', 'MARCEL_MAX_USD_PER_TASK'])
+def test_a_dollar_cap_of_0_stops_the_start_with_its_sentence_alone(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    monkeypatch.setenv('MARCEL_DATA_DIR', str(data_dir))
+    monkeypatch.setenv(setting, '0')
+
+    with pytest.raises(SystemExit) as stopped:
+        build()
+
+    assert stopped.value.code == (
+        f'{setting} is 0, but it must be more than 0 dollars: change it in .env.local and start Marcel again.'
+    )
 
 
 def test_build_starts_with_the_settings_it_checked(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -644,9 +723,10 @@ def test_a_phones_push_address_is_kept_in_the_data_folder_even_before_the_key_is
     # Exact name: the Mac's file system ignores letter case, the NUC's does not.
     assert 'push.json' in {path.name for path in data_dir.iterdir()}
     assert backend.push is not None and backend.push.sender is None
-    assert PushAddresses(data_dir / 'push.json').of('ann', token_sha256=hash_token('ann-token')) == PushAddress(
-        'ab' * 32, sandbox=True
-    )
+    [ann] = [member for member in FamilyFile(data_dir / 'family.json').members() if member.id == 'ann']
+    assert PushAddresses(data_dir / 'push.json').of(ann) == {
+        hash_token('ann-token'): PushAddress('ab' * 32, sandbox=True)
+    }
 
 
 def _old_notes(data_dir: Path, notes: dict[str, str]) -> None:
@@ -762,14 +842,17 @@ def test_only_a_members_own_notes_are_copied(data_dir: Path, caplog: pytest.LogC
     ]
 
 
-def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(data_dir: Path) -> None:
+def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Fourteen hours ahead of UTC: a job kept or run in the wrong time zone is not due.
     settings = Settings(fallback_model='none', data_dir=data_dir, timezone='Pacific/Kiritimati')
+    # The jobs' clock stands still, so the minute asked for cannot pass before the job is kept, however slow
+    # the machine (MAR-24). 09:00 in UTC is 23:00 at the family's place: kept in UTC, the job would not be due.
+    utc = datetime(2026, 12, 13, 9, 0, tzinfo=UTC)
+    monkeypatch.setattr('marcel_agent.jobs._utc_now', lambda: utc)
+    now = utc.astimezone(ZoneInfo(settings.timezone))
     backend = assemble(settings, toolsets=[])
-    now = datetime.now(ZoneInfo(settings.timezone))
-    if now.second >= 55:  # So the minute asked for has not passed by the time the job is kept.
-        time.sleep(6)
-        now = datetime.now(ZoneInfo(settings.timezone))
     asked: list[int] = []
 
     async def asks_for_a_job(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
@@ -788,12 +871,8 @@ def test_the_backend_keeps_jobs_in_the_members_folder_and_runs_them_on_its_own(d
     restarted = assemble(settings, toolsets=[])
     answers = TestModel(call_tools=[], custom_output_text='Hello, Ann.')
     with restarted.agent.override(model=answers), TestClient(restarted.app) as client:
-        so_far: list[dict[str, object]] = []
-        for _ in range(100):
-            so_far = client.get('/conversation', headers=ANN).json()['messages']
-            if so_far[-1]['role'] == 'activity':
-                break
-            time.sleep(0.05)
+        settle(client)
+        so_far = client.get('/conversation', headers=ANN).json()['messages']
 
     assert [job['instruction'] for job in kept['jobs']] == ['Say hello.']
     assert so_far[-1]['content'] == {'instruction': 'Say hello.', 'text': 'Hello, Ann.'}
@@ -813,11 +892,11 @@ def test_the_server_looks_at_the_nightly_backups_on_its_own_from_the_start(
     settings = Settings(fallback_model='none', data_dir=data_dir, backup_dir=backups, timezone='Pacific/Kiritimati')
     told = data_dir / 'backups-told.json'
 
-    with caplog.at_level(logging.WARNING, logger='marcel_agent'), TestClient(assemble(settings, toolsets=[]).app):
-        for _ in range(100):
-            if 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages:
-                break
-            time.sleep(0.05)
+    with (
+        caplog.at_level(logging.WARNING, logger='marcel_agent'),
+        TestClient(assemble(settings, toolsets=[]).app) as client,
+    ):
+        settle(client)
 
     assert 'The nightly backup of harry has not worked since Wednesday 2 December.' in caplog.messages
     # No phone is paired here, so nothing was sent, and nothing is noted as told (it is tried again at a later look).
@@ -836,17 +915,35 @@ def test_the_server_looks_at_the_connection_services_tasks_on_its_own_from_the_s
     }
     health = httpx2.MockTransport(lambda _: httpx2.Response(200, json={'status': 'ok', 'tasks': [row]}))
     # Nothing listens at this address, so its tools are left out; its /health is the stand-in's.
-    kit = KitService('http://127.0.0.1:1/mcp', service='harry', notes=Notes.in_folder(data_dir), transport=health)
+    kit = KitService('http://127.0.0.1:1/mcp', service='harry', proofs=Proofs.in_folder(data_dir), transport=health)
     backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[], services=[kit])
 
     with TestClient(backend.app) as client:
-        so_far: list[dict[str, object]] = []
-        for _ in range(100):
-            so_far = client.get('/conversation', headers=ANN).json()['messages']
-            if so_far:
-                break
-            time.sleep(0.05)
+        settle(client)
+        so_far = client.get('/conversation', headers=ANN).json()['messages']
 
     [note] = so_far
     assert note['activityType'] == 'task_note'
     assert (data_dir / 'tasks-told.json').exists()
+
+
+@pytest.mark.parametrize('with_a_service', [True, False])
+def test_marcel_can_offer_a_connection_only_where_the_family_has_a_connection_service(
+    data_dir: Path, with_a_service: bool
+) -> None:
+    offered: set[str] = set()
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        offered.update(tool.name for tool in info.function_tools)
+        yield 'ok'
+
+    # Nothing listens at this address: the service's own tools are left out, the offer is not (MAR-8).
+    kit = KitService('http://127.0.0.1:1/mcp', service='harry', proofs=Proofs.in_folder(data_dir))
+    services = [kit] if with_a_service else []
+    backend = assemble(Settings(fallback_model='none', data_dir=data_dir), toolsets=[], services=services)
+    with backend.agent.override(model=FunctionModel(stream_function=reply)):
+        response = TestClient(backend.app).post('/agent', json=turn_body('Hello'), headers=ANN)
+
+    assert response.status_code == 200
+    assert offered
+    assert ('offer_connection' in offered) == with_a_service

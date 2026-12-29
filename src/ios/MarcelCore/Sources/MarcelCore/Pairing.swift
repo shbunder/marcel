@@ -5,10 +5,14 @@ import Foundation
 public struct PairingAnswer: Equatable, Sendable {
     public var token: String
     public var assistant: Assistant?
+    /// The member's id at the home server, nil from an older backend that does not say. It tells whether the member who
+    /// pairs is the one whose unsent messages the phone still keeps (MAR-205).
+    public var member: String?
 
-    public init(token: String, assistant: Assistant? = nil) {
+    public init(token: String, assistant: Assistant? = nil, member: String? = nil) {
         self.token = token
         self.assistant = assistant
+        self.member = member
     }
 }
 
@@ -19,9 +23,10 @@ public protocol PairingService: Sendable {
 
 /// The real one: `POST <backend>/pair` with the link's code; the backend answers with the app token, once.
 public struct BackendPairingService: PairingService {
-    private let session: URLSession
+    let session: URLSession
 
-    public init(session: URLSession = .shared) {
+    /// The session is ephemeral, as every client's: nothing of a request or an answer is written to disk (MAR-205).
+    public init(session: URLSession = URLSession(configuration: .ephemeral)) {
         self.session = session
     }
 
@@ -37,14 +42,19 @@ public struct BackendPairingService: PairingService {
         } catch let error as URLError where error.code != .cancelled {
             throw PairingError.unreachable
         }
+        if HomeServer.outOfReach(response) { throw PairingError.unreachable }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200:
-            struct Paired: Decodable { var token: String }
+            struct Paired: Decodable {
+                struct Member: Decodable { var id: String }
+                var token: String
+                var member: Member?
+            }
             guard let paired = try? JSONDecoder().decode(Paired.self, from: data) else {
                 throw PairingError.refused(status)
             }
-            return PairingAnswer(token: paired.token, assistant: Assistant.read(from: data))
+            return PairingAnswer(token: paired.token, assistant: Assistant.read(from: data), member: paired.member?.id)
         case 404: throw PairingError.linkNoLongerWorks
         default: throw PairingError.refused(status)
         }
@@ -78,14 +88,18 @@ public struct Pairing: Sendable {
     private let service: any PairingService
     private let tokens: any TokenStore
     private let backends: any PairedBackendStore
+    private let widget: any WidgetShelf
     private let clock: @Sendable () -> Date
 
+    /// `widget` is where the home-screen widget reads the assistant's name and avatar (APP-WIDGET).
     public init(service: any PairingService, tokens: any TokenStore = KeychainTokenStore(),
                 backends: any PairedBackendStore = UserDefaultsPairedBackendStore(),
+                widget: any WidgetShelf = NoWidgetShelf(),
                 clock: @escaping @Sendable () -> Date = Date.init) {
         self.service = service
         self.tokens = tokens
         self.backends = backends
+        self.widget = widget
         self.clock = clock
     }
 
@@ -101,12 +115,23 @@ public struct Pairing: Sendable {
         // A token the Keychain will not delete is useless without its address, which is cleared either way.
         try? tokens.delete()
         backends.clear()
+        widget.save(nil)
+    }
+
+    /// Brings the widget's card in line with the pairing, on start: a phone paired by a version without the widget
+    /// gets its card, and an unpaired phone loses a card left over.
+    public func shareWithWidget() {
+        widget.save(backend.map(WidgetCard.init))
     }
 
     /// The backend this phone is paired with, or nil. An address without its token does not count: without the
-    /// token nothing can be asked of the backend.
+    /// token nothing can be asked of the backend. A Keychain that cannot be read just now does not unpair the phone:
+    /// the token is asked for again with each request (MAR-205).
     public var backend: PairedBackend? {
-        guard let backend = backends.load(), (try? tokens.token()) != nil else { return nil }
+        guard let backend = backends.load() else { return nil }
+        do {
+            guard try tokens.token() != nil else { return nil }
+        } catch {}
         return backend
     }
 
@@ -120,8 +145,10 @@ public struct Pairing: Sendable {
         backends.clear()
         // Then the token: an address is only remembered once its token is safely kept.
         try tokens.save(answer.token)
-        let backend = PairedBackend(address: link.backend, pairedAt: clock(), assistant: answer.assistant)
+        let backend = PairedBackend(address: link.backend, pairedAt: clock(), assistant: answer.assistant,
+                                    member: answer.member)
         try backends.save(backend)
+        widget.save(WidgetCard(backend))
         return backend
     }
 
@@ -132,13 +159,14 @@ public struct Pairing: Sendable {
         backend.assistant = assistant
         // Only the name shown at the next start is at stake; the next load of the conversation brings it again.
         try? backends.save(backend)
+        widget.save(WidgetCard(backend))
     }
 }
 
 /// Everything that sends requests with the app token is made here, each for one pairing, so that
 /// none of them can be given the token of another (MAR-118).
 extension Pairing {
-    public func transport(for backend: PairedBackend, session: URLSession = .shared,
+    public func transport(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral),
                           retryDelays: [Duration] = BackendTransport.retryDelays,
                           phone: (any PhoneAnswering)? = nil) -> BackendTransport {
         BackendTransport(address: backend.address, tokens: tokens(for: backend), session: session,

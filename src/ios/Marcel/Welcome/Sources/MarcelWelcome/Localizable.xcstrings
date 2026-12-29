@@ -81,6 +81,16 @@
         }
       }
     },
+    "Nothing is copied. Copy the link you were sent, then tap Paste.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Er is niets gekopieerd. Kopieer de link die je kreeg en tik dan op Plak."
+          }
+        }
+      }
+    },
     "Open Marcel": {
       "localizations": {
         "nl": {
@@ -91,12 +101,12 @@
         }
       }
     },
-    "Paste the link": {
+    "Paste": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plak de link"
+            "value": "Plak"
           }
         }
       }
@@ -137,6 +147,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "De camera kan geen codes lezen."
+          }
+        }
+      }
+    },
+    "This phone is disconnected, but Marcel's server could not be told. Ask the person who runs Marcel at home to cut this phone off.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon is losgekoppeld, maar de server van Marcel kon het niet te horen krijgen. Vraag wie Marcel thuis beheert om deze telefoon af te sluiten."
+          }
+        }
+      }
+    },
+    "This phone is no longer connected to Marcel. Ask for a new link to connect it again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon is niet meer met Marcel verbonden. Vraag een nieuwe link om hem opnieuw te verbinden."
+          }
+        }
+      }
+    },
+    "Type the link": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Typ de link"
           }
         }
       }

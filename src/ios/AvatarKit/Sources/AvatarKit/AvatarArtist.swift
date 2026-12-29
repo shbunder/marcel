@@ -27,22 +27,28 @@ struct AvatarPose: Hashable, Sendable {
 /// Draws one avatar in any pose.
 struct AvatarArtist: Sendable {
     private let animal: AvatarAnimal
-    private let species: AvatarSpecies
+    private let code: String
+    private let standIn: Bool
     private let blushes: Bool
     private let light: AvatarPalette
     private let dark: AvatarPalette
 
     init(look: AvatarLook) {
-        species = look.species
-        animal = look.species.animal
-        blushes = look.species.animal.blushes || look.temperament.blushes
-        light = AvatarPalette(tint: look.tint)
-        dark = light.darkMode
+        code = look.code
+        standIn = look.isStandIn
+        animal = look.recipe?.animal ?? .standIn
+        blushes = animal.blushes || look.temperament.blushes
+        light = look.palette
+        dark = look.recipe?.dark ?? .standIn
     }
 
     /// The whole picture, as inks.
     func draw(_ pose: AvatarPose) -> PixelCanvas {
         var canvas = PixelCanvas()
+        if standIn {
+            drawStandIn(on: &canvas)
+            return canvas
+        }
         drawBody(pose, on: &canvas)
         if pose.mood.hasLaptop { drawLaptop(pose, on: &canvas) }
         if pose.mood.blushes || blushes {
@@ -81,9 +87,20 @@ struct AvatarArtist: Sendable {
 
     // MARK: The pieces of a picture
 
+    /// The stand-in: gold all over, and two square eyes with a white corner (the app icon). Nothing moves.
+    private func drawStandIn(on canvas: inout PixelCanvas) {
+        for y in -8..<(PixelCanvas.size - 8) {
+            for x in -5..<(PixelCanvas.size - 5) { canvas.put(x, y, ink("G")) }
+        }
+        // The app icon's eyes: 8 by 12, with a white square of 4 by 4 at the top right of each.
+        let eye = pixels((0..<12).map { $0 < 4 ? "oooowwww" : "oooooooo" })
+        canvas.stamp(eye, 1, 7)
+        canvas.stamp(eye, 22, 7)
+    }
+
     /// The animal without its face.
-    func drawBody(_ pose: AvatarPose, on canvas: inout PixelCanvas) {
-        for part in animal.parts + [animal.neckwear].compactMap(\.self) {
+    func drawBody(_ pose: AvatarPose, on canvas: inout PixelCanvas, onlyHair: Bool = false) {
+        for part in animal.parts where !onlyHair || part.hair {
             var dx = 0
             var dy = switch part.group { case .head: pose.headY; case .body: pose.hop; case .shadow: 0 }
             switch part.tag {
@@ -129,14 +146,7 @@ struct AvatarArtist: Sendable {
         let x = animal.face.mouth.x - rows.width / 2, y = animal.face.mouth.y + pose.headY
         let line = ink("o"), tooth = ink("w")
 
-        if case .bill(let bill) = animal.mouth {
-            if mouth.isOpen {  // the lower half drops and shows red
-                canvas.draw(PixelPart(bill.x + 1, bill.y + 3, ["rrrrrrrr", ".aaaaaa."], shaded: false), dy: pose.headY)
-            } else {  // a line where the two halves meet
-                canvas.stamp(pixels(["AAAAAAAA"]), bill.x + 1, bill.y + 1 + pose.headY)
-            }
-            return
-        }
+        if case .inDrawing = animal.mouth { return }
         canvas.stamp(rows, x, y)
         switch animal.mouth {
         case .toothy:
@@ -186,18 +196,17 @@ struct AvatarArtist: Sendable {
 
     // MARK: Where a mark floats
 
-    private struct Spot: Hashable { var species: AvatarSpecies; var mark: AvatarMark }
-    /// Worked out once for every animal and mark, so a mark never jumps.
-    private static let spots: [Spot: AvatarAnimal.Place] = {
-        var spots: [Spot: AvatarAnimal.Place] = [:]
-        for species in AvatarSpecies.allCases {
-            let artist = AvatarArtist(look: AvatarLook(species: species, form: 0, tint: 0))
-            for mark in AvatarMark.allCases { spots[Spot(species: species, mark: mark)] = artist.findSpot(for: mark) }
+    /// Worked out once for every ready-made animal and mark, so a mark never jumps.
+    private static let spots: [String: [AvatarMark: AvatarAnimal.Place]] = {
+        var spots: [String: [AvatarMark: AvatarAnimal.Place]] = [:]
+        for look in AvatarLook.readyMade.joined() {
+            let artist = AvatarArtist(look: look)
+            spots[look.code] = Dictionary(uniqueKeysWithValues: AvatarMark.allCases.map { ($0, artist.findSpot(for: $0)) })
         }
         return spots
     }()
 
-    func spot(for mark: AvatarMark) -> AvatarAnimal.Place { Self.spots[Spot(species: species, mark: mark)]! }
+    func spot(for mark: AvatarMark) -> AvatarAnimal.Place { Self.spots[code]?[mark] ?? findSpot(for: mark) }
 
     /// The free place nearest the mark's usual one that stays clear of the animal, ears up and mid-hop included.
     private func findSpot(for mark: AvatarMark) -> AvatarAnimal.Place {

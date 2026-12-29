@@ -20,7 +20,7 @@ final class PhoneSheetTests: XCTestCase {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!, pairedAt: pairedAt)
         XCTAssertEqual(rows(phone), [
             PhoneSheetRow(id: .connections, sign: "link", title: "Connections", line: "Your sign-ins", opens: true),
-            PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Avatar, name and tone", opens: true),
+            PhoneSheetRow(id: .settings, sign: "gearshape", title: "Settings", line: "Look, name and tone", opens: true),
             PhoneSheetRow(id: .thisPhone, sign: "iphone", title: "This phone",
                           line: "marcel.example · since 12 December 2026", opens: false),
             PhoneSheetRow(id: .disconnect, sign: "iphone.slash", title: "Disconnect this phone",

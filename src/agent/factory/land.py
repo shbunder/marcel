@@ -106,7 +106,7 @@ def run_checks(tree: Path, checks: tuple[str, ...]) -> bool:
 
 
 def _try_git(folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
-    # Not mutated: a Mac's disk ignores letter case, so GIT is git there.
+    # Not mutated: a Mac's disk ignores letter case, so GIT is git there. FACTORY-1.
     command = ['git', *words]  # pragma: no mutate
     return subprocess.run(command, cwd=folder, env=_clean_environment(), capture_output=True, text=True)
 
@@ -188,18 +188,19 @@ _OLD_LANDING = Path('.claude', 'worktrees', 'landing')
 
 
 def _landing_folder(home: Path) -> Path:
-    """Called with the lock held, so no landing is using the old folder. `home` is git's own folder."""
-    main = home.parent
-    old = main / _OLD_LANDING
+    """Called with the lock held, so no landing is using the old folder. `home` is git's own folder. It need not
+    stand in a copy of the repository: Kairos keeps it apart from the copy a landing starts in. So git runs in
+    `home` itself, never in the folder around it."""
+    old = home.parent / _OLD_LANDING
     if old.exists():
-        _git(main, 'worktree', 'remove', '--force', str(old))
+        _git(home, 'worktree', 'remove', '--force', str(old))
     for folder in (old.parent, old.parent.parent):
         if folder.is_dir() and not any(folder.iterdir()):
             folder.rmdir()
-    _git(main, 'worktree', 'prune')
+    _git(home, 'worktree', 'prune')
     tree = home / 'marcel-landing'
     if not tree.exists():
-        _git(main, 'worktree', 'add', '--detach', str(tree))
+        _git(home, 'worktree', 'add', '--detach', str(tree))
     return tree
 
 
@@ -319,10 +320,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     branches = asked or os.environ.get('KAIROS_BRANCHES', '').split()
     if not branches:
         parser.error('name the branches to land, or set KAIROS_BRANCHES')
-    # Not mutated: without a folder, git runs in this same one.
+    # Not mutated: without a folder, git runs in this same one. FACTORY-1.
     here = Path.cwd()  # pragma: no mutate
     if not asked:
+        # Not mutated: without a folder, git runs in this same one. MAR-224.
         fetch_from_github(here, branches)  # pragma: no mutate
+    # Not mutated: without a folder, git runs in this same one. FACTORY-1.
     report = land_branches(here, branches, run_checks)  # pragma: no mutate
     for line in report.lines():
         print(line)  # noqa: T201

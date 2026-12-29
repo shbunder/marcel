@@ -25,11 +25,15 @@ final class InDutchTests: XCTestCase {
     private func screens() async -> [(name: String, view: AnyView)] {
         let lock = AppLock(authenticator: Refusing(), now: { 0 }, defaults: UserDefaults(suiteName: UUID().uuidString)!)
         await lock.unlock()
+        let nothingCopied = WelcomeFlow { _ in }
+        await nothingCopied.paste([])
         return [
-            ("the two choices", AnyView(welcome { _ in })),
+            ("nothing copied", AnyView(WelcomeView(flow: nothingCopied))),
+            ("after disconnecting", AnyView(WelcomeView(flow: WelcomeFlow { _ in }, note: WelcomeView.serverNotTold))),
+            ("the choices", AnyView(welcome { _ in })),
             ("the camera", AnyView(welcome { $0.scan() })),
-            ("the link", AnyView(welcome { $0.paste() })),
-            ("the link, connecting", AnyView(welcome { $0.paste(); $0.pasted = "https://marcel.example/pair#abc"; $0.working = true })),
+            ("the link", AnyView(welcome { $0.type() })),
+            ("the link, connecting", AnyView(welcome { $0.type(); $0.pasted = "https://marcel.example/pair#abc"; $0.working = true })),
             ("the lock", AnyView(LockView(lock: lock))),
         ]
     }
@@ -38,7 +42,7 @@ final class InDutchTests: XCTestCase {
 
     func testTheWelcomeStepsSpeakDutch() {
         let flow = WelcomeFlow { _ in }
-        flow.paste()
+        flow.type()
         let labels = VoiceOverTree.elements(of: WelcomeView(flow: flow).environment(\.welcomeStill, true)).map(\.label)
         XCTAssertEqual(labels, ["Welkom bij Marcel", "Plak de link die je kreeg.", "Link naar de Marcel van je gezin",
                                 "Verbinden", "Terug"])
