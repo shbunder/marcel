@@ -19,7 +19,7 @@ from marcel_kit import browser as the_browser
 from marcel_kit.browser import browser
 from marcel_kit.orders import Orders
 from marcel_kit.testing import connect
-from tests.a_browser import a_browser_server, browsers_on
+from tests.a_browser import Site, a_browser_server, browsers_on
 from tests.test_browser import Step, browsing, exactly, ref
 
 pytestmark = pytest.mark.anyio
@@ -494,6 +494,80 @@ async def test_a_search_from_a_window_that_closes_itself_goes_after_a_yes(server
         await step('send', **exactly(refused))
 
     assert site.heard[-1] == 'GET shop.test/find?q=boots'
+
+
+CLOSES = 'closes(); for (const until = Date.now() + 1000; Date.now() < until;);'
+"""Closes the page while it is busy, so that it is always gone before the click on it has ended."""
+
+
+@contextlib.asynccontextmanager
+async def on_a_page_that_closes(
+    server: str, pages: dict[str, str]
+) -> AsyncGenerator[tuple[Site, Step, dict[str, Any]]]:
+    """The page /two, in a window of its own, which `CLOSES` can close."""
+    pages['/'] = """<title>One</title><div role="button" tabindex="0" onclick="window.open('/two')">Two</div>"""
+
+    async def closes(source: dict[str, Any]) -> None:
+        await source['page'].close()
+
+    async with browsers_on(server, pages) as (site, browsers), steps_of(browsers) as step:
+        shown = await step('open', address='http://shop.test/')
+        async with browsers.step('anna') as task:
+            await task.context.expose_binding('closes', closes)
+        yield site, step, await step('click', on=ref(shown, 'button "Two"'))
+
+
+async def test_a_search_that_closes_its_page_during_the_click_is_no_failure(server: str) -> None:
+    pages = {
+        '/two': f"""<form action="/find" target="_blank"><input name="q" value="boots"></form>
+        <div role="button" tabindex="0" onclick="document.forms[0].submit(); window.times = (window.times || 0) + 1;
+          if (times === 2) {{ {CLOSES} }}">Find</div>""",
+        '/find': '<title>Found</title>',
+    }
+    async with on_a_page_that_closes(server, pages) as (site, step, shown):
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=ref(shown, 'button "Find"'))
+        after = await step('send', **exactly(refused))
+
+    assert after['title'] == 'Found'
+    assert site.heard.count('GET shop.test/find?q=boots') == 1
+
+
+async def test_a_sending_that_closes_its_page_during_the_click_is_no_failure(server: str) -> None:
+    pages = {
+        '/two': f"""<form action="/in" method="post" target="_blank"><input name="who" value="anna"></form>
+        <div role="button" tabindex="0" onclick="document.forms[0].submit(); window.times = (window.times || 0) + 1;
+          if (times === 2) {{ {CLOSES} }}">Join</div>""",
+        '/in': '<title>Welcome</title>',
+    }
+    async with on_a_page_that_closes(server, pages) as (site, step, shown):
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=ref(shown, 'button "Join"'))
+        after = await step('send', **exactly(refused))
+
+    assert after['title'] == 'Welcome'
+    assert site.sent == [('/in', 'who=anna')]
+
+
+async def test_a_click_that_closes_its_page_shows_the_page_under_it(server: str) -> None:
+    pages = {'/two': f"""<title>Two</title><div role="button" tabindex="0" onclick="{CLOSES}">Close</div>"""}
+    async with on_a_page_that_closes(server, pages) as (_, step, shown):
+        after = await step('click', on=ref(shown, 'button "Close"'))
+
+    assert after['title'] == 'One'
+
+
+async def test_a_browser_that_stops_during_a_click_says_so_and_the_next_page_opens(server: str) -> None:
+    pages = {'/': f"""<div role="button" tabindex="0" onclick="{CLOSES}">Close</div>"""}
+    async with browsers_on(server, pages) as (_, browsers), steps_of(browsers) as step:
+        shown = await step('open', address='http://shop.test/')
+        async with browsers.step('anna') as task:
+            await task.context.expose_binding('closes', lambda _: task.browser.close())
+        with pytest.raises(ToolError, match='No page is open'):
+            await step('click', on=ref(shown, 'button "Close"'))
+        after = await step('open', address='http://shop.test/')
+
+    assert 'button "Close"' in after['outline']
 
 
 async def test_what_was_asked_about_on_a_page_that_is_gone_is_not_sent(server: str) -> None:

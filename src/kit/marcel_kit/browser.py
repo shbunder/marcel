@@ -484,7 +484,9 @@ class Browsers:
 
 
 def _gone(task: _Task) -> bool:
-    return not task.browser.is_connected() or task.orders.closed
+    """Whether nothing can be done in it any more. Its pages go before the browser itself does, and a page can close
+    itself, the only one too."""
+    return not task.context.pages or not task.browser.is_connected() or task.orders.closed
 
 
 def _in_words(error: Error) -> str:
@@ -683,6 +685,15 @@ async def _close_empty(task: _Task, click: _Click) -> None:
             await page.close()
 
 
+async def _do(click: _Click) -> None:
+    """Do what was clicked on the page. One that closes its page has done its work."""
+    try:
+        await click.again(click.element)
+    except Error:
+        if not click.page.is_closed():
+            raise
+
+
 async def _act(task: _Task, on: str, again: _Acts, *, enter: bool = False) -> None:
     """Do this on the page, unless that would send a form. `enter`: whether it presses Enter."""
     element = await _on(task, on)
@@ -694,7 +705,7 @@ async def _act(task: _Task, on: str, again: _Acts, *, enter: bool = False) -> No
     if form is not None and (question := await _about_a_form(click, form)):
         raise _ask(task, [question])
     task.click = click
-    await again(element)
+    await _do(click)
     await _settled(task.page)
     await _look_what_was_sent(task)
 
@@ -729,7 +740,7 @@ async def _send_a_read(task: _Task, question: _Question) -> None:
     click = question.click
     await click.element.evaluate(_LET_GO, [question.sending.address, question.sending.body.decode()])
     try:
-        await click.again(click.element)
+        await _do(click)
         await _settled(task.page)
     finally:
         for frame in click.page.frames:
@@ -743,7 +754,7 @@ async def _send_past_the_gate(task: _Task, question: _Question) -> None:
     click, orders = question.click, task.orders
     orders.yes(question.sending)
     try:
-        await click.again(click.element)
+        await _do(click)
         held, used = await orders.held()
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(_SENT_WITHIN):
