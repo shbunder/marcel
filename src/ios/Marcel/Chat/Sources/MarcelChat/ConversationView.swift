@@ -21,6 +21,8 @@ struct ConversationView: View {
     var answers: SideAnswers?
     /// In the main conversation: opens the side chat a note came from (SIDE-1b).
     var openNote: ((SideChatReference) -> Void)?
+    /// Where the message box stands: at the foot of the screen, or of a side chat's sheet (MAR-346).
+    var place: ComposerPlace = .screen
 
     /// Whether new words are scrolled to: not while the member reads further up.
     @State private var following = Following()
@@ -62,7 +64,7 @@ struct ConversationView: View {
                           focused: typing, sendEnabled: model.canSend, look: look,
                           stop: model.canStop ? { model.stop() } : nil,
                           plus: attaches ? AnyView(PlusMenu(look: look) { picking = $0 }) : nil,
-                          hasAttachments: !model.attachments.isEmpty) {
+                          hasAttachments: !model.attachments.isEmpty, place: place) {
             if model.send() != nil { following.sent() }
         } accessory: {
             AttachmentTray(attachments: model.attachments, problem: model.attachmentProblem) { model.remove($0) }

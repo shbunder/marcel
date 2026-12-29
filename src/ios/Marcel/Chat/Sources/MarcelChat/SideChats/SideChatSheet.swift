@@ -39,7 +39,11 @@ struct SideChatSheet: View {
         NavigationStack {
             ConversationView(model: model, typing: $typing, attaches: false, answers: SideAnswers(state: { sides.sendState(of: $0, in: chat) }, send: { row in
                 Task { await sides.sendAnswer(row, from: chat) }
-            }))
+            }), place: .sheet)
+            // The message box measures its room from the sheet's own edge, not from the screen's home indicator, which the
+            // sheet does not reach: the same space below as at its sides (the owner, question 82). The keyboard still
+            // pushes it up.
+            .ignoresSafeArea(.container, edges: .bottom)
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .navigationTitle(Self.title(of: chat, in: sides))
             .navigationBarTitleDisplayMode(.inline)

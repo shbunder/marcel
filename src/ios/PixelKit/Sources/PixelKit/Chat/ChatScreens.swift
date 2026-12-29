@@ -257,6 +257,11 @@ public struct TrackerButton: View {
     }
 }
 
+/// Where a message box stands: at the foot of the screen, or at the foot of a sheet with rounded bottom corners.
+public enum ComposerPlace: Sendable {
+    case screen, sheet
+}
+
 /// A rounded composer: the text field (or, for snapshots, its words) on the well colour with a thin edge, and a round
 /// send button in Marcel's rose, on a white strip with a thin line above it. What goes with the next message (mention
 /// chips, an attachment) sits above the field on the same strip, at the same inset.
@@ -283,14 +288,19 @@ public struct ChatComposerField<Accessory: View>: View {
     /// The member's own colours. When set, the composer is quiet (ADR-015): the plain background, no lines, the
     /// field a shade of the background, and the send button in the member's button colour with dark text.
     public var look: MemberLook?
+    /// At the foot of the screen, or of a sheet: in a sheet it keeps the same space left, right and below, and its round
+    /// ends follow the sheet's corners (MAR-346; the owner, questions 62 and 82).
+    public var place: ComposerPlace
 
     @Environment(\.colorScheme) private var scheme
 
     public init(text: Binding<String>, placeholder: String, fieldLabel: String, still: Bool = false,
                 focused: FocusState<Bool>.Binding? = nil, sendLabel: String? = nil, sendEnabled: Bool = true,
                 look: MemberLook? = nil, stop: (() -> Void)? = nil, plus: AnyView? = nil, hasAttachments: Bool = false,
+                place: ComposerPlace = .screen,
                 send: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory) {
         self.look = look
+        self.place = place
         self.plus = plus
         self.hasAttachments = hasAttachments
         self.stop = stop
@@ -314,14 +324,28 @@ public struct ChatComposerField<Accessory: View>: View {
     /// send, and nothing while the box is empty. The microphone takes that place once talking to Marcel is built.
     var showsButton: Bool { stop != nil || hasSomething }
 
+    /// How round the field and the round button are: half their height, 44 points.
+    public static var fieldRadius: CGFloat { PixelMetrics.minTapTarget / 2 }
+
+    /// The room around the box. In a sheet: the same left, right and below, the sheet's corner radius less the box's,
+    /// so that the box's round ends are concentric with the sheet's corners.
+    public static func padding(in place: ComposerPlace) -> EdgeInsets {
+        switch place {
+        case .screen:
+            return EdgeInsets(top: 8, leading: ChatScreenMetrics.inset, bottom: 8, trailing: ChatScreenMetrics.inset)
+        case .sheet:
+            let room = ChatScreenMetrics.sheetCorner - fieldRadius
+            return EdgeInsets(top: 8, leading: room, bottom: room, trailing: room)
+        }
+    }
+
     public var body: some View {
         let palette = ChatPalette(scheme)
         VStack(alignment: .leading, spacing: 8) {
             accessory
             bar(palette)
         }
-        .padding(.horizontal, ChatScreenMetrics.inset)
-        .padding(.vertical, 8)
+        .padding(Self.padding(in: place))
         .background((look == nil ? palette.card : Neutral.background(scheme)).color)
         .overlay(alignment: .top) {
             if look == nil { Rectangle().fill(palette.line.color).frame(height: 1) }
@@ -351,8 +375,8 @@ public struct ChatComposerField<Accessory: View>: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: PixelMetrics.minTapTarget, alignment: .leading)
-                .background(fieldFill.color, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .background(fieldFill.color, in: RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous)
                     .strokeBorder(fieldBorder, lineWidth: 1))
             if showsButton { roundButton(palette) }
         }
@@ -405,6 +429,9 @@ public enum ChatScreenMetrics {
     public static let inset: CGFloat = 14
     /// Corner radius of a card or tile.
     public static let radius: CGFloat = 12
+    /// The corner radius of a sheet that does not fill the screen, as iOS 26 and 27 draw it on an iPhone 17: measured in
+    /// the simulator (MAR-346). What stands in a sheet's lower corners keeps this less its own radius from the edges.
+    public static let sheetCorner: CGFloat = 52
     /// Space between cards.
     public static let gap: CGFloat = 10
     /// Inside a card.

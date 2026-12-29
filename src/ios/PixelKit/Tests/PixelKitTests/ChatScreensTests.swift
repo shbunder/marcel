@@ -33,6 +33,19 @@ final class ChatScreensTests: XCTestCase {
         XCTAssertTrue(field("Also check Safari").canSend)
     }
 
+    /// MAR-346, the owner on question 82 (and 62): in a sheet the message box has the same space left, right and below,
+    /// and its round ends follow the sheet's rounded corners: the space is the sheet's corner radius less the box's.
+    func testInASheetTheMessageBoxHasTheSameSpaceOnThreeSidesAndFollowsTheCorners() {
+        let room = ChatComposerField<EmptyView>.padding(in: .sheet)
+        XCTAssertEqual(room.leading, room.trailing)
+        XCTAssertEqual(room.bottom, room.leading, "below as at the sides")
+        XCTAssertEqual(room.bottom + ChatComposerField<EmptyView>.fieldRadius, ChatScreenMetrics.sheetCorner,
+                       "the box's curve is concentric with the sheet's")
+
+        let onScreen = ChatComposerField<EmptyView>.padding(in: .screen)
+        XCTAssertEqual(onScreen.leading, ChatScreenMetrics.inset, "on the screen it stays as it was")
+    }
+
     func testTheComposerCanBeToldNotToSendYet() {
         // While a reply is arriving the field stays open for typing, but nothing can be sent.
         let waiting = ChatComposerField(text: .constant("Also check Safari"), placeholder: "Tell Marcel…",
