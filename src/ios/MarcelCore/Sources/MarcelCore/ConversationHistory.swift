@@ -199,6 +199,9 @@ public enum ConversationHistory {
             case "activity" where message.activityType == ConnectionOffer.activity:
                 // A connection Marcel offered in this reply, as the backend wrote it (MAR-8).
                 if let offer = message.offer { reply?.offers.append(offer) }
+            case "activity" where message.activityType == A2UICard.activity:
+                // A card Marcel showed in this reply, as the backend checked it (MAR-227).
+                if let card = message.card { reply?.cards.append(card) }
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -238,6 +241,8 @@ private struct ReplySoFar {
     var jobLines: [String] = []
     /// The connections Marcel offered in this reply (MAR-8).
     var offers: [ConnectionOffer] = []
+    /// The cards Marcel showed in this reply (MAR-227).
+    var cards: [A2UICard] = []
     /// What Marcel asked the member's yes for in this reply (MAR-10).
     var approvals: [Approval] = []
     /// The member stopped this reply (MAR-259).
@@ -281,7 +286,8 @@ private struct ReplySoFar {
         }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: self.asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers)
+                           jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers,
+                           cards: cards)
     }
 }
 
@@ -311,6 +317,8 @@ private struct SoFar: Decodable {
         var note: Note?
         /// An activity's content when it is a connection Marcel offered (MAR-8).
         var offer: ConnectionOffer?
+        /// An activity's content when it is a card Marcel showed (MAR-227).
+        var card: A2UICard?
         /// Marcel's words in a reply the member stopped (MAR-259).
         var stopped: Bool
 
@@ -363,6 +371,7 @@ private struct SoFar: Decodable {
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
             sideChat = try? values.decodeIfPresent(SideChatNote.self, forKey: .content)
             offer = try? values.decodeIfPresent(ConnectionOffer.self, forKey: .content)
+            card = (try? values.decodeIfPresent(A2UICard.Wire.self, forKey: .content)).flatMap(A2UICard.init(wire:))
             stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
             if content == nil, let parts = try? values.decodeIfPresent([Part].self, forKey: .content) {
                 let messageId = id

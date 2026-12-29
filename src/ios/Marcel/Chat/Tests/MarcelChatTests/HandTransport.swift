@@ -251,6 +251,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func jobLine(_ text: String) { apply(.jobLine(text: text)) }
     /// Marcel offered one of the member's connections (MAR-8).
     func offer(_ offer: ConnectionOffer) { apply(.connectionOffer(offer)) }
+    /// Marcel showed a card (MAR-227).
+    func show(_ card: A2UICard) { apply(.card(card)) }
     /// Marcel asked the phone; the transport answers it and posts the answer.
     func askThePhone() { lock.withLock { turn }?.yield(.askingThePhone) }
     /// The connection broke; the transport tries to get the turn back.

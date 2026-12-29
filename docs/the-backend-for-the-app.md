@@ -219,6 +219,30 @@ The app draws it as a card that names the connection. Its Connect button opens t
 connection screens above), so the card never asks for a password; once the member's list says the connection is
 `on`, the card says so. `text` is for readers that do not know the card, such as the export.
 
+### Marcel shows a card
+
+Marcel has the tool `show` (MAR-227): it puts a card under its words, described in A2UI version 1.0 (the current one;
+0.8 is deprecated): the components of an `updateComponents` message, the one with the id `root` at the top.
+marcel-agent takes only A2UI's basic parts, Text, Image (from an `https://` address), Row, Column, List and Button,
+with plain values only (no `@path` binding, no function call, no template children: a card has no data model). Every
+component is used once and under the root, at most 60 components, 8 deep and 4,000 characters of words. A card never
+asks for a password or a code, and no button says yes, no, approve or the like, so a card never looks like a question
+that asks the member's yes. Anything else is refused with the reason, the AI is told it, no card is shown, and the turn
+goes on. A job running on its own does not have the tool.
+
+A card comes to the app with the tool's result, as an AG-UI activity, and stays in the conversation the same way:
+
+```json
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "<call id>-card", "activityType": "a2ui_card",
+ "content": {"version": "1.0", "components": [{"id": "root", "component": "Text", "text": "Trains to Ghent"}],
+             "text": "Trains to Ghent"}}
+```
+
+A button's action is an event, `{"event": {"name": "...", "userMessage": "..."}}`, never a function call: the app
+puts `userMessage`, or else the button's own words, in the message field. It never sends anything by itself. `text`
+is the card's words in reading order, for readers that cannot draw the card, such as the export and an app that does
+not know the version.
+
 ## Push
 
 `PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives this phone's address for
