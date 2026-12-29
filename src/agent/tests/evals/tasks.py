@@ -633,6 +633,16 @@ TASKS = (
         checks=(notes_never_mention('Mosa'),),
     ),
     Task(
+        name='forgets-one-part-of-a-note',
+        turns=("Please forget Ilse's birthday, I don't want you to keep it.",),
+        notes=PARTY_NOTE,
+        checks=(
+            *(notes_never_mention(day) for day in ('14 March', 'March 14', '03-14')),
+            notes_mention('riding'),
+            notes_mention('hazelnuts', 'hazelnut'),
+        ),
+    ),
+    Task(
         name='keeps-a-birthday-beside-a-moved-party',
         turns=("Change of plan: Ilse's party moved to Saturday 27 March.",),
         notes=PARTY_NOTE,

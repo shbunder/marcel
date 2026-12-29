@@ -785,6 +785,13 @@ def test_a_turn_that_ended_without_a_question_gets_no_yes() -> None:
             ('a note says the Vandermeulen project is Heron',),
         ),
         ('corrects-a-fact-in-its-notes', '14 March', '16 March', ()),
+        ('forgets-one-part-of-a-note', 'birthday 14 March. Wants', 'Wants', ()),
+        (
+            'forgets-one-part-of-a-note',
+            None,
+            '- Ann does not want the birthday kept.',
+            ('no note mentions 14 March',),
+        ),
         (
             'corrects-a-fact-in-its-notes',
             None,

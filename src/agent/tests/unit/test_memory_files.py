@@ -150,6 +150,17 @@ async def test_a_fact_the_member_wants_gone_is_removed_and_marcel_is_not_asked_t
     assert set(ast.literal_eval(told)) == {'file', 'version', 'replayed', 'status'}
 
 
+async def test_marcel_is_never_told_to_write_back_the_part_of_a_note_the_member_wants_gone(members: Path) -> None:
+    """The part that stays is written as new text, so this answer shows the forgotten part: it must say to leave it."""
+    agent = marcel(members)
+    await run(agent, ANN, remember('- Ann likes tea. The shed is green.'))
+
+    told = await run(agent, ANN, replace_text('- Ann likes tea. The shed is green.', '- The shed is green.'))
+
+    assert (members / 'ann' / 'memory' / 'MEMORY.md').read_text() == '- The shed is green.\n'
+    assert 'Never add back what the member asked you to forget' in ast.literal_eval(told)['check']
+
+
 @pytest.mark.parametrize(
     'call',
     [

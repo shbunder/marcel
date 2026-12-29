@@ -15,14 +15,15 @@ from pydantic_ai.tools import ToolDefinition
 
 WRITE_BACK = (
     'The text in taken_out is no longer in this file. If it held anything that is still true and that the new text '
-    'does not say, add that back now.'
+    'does not say, add that back now. Never add back what the member asked you to forget or said is wrong.'
 )
 
 
 @dataclass(kw_only=True)
 class ShowWhatWasTakenOut(AbstractCapability[Any]):
     """Adds to the answer of a replacement the text it took out. A removal without new text is meant, so its answer
-    stays as it is: Marcel is not asked to write back what the member wants gone."""
+    stays as it is. One part of a note is forgotten by writing the rest as new text, which looks the same as a fact
+    lost by accident: only Marcel knows which it is, so the words name what is never written back."""
 
     async def after_tool_execute(
         self, ctx: RunContext[Any], *, call: ToolCallPart, tool_def: ToolDefinition, args: Any, result: Any
