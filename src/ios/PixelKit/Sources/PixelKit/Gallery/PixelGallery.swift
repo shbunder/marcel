@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Every component on one screen, laid out like the wireframes' chat (1B, 3B, 4A). Used by the snapshot and
-/// accessibility tests and handy as a debug screen.
+/// accessibility tests and handy as a debug screen. The app never shows it, so its made-up words stay English.
 public struct PixelGallery: View {
     @Environment(\.colorScheme) private var scheme
 
@@ -10,12 +10,12 @@ public struct PixelGallery: View {
     public var body: some View {
         let theme = PixelTheme(scheme)
         VStack(spacing: 0) {
-            HeartsHeader(title: "Marcel", subtitle: "Morning · nothing running", needsYou: 2) {
+            HeartsHeader(title: "Marcel", subtitle: "Morning · nothing running", needsYou: 2) {  // not shown: the gallery is for tests
                 PixelAvatarPlaceholder()
             }
             VStack(alignment: .leading, spacing: PixelMetrics.padding) {
-                ChatCard(.needsYou, label: "Needs you", meta: "Home energy") {
-                    Text("Supplier A is cheapest: €486 a year less with solar, no exit fee. Switch now?")
+                ChatCard(.needsYou, label: "Needs you", meta: "Home energy") {  // not shown: the gallery is for tests
+                    Text(verbatim: "Supplier A is cheapest: €486 a year less with solar, no exit fee. Switch now?")  // not shown: the gallery is for tests
                         .font(.body)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -25,10 +25,10 @@ public struct PixelGallery: View {
                     StateBadge(.ready)
                     StateBadge(.done)
                     StateBadge(.failed)
-                    ProjectChip("Home energy", tone: .teal)
-                    ProjectChip("Family", tone: .rose)
-                    ProjectChip("Marcel dev", tone: .blue)
-                    ProjectChip("Health", tone: .green)
+                    ProjectChip("Home energy", tone: .teal)  // not shown: the gallery is for tests
+                    ProjectChip("Family", tone: .rose)  // not shown: the gallery is for tests
+                    ProjectChip("Marcel dev", tone: .blue)  // not shown: the gallery is for tests
+                    ProjectChip("Health", tone: .green)  // not shown: the gallery is for tests
                 }
             }
             .padding(.horizontal, PixelMetrics.steps(7))

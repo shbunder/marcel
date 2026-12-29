@@ -31,6 +31,7 @@ from marcel_agent.files import folder_of, write_whole
 from marcel_agent.push import Push
 from marcel_agent.sent_before import CannotKeepError
 from marcel_agent.turns import Turns
+from marcel_agent.words import ENGLISH, Language, Said, day_and_month
 
 _log = logging.getLogger(__name__)
 
@@ -40,6 +41,9 @@ RUNNING = '.turns-running'
 CUT_OFF = 'A reply to you was cut off.'
 """What the member's phone says. Never what the turn was about."""
 
+_CUT_OFF_ON_THE_PHONE = Said(CUT_OFF, 'Een antwoord aan jou is afgebroken.')
+"""That in both languages (MAR-250): each phone gets its own."""
+
 SHOWN_WITHIN = 30.0
 """How many seconds after the start an open app has to load the conversation, before the phone is told. The app
 tries for about half a minute to reach a server that went away."""
@@ -47,15 +51,21 @@ tries for about half a minute to reach a server that went away."""
 LOOK_EVERY = 60.0
 """How often what could not be told yet is tried again, in seconds."""
 
-_LINE = (
+_LINE = Said(
     'My reply to your message of {when} was cut off by a restart of the home server, '
-    'so what you asked may or may not have been done.'
+    'so what you asked may or may not have been done.',
+    'Mijn antwoord op je bericht van {when} is afgebroken doordat de server thuis opnieuw opstartte, '
+    'dus wat je vroeg, is misschien wel en misschien niet gedaan.',
 )
 
-_LINE_AFTER_A_YES = (
+_LINE_AFTER_A_YES = Said(
     'My reply to your yes of {when} was cut off by a restart of the home server, '
-    'so what you said yes to may have been done, and it will not be done again.'
+    'so what you said yes to may have been done, and it will not be done again.',
+    'Mijn antwoord op je ja van {when} is afgebroken doordat de server thuis opnieuw opstartte, '
+    'dus waar je ja op zei, kan gedaan zijn, en het wordt niet nog eens gedaan.',
 )
+
+_AT = Said('{day} at {time}', '{day} om {time}')
 """For a turn that answered a question with yes: in the words a second yes is refused in (MAR-200)."""
 
 
@@ -100,6 +110,9 @@ class Begun(BaseModel):
     """What it answers, oldest first. Only in a side chat: it is put back there if the turn is cut off."""
     yes: bool = False
     """It carries out a yes to a question, which is not carried out again (MAR-200)."""
+    language: Language = ENGLISH
+    """The language of the request that began it, which its line is written in (MAR-250). English for a turn kept
+    before there was Dutch."""
     cut_off: bool = False
     """Found at a start: the turn is gone."""
     added: bool = False
@@ -131,12 +144,19 @@ class CutOffTurns:
         side_chat: str | None = None,
         said: Sequence[Said] = (),
         yes: bool,
+        language: Language = ENGLISH,
     ) -> None:
         """Keep that this turn begins. Called before it does. Raises CannotKeepError: it may not begin then.
-        `yes`: it carries out a yes to a question."""
+        `yes`: it carries out a yes to a question. `language`: the member's, which a line about it is written in."""
         # The phone is never told of a side chat's turn, so that counts as done.
         begun = Begun(
-            run=run, at=datetime.now(UTC), side_chat=side_chat, said=list(said), yes=yes, told=side_chat is not None
+            run=run,
+            at=datetime.now(UTC),
+            side_chat=side_chat,
+            said=list(said),
+            yes=yes,
+            language=language,
+            told=side_chat is not None,
         )
         kept = self._read(member_id)
         for turn in kept:
@@ -273,7 +293,7 @@ class CutOffTurns:
         """One notification for all of a member's turns. Not told unless Apple took it: then again at a later look."""
         if not any(turn.cut_off and not turn.told for turn in self._read(member.id)):
             return
-        if await self.push.answered(member, body=CUT_OFF):
+        if await self.push.answered(member, body=_CUT_OFF_ON_THE_PHONE):
             self.shown(member.id, waiting_too=True)
 
     async def _whole(self, member_id: str, side_chat: str | None) -> list[ModelMessage]:
@@ -287,7 +307,8 @@ class CutOffTurns:
 
     def _line(self, turn: Begun) -> str:
         at = turn.at.astimezone(self.zone)
-        return (_LINE_AFTER_A_YES if turn.yes else _LINE).format(when=f'{at:%A} {at.day} {at:%B} at {at:%H:%M}')
+        when = _AT.in_(turn.language).format(day=day_and_month(at, turn.language), time=f'{at:%H:%M}')
+        return (_LINE_AFTER_A_YES if turn.yes else _LINE).in_(turn.language).format(when=when)
 
     def _file(self, member_id: str) -> Path:
         return folder_of(self.conversations.members_dir, member_id) / RUNNING

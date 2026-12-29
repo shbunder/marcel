@@ -35,11 +35,13 @@ public enum PhoneAnswer: Equatable, Sendable {
         case let .contacts(page): page.json
         case let .handedOff(handOff): handOff.json
         case let .couldNotOpen(handOff):
+            // not shown: words for the model
             ["error": "This phone could not open \(handOff.app), so nothing was opened and nothing was sent.",
              "sent": false]
+        // not shown: words for the model
         case let .notAllowed(what): ["error": "The member has not allowed Marcel to see \(what)."]
         case let .wrongQuestion(sentence): ["error": sentence]
-        case .unknown: ["error": "This phone could not tell where it is just now."]
+        case .unknown: ["error": "This phone could not tell where it is just now."] // not shown: words for the model
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)

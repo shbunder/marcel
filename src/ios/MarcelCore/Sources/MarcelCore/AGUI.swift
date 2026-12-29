@@ -18,6 +18,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case jobLine(text: String)
     /// Marcel offers one of the member's connections, as the backend wrote it (MAR-8).
     case connectionOffer(ConnectionOffer)
+    /// Marcel shows a card, described in A2UI, as the backend checked it (MAR-227).
+    case card(A2UICard)
     /// The turn is over. `interrupts` holds what Marcel asks the member's yes for, each as its card (MAR-10); empty
     /// when it simply finished.
     case runFinished(interrupts: [Approval])
@@ -67,6 +69,12 @@ public enum AGUIEvent: Equatable, Sendable {
             guard let content = object["content"] as? [String: Any], let offer = ConnectionOffer(json: content)
             else { return .other(type: type) }
             return .connectionOffer(offer)
+        case "ACTIVITY_SNAPSHOT" where text("activityType") == A2UICard.activity:
+            guard let content = object["content"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: content),
+                  let card = A2UICard(content: data)
+            else { return .other(type: type) }
+            return .card(card)
         default: return .other(type: type)
         }
     }
@@ -79,7 +87,7 @@ public enum AGUIEvent: Equatable, Sendable {
             return approval
         }
         let message = interrupt["message"] as? String ?? ""
-        return Approval(id: id, sentence: [.words(message.isEmpty ? "Marcel wants to do something." : message)])
+        return Approval(id: id, sentence: [.words(message.isEmpty ? String(localized: "Marcel wants to do something.", bundle: .module) : message)])
     }
 
     /// What the member asked, from what the turn was started with: its last message, when that is the member's.
@@ -113,7 +121,9 @@ public struct Reply: Equatable, Sendable {
     }
 
     /// Shown under a stored reply that stopped while it waited for the phone's answer and never got it (MAR-120).
-    public static let waitingForThePhone = "Marcel was waiting for an answer from your phone."
+    public static var waitingForThePhone: String {
+        String(localized: "Marcel was waiting for an answer from your phone.", bundle: .module)
+    }
 
     /// The turn this is, from its first event.
     public private(set) var runId: String?
@@ -125,6 +135,8 @@ public struct Reply: Equatable, Sendable {
     public private(set) var jobLines: [String] = []
     /// The connections Marcel offered in this reply, each a card (MAR-8).
     public private(set) var offers: [ConnectionOffer] = []
+    /// The cards Marcel showed in this reply (MAR-227).
+    public private(set) var cards: [A2UICard] = []
     /// What Marcel asks the member's yes for, once the turn ended asking (MAR-10).
     public private(set) var approvals: [Approval] = []
     /// Nil until the turn is over.
@@ -152,6 +164,7 @@ public struct Reply: Equatable, Sendable {
         case .toolResult(let id): if let at = steps.firstIndex(where: { $0.id == id }) { steps[at].done = true }
         case .jobLine(let line): jobLines.append(line)
         case .connectionOffer(let offer): offers.append(offer)
+        case .card(let card): cards.append(card)
         case .runFinished(let interrupts):
             approvals = interrupts
             outcome = interrupts.isEmpty ? .finished : .needsApproval
@@ -191,5 +204,6 @@ public struct Reply: Equatable, Sendable {
     public var isUsingATool: Bool { steps.contains { !$0.done } && outcome == nil }
 
     /// True once there is something to show for it.
-    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty || !approvals.isEmpty || !offers.isEmpty }
+    public var hasContent: Bool { !shownText.isEmpty || !steps.isEmpty || !approvals.isEmpty || !offers.isEmpty
+        || !cards.isEmpty }
 }

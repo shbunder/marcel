@@ -10,8 +10,8 @@ import UIKit
 ///   never outgrows its box.
 /// - **Pixelify Sans** for body text: scales with Dynamic Type without a cap (B-29a: body stays readable).
 public enum PixelFonts {
-    public static let labelFace = "Silkscreen-Regular"
-    public static let bodyFace = "PixelifySans-Regular"
+    public static let labelFace = "Silkscreen-Regular"  // not shown: a font's name
+    public static let bodyFace = "PixelifySans-Regular"  // not shown: a font's name
 
     /// Registers the fonts with the process. Safe to call more than once; components call it themselves.
     @discardableResult

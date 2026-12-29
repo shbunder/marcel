@@ -1,0 +1,1999 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ and %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ and %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ en %@"
+          }
+        }
+      }
+    },
+    "%@ can use it from now on.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kan het vanaf nu gebruiken."
+          }
+        }
+      }
+    },
+    "%@ does it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ doet het"
+          }
+        }
+      }
+    },
+    "%@ does not do it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ doet het niet"
+          }
+        }
+      }
+    },
+    "%@ is not set up for your family yet. The owner does that once, for everyone. After that you can switch it on here.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is nog niet ingesteld voor je gezin. De beheerder doet dat één keer, voor iedereen. Daarna kun je het hier aanzetten."
+          }
+        }
+      }
+    },
+    "%@ is on": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ staat aan"
+          }
+        }
+      }
+    },
+    "%@ stopped working: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ stopped working: %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ werkt niet meer: %@"
+          }
+        }
+      }
+    },
+    "%@ stops using %@, and your sign-in is removed from your family's Marcel.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ stops using %2$@, and your sign-in is removed from your family's Marcel."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ stopt met %@, en je inloggegevens worden gewist bij de Marcel van je gezin."
+          }
+        }
+      }
+    },
+    "%@, yes": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, ja"
+          }
+        }
+      }
+    },
+    "%@. %@ For example: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@. %2$@ For example: %3$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. %@ Bijvoorbeeld: %@"
+          }
+        }
+      }
+    },
+    "%lld connections need you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld verbindingen hebben je nodig"
+          }
+        }
+      }
+    },
+    "%lld need you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld hebben je nodig"
+          }
+        }
+      }
+    },
+    "1 connection needs you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 verbinding heeft je nodig"
+          }
+        }
+      }
+    },
+    "1 needs you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 heeft je nodig"
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toevoegen"
+          }
+        }
+      }
+    },
+    "Add %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toevoegen"
+          }
+        }
+      }
+    },
+    "Add a photo or file": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een foto of bestand toevoegen"
+          }
+        }
+      }
+    },
+    "Ask %@ without opening the app first.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraag het %@ zonder eerst de app te openen."
+          }
+        }
+      }
+    },
+    "Asked": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gevraagd"
+          }
+        }
+      }
+    },
+    "Asks you first": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraagt het je eerst"
+          }
+        }
+      }
+    },
+    "At %@ itself": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bij %@ zelf"
+          }
+        }
+      }
+    },
+    "At most %lld letters.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoogstens %lld letters."
+          }
+        }
+      }
+    },
+    "Available": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beschikbaar"
+          }
+        }
+      }
+    },
+    "Back": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terug"
+          }
+        }
+      }
+    },
+    "Back to side chats": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terug naar zijgesprekken"
+          }
+        }
+      }
+    },
+    "Back to the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terug naar het gesprek"
+          }
+        }
+      }
+    },
+    "Behaviour": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gedrag"
+          }
+        }
+      }
+    },
+    "Brings back %@ as it was": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet %@ terug zoals het was"
+          }
+        }
+      }
+    },
+    "Brings back the side chat as it was": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet het zijgesprek terug zoals het was"
+          }
+        }
+      }
+    },
+    "Can't reach Marcel at home. Your messages are safe. Trying again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel thuis is onbereikbaar. Je berichten zijn veilig. Opnieuw aan het proberen."
+          }
+        }
+      }
+    },
+    "Change": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wijzigen"
+          }
+        }
+      }
+    },
+    "Check what you filled in and try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kijk na wat je invulde en probeer opnieuw."
+          }
+        }
+      }
+    },
+    "Choose file": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bestand kiezen"
+          }
+        }
+      }
+    },
+    "Choose photo": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto kiezen"
+          }
+        }
+      }
+    },
+    "Close": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sluiten"
+          }
+        }
+      }
+    },
+    "Connect": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinden"
+          }
+        }
+      }
+    },
+    "Connect %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ verbinden"
+          }
+        }
+      }
+    },
+    "Connected": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbonden"
+          }
+        }
+      }
+    },
+    "Connection": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinding"
+          }
+        }
+      }
+    },
+    "Connections": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbindingen"
+          }
+        }
+      }
+    },
+    "Continue": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verder"
+          }
+        }
+      }
+    },
+    "Conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesprek"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiëren"
+          }
+        }
+      }
+    },
+    "Delete side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zijgesprek verwijderen"
+          }
+        }
+      }
+    },
+    "Disconnect": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loskoppelen"
+          }
+        }
+      }
+    },
+    "Disconnect this phone": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon loskoppelen"
+          }
+        }
+      }
+    },
+    "Disconnect this phone?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon loskoppelen?"
+          }
+        }
+      }
+    },
+    "Dismiss": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wegdoen"
+          }
+        }
+      }
+    },
+    "Do this later": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Later doen"
+          }
+        }
+      }
+    },
+    "Face ID": {
+      "shouldTranslate": false
+    },
+    "For the adults in the family": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voor de volwassenen in het gezin"
+          }
+        }
+      }
+    },
+    "For the person who runs Marcel at home": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voor wie Marcel thuis beheert"
+          }
+        }
+      }
+    },
+    "For the whole family": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voor het hele gezin"
+          }
+        }
+      }
+    },
+    "Friendly, with a few more words.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vriendelijk, met wat meer woorden."
+          }
+        }
+      }
+    },
+    "From your side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit je zijgesprek"
+          }
+        }
+      }
+    },
+    "From your side chat · %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit je zijgesprek · %@"
+          }
+        }
+      }
+    },
+    "Given": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingevuld"
+          }
+        }
+      }
+    },
+    "Hides the reason": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbergt de reden"
+          }
+        }
+      }
+    },
+    "Hides the steps": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbergt de stappen"
+          }
+        }
+      }
+    },
+    "Home Screen widget": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Widget op het beginscherm"
+          }
+        }
+      }
+    },
+    "Home server": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thuisserver"
+          }
+        }
+      }
+    },
+    "How should %@ talk?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hoe moet %@ praten?"
+          }
+        }
+      }
+    },
+    "How to add it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zo voeg je hem toe"
+          }
+        }
+      }
+    },
+    "In a secure window. %@ never sees your password": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In een beveiligd venster. %@ ziet je wachtwoord nooit"
+          }
+        }
+      }
+    },
+    "It will rain from three, so maybe take an umbrella for the way home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vanaf drie uur gaat het regenen, dus neem misschien een paraplu mee voor de terugweg."
+          }
+        }
+      }
+    },
+    "Just for you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen voor jou"
+          }
+        }
+      }
+    },
+    "Keep it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bewaren"
+          }
+        }
+      }
+    },
+    "Keep it on": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laat aan"
+          }
+        }
+      }
+    },
+    "Kept locked": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Veilig bewaard"
+          }
+        }
+      }
+    },
+    "Light, with a wink.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Luchtig, met een knipoog."
+          }
+        }
+      }
+    },
+    "Lists the steps": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toont de stappen"
+          }
+        }
+      }
+    },
+    "Look and name": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uiterlijk en naam"
+          }
+        }
+      }
+    },
+    "Message %@…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bericht aan %@…"
+          }
+        }
+      }
+    },
+    "Message to %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bericht aan %@"
+          }
+        }
+      }
+    },
+    "Most people keep Marcel. Any name works.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De meesten houden Marcel. Elke naam is goed."
+          }
+        }
+      }
+    },
+    "My %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mijn %@"
+          }
+        }
+      }
+    },
+    "Name": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam"
+          }
+        }
+      }
+    },
+    "Name of your Marcel": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naam van je Marcel"
+          }
+        }
+      }
+    },
+    "Needs you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wacht op jou"
+          }
+        }
+      }
+    },
+    "Needs your yes": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wacht op je ja"
+          }
+        }
+      }
+    },
+    "New side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieuw zijgesprek"
+          }
+        }
+      }
+    },
+    "Night and stories": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nacht en verhalen"
+          }
+        }
+      }
+    },
+    "No": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nee"
+          }
+        }
+      }
+    },
+    "No %@ yet. Add one with its %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "No %1$@ yet. Add one with its %2$@."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen %1$@. Voeg er een toe met de %2$@."
+          }
+        }
+      }
+    },
+    "No connections yet. The person who runs Marcel at home adds them.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen verbindingen. Wie Marcel thuis beheert, voegt ze toe."
+          }
+        }
+      }
+    },
+    "No side chats yet. Start one, and it stays here until you delete it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen zijgesprekken. Begin er een, dan blijft het hier tot je het verwijdert."
+          }
+        }
+      }
+    },
+    "No sign-in needed": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen inloggen nodig"
+          }
+        }
+      }
+    },
+    "None yet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen"
+          }
+        }
+      }
+    },
+    "Not asked yet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog niet gevraagd"
+          }
+        }
+      }
+    },
+    "Not connected": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Niet verbonden"
+          }
+        }
+      }
+    },
+    "Not set up yet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog niet ingesteld"
+          }
+        }
+      }
+    },
+    "Notifications": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meldingen"
+          }
+        }
+      }
+    },
+    "Off": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit"
+          }
+        }
+      }
+    },
+    "Older messages did not load. Try again": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oudere berichten laadden niet. Opnieuw proberen"
+          }
+        }
+      }
+    },
+    "On": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aan"
+          }
+        }
+      }
+    },
+    "Once, for the whole family": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eén keer, voor het hele gezin"
+          }
+        }
+      }
+    },
+    "Only %@ uses your sign-ins.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen %@ gebruikt je inloggegevens."
+          }
+        }
+      }
+    },
+    "Only your Marcel uses your sign-ins.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen jouw Marcel gebruikt je inloggegevens."
+          }
+        }
+      }
+    },
+    "Open %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open %@"
+          }
+        }
+      }
+    },
+    "Opens Your Marcel: look and name, behaviour, connections and this phone": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opent Jouw Marcel: uiterlijk en naam, gedrag, verbindingen en deze telefoon"
+          }
+        }
+      }
+    },
+    "Opens the side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opent het zijgesprek"
+          }
+        }
+      }
+    },
+    "Opens the sign-in in the app": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opent het inloggen in de app"
+          }
+        }
+      }
+    },
+    "Picture": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afbeelding"
+          }
+        }
+      }
+    },
+    "Plain": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kort"
+          }
+        }
+      }
+    },
+    "Playful": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speels"
+          }
+        }
+      }
+    },
+    "Puts these words in your message. Nothing is sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet deze woorden in je bericht. Er wordt niets verstuurd."
+          }
+        }
+      }
+    },
+    "Rain from three. Take an umbrella.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regen vanaf drie uur. Neem een paraplu mee."
+          }
+        }
+      }
+    },
+    "Rain from three. Your umbrella has been waiting for this.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regen vanaf drie uur. Je paraplu heeft hier lang op gewacht."
+          }
+        }
+      }
+    },
+    "Remove": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwijderen"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ verwijderen"
+          }
+        }
+      }
+    },
+    "Remove %@? %@ stops reading it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Remove %1$@? %2$@ stops reading it."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ verwijderen? %2$@ leest het dan niet meer."
+          }
+        }
+      }
+    },
+    "Remove this %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verwijderen"
+          }
+        }
+      }
+    },
+    "Savanna": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Savanne"
+          }
+        }
+      }
+    },
+    "Save": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bewaren"
+          }
+        }
+      }
+    },
+    "Save the name": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De naam bewaren"
+          }
+        }
+      }
+    },
+    "Scan": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan"
+          }
+        }
+      }
+    },
+    "Scan document": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Document scannen"
+          }
+        }
+      }
+    },
+    "Search for Marcel, choose “Ask your Marcel”, then tap Add Widget.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoek naar Marcel, kies ‘Vraag je Marcel’ en tik op ‘Voeg widget toe’."
+          }
+        }
+      }
+    },
+    "Send this to the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuur dit naar het gesprek"
+          }
+        }
+      }
+    },
+    "Sending…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezig met versturen…"
+          }
+        }
+      }
+    },
+    "Sent to the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naar het gesprek gestuurd"
+          }
+        }
+      }
+    },
+    "Set up %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ instellen"
+          }
+        }
+      }
+    },
+    "Set up by you, for everyone": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Door jou ingesteld, voor iedereen"
+          }
+        }
+      }
+    },
+    "Set up for the family": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instellen voor het gezin"
+          }
+        }
+      }
+    },
+    "Share": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delen"
+          }
+        }
+      }
+    },
+    "Short and to the point.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kort en bondig."
+          }
+        }
+      }
+    },
+    "Shows the reason": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toont de reden"
+          }
+        }
+      }
+    },
+    "Side chat deleted": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zijgesprek verwijderd"
+          }
+        }
+      }
+    },
+    "Side chats": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zijgesprekken"
+          }
+        }
+      }
+    },
+    "Sign in": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen"
+          }
+        }
+      }
+    },
+    "Sign in again": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnieuw inloggen"
+          }
+        }
+      }
+    },
+    "Sign in to %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen bij %@"
+          }
+        }
+      }
+    },
+    "Sign in to %@ again": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnieuw inloggen bij %@"
+          }
+        }
+      }
+    },
+    "Signed in with": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingelogd met"
+          }
+        }
+      }
+    },
+    "Signing in": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen"
+          }
+        }
+      }
+    },
+    "Signing in at %@ comes in a later version.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen bij %@ komt in een latere versie."
+          }
+        }
+      }
+    },
+    "Start talking": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Begin te praten"
+          }
+        }
+      }
+    },
+    "Starts a new side chat and opens it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Begint een nieuw zijgesprek en opent het"
+          }
+        }
+      }
+    },
+    "Step %lld of %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Step %1$lld of %2$lld"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stap %lld van %lld"
+          }
+        }
+      }
+    },
+    "Step %lld. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Step %1$lld. %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stap %1$lld. %2$@"
+          }
+        }
+      }
+    },
+    "Stopped": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestopt"
+          }
+        }
+      }
+    },
+    "Stopped on %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gestopt op %@"
+          }
+        }
+      }
+    },
+    "Switch off": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uitzetten"
+          }
+        }
+      }
+    },
+    "Switch off %@?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ uitzetten?"
+          }
+        }
+      }
+    },
+    "Switch off and forget what %@ learned": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uitzetten en vergeten wat %@ leerde"
+          }
+        }
+      }
+    },
+    "Switch off for everyone": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uitzetten voor iedereen"
+          }
+        }
+      }
+    },
+    "Switch on and continue to %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aanzetten en verder naar %@"
+          }
+        }
+      }
+    },
+    "Switch on and sign in": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aanzetten en inloggen"
+          }
+        }
+      }
+    },
+    "Take photo": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto maken"
+          }
+        }
+      }
+    },
+    "Tap Edit at the top, then Add Widget.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tik bovenaan op ‘Wijzig’ en daarna op ‘Voeg widget toe’."
+          }
+        }
+      }
+    },
+    "Tap it to open your conversation. When you change %@'s name or avatar, the widget changes too.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tik erop om je gesprek te openen. Als je de naam of de avatar van %@ verandert, verandert de widget mee."
+          }
+        }
+      }
+    },
+    "Tap the one that feels right.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tik op degene die goed voelt."
+          }
+        }
+      }
+    },
+    "That didn't work. Your message is kept on this phone, so you can try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dat lukte niet. Je bericht blijft op deze telefoon bewaard, zodat je het opnieuw kunt proberen."
+          }
+        }
+      }
+    },
+    "That happens when a password was changed or withdrawn.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dat gebeurt als een wachtwoord veranderd of ingetrokken werd."
+          }
+        }
+      }
+    },
+    "The owner sets it up for the family first": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De beheerder stelt het eerst in voor het gezin"
+          }
+        }
+      }
+    },
+    "There is nothing for you to fill in.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je hoeft niets in te vullen."
+          }
+        }
+      }
+    },
+    "This phone": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon"
+          }
+        }
+      }
+    },
+    "This photo or file could not be read, so it was not added.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze foto of dit bestand kon niet gelezen worden, dus het is niet toegevoegd."
+          }
+        }
+      }
+    },
+    "This version of the app cannot switch it on yet.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze versie van de app kan het nog niet aanzetten."
+          }
+        }
+      }
+    },
+    "To change the %@, remove it and add it again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Om de %@ te veranderen, verwijder je hem en voeg je hem opnieuw toe."
+          }
+        }
+      }
+    },
+    "To connect it again you need a new link from the person who runs Marcel at home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Om opnieuw te verbinden heb je een nieuwe link nodig van wie Marcel thuis beheert."
+          }
+        }
+      }
+    },
+    "Today": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vandaag"
+          }
+        }
+      }
+    },
+    "Touch and hold an empty spot on your Home Screen until the apps jiggle.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Houd een lege plek op je beginscherm ingedrukt tot de apps gaan wiebelen."
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opnieuw proberen"
+          }
+        }
+      }
+    },
+    "Undo": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ongedaan maken"
+          }
+        }
+      }
+    },
+    "Until you sign in again, %@ cannot use %@. Nothing was lost.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Until you sign in again, %1$@ cannot use %2$@. Nothing was lost."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tot je opnieuw inlogt, kan %@ %@ niet gebruiken. Er ging niets verloren."
+          }
+        }
+      }
+    },
+    "Warm": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Warm"
+          }
+        }
+      }
+    },
+    "Water": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Water"
+          }
+        }
+      }
+    },
+    "What do you call it?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welke naam geef je?"
+          }
+        }
+      }
+    },
+    "What happened": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat er gebeurde"
+          }
+        }
+      }
+    },
+    "What it does": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat het doet"
+          }
+        }
+      }
+    },
+    "What you add goes straight to your family's Marcel at home. The AI never sees it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat je toevoegt, gaat rechtstreeks naar de Marcel van je gezin thuis. De AI ziet het nooit."
+          }
+        }
+      }
+    },
+    "Where do I get the %@?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waar vind ik ‘%@’?"
+          }
+        }
+      }
+    },
+    "Who is your Marcel?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie is jouw Marcel?"
+          }
+        }
+      }
+    },
+    "Without asking": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zonder te vragen"
+          }
+        }
+      }
+    },
+    "Work": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Werk"
+          }
+        }
+      }
+    },
+    "Yes": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ja"
+          }
+        }
+      }
+    },
+    "Yesterday": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gisteren"
+          }
+        }
+      }
+    },
+    "You can change it later: tap your Marcel.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je kunt het later wijzigen: tik op je Marcel."
+          }
+        }
+      }
+    },
+    "You can change this any time.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je kunt dit altijd wijzigen."
+          }
+        }
+      }
+    },
+    "You cannot switch it on yourself.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je kunt het niet zelf aanzetten."
+          }
+        }
+      }
+    },
+    "You fill in": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je vult in"
+          }
+        }
+      }
+    },
+    "You give this once, for everyone. It is kept locked at your family's Marcel at home. The AI never sees it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je geeft dit één keer, voor iedereen. Het blijft veilig bewaard bij de Marcel van je gezin thuis. De AI ziet het nooit."
+          }
+        }
+      }
+    },
+    "You said no.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je zei nee."
+          }
+        }
+      }
+    },
+    "You said yes, but it is not known whether it was done. It will not be done again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je zei ja, maar het is niet bekend of het gebeurd is. Het gebeurt niet nog een keer."
+          }
+        }
+      }
+    },
+    "You said yes.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je zei ja."
+          }
+        }
+      }
+    },
+    "You said: %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je zei: %@"
+          }
+        }
+      }
+    },
+    "You said: %@, with %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "You said: %1$@, with %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je zei: %1$@, met %2$@"
+          }
+        }
+      }
+    },
+    "You sent %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je stuurde %@"
+          }
+        }
+      }
+    },
+    "You set this up for the whole family. Switching it off switches it off for everyone, and removes what you filled in from your family's Marcel.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je stelde dit in voor het hele gezin. Uitzetten zet het uit voor iedereen, en wist wat je invulde bij de Marcel van je gezin."
+          }
+        }
+      }
+    },
+    "You sign in in the app itself. %@ never sees your password.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je logt in in de app zelf. %@ ziet je wachtwoord nooit."
+          }
+        }
+      }
+    },
+    "Your sign-in goes straight to your family's Marcel at home and is kept locked there. The AI never sees it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je inloggegevens gaan rechtstreeks naar de Marcel van je gezin thuis en blijven daar veilig bewaard. De AI ziet ze nooit."
+          }
+        }
+      }
+    },
+    "answering": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "antwoordt"
+          }
+        }
+      }
+    },
+    "ran into a problem": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "liep vast"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

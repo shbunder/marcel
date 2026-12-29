@@ -321,15 +321,24 @@ class AppDriver:
         return self.client.post('/agent', json=body, headers=headers)
 
     def say_and_lose_the_connection(
-        self, member: str, text: str, *, marcel_finishes: bool = True, token: str | None = None
+        self,
+        member: str,
+        text: str,
+        *,
+        marcel_finishes: bool = True,
+        token: str | None = None,
+        language: str | None = None,
     ) -> str:
         """Send a message and hang up as soon as Marcel's first words arrive. Returns those words.
 
         Marcel is kept mid-sentence until the connection is gone, so the cut is always mid-reply.
-        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`.
+        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`. `language`: the phone's, sent
+        as `Accept-Language`.
         """
         self.model.hold()
         headers = {'Authorization': f'Bearer {token or f"{member}-app-token"}'}
+        if language is not None:
+            headers['Accept-Language'] = language
         arrived = ''
         with self.client.stream('POST', '/agent', json=turn_body(text), headers=headers) as response:
             assert response.status_code == 200, response.read()
@@ -462,6 +471,11 @@ def members_folder() -> Path:
     return folder
 
 
+CUT_OFF_SHOWN_WITHIN = 0.0
+"""Seconds an open app has to show the line of a turn a restart cut off, before the phone is told. A test of that wait
+replaces this."""
+
+
 type _Connections = (
     Sequence[AbstractCapability[MemberDeps]] | Callable[[InMemorySpendStore], Sequence[AbstractCapability[MemberDeps]]]
 )
@@ -538,7 +552,7 @@ def start_marcel(
             tasks_told=Path(tempfile.mkdtemp()) / 'tasks-told.json',
             look_at_tasks_every=None,
             get_the_app=settings.get_the_app,
-            cut_off_shown_within=0,
+            cut_off_shown_within=CUT_OFF_SHOWN_WITHIN,
             # A test looks itself, with `look_at_the_cut_offs`.
             look_at_cut_offs_every=None,
         ),

@@ -6,10 +6,12 @@ import PackageDescription
 
 let package = Package(
     name: "PixelKit",
+    // English is the language the code is written in; Localizable.xcstrings holds the Dutch (MAR-250).
+    defaultLocalization: "en",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [.library(name: "PixelKit", targets: ["PixelKit"])],
     targets: [
-        .target(name: "PixelKit", resources: [.copy("Resources/Fonts")]),
+        .target(name: "PixelKit", resources: [.copy("Resources/Fonts"), .process("Localizable.xcstrings")]),
         .testTarget(name: "PixelKitTests", dependencies: ["PixelKit"], exclude: ["__Snapshots__"]),
     ]
 )

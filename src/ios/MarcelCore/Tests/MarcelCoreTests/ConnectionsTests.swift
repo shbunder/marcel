@@ -176,6 +176,7 @@ final class BackendConnectionsTests: XCTestCase {
         XCTAssertEqual(request.method, "GET")
         XCTAssertEqual(request.path, "/connections")
         XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+        XCTAssertEqual(request.headers["Accept-Language"], "en", "the connection screens come in the app's language")
     }
 
     func testAnEmptyListIsNoConnections() async throws {
@@ -197,6 +198,7 @@ final class BackendConnectionsTests: XCTestCase {
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(request.path, "/connections/vault/sign-in")
         XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+        XCTAssertEqual(request.headers["Accept-Language"], "en")
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
         XCTAssertEqual(request.json as NSDictionary?,
                        ["values": ["username": "ben", "password": "open sesame"]] as NSDictionary)

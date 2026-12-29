@@ -13,7 +13,8 @@ MARCEL_SHARE_NAME = Ask Marcel Test
 MARCEL_ICON = TestIcon
 // No notifications in Marcel Test: its entitlements leave Apple's push service out.
 MARCEL_APP_ENTITLEMENTS = Marcel/MarcelTest.entitlements
-// The family's icon stays out of it; what only Marcel Test may show (files with TestOnly in their name) is in it.
-MARCEL_EXCLUDED_FILES = AppIcon*
+// The family's icon and the family's share-sheet name stay out of it; what only Marcel Test may show (files with TestOnly
+// in their name or path, such as ShareExtension/TestOnly/InfoPlist.xcstrings, its own share-sheet name) is in it.
+MARCEL_EXCLUDED_FILES = AppIcon* */ShareExtension/InfoPlist.xcstrings
 // What only Marcel Test may show is also behind `#if MARCEL_TEST`, which the family's app is built without.
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) MARCEL_TEST

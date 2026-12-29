@@ -23,6 +23,7 @@ public struct HandOff: Equatable, Sendable {
     public init(arguments: String) throws(Wrong) {
         guard let given = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
               let kind = (given["kind"] as? String).flatMap(Kind.init(rawValue:))
+        // not shown: words for the model
         else { throw Wrong(sentence: "kind is message, mail, call or route.") }
         let to = ((given["to"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let text = (given["text"] as? String) ?? ""
@@ -34,15 +35,17 @@ public struct HandOff: Equatable, Sendable {
             url = URL(string: "sms:" + Self.encoded(address, keepingPlus: true) + Self.query([("body", text)], first: "&"))!
         case .mail:
             guard to.contains("@"), !to.contains(where: \.isWhitespace) else {
+                // not shown: words for the model
                 throw Wrong(sentence: "to is the mail address for a mail, as anna@example.com.")
             }
             self.to = to
             let subject = (given["subject"] as? String) ?? ""
             url = URL(string: "mailto:" + Self.encoded(to) + Self.query([("subject", subject), ("body", text)]))!
         case .call:
-            self.to = try Self.number(to, for: "a call")
+            self.to = try Self.number(to, for: "a call") // not shown: words for the model
             url = URL(string: "tel:" + Self.encoded(self.to, keepingPlus: true))!
         case .route:
+            // not shown: words for the model
             guard !to.isEmpty else { throw Wrong(sentence: "to is the place or address the route goes to.") }
             self.to = to
             let travel = ["walking": "w", "transit": "r"][(given["travel"] as? String) ?? ""] ?? "d"
@@ -53,26 +56,28 @@ public struct HandOff: Equatable, Sendable {
     /// The app the member finds it in.
     public var app: String {
         switch kind {
-        case .message: "Messages"
-        case .mail: "Mail"
-        case .call: "Phone"
-        case .route: "Maps"
+        case .message: "Messages" // not shown: words for the model
+        case .mail: "Mail" // not shown: words for the model
+        case .call: "Phone" // not shown: words for the model
+        case .route: "Maps" // not shown: words for the model
         }
     }
 
     var json: [String: Any] {
         let what = switch kind {
-        case .message, .mail: "The member sends it, or not"
-        case .call: "iOS asks the member whether to call; the member decides"
-        case .route: "The member starts the route, or not"
+        case .message, .mail: "The member sends it, or not" // not shown: words for the model
+        case .call: "iOS asks the member whether to call; the member decides" // not shown: words for the model
+        case .route: "The member starts the route, or not" // not shown: words for the model
         }
         return ["opened": kind.rawValue, "to": to, "app": app, "sent": false,
+                // not shown: words for the model
                 "note": "\(app) is open with it filled in. \(what); Marcel is not told."]
     }
 
     /// A phone number, or an Apple ID's mail address, which Messages also sends to.
     private static func messageAddress(_ to: String) throws(Wrong) -> String {
         if to.contains("@"), !to.contains(where: \.isWhitespace) { return to }
+        // not shown: words for the model
         return try number(to, for: "a message")
     }
 
@@ -80,6 +85,7 @@ public struct HandOff: Equatable, Sendable {
     private static func number(_ to: String, for what: String) throws(Wrong) -> String {
         let digits = to.filter(\.isASCII).filter(\.isNumber)
         guard digits.count >= 3, to.allSatisfy({ $0.isNumber || " +-./()".contains($0) }) else {
+            // not shown: words for the model
             throw Wrong(sentence: "to is a phone number for \(what), as +32 470 12 34 56.")
         }
         return (to.hasPrefix("+") ? "+" : "") + digits

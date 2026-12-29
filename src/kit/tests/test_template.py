@@ -30,6 +30,7 @@ SETTINGS = {
     browser.BROWSER,
     browser.GATE,
     gate.HOME,
+    gate.ORDERS,
 }
 SECRETS = {caller.PERSONAL_TOKENS, kept.SECRET_KEY}
 MARCEL = 'https://github.com/shbunder/marcel'
@@ -95,6 +96,7 @@ def test_settings_env_names_every_setting_the_kit_reads_with_a_safe_default() ->
     # Where compose.yml puts the browser and its gate; the gate finds the home's own address itself.
     assert settings[browser.BROWSER] == browser.BROWSER_ADDRESS
     assert settings[browser.GATE] == browser.GATE_ADDRESS
+    assert settings[gate.ORDERS] == gate.ORDERS_AT
     assert settings[gate.HOME] == ''
     # Empty is no one: no token is let in, and without the key the service refuses to start.
     assert {settings[name] for name in SECRETS} == {''}
@@ -166,6 +168,14 @@ def test_the_gate_is_the_way_out_and_has_no_secret_and_no_way_to_marcel() -> Non
     assert 'marcel_kit.gate' in gate_service
     assert '.env.local' not in re.sub('#.*', '', gate_service)
     assert networks('family-kit') == {'marcel', 'to-browser'}
+
+
+def test_the_service_and_the_gate_share_the_socket_for_orders_and_the_browser_does_not_have_it() -> None:
+    """Whoever has it can say yes to a sending."""
+    have = {name for name, told in services().items() if 'gate-orders:/gate' in told}
+
+    assert have == {'family-kit', 'gate'}
+    assert 'volumes:' not in services()['browser']
 
 
 @pytest.mark.parametrize('service', ['browser', 'gate'])

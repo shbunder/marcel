@@ -3,6 +3,7 @@
 Each phone gives its push address after pairing. When a turn ends and no app is following it, the
 member's phones are told through Apple's push service: each of them that did not show the reply (MAR-306).
 The notification says only that the assistant answered, never what: what is in a notification passes through Apple.
+It is in the language the phone gave with its address (MAR-250).
 """
 
 import json
@@ -20,21 +21,24 @@ import httpx2
 import jwt
 
 from marcel_agent.family import Member
+from marcel_agent.words import DUTCH, ENGLISH, Language, Said
 
 _log = logging.getLogger(__name__)
 
-ANSWERED = 'Answered your message.'
+ANSWERED = Said('Answered your message.', 'Heeft je bericht beantwoord.')
 
-GO_ON = 'Open Marcel to go on.'
+GO_ON = Said('Open Marcel to go on.', 'Open Marcel om verder te gaan.')
 """PUSH-2: the reply stopped at a step that needs the phone, or the member's yes, and waits for the app."""
 
 
 @dataclass(frozen=True)
 class PushAddress:
-    """Where Apple reaches one phone. `sandbox`: an app built from Xcode, reached at Apple's test address."""
+    """Where Apple reaches one phone. `sandbox`: an app built from Xcode, reached at Apple's test address.
+    `language`: the phone's, which its notifications are in."""
 
     address: str
     sandbox: bool
+    language: Language = ENGLISH
 
 
 class Outcome(Enum):
@@ -69,7 +73,12 @@ class PushAddresses:
 
     def keep(self, member_id: str, to: PushAddress, *, token_sha256: str) -> None:
         kept = self._read()
-        kept[token_sha256] = {'member': member_id, 'address': to.address, 'sandbox': to.sandbox}
+        kept[token_sha256] = {
+            'member': member_id,
+            'address': to.address,
+            'sandbox': to.sandbox,
+            'language': to.language,
+        }
         self._write(kept)
 
     def _write(self, kept: dict[str, dict[str, object]]) -> None:
@@ -84,7 +93,9 @@ class PushAddresses:
         """The address of each phone the member has paired now, by its token hash: a phone cut off is told nothing."""
         kept = self._read()
         return {
-            phone.token_sha256: PushAddress(str(record['address']), sandbox=bool(record['sandbox']))
+            phone.token_sha256: PushAddress(
+                str(record['address']), sandbox=bool(record['sandbox']), language=_spoken(record)
+            )
             for phone in member.phones
             if (record := kept.get(phone.token_sha256)) is not None and record['member'] == member.id
         }
@@ -103,6 +114,11 @@ class PushAddresses:
             self._write(kept)
 
 
+def _spoken(record: dict[str, object]) -> Language:
+    """The language of a kept address. One kept before MAR-250 has none: English, as everything was then."""
+    return DUTCH if record.get('language') == DUTCH else ENGLISH
+
+
 def _by_phone(key: str, record: dict[str, object]) -> tuple[str, dict[str, object]]:
     """One kept address, by the phone's token hash. One from before is kept by the member's id instead."""
     if 'token_sha256' not in record:
@@ -118,18 +134,18 @@ class Push:
         # None: no key from Apple yet, so nothing is sent; the addresses are kept all the same.
         self.sender = sender
 
-    async def answered(self, member: Member, *, body: str = ANSWERED, not_to: AbstractSet[str] = frozenset()) -> bool:
+    async def answered(self, member: Member, *, body: Said = ANSWERED, not_to: AbstractSet[str] = frozenset()) -> bool:
         """Tell each of the member's phones, but those `not_to` names by their token hash: the phones that showed
-        the reply already. `body`: one of the fixed texts, never anything Marcel said. True only when Apple took it
-        for one phone at least: anything else is tried again at a later look, and an address Apple says is gone is
-        forgotten."""
+        the reply already. `body`: one of the fixed texts, never anything Marcel said, sent in each phone's language.
+        True only when Apple took it for one phone at least: anything else is tried again at a later look, and an
+        address Apple says is gone is forgotten."""
         if self.sender is None:
             return False
         told = False
         for phone, to in self.addresses.of(member).items():
             if phone in not_to:
                 continue
-            outcome = await self.sender.send(to, title=member.assistant.name, body=body)
+            outcome = await self.sender.send(to, title=member.assistant.name, body=body.in_(to.language))
             if outcome is Outcome.GONE:
                 self.addresses.forget(phone, to)
             told = told or outcome is Outcome.SENT

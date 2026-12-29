@@ -42,6 +42,8 @@ _PART = re.compile(r'\[([^\[\]]*)\]')
 _BLANK = re.compile(r'\{([^{}]*)\}')
 QUOTES = '"“”„‟«»″‶〝〞〟\uff02˝ˮʺ'
 """Every character that reads as a double quote: inside a value it could seem to end it."""
+_AS_WRITTEN = json.JSONEncoder(ensure_ascii=False, indent=1)
+"""A list or an object on the card: over several lines, its accents as they are and not as codes."""
 _NO_QUOTES = str.maketrans(QUOTES, "'" * len(QUOTES))
 
 Answer = Literal['yes', 'no', 'not_known']
@@ -99,7 +101,7 @@ def written(value: Any) -> str:
 def whole(value: Any) -> str:
     """A value the AI chose, as the card shows it whole: its lines kept, every other character nobody sees, and those
     that turn the direction of the text, a space; cut short only when very long."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
+    text = value if isinstance(value, str) else _AS_WRITTEN.encode(value)
     text = text.replace('\r\n', '\n')
     kept = ''.join(_whole_character(character) for character in text)
     return _cut(kept.strip(), LONGEST_DETAIL)
@@ -131,13 +133,10 @@ def declared_card(asks: str, button: str, arguments: Mapping[str, Any]) -> Card 
     kept = _PART.sub(part, asks)
     if not all(has(name) for name in _BLANK.findall(kept)):
         return None
-    # The connection's words, and the values, each with True.
-    pieces: list[tuple[str, bool]] = []
-    at = 0
-    for found in _BLANK.finditer(kept):
-        pieces += [(kept[at : found.start()], False), (written(arguments[found[1]]), True)]
-        at = found.end()
-    pieces.append((kept[at:], False))
+    # The connection's words, and the values, each with True. Splitting gives them in turn, first words, last words.
+    pieces = [
+        (written(arguments[text]), True) if at % 2 else (text, False) for at, text in enumerate(_BLANK.split(kept))
+    ]
     return {'says': _says(_unquoted(pieces)), 'button': button, 'details': details(arguments)}
 
 
@@ -159,11 +158,12 @@ def details(arguments: Mapping[str, Any]) -> list[Detail]:
 
 
 def _unquoted(pieces: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
-    """The connection's own quotes around a value taken off: the app draws its own."""
+    """The connection's own quotes around a value taken off: the app draws its own. Every second piece is a value,
+    with the connection's words, maybe none, on both sides."""
     shown = list(pieces)
-    for at in range(1, len(shown) - 1):
-        (before, _), (_, is_value), (after, _) = shown[at - 1], shown[at], shown[at + 1]
-        if is_value and before[-1:] in QUOTES and after[:1] in QUOTES and before and after:
+    for at in range(1, len(shown), 2):
+        (before, _), (after, _) = shown[at - 1], shown[at + 1]
+        if before[-1:] in QUOTES and after[:1] in QUOTES and before and after:
             shown[at - 1], shown[at + 1] = (before[:-1], False), (after[1:], False)
     return shown
 
@@ -202,11 +202,11 @@ class _Read:
 
     def _answered(self, message: ModelRequest, *, outside: bool) -> bool:
         """Takes in a request; whether its turn has read outside content by now."""
-        if starts_a_turn(message):
+        begins = starts_a_turn(message)
+        if begins:
             self.typed_after.update(call for call in self.calls if call not in self.results)
-            outside = False
         self.results.update((part.tool_call_id, part) for part in message.parts if isinstance(part, ToolReturnPart))
-        return outside or any(is_outside(part) for part in message.parts)
+        return (outside and not begins) or any(is_outside(part) for part in message.parts)
 
 
 def asked_in(

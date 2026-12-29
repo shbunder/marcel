@@ -103,31 +103,31 @@ public struct PixelTheme: Sendable, Equatable {
     /// WCAG AA for normal-size text (4.5:1): the pixel fonts are small, so no pair gets the large-text allowance.
     public var textPairs: [(name: String, text: PixelColor, on: PixelColor)] {
         var pairs: [(String, PixelColor, PixelColor)] = [
-            ("text on background", text, background),
-            ("text on bar", text, bar),
-            ("text on dialog", text, dialog),
-            ("text on card", text, card),
-            ("muted on background", muted, background),
-            ("muted on bar", muted, bar),
-            ("muted on dialog", muted, dialog),
-            ("muted on card", muted, card),
-            ("accent on bar", accent, bar),
-            ("accent on dialog", accent, dialog),
-            ("accent on card", accent, card),
-            ("accent on background", accent, background),
-            ("header text on header", onHeader, header),
-            ("banner text on banner", onBanner, banner),
-            ("banner title on banner", bannerHighlight, banner),
+            ("text on background", text, background),  // not shown: a name in the contrast tests
+            ("text on bar", text, bar),  // not shown: a name in the contrast tests
+            ("text on dialog", text, dialog),  // not shown: a name in the contrast tests
+            ("text on card", text, card),  // not shown: a name in the contrast tests
+            ("muted on background", muted, background),  // not shown: a name in the contrast tests
+            ("muted on bar", muted, bar),  // not shown: a name in the contrast tests
+            ("muted on dialog", muted, dialog),  // not shown: a name in the contrast tests
+            ("muted on card", muted, card),  // not shown: a name in the contrast tests
+            ("accent on bar", accent, bar),  // not shown: a name in the contrast tests
+            ("accent on dialog", accent, dialog),  // not shown: a name in the contrast tests
+            ("accent on card", accent, card),  // not shown: a name in the contrast tests
+            ("accent on background", accent, background),  // not shown: a name in the contrast tests
+            ("header text on header", onHeader, header),  // not shown: a name in the contrast tests
+            ("banner text on banner", onBanner, banner),  // not shown: a name in the contrast tests
+            ("banner title on banner", bannerHighlight, banner),  // not shown: a name in the contrast tests
         ]
         for kind in StateBadge.Kind.allCases {
-            pairs.append(("\(kind) badge", kind.foreground, kind.background))
+            pairs.append(("\(kind) badge", kind.foreground, kind.background))  // not shown: a name in the contrast tests
         }
         for tone in ProjectChip.Tone.allCases {
             let ink = tone.color(in: self)
-            pairs.append(("\(tone) chip on card", ink, card))
-            pairs.append(("\(tone) chip on dialog", ink, dialog))
-            pairs.append(("\(tone) chip on bar", ink, bar))
-            pairs.append(("\(tone) chip on background", ink, background))
+            pairs.append(("\(tone) chip on card", ink, card))  // not shown: a name in the contrast tests
+            pairs.append(("\(tone) chip on dialog", ink, dialog))  // not shown: a name in the contrast tests
+            pairs.append(("\(tone) chip on bar", ink, bar))  // not shown: a name in the contrast tests
+            pairs.append(("\(tone) chip on background", ink, background))  // not shown: a name in the contrast tests
         }
         return pairs
     }

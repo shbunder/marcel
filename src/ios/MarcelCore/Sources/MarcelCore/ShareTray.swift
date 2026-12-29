@@ -27,6 +27,7 @@ public struct ShareTray: Sendable {
     /// The tray in the App Group; nil where the App Group is missing (a build without the entitlement).
     public static var shared: ShareTray? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+            // not shown: a folder's name
             .map { ShareTray(folder: $0.appending(path: "Shared", directoryHint: .isDirectory)) }
     }
 

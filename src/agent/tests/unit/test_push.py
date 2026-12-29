@@ -10,6 +10,7 @@ import socket
 import threading
 import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 
 import httpx2
@@ -385,6 +386,8 @@ def test_a_push_apple_took_for_one_phone_of_two_counts_as_told(tmp_path: Path) -
     assert asyncio.run(Push(addresses, HalfAway()).answered(ann)) is True
     assert sent == [ANNS_PHONE, ANNS_IPAD]
     assert asyncio.run(Push(addresses, HalfAway()).answered(ann, not_to={'t2'})) is False
+    # A member whose phones left no address was not told either.
+    assert asyncio.run(Push(addresses, HalfAway()).answered(replace(ann, phones=()))) is False
 
 
 # MARK: A turn that waits for the member (PUSH-2)

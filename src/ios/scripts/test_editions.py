@@ -8,6 +8,8 @@ entitlements and the Info.plists filled in. `xcodebuild -showBuildSettings` give
 
 from __future__ import annotations
 
+import fnmatch
+import json
 import plistlib
 import re
 import unittest
@@ -17,6 +19,10 @@ IOS = Path(__file__).resolve().parents[1]
 PROJECT = IOS / 'Marcel.xcodeproj' / 'project.pbxproj'
 TEST_XCCONFIG = IOS / 'Config' / 'MarcelTest.xcconfig'
 TARGETS = ('Marcel', 'MarcelWidgetExtension', 'MarcelShareExtension')
+# The folder whose files each target is built from (its synchronized group).
+FOLDERS = {'Marcel': 'Marcel/App', 'MarcelWidgetExtension': 'Marcel/WidgetExtension',
+           'MarcelShareExtension': 'Marcel/ShareExtension'}
+LANGUAGES = ('en', 'nl')
 
 
 def settings_blocks(text: str) -> dict[str, dict[str, str]]:
@@ -104,6 +110,38 @@ def names(test: bool) -> dict[str, set[str]]:
     }
 
 
+def built_from(target: str, settings: dict[str, str], pattern: str) -> list[Path]:
+    """The files of a target's folder matching `pattern` that its build takes: not left out by
+    EXCLUDED_SOURCE_FILE_NAMES. Xcode matches a pattern with a `/` in it against the file's whole path, and one
+    without against its name only: `*TestOnly*` does not leave out `TestOnly/InfoPlist.xcstrings`, `*/TestOnly/*` does."""
+    excluded = settings.get('EXCLUDED_SOURCE_FILE_NAMES', '').split()
+    return [
+        path
+        for path in sorted((IOS / FOLDERS[target]).glob(f'**/{pattern}'))
+        if not any(fnmatch.fnmatch(str(path) if '/' in p else path.name, p) for p in excluded)
+    ]
+
+
+def shown_names(test: bool) -> dict[str, dict[str, str]]:
+    """The name each target shows on a phone in each language: the one its InfoPlist catalog gives, which iOS takes
+    over the Info.plist's, or else the Info.plist's own."""
+    shown: dict[str, dict[str, str]] = {}
+    for target, settings in edition(test).items():
+        catalogs = built_from(target, settings, 'InfoPlist.xcstrings')
+        assert len(catalogs) <= 1, (test, target, catalogs)
+        entry = json.loads(catalogs[0].read_text())['strings'].get('CFBundleDisplayName', {}) if catalogs else {}
+        given = entry.get('localizations', {})
+        if entry.get('shouldTranslate') is False and 'en' in given:
+            given = {language: given['en'] for language in LANGUAGES}
+        shown[target] = {
+            language: given[language]['stringUnit']['value']
+            if language in given
+            else settings['INFOPLIST_KEY_CFBundleDisplayName']
+            for language in LANGUAGES
+        }
+    return shown
+
+
 class TheTwoShareNothing(unittest.TestCase):
     def test_the_familys_marcel_keeps_the_names_it_always_had(self):
         family = names(test=False)
@@ -132,6 +170,20 @@ class TheTwoShareNothing(unittest.TestCase):
                 self.assertTrue(family[kind] and test[kind], kind)
                 self.assertEqual(family[kind] & test[kind], set(), kind)
 
+    def test_on_the_phone_each_shows_its_own_name_in_every_language(self):
+        """The String Catalogs (InfoPlist.xcstrings) win over the Info.plist on a phone: they must not give Marcel
+        Test the family's name, on the home screen or in the share sheet."""
+        family, test = shown_names(test=False), shown_names(test=True)
+        self.assertEqual(family['Marcel'], {'en': 'Marcel', 'nl': 'Marcel'})
+        self.assertEqual(family['MarcelShareExtension'], {'en': 'Ask Marcel', 'nl': 'Vraag Marcel'})
+        self.assertEqual(test['Marcel'], {'en': 'Marcel Test', 'nl': 'Marcel Test'})
+        self.assertEqual(test['MarcelShareExtension'], {'en': 'Ask Marcel Test', 'nl': 'Vraag Marcel Test'})
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                ours = {names[language] for names in family.values()}
+                theirs = {names[language] for names in test.values()}
+                self.assertEqual(ours & theirs, set())
+
     def test_release_builds_are_given_the_same_names(self):
         for test in (False, True):
             debug, release = edition(test, 0), edition(test, 1)
@@ -157,6 +209,7 @@ class WhatOnlyMarcelTestShows(unittest.TestCase):
     def test_the_familys_app_is_built_without_it(self):
         family, test = edition(False)['Marcel'], edition(True)['Marcel']
         self.assertIn('*TestOnly*', family['EXCLUDED_SOURCE_FILE_NAMES'].split())
+        self.assertIn('*/TestOnly/*', family['EXCLUDED_SOURCE_FILE_NAMES'].split())
         self.assertNotIn('TestOnly', test['EXCLUDED_SOURCE_FILE_NAMES'])
         self.assertIn('MARCEL_TEST', test['SWIFT_ACTIVE_COMPILATION_CONDITIONS'].split())
         self.assertNotIn('MARCEL_TEST', family['SWIFT_ACTIVE_COMPILATION_CONDITIONS'])

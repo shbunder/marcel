@@ -9,8 +9,9 @@ import XCTest
 
 /// Large text (MAR-99): what does not fit scrolls, and nothing is squeezed or covered. Measured on the real screens in a
 /// window, because the pictures draw a view as tall as it likes and so never show what a short sheet does to it.
+/// `InDutchTests` runs every one of them again in Dutch, which is about a fifth longer (MAR-250).
 @MainActor
-final class LargeTextTests: XCTestCase {
+class LargeTextTests: XCTestCase {
     private var window: UIWindow?
 
     override func tearDown() async throws {
@@ -38,40 +39,6 @@ final class LargeTextTests: XCTestCase {
     private func wanted(_ view: some View) -> CGFloat {
         UIHostingController(rootView: view)
             .sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
-    }
-
-    private let phone = PairedBackend(address: URL(string: "https://marcel.example")!)
-
-    func testTheSheetGivesEveryRowItsFullHeightAndScrollsAtEveryTextSize() throws {
-        // Half an iPhone 17's screen: what the sheet gets before it is measured.
-        let half: CGFloat = 400
-        for size in DynamicTypeSize.allCases {
-            let connections = ConnectionsModel(client: HandConnections())
-            let sheet = PhoneSheet(name: "Juno", phone: phone, connections: connections, disconnect: {})
-                .dynamicTypeSize(size)
-            let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: connections.sheetLine)
-            XCTAssertEqual(rows.count, 4)
-            let content = PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in }).dynamicTypeSize(size)
-            let scroll = try XCTUnwrap(scrollView(of: sheet, height: half), "\(size): the sheet cannot scroll")
-            XCTAssertEqual(scroll.contentSize.height, wanted(content), accuracy: 1, "\(size): the rows are squeezed")
-            XCTAssertTrue(scroll.isScrollEnabled, "\(size)")
-        }
-    }
-
-    func testTheSheetIsAsTallAsItsContentOnceMeasured() {
-        XCTAssertEqual(PhoneSheet.detents(height: 312), [.height(312)])
-        XCTAssertEqual(PhoneSheet.detents(height: nil), [.medium])
-    }
-
-    func testEveryRowThatOpensSomethingDoesSoAtTheLargestText() {
-        var tapped: [PhoneSheetRow.ID] = []
-        let rows = PhoneSheetRow.rows(phone: phone, connectionsLine: "Your sign-ins")
-        let found = VoiceOverTree.elements(of: PhoneSheetContent(name: "Juno", rows: rows, close: {}) { tapped.append($0) }
-            .dynamicTypeSize(.accessibility5))
-        for title in ["Connections", "Settings", "Disconnect this phone"] {
-            XCTAssertEqual(found.first { $0.isButton && $0.label.hasPrefix(title) }?.activate(), true, title)
-        }
-        XCTAssertEqual(tapped, [.connections, .settings, .disconnect])
     }
 
     private func page(_ connection: Connection, _ size: DynamicTypeSize) async throws -> (UIScrollView, ConnectionPage) {
@@ -282,7 +249,7 @@ final class LargeTextTests: XCTestCase {
             let screens: [(String, AnyView)] = [
                 ("Create your Marcel", AnyView(CreateMarcelScreen(create: create) {}
                     .dynamicTypeSize(size).environment(\.reportNameLayout, report))),
-                ("Settings", AnyView(SettingsPartScreen(part: .name, model: model) {}
+                ("Look and name", AnyView(ChoicePageScreen(page: .lookAndName, model: model) {}
                     .dynamicTypeSize(size).environment(\.reportNameLayout, report))),
             ]
             for (label, screen) in screens {

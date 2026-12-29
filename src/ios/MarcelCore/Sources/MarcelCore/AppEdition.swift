@@ -31,9 +31,12 @@ public struct AppEdition: Equatable, Sendable {
             guard let value = info?[key] as? String, !value.isEmpty, !value.contains("$(") else { return otherwise }
             return value
         }
-        self.init(appGroup: name("MarcelAppGroup", Self.family.appGroup),
-                  keychainService: name("MarcelKeychainService", Self.family.keychainService),
-                  urlScheme: name("MarcelURLScheme", Self.family.urlScheme))
+        let group = "MarcelAppGroup" // not shown: an Info.plist key
+        let keychain = "MarcelKeychainService" // not shown: an Info.plist key
+        let scheme = "MarcelURLScheme" // not shown: an Info.plist key
+        self.init(appGroup: name(group, Self.family.appGroup),
+                  keychainService: name(keychain, Self.family.keychainService),
+                  urlScheme: name(scheme, Self.family.urlScheme))
     }
 
     /// A link that opens this Marcel, and never the other: `<scheme>://<place>`.

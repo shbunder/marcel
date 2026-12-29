@@ -263,6 +263,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				nl,
 				Base,
 			);
 			mainGroup = 4DA400000000000000000001;
@@ -356,7 +357,8 @@
 				MARCEL_APP_GROUP = group.com.shbunder.marcel;
 				MARCEL_BUNDLE_ID = com.shbunder.marcel;
 				MARCEL_DISPLAY_NAME = Marcel;
-				MARCEL_EXCLUDED_FILES = "TestIcon* *TestOnly*";
+				MARCEL_EXCLUDED_FILES = "TestIcon* *TestOnly* */TestOnly/*";
+				EXCLUDED_SOURCE_FILE_NAMES = "$(MARCEL_EXCLUDED_FILES)";
 				MARCEL_ICON = AppIcon;
 				MARCEL_KEYCHAIN_SERVICE = com.shbunder.marcel.app-token;
 				MARCEL_SHARE_NAME = "Ask Marcel";
@@ -390,7 +392,8 @@
 				MARCEL_APP_GROUP = group.com.shbunder.marcel;
 				MARCEL_BUNDLE_ID = com.shbunder.marcel;
 				MARCEL_DISPLAY_NAME = Marcel;
-				MARCEL_EXCLUDED_FILES = "TestIcon* *TestOnly*";
+				MARCEL_EXCLUDED_FILES = "TestIcon* *TestOnly* */TestOnly/*";
+				EXCLUDED_SOURCE_FILE_NAMES = "$(MARCEL_EXCLUDED_FILES)";
 				MARCEL_ICON = AppIcon;
 				MARCEL_KEYCHAIN_SERVICE = com.shbunder.marcel.app-token;
 				MARCEL_SHARE_NAME = "Ask Marcel";
@@ -438,7 +441,6 @@
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MARCEL_BUNDLE_ID)";
 				CODE_SIGN_ENTITLEMENTS = "$(MARCEL_APP_ENTITLEMENTS)";
-				EXCLUDED_SOURCE_FILE_NAMES = "$(MARCEL_EXCLUDED_FILES)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -475,7 +477,6 @@
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MARCEL_BUNDLE_ID)";
 				CODE_SIGN_ENTITLEMENTS = "$(MARCEL_APP_ENTITLEMENTS)";
-				EXCLUDED_SOURCE_FILE_NAMES = "$(MARCEL_EXCLUDED_FILES)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

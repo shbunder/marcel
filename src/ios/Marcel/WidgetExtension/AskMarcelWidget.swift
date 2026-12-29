@@ -15,7 +15,7 @@ struct MarcelWidgets: WidgetBundle {
 }
 
 struct AskMarcelWidget: Widget {
-    static let kind = "AskMarcel"
+    static let kind = "AskMarcel" // not shown: the widget's name in code
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: CardProvider()) { entry in

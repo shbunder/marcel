@@ -30,15 +30,17 @@ public struct EntryListPage: Equatable, Sendable {
         let many = list.label.lowercased()
         title = list.label
         subtitle = list.help
-        groupLabel = "My \(many)"
+        groupLabel = String(localized: "My \(many)", bundle: .module)
         rows = list.entries.map { Row(id: $0.id, name: $0.name, detail: Self.shown($0, in: list)) }
-        emptySentence = "No \(many) yet. Add one with its \(list.value.label.lowercased())."
-        addTitle = "Add \(Self.one(list.label))"
+        emptySentence = String(localized: "No \(many) yet. Add one with its \(list.value.label.lowercased()).",
+                               bundle: .module)
+        // "Add a calendar": the article and the singular are English, so the Dutch leaves the noun out ("Toevoegen").
+        addTitle = String(localized: "Add \(Self.one(list.label))", bundle: .module)
     }
 
     /// An entry's value as the list shows it: shortened, or "Kept locked" when it never comes back.
     static func shown(_ entry: Connection.EntryList.Entry, in list: Connection.EntryList) -> String {
-        guard !list.value.secret, let value = entry.value else { return "Kept locked" }
+        guard !list.value.secret, let value = entry.value else { return String(localized: "Kept locked", bundle: .module) }
         return short(value)
     }
 
@@ -52,10 +54,11 @@ public struct EntryListPage: Equatable, Sendable {
         return bare + path
     }
 
-    /// "a calendar" for "Calendars": one of a list's entries, with its article.
+    /// "a calendar" for "Calendars": one of a list's entries, with its article. English only: the Dutch sentences it
+    /// goes into leave it out.
     static func one(_ label: String) -> String {
         let word = singular(label.lowercased())
-        return ("aeiou".contains(word.first ?? "x") ? "an " : "a ") + word
+        return ("aeiou".contains(word.first ?? "x") ? "an " : "a ") + word // not shown: in Dutch, see above
     }
 
     private static func singular(_ word: String) -> String {
@@ -108,25 +111,30 @@ public final class EntryEditor {
 
     public var isAdding: Bool { entry == nil }
     /// The entry's name, or "Add a calendar".
-    public var title: String { entry?.name ?? "Add \(EntryListPage.one(list.label))" }
-    public let nameLabel = "Name"
-    public let nameExample = "Work"
+    public var title: String { entry?.name ?? String(localized: "Add \(EntryListPage.one(list.label))", bundle: .module) }
+    public var nameLabel: String { String(localized: "Name", bundle: .module) }
+    public var nameExample: String { String(localized: "Work", bundle: .module) }
     public var valueLabel: String { list.value.label }
     public var valueHelp: String { list.value.help }
     public var valueExample: String? { list.value.example }
     /// An entry's link, as it is shown on its own screen: whole, or "Kept locked".
     public var valueShown: String {
         guard let entry else { return "" }
-        guard !list.value.secret, let value = entry.value else { return "Kept locked" }
+        guard !list.value.secret, let value = entry.value else { return String(localized: "Kept locked", bundle: .module) }
         return value
     }
     public var valueNote: String {
-        "To change the \(list.value.label.lowercased()), remove it and add it again."
+        String(localized: "To change the \(list.value.label.lowercased()), remove it and add it again.", bundle: .module)
     }
 
-    public var buttonTitle: String { isAdding ? "Add" : "Save the name" }
-    public var removeTitle: String { "Remove this \(Self.word(list.label))" }
-    public var removeQuestion: String { "Remove \(entry?.name ?? "")? \(assistant) stops reading it." }
+    public var buttonTitle: String {
+        isAdding ? String(localized: "Add", bundle: .module) : String(localized: "Save the name", bundle: .module)
+    }
+    /// "Remove this calendar": in Dutch without the English noun ("Verwijderen").
+    public var removeTitle: String { String(localized: "Remove this \(Self.word(list.label))", bundle: .module) }
+    public var removeQuestion: String {
+        String(localized: "Remove \(entry?.name ?? "")? \(assistant) stops reading it.", bundle: .module)
+    }
 
     public var isSending: Bool { phase == .sending }
     /// The removal is on its way, not a name.

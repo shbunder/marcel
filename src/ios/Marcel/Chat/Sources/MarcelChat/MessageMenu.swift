@@ -32,8 +32,8 @@ struct MessageMenu: ViewModifier {
         if let text, !text.isEmpty {
             content
                 .contextMenu {
-                    Button("Copy") { MessageCopy.copy(text) }
-                    Button("Share") { sharing = true }
+                    Button(String(localized: "Copy", bundle: .module)) { MessageCopy.copy(text) }
+                    Button(String(localized: "Share", bundle: .module)) { sharing = true }
                 }
                 .shareSheet(isPresented: $sharing, text: text)
         } else {
@@ -51,8 +51,8 @@ struct MessageActions: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if let text, !text.isEmpty {
             content
-                .accessibilityAction(named: "Copy") { MessageCopy.copy(text) }
-                .accessibilityAction(named: "Share", share)
+                .accessibilityAction(named: Text("Copy", bundle: .module)) { MessageCopy.copy(text) }
+                .accessibilityAction(named: Text("Share", bundle: .module), share)
         } else {
             content
         }

@@ -17,12 +17,15 @@ public struct WelcomeView: View {
     private let note: String?
 
     /// After disconnecting from a home server that could not be reached (MAR-261).
-    public static let serverNotTold = "This phone is disconnected, but Marcel's server could not be told. "
-        + "Ask the person who runs Marcel at home to cut this phone off."
+    public static var serverNotTold: String {
+        String(localized: "This phone is disconnected, but Marcel's server could not be told. Ask the person who runs Marcel at home to cut this phone off.",
+               bundle: .module)
+    }
 
     /// After Marcel's server refused this phone's sign-in (MAR-205). The same words as the conversation's.
-    public static let noLongerConnected =
-        "This phone is no longer connected to Marcel. Ask for a new link to connect it again."
+    public static var noLongerConnected: String {
+        String(localized: "This phone is no longer connected to Marcel. Ask for a new link to connect it again.", bundle: .module)
+    }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
@@ -44,7 +47,7 @@ public struct WelcomeView: View {
         Scrolling(still: still) {
             VStack(spacing: PixelMetrics.steps(5)) {
                 WelcomeAvatar(still: still)
-                WelcomeTitle(text: "Welcome to Marcel")
+                WelcomeTitle(text: String(localized: "Welcome to Marcel", bundle: .module))
                 Text(line)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
@@ -66,7 +69,7 @@ public struct WelcomeView: View {
                 }
                 if flow.step != .choose {
                     // Quiet grey words: going back should not compete with the step itself.
-                    Button("Back") { flow.back() }
+                    Button(String(localized: "Back", bundle: .module)) { flow.back() }
                         .font(.subheadline)
                         .foregroundStyle(Neutral.quiet(scheme).color)
                         .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
@@ -85,9 +88,10 @@ public struct WelcomeView: View {
 
     private var line: String {
         switch flow.step {
-        case .choose: "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home."
-        case .scan: "Point the camera at the code."
-        case .paste: "Paste the link you were sent."
+        case .choose:
+            String(localized: "Where is your family's Marcel? Scan the code or paste the link you got from the person who runs it at home.", bundle: .module)
+        case .scan: String(localized: "Point the camera at the code.", bundle: .module)
+        case .paste: String(localized: "Paste the link you were sent.", bundle: .module)
         }
     }
 
@@ -95,13 +99,13 @@ public struct WelcomeView: View {
         switch flow.step {
         case .choose:
             VStack(spacing: PixelMetrics.steps(3)) {
-                WelcomeButton(title: "Scan the code", fills: true, enabled: true) { flow.scan() }
+                WelcomeButton(title: String(localized: "Scan the code", bundle: .module), fills: true, enabled: true) { flow.scan() }
                 WelcomePasteButton(still: still, enabled: !flow.working) { copied in
                     Task { await flow.paste(copied) }
                 }
                 // Quiet grey words, as "Back": for a link that cannot be copied, or nothing is copied yet (iOS greys
                 // "Paste" out then).
-                Button("Type the link") { flow.type() }
+                Button(String(localized: "Type the link", bundle: .module)) { flow.type() }
                     .font(.subheadline)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
@@ -121,10 +125,11 @@ public struct WelcomeView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Neutral.quiet(scheme).color, style: StrokeStyle(lineWidth: 1, dash: [6, 4])))
-            .accessibilityLabel("Camera, looking for the code")
+            .accessibilityLabel(String(localized: "Camera, looking for the code", bundle: .module))
         case .paste:
             VStack(spacing: PixelMetrics.steps(3)) {
-                WelcomeField(name: "Link to your family's Marcel", placeholder: "https://…/pair#…", text: $flow.pasted,
+                WelcomeField(name: String(localized: "Link to your family's Marcel", bundle: .module),
+                             placeholder: "https://…/pair#…", text: $flow.pasted,
                              still: still) {
                     Task { await flow.connect() }
                 }
@@ -151,13 +156,13 @@ public struct LockView: View {
         VStack(spacing: PixelMetrics.steps(5)) {
             Spacer()
             WelcomeAvatar(still: still)
-            WelcomeTitle(text: "Marcel is locked")
+            WelcomeTitle(text: String(localized: "Marcel is locked", bundle: .module))
             if let problem = lock.problem {
                 Text(problem)
                     .font(.subheadline)
                     .foregroundStyle(Neutral.text(scheme).color)
             }
-            WelcomeButton(title: "Unlock", enabled: true) { Task { await lock.unlock() } }
+            WelcomeButton(title: String(localized: "Unlock", bundle: .module), enabled: true) { Task { await lock.unlock() } }
                 .frame(maxWidth: 240)
             Spacer()
         }
@@ -263,7 +268,7 @@ struct WelcomePasteButton: View {
         Group {
             if still {
                 // A filled system button, as the paste button is: the same room around its words and white words.
-                Button {} label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                Button {} label: { Label { Text("Paste", bundle: .module) } icon: { Image(systemName: "doc.on.clipboard") } }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .tint(look.button.color)

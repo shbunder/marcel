@@ -93,6 +93,7 @@ public struct BackendAssistant: AssistantClient {
         do { token = try tokens.appToken() } catch { throw AssistantError.outOfReach }
         guard let token else { throw AssistantError.signedOut }
         var request = URLRequest(url: address.appending(path: path), timeoutInterval: Self.wait)
+        request.sayLanguage()
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {

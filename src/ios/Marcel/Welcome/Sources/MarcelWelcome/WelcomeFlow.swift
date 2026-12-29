@@ -32,7 +32,7 @@ public final class WelcomeFlow {
     public func type() { go(.paste) }
     public func back() { go(.choose) }
 
-    public var buttonTitle: String { working ? "Connecting…" : "Connect" }
+    public var buttonTitle: String { working ? String(localized: "Connecting…", bundle: .module) : String(localized: "Connect", bundle: .module) }
     public var canConnect: Bool { !working && !Self.trimmed(pasted).isEmpty }
 
     /// "Connect": pairs with the pasted link.
@@ -46,7 +46,7 @@ public final class WelcomeFlow {
         guard let text = words.first(where: Self.isALink) ?? copied.map(Self.trimmed).first(where: { !$0.isEmpty })
         else {
             go(.paste)
-            problem = "Nothing is copied. Copy the link you were sent, then tap Paste."
+            problem = String(localized: "Nothing is copied. Copy the link you were sent, then tap Paste.", bundle: .module)
             return
         }
         await submit(text)

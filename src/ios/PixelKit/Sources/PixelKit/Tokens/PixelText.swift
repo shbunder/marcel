@@ -133,7 +133,7 @@ public enum PixelGlyphFallback {
 
         guard var result = segments.first else { return Text(verbatim: "") }
         for next in segments.dropFirst() {
-            result = Text("\(result)\(next)")
+            result = Text("\(result)\(next)", bundle: .module)
         }
         return result
     }

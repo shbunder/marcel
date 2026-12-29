@@ -39,6 +39,7 @@ from marcel_agent.family import FamilyFile, Member
 from marcel_agent.files import write_whole
 from marcel_agent.push import Push
 from marcel_agent.turns import Turns
+from marcel_agent.words import Said
 
 _log = logging.getLogger('marcel_agent')
 
@@ -160,10 +161,19 @@ class _Note(BaseModel):
 
 
 class _Notice(BaseModel):
-    """What an owner's phone still has to be told."""
+    """What an owner's phone still has to be told: `body` in English, `dutch` in Dutch (MAR-250). A notice kept
+    before there was Dutch has none, and is told in English."""
 
     owner: str
     body: str
+    dutch: str | None = None
+
+    @classmethod
+    def of(cls, owner: str, said: Said) -> '_Notice':
+        return cls(owner=owner, body=said.en, dutch=said.nl)
+
+    def said(self) -> Said:
+        return Said(self.body, self.dutch or self.body)
 
 
 class _Kept(BaseModel):
@@ -208,7 +218,7 @@ class TaskWatch:
             await self._add_notes(kept, owner)
         for notice in list(kept.notices):
             # A notice Apple did not take stays kept, and is tried again at the next look.
-            if await self.push.answered(owners[notice.owner], body=notice.body):
+            if await self.push.answered(owners[notice.owner], body=notice.said()):
                 kept.notices.remove(notice)
                 self._write(kept)
 
@@ -247,18 +257,18 @@ class TaskWatch:
         if silence.told or service not in self._silent or now - silence.since < DOWN_FOR:
             return
         silence.told = True
-        body = f'The connection service {service} has not answered for an hour.'
-        _log.warning(body)
-        kept.notices += [_Notice(owner=owner, body=body) for owner in owners]
+        said = _SILENT.format(service=service)
+        _log.warning(said.en)
+        kept.notices += [_Notice.of(owner, said) for owner in owners]
 
     def _answered(self, kept: _Kept, service: str, owners: Collection[str]) -> None:
         """Forget that the service was silent: a next silence counts its own hour."""
         silence = kept.silences.pop(service, None)
         if silence is None or not silence.told:
             return
-        body = f'The connection service {service} answers again.'
-        _log.info(body)
-        kept.notices += [_Notice(owner=owner, body=body) for owner in owners]
+        said = _ANSWERS_AGAIN.format(service=service)
+        _log.info(said.en)
+        kept.notices += [_Notice.of(owner, said) for owner in owners]
 
     def _log_unread(self, service: str, error: Exception) -> None:
         if service not in self._silent:
@@ -276,7 +286,7 @@ class TaskWatch:
         # A task that is gone is forgotten, and told anew if it comes back.
         kept.rows[service] = {}
         owners = [member.id for member in members.values() if member.role == 'owner']
-        bodies: dict[str, bool] = {}
+        bodies: dict[Said, bool] = {}
         for row in rows:
             seen = before.get(row.key) or _Seen(since=now)
             failing = _failing(row, seen, now)
@@ -284,11 +294,11 @@ class TaskWatch:
             if failing == seen.failing:
                 continue
             # A task that changed for several members at once is one notice.
-            bodies[_sentence(service, row, failing=failing, whom='a member')] = failing
+            bodies[_told(service, row, failing=failing)] = failing
             kept.notes += [_note(owner, service, row, failing=failing, members=members) for owner in owners]
-        for body, failing in bodies.items():
-            _log.log(logging.WARNING if failing else logging.INFO, body)
-            kept.notices += [_Notice(owner=owner, body=body) for owner in owners]
+        for said, failing in bodies.items():
+            _log.log(logging.WARNING if failing else logging.INFO, said.en)
+            kept.notices += [_Notice.of(owner, said) for owner in owners]
 
     async def _add_notes(self, kept: _Kept, owner: str) -> None:
         """Adds what waits for this owner after everything already in their conversation, so its prompt cache
@@ -337,6 +347,23 @@ def _sentence(service: str, row: _Row, *, failing: bool, whom: str | None) -> st
     """`whom`: how the member is called, for a task that runs for each member."""
     does = 'keeps failing' if failing else 'works again'
     return f'The background task {row.task} of {service} {does}{"" if row.member is None else f" for {whom}"}.'
+
+
+def _told(service: str, row: _Row, *, failing: bool) -> Said:
+    """What the owner's phone is told of a task that changed, in both languages (MAR-250)."""
+    english = _sentence(service, row, failing=failing, whom='a member')
+    does = 'blijft mislukken' if failing else 'werkt weer'
+    whom = '' if row.member is None else ' voor een gezinslid'
+    return Said(english, f'De achtergrondtaak {row.task} van {service} {does}{whom}.')
+
+
+_SILENT = Said(
+    'The connection service {service} has not answered for an hour.',
+    'De verbindingsdienst {service} antwoordt al een uur niet.',
+)
+_ANSWERS_AGAIN = Said(
+    'The connection service {service} answers again.', 'De verbindingsdienst {service} antwoordt weer.'
+)
 
 
 def _note(owner: str, service: str, row: _Row, *, failing: bool, members: dict[str, Member]) -> _Note:

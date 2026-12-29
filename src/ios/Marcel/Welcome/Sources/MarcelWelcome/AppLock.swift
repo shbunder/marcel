@@ -13,7 +13,7 @@ public final class AppLock {
     public private(set) var locked: Bool
     /// Why the last unlock did not work, in plain words.
     public private(set) var problem: String?
-    /// On by default; a setting will turn it off. Kept between launches.
+    /// On by default; the switch "Face ID" on "This phone" turns it off. Kept between launches.
     public var enabled: Bool {
         didSet {
             defaults.set(enabled, forKey: Self.enabledKey)
@@ -70,11 +70,11 @@ public final class AppLock {
     /// Asks for Face ID or the passcode.
     public func unlock() async {
         guard locked else { return }
-        if await authenticator.authenticate(reason: "Open Marcel") {
+        if await authenticator.authenticate(reason: String(localized: "Open Marcel", bundle: .module)) {
             locked = false
             problem = nil
         } else {
-            problem = "Not unlocked. Try again."
+            problem = String(localized: "Not unlocked. Try again.", bundle: .module)
         }
     }
 }

@@ -1,0 +1,374 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ is out of reach. Check that this phone is online, then try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is onbereikbaar. Kijk of deze telefoon online is en probeer het opnieuw."
+          }
+        }
+      }
+    },
+    "%@ was still answering an earlier message, so this one was not sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ was nog bezig met een vorig bericht, dus dit is niet verstuurd."
+          }
+        }
+      }
+    },
+    "%lld min": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min"
+          }
+        }
+      }
+    },
+    "%lld min %lld s": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$lld min %2$lld s"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min %lld s"
+          }
+        }
+      }
+    },
+    "%lld s": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld s"
+          }
+        }
+      }
+    },
+    "%lld steps": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld step"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld steps"
+                }
+              }
+            }
+          }
+        },
+        "nl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld stap"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld stappen"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A message can carry at most 5 photos or files. Send the rest in another one.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een bericht kan hoogstens 5 foto's of bestanden meenemen. Stuur de rest in een ander bericht."
+          }
+        }
+      }
+    },
+    "Marcel could not be reached. Check that this phone is online, then try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel is niet bereikbaar. Kijk of deze telefoon online is en probeer het opnieuw."
+          }
+        }
+      }
+    },
+    "Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel neemt foto's (JPEG, PNG, GIF of WebP) en pdf-bestanden aan. Dit is een ander soort bestand, dus het is niet verstuurd."
+          }
+        }
+      }
+    },
+    "Marcel wants to do something.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel wil iets doen."
+          }
+        }
+      }
+    },
+    "Marcel was waiting for an answer from your phone.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel wachtte op een antwoord van je telefoon."
+          }
+        }
+      }
+    },
+    "Marcel's server could not pair this phone (error %@). Try again later.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De server van Marcel kon deze telefoon niet koppelen (fout %@). Probeer het later opnieuw."
+          }
+        }
+      }
+    },
+    "Marcel's server could not take this (error %@).": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De server van Marcel kon dit niet aannemen (fout %@)."
+          }
+        }
+      }
+    },
+    "PDF document": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pdf-document"
+          }
+        }
+      }
+    },
+    "Photo": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foto"
+          }
+        }
+      }
+    },
+    "That is not a Marcel pairing link. A link looks like https://…/pair#… and comes from the person who runs Marcel at home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dat is geen koppellink van Marcel. Een link ziet eruit als https://…/pair#… en komt van wie Marcel thuis beheert."
+          }
+        }
+      }
+    },
+    "The connection broke and %@'s answer was lost.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De verbinding viel weg en het antwoord van %@ ging verloren."
+          }
+        }
+      }
+    },
+    "The phone's Keychain refused to keep the sign-in (error %@). Restart the app and pair again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De sleutelhanger van de telefoon wilde de aanmelding niet bewaren (fout %@). Start de app opnieuw en koppel nog eens."
+          }
+        }
+      }
+    },
+    "This file is larger than 5 MB, so Marcel cannot take it. Send a smaller one.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit bestand is groter dan 5 MB, dus Marcel kan het niet aannemen. Stuur een kleiner bestand."
+          }
+        }
+      }
+    },
+    "This link no longer works. Ask for a new one.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze link werkt niet meer. Vraag een nieuwe."
+          }
+        }
+      }
+    },
+    "This link starts with http://, which is not safe. Ask the person who runs Marcel at home for a link that starts with https://.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze link begint met http://, en dat is niet veilig. Vraag wie Marcel thuis beheert om een link die met https:// begint."
+          }
+        }
+      }
+    },
+    "This message did not reach %@.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit bericht is niet bij %@ aangekomen."
+          }
+        }
+      }
+    },
+    "This message had already reached %@.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit bericht was al bij %@ aangekomen."
+          }
+        }
+      }
+    },
+    "This phone could not read its sign-in just now. It tries again by itself.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon kon zijn aanmelding net niet lezen. Hij probeert het vanzelf opnieuw."
+          }
+        }
+      }
+    },
+    "This phone is no longer connected to Marcel. Ask for a new link to connect it again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze telefoon is niet meer met Marcel verbonden. Vraag een nieuwe link om hem opnieuw te verbinden."
+          }
+        }
+      }
+    },
+    "Value": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waarde"
+          }
+        }
+      }
+    },
+    "Worked %@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Worked %1$@ · %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klaar na %@ · %@"
+          }
+        }
+      }
+    },
+    "Worked · %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klaar · %@"
+          }
+        }
+      }
+    },
+    "Working · %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezig · %@"
+          }
+        }
+      }
+    },
+    "Working · %@ · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Working · %1$@ · %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezig · %@ · %@"
+          }
+        }
+      }
+    },
+    "You stopped this reply.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je stopte dit antwoord."
+          }
+        }
+      }
+    },
+    "Your family's Marcel at home is out of reach. Try again in a moment.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De Marcel van je gezin thuis is onbereikbaar. Probeer het zo meteen opnieuw."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

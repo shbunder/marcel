@@ -4,6 +4,7 @@ The model is scripted: it calls the memory tools the test names, one per step, a
 with every tool result it got in that turn, as in test_files.py.
 """
 
+import ast
 import os
 from collections.abc import Generator
 from pathlib import Path
@@ -18,6 +19,7 @@ from pydantic_ai_harness.memory import MemoryStore, SqliteMemoryStore
 from marcel_agent.agent import MarcelAgent, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.files import STAGED, MemoryFolder, memory_store
+from marcel_agent.replaced_notes import WRITE_BACK
 from tests.unit.test_files import ANN, BEN, Call, _next, run
 
 pytestmark = pytest.mark.anyio
@@ -98,6 +100,95 @@ async def test_a_note_is_replaced_whole_and_nothing_is_left_beside_it(
 
     assert (members / 'ann' / 'memory' / 'MEMORY.md').read_text() == 'Ann likes coffee.\n'
     assert _files(members) == ['.memory-operations.json', 'ann/memory/MEMORY.md']
+
+
+def replace_text(old: str, new: str) -> Call:
+    return ('write_memory', {'content': new, 'old_text': old})
+
+
+async def test_a_note_written_over_with_another_fact_is_shown_to_marcel_who_can_write_it_back(members: Path) -> None:
+    """MAR-350: Marcel replaced a whole note by a fact on something else, and the answer said only "updated"."""
+    agent = marcel(members)
+    note = members / 'ann' / 'memory' / 'MEMORY.md'
+    await run(agent, ANN, remember('- The shed key hangs in the hall.'))
+
+    told = await run(agent, ANN, replace_text('- The shed key hangs in the hall.', '- The shed is painted on 3 May.'))
+
+    assert note.read_text() == '- The shed is painted on 3 May.\n'
+    answer = ast.literal_eval(told)
+    assert answer['status'] == 'updated'
+    assert answer['taken_out'] == '- The shed key hangs in the hall.'
+    assert answer['check'] == WRITE_BACK
+
+    await run(agent, ANN, remember(answer['taken_out']))
+
+    assert note.read_text() == '- The shed is painted on 3 May.\n- The shed key hangs in the hall.\n'
+
+
+async def test_a_correction_still_replaces_the_old_fact(members: Path) -> None:
+    agent = marcel(members)
+    await run(agent, ANN, remember('- The shed is painted on 3 May.'), remember('- Ann likes tea.'))
+
+    told = await run(agent, ANN, replace_text('painted on 3 May', 'painted on 10 May'))
+
+    assert (members / 'ann' / 'memory' / 'MEMORY.md').read_text() == (
+        '- The shed is painted on 10 May.\n- Ann likes tea.\n'
+    )
+    assert ast.literal_eval(told)['taken_out'] == 'painted on 3 May'
+
+
+@pytest.mark.parametrize('nothing', ['', ' \n'])
+async def test_a_fact_the_member_wants_gone_is_removed_and_marcel_is_not_asked_to_write_it_back(
+    members: Path, nothing: str
+) -> None:
+    agent = marcel(members)
+    await run(agent, ANN, remember('- Ann likes tea.'), remember('- The shed is green.'))
+
+    told = await run(agent, ANN, replace_text('- Ann likes tea.\n', nothing))
+
+    assert (members / 'ann' / 'memory' / 'MEMORY.md').read_text().lstrip() == '- The shed is green.\n'
+    assert set(ast.literal_eval(told)) == {'file', 'version', 'replayed', 'status'}
+
+
+async def test_marcel_is_never_told_to_write_back_the_part_of_a_note_the_member_wants_gone(members: Path) -> None:
+    """The part that stays is written as new text, so this answer shows the forgotten part: it must say to leave it."""
+    agent = marcel(members)
+    await run(agent, ANN, remember('- Ann likes tea. The shed is green.'))
+
+    told = await run(agent, ANN, replace_text('- Ann likes tea. The shed is green.', '- The shed is green.'))
+
+    assert (members / 'ann' / 'memory' / 'MEMORY.md').read_text() == '- The shed is green.\n'
+    assert 'Never add back what the member asked you to forget' in ast.literal_eval(told)['check']
+
+
+@pytest.mark.parametrize(
+    'call',
+    [
+        remember('- The shed is green.'),
+        # The old text stands whole in the new: nothing went away.
+        replace_text('- Ann likes tea.\n', '- Ann likes tea.\n- The shed is green.\n'),
+        replace_text('- Ann likes tea.\n', '- Ann likes tea. - The shed is green.\n'),
+    ],
+)
+async def test_a_write_that_takes_nothing_out_is_answered_as_before(members: Path, call: Call) -> None:
+    agent = marcel(members)
+    await run(agent, ANN, remember('- Ann likes tea.'))
+
+    told = await run(agent, ANN, call)
+
+    kept = (members / 'ann' / 'memory' / 'MEMORY.md').read_text()
+    assert kept.split() == ['-', 'Ann', 'likes', 'tea.', '-', 'The', 'shed', 'is', 'green.']
+    assert set(ast.literal_eval(told)) == {'file', 'version', 'replayed', 'status'}
+
+
+async def test_a_replacement_that_was_refused_says_nothing_was_taken_out(members: Path) -> None:
+    agent = marcel(members)
+    await run(agent, ANN, remember('- Ann likes tea.'))
+
+    told = await run(agent, ANN, replace_text('- Ann likes coffee.', '- The shed is green.'))
+
+    assert 'was not found' in told
+    assert 'taken_out' not in told
 
 
 async def test_a_note_marcel_forgets_is_gone_from_the_folder(members: Path) -> None:

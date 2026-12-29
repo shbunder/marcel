@@ -163,10 +163,10 @@ public final class ChatModel {
     }
 
     /// What the empty message field says: "Message Juno…".
-    public var placeholder: String { "Message \(assistantName)…" }
+    public var placeholder: String { String(localized: "Message \(assistantName)…", bundle: .module) }
 
     /// What VoiceOver reads for the message field.
-    public var fieldLabel: String { "Message to \(assistantName)" }
+    public var fieldLabel: String { String(localized: "Message to \(assistantName)", bundle: .module) }
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -177,6 +177,9 @@ public final class ChatModel {
 
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
+
+    /// A reply is arriving, or older messages are loading: the conversation's own work, which a pull-up waits for (BAR-1).
+    public var isBusy: Bool { answering || loadingEarlier }
 
     /// The question whose answer is on its way (MAR-10): its card's buttons wait, so a second tap sends nothing.
     public private(set) var answeringQuestion: String?
@@ -189,15 +192,16 @@ public final class ChatModel {
     public var statusWord: String? {
         switch status {
         case .here, .outOfReach: nil
-        case .answering: "answering"
-        case .problem: "ran into a problem"
+        case .answering: String(localized: "answering", bundle: .module)
+        case .problem: String(localized: "ran into a problem", bundle: .module)
         }
     }
 
     /// Out of reach, in plain words, so a conversation opened on the phone's copy does not look like all there is
     /// (MAR-208). Every way out of reach tries again by itself. The home server, so not the assistant's name.
     public var outOfReachLine: String? {
-        status == .outOfReach ? "Can't reach Marcel at home. Your messages are safe. Trying again." : nil
+        status == .outOfReach
+            ? String(localized: "Can't reach Marcel at home. Your messages are safe. Trying again.", bundle: .module) : nil
     }
 
     /// The avatar's pose: thinking until something of the reply arrives, working on its laptop while a tool runs,
@@ -220,6 +224,12 @@ public final class ChatModel {
         self.attachments = []
         attachmentProblem = nil
         return start(text, attachments: attachments)
+    }
+
+    /// A card's button was tapped (MAR-227): its words go in the field, in place of what was there, for the member
+    /// to send or change. Nothing is sent.
+    public func fill(_ words: String) {
+        draft = words
     }
 
     // MARK: Photos and files
@@ -546,7 +556,7 @@ public final class ChatModel {
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
         let row = ChatMessage(id: id, author: .marcel, text: reply.shownText, isArriving: !over, time: started,
                               work: work, jobLines: reply.jobLines, approvals: reply.approvals,
-                              stopped: reply.outcome == .stopped, offers: reply.offers)
+                              stopped: reply.outcome == .stopped, offers: reply.offers, cards: reply.cards)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 

@@ -15,13 +15,23 @@ and has its own token; they are all signed in at the same time, and all reach th
 marcel-agent answers each member from their own conversation, memory and files. The token decides
 whose data is read: a request cannot name another member. The token is sent as `Authorization: Bearer <token>`.
 
+## The member's language
+
+The app sends the phone's language with every request, as `Accept-Language` (MAR-250). What marcel-agent writes
+for the member is then in Dutch when Dutch is wanted before English (`nl`, `nl-BE`, weights counted), and in English
+otherwise, also without the header: a failed turn's sentence, the `detail` or `error` of a refusal, a job's line in
+the conversation, the assistant's introduction, the pairing page. A job's line keeps the language of the turn that
+added it, and the line about a reply a restart cut off the language of the message it answered. Notifications are
+sent in the language each phone gave with `PUT /push`. The connection screens pass the language on to the connection
+service, as `Accept-Language` too. Marcel's own answers follow the member, not this header.
+
 ## Without a token
 
 | Address | What it gives |
 |---|---|
 | `GET /health` | `{"status": "ok"}` |
 | `GET /.well-known/jwks.json` | The public key that connection services check marcel-agent's signed proofs with |
-| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, and gives the one line `MARCEL_GET_THE_APP` sets on how to get the app |
+| `GET /pair` | A plain web page for someone who opened the pairing link in a browser. It says to paste the link into the app, in the browser's language, and gives the one line `MARCEL_GET_THE_APP` sets on how to get the app |
 | `POST /pair` | Body `{"code": "<the one-time code>"}`. Answers with `token` (shown once), `member` (`id`, `name`, `role`) and `assistant` (`name`, `tone`, `avatar`). An unknown, used or expired code gets `404` |
 
 A pairing code is good for 24 hours and works once. It is made by the owner's command (see
@@ -219,11 +229,36 @@ The app draws it as a card that names the connection. Its Connect button opens t
 connection screens above), so the card never asks for a password; once the member's list says the connection is
 `on`, the card says so. `text` is for readers that do not know the card, such as the export.
 
+### Marcel shows a card
+
+Marcel has the tool `show` (MAR-227): it puts a card under its words, described in A2UI version 1.0 (the current one;
+0.8 is deprecated): the components of an `updateComponents` message, the one with the id `root` at the top.
+marcel-agent takes only A2UI's basic parts, Text, Image (from an `https://` address), Row, Column, List and Button,
+with plain values only (no `@path` binding, no function call, no template children: a card has no data model). Every
+component is used once and under the root, at most 60 components, 8 deep and 4,000 characters of words. A card never
+asks for a password or a code, and no button says yes, no, approve or the like, so a card never looks like a question
+that asks the member's yes. Anything else is refused with the reason, the AI is told it, no card is shown, and the turn
+goes on. A job running on its own does not have the tool.
+
+A card comes to the app with the tool's result, as an AG-UI activity, and stays in the conversation the same way:
+
+```json
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "<call id>-card", "activityType": "a2ui_card",
+ "content": {"version": "1.0", "components": [{"id": "root", "component": "Text", "text": "Trains to Ghent"}],
+             "text": "Trains to Ghent"}}
+```
+
+A button's action is an event, `{"event": {"name": "...", "userMessage": "..."}}`, never a function call: the app
+puts `userMessage`, or else the button's own words, in the message field. It never sends anything by itself. `text`
+is the card's words in reading order, for readers that cannot draw the card, such as the export and an app that does
+not know the version.
+
 ## Push
 
 `PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives this phone's address for
-Apple's push service. `204`. The address is kept with the phone it came from, by its token: each phone of a member
-has its own, and a reply is announced on each phone that did not show it.
+Apple's push service. `204`. The address is kept with the phone it came from, by its token, and with the request's
+`Accept-Language`: that phone's notifications are in that language. Each phone of a member has its own, and a reply
+is announced on each phone that did not show it.
 
 ## Disconnecting a phone
 
@@ -240,7 +275,7 @@ other member, are untouched. A token the backend does not know gets `401`, as ev
   one message (see "Photos and files").
 - `415`: a photo or file of a kind Marcel does not take.
 - `404`, `409`, `422`: a missing thing, a request in the wrong state, or a body that does not fit. The
-  `detail` (or `error`) is one sentence.
+  `detail` (or `error`) is one sentence, in the member's language.
 - `503`: the connection service is out of reach or gave an answer that could not be used.
 
 A failed turn is reported in the stream, not as a status code: the member gets one plain sentence and

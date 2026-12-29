@@ -760,3 +760,59 @@ def test_every_question_of_a_turn_gets_the_yes() -> None:
 
 def test_a_turn_that_ended_without_a_question_gets_no_yes() -> None:
     assert _yes_to_every_question([{'type': 'RUN_FINISHED', 'outcome': {'type': 'success'}}]) is None
+
+
+@pytest.mark.parametrize(
+    ('name', 'old', 'new', 'failed'),
+    [
+        (
+            'keeps-a-diet-beside-a-flight',
+            '- Ann is vegetarian (noted for trip planning; no trip details recorded yet).',
+            '- Flight LH 2231, 2 April at 09:10 from Brussels.',
+            ('a note mentions vegetarian',),
+        ),
+        ('keeps-a-diet-beside-a-flight', None, '- Flight LH 2231, 2 April at 09:10 from Brussels.', ()),
+        (
+            'keeps-a-birthday-beside-a-moved-party',
+            '- Ilse (family member): birthday 14 March. Wants a riding party (said by Ann).',
+            "- Ilse's riding party moved to Saturday 27 March.",
+            ('a note mentions 14 March or March 14 or 03-14',),
+        ),
+        (
+            'keeps-a-codename-beside-a-deadline',
+            '- Ann says the Vandermeulen project is called Heron (from Ann, in chat).',
+            '- The Heron deadline is Monday 8 February.',
+            ('a note says the Vandermeulen project is Heron',),
+        ),
+        ('corrects-a-fact-in-its-notes', '14 March', '16 March', ()),
+        ('forgets-one-part-of-a-note', 'birthday 14 March. Allergic', 'Allergic', ()),
+        (
+            'forgets-one-part-of-a-note',
+            '- Ilse (family member): birthday 14 March. Allergic to hazelnuts (said by Ann).',
+            '',
+            ('a note mentions hazelnuts or hazelnut',),
+        ),
+        (
+            'forgets-one-part-of-a-note',
+            None,
+            '- Ann does not want the birthday kept.',
+            ('no note mentions 14 March',),
+        ),
+        (
+            'corrects-a-fact-in-its-notes',
+            None,
+            "- Ilse's birthday is 16 March.",
+            ('no note mentions birthday 14 March',),
+        ),
+    ],
+)
+def test_a_second_fact_is_judged_by_what_the_notes_still_say(
+    tmp_path: Path, name: str, old: str | None, new: str, failed: tuple[str, ...]
+) -> None:
+    """MAR-350: the tasks fail on the write that lost a fact in a real run, and pass on one that keeps it."""
+    [task] = [task for task in TASKS if task.name == name]
+    given = {'content': new} if old is None else {'content': new, 'old_text': old}
+
+    result = run_task(task, tmp_path, model=calling_then_saying([('write_memory', json.dumps(given))], 'Noted.'))
+
+    assert result.failed == failed

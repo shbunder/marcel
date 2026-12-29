@@ -1,0 +1,426 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ is done": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is klaar"
+          }
+        }
+      }
+    },
+    "%@ is free": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is vrij"
+          }
+        }
+      }
+    },
+    "%@ is reading": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is aan het lezen"
+          }
+        }
+      }
+    },
+    "%@ is thinking": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ denkt na"
+          }
+        }
+      }
+    },
+    "%@ is working on %lld tasks": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ is working on %lld task"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ is working on %lld tasks"
+                }
+              }
+            }
+          }
+        },
+        "nl": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ werkt aan %lld taak"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ werkt aan %lld taken"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ is writing": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is aan het schrijven"
+          }
+        }
+      }
+    },
+    "%@ needs you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ heeft je nodig"
+          }
+        }
+      }
+    },
+    "%@ ran into a problem": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ liep tegen een probleem aan"
+          }
+        }
+      }
+    },
+    "A brown hedgehog with a scarf": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een bruine egel met een sjaal"
+          }
+        }
+      }
+    },
+    "A brown owl with a cream face in a woolly hat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een bruine uil met een crèmekleurig gezicht en een wollen muts"
+          }
+        }
+      }
+    },
+    "A dusky violet bat with a scarf": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een donkerpaarse vleermuis met een sjaal"
+          }
+        }
+      }
+    },
+    "A golden giraffe with chestnut patches and a bow": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een goudgele giraf met kastanjebruine vlekken en een strik"
+          }
+        }
+      }
+    },
+    "A golden lion with a bandana": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een goudgele leeuw met een bandana"
+          }
+        }
+      }
+    },
+    "A green crocodile with a bandana": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een groene krokodil met een bandana"
+          }
+        }
+      }
+    },
+    "A green frog with a scarf": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een groene kikker met een sjaal"
+          }
+        }
+      }
+    },
+    "A grey elephant in a woolly hat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een grijze olifant met een wollen muts"
+          }
+        }
+      }
+    },
+    "A grey raccoon with a bandit mask and a bandana": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een grijze wasbeer met een boevenmasker en een bandana"
+          }
+        }
+      }
+    },
+    "A grey rhino with a bandana": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een grijze neushoorn met een bandana"
+          }
+        }
+      }
+    },
+    "A grey-blue narwhal with a cream tusk and a bow on its head": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een grijsblauwe narwal met een crèmekleurige slagtand en een strik op zijn kop"
+          }
+        }
+      }
+    },
+    "A pale pink axolotl with deep pink gills and a flower": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een lichtroze axolotl met donkerroze kieuwen en een bloem"
+          }
+        }
+      }
+    },
+    "A white unicorn with a lilac and pink mane, a golden horn and a flower": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een witte eenhoorn met lila en roze manen, een gouden hoorn en een bloem"
+          }
+        }
+      }
+    },
+    "A yellow duck with an orange bill and a bow": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een gele eend met een oranje snavel en een strik"
+          }
+        }
+      }
+    },
+    "An orange tiger with a bow": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een oranje tijger met een strik"
+          }
+        }
+      }
+    },
+    "No avatar picked yet": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen avatar gekozen"
+          }
+        }
+      }
+    },
+    "axolotl": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "axolotl"
+          }
+        }
+      }
+    },
+    "bat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vleermuis"
+          }
+        }
+      }
+    },
+    "crocodile": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "krokodil"
+          }
+        }
+      }
+    },
+    "duck": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "eend"
+          }
+        }
+      }
+    },
+    "elephant": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "olifant"
+          }
+        }
+      }
+    },
+    "frog": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kikker"
+          }
+        }
+      }
+    },
+    "giraffe": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "giraf"
+          }
+        }
+      }
+    },
+    "hedgehog": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "egel"
+          }
+        }
+      }
+    },
+    "lion": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "leeuw"
+          }
+        }
+      }
+    },
+    "narwhal": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "narwal"
+          }
+        }
+      }
+    },
+    "owl": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uil"
+          }
+        }
+      }
+    },
+    "raccoon": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "wasbeer"
+          }
+        }
+      }
+    },
+    "rhino": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "neushoorn"
+          }
+        }
+      }
+    },
+    "tiger": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tijger"
+          }
+        }
+      }
+    },
+    "unicorn": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "eenhoorn"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

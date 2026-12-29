@@ -881,6 +881,34 @@ async def test_marcel_asks_for_its_notes_under_fixed_sections_that_keep_the_memb
     assert 'Leave out any note that earlier tool results were cleared' in text
 
 
+async def test_the_first_summary_and_its_updates_are_told_what_stays_in_the_notes() -> None:
+    """MAR-352: promises were dropped once their reminder was set, and facts once nobody repeated them."""
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    with agent.override(model=_answering(model)):
+        first = await agent.run('the new message', message_history=_exchanges(10, sent_last=270_000), deps=ANN)
+        later = [*first.all_messages(), *_exchanges(10, sent_last=270_000)]
+        await agent.run('another message', message_history=later, deps=ANN)
+
+    written, updated = (_texts(asked) for asked in model.summaries)
+    for text in (written, updated):
+        assert 'A promise, a reminder or an appointment stays, with its day and time, until that day is past.' in text
+        assert 'One that is set, saved or arranged is still to come, not finished.' in text
+        assert 'A lasting fact about a person or a project stays for good' in text
+        assert (
+            'A fact read in a mail, a document or another tool result stays while the member may still need it' in text
+        )
+        assert 'where it was read' in text
+        assert 'Name what it is about and who wrote it in full, never only what kind of thing it is' in text
+        assert 'what was read or said about the old one is not true of the new one' in text
+        assert 'never leave out any of these to save room' in text
+    # The library tells an update to remove stale details: what the new messages do not mention is not stale.
+    not_stale = 'A line is not stale because the messages above do not mention it or do not confirm it.'
+    assert not_stale in updated
+    assert updated.index('remove stale details') < updated.index(not_stale) < updated.index('<previous-summary>\n')
+    assert not_stale not in written
+
+
 def _day(moment: datetime) -> str:
     return f'{moment:%A} {moment.day} {moment:%B %Y}'
 

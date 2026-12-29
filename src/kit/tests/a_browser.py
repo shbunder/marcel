@@ -3,10 +3,19 @@ this computer that stands in for the internet. Nothing leaves the computer."""
 
 import asyncio
 import contextlib
+import dataclasses
+import datetime
+import ssl
 import subprocess
 import sys
+import tempfile
 from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
+from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from marcel_kit.browser import Browsers
 from marcel_kit.gate import Gate, Home
@@ -18,6 +27,9 @@ NAMES = {
     'other.test': SHOP,
     # A browser takes this name for a secure site.
     'shop.localhost': SHOP,
+    # Its certificate is another site's.
+    'wrong.test': SHOP,
+    'api.shop.test': SHOP,
     'router.test': '192.168.1.1',
     'us.test': HOME,
 }
@@ -25,7 +37,7 @@ NAMES = {
 
 _SERVES = """
 import os, signal, subprocess, sys
-subprocess.Popen([sys.executable, '-m', 'playwright', 'run-server', '--host', '127.0.0.1', '--port', '0'])
+subprocess.Popen([sys.executable, '-m', 'playwright', 'run-server', '--host', '127.0.0.1', '--port', '0', '--unsafe'])
 sys.stdin.read()
 os.killpg(0, signal.SIGKILL)
 """
@@ -45,8 +57,38 @@ def a_browser_server() -> Generator[str]:
         server.stdin.close()
 
 
+def certificates() -> tuple[ssl.SSLContext, ssl.SSLContext]:
+    """How the sites of these tests show who they are, and how a gate checks that. `wrong.test` is not among them."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, 'The web of these tests')])
+    now = datetime.datetime.now(datetime.UTC)
+    names = [x509.DNSName(site) for site in NAMES if site != 'wrong.test']
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName(names), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    ).public_bytes(serialization.Encoding.PEM)
+    private = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    shows = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with tempfile.NamedTemporaryFile() as file:
+        file.write(private + certificate)
+        file.flush()
+        shows.load_cert_chain(file.name)
+    return shows, ssl.create_default_context(cadata=certificate.decode())
+
+
 class Site:
-    """Every public address of these tests. `pages`: the HTML by path, or the address it leads on to (`-> …`).
+    """Every public address of these tests. `pages`: the HTML by path, or the address it leads on to (`-> …`;
+    `=> …` takes what was sent along).
     `{cookie}` in a page is what the visitor came with."""
 
     def __init__(self, pages: Mapping[str, str]) -> None:
@@ -62,6 +104,9 @@ class Site:
         self.over = asyncio.Event()
         """The test is over, so nothing waits any longer."""
         self.port = 0
+        self.secure_port = 0
+        self.more: dict[str, str] = {}
+        """A header a page comes with besides, by path."""
 
     async def answers(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
@@ -87,6 +132,10 @@ class Site:
         more = 'Set-Cookie: basket=full; Path=/'
         if page.startswith('-> '):
             kind, more, page = '302 Found', f'Location: {page[3:]}', ''
+        if page.startswith('=> '):
+            kind, more, page = '307 Temporary Redirect', f'Location: {page[3:]}', ''
+        if path in self.more:
+            more = self.more[path]
         body = page.encode()
         what = 'javascript' if path.endswith('.js') else 'html'
         return (
@@ -94,9 +143,9 @@ class Site:
             f'Content-Length: {len(body)}\r\nConnection: close\r\n\r\n'
         ).encode() + body
 
-    async def dial(self, address: str, _: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def dial(self, address: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         self.dialled.append(address)
-        return await asyncio.open_connection('127.0.0.1', self.port)
+        return await asyncio.open_connection('127.0.0.1', self.secure_port if port == 443 else self.port)
 
 
 async def _names(host: str) -> Sequence[str]:
@@ -107,27 +156,43 @@ async def _its_own_address() -> str:
     return HOME
 
 
+@dataclasses.dataclass(frozen=True)
+class Web:
+    """A web of pages, and a gate to it. `gate` and `orders`: as `Browsers` takes them."""
+
+    site: Site
+    gate: str
+    orders: str
+
+
 @contextlib.asynccontextmanager
-async def a_web(pages: Mapping[str, str]) -> AsyncGenerator[tuple[Site, str]]:
-    """A web of these pages, and the address of a gate to it."""
+async def a_web(pages: Mapping[str, str]) -> AsyncGenerator[Web]:
+    """A web of these pages, over http and https, and a gate to it."""
     site = Site(pages)
-    async with await asyncio.start_server(site.answers, '127.0.0.1', 0) as served:
+    shows, checks = certificates()
+    async with (
+        await asyncio.start_server(site.answers, '127.0.0.1', 0) as served,
+        await asyncio.start_server(site.answers, '127.0.0.1', 0, ssl=shows) as secure,
+    ):
         site.port = served.sockets[0].getsockname()[1]
-        gate = Gate(Home(ask=_its_own_address), look_up=_names, connect=site.dial)
-        async with await gate.serve('127.0.0.1', 0) as listening:
-            try:
-                yield site, f'http://127.0.0.1:{listening.sockets[0].getsockname()[1]}'
-            finally:
-                site.over.set()
+        site.secure_port = secure.sockets[0].getsockname()[1]
+        gate = Gate(Home(ask=_its_own_address), look_up=_names, connect=site.dial, checks=checks)
+        with tempfile.TemporaryDirectory() as folder:
+            orders = str(Path(folder) / 'orders')
+            async with await gate.serve(orders, '127.0.0.1'):
+                try:
+                    yield Web(site, 'http://127.0.0.1', orders)
+                finally:
+                    site.over.set()
 
 
 @contextlib.asynccontextmanager
 async def browsers_on(
     server: str, pages: Mapping[str, str], *, idle: float = 60
 ) -> AsyncGenerator[tuple[Site, Browsers]]:
-    async with a_web(pages) as (site, gate):
-        browsers = Browsers(server, gate, idle=idle)
+    async with a_web(pages) as web:
+        browsers = Browsers(server, web.gate, web.orders, idle=idle)
         try:
-            yield site, browsers
+            yield web.site, browsers
         finally:
             await browsers.close_all()

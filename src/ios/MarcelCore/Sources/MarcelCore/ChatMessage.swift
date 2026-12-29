@@ -25,12 +25,17 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var stopped: Bool
     /// The connections Marcel offered in this reply, each a card under its words (MAR-8).
     public var offers: [ConnectionOffer]
+    /// The cards Marcel showed in this reply, each under its words (MAR-227).
+    public var cards: [A2UICard]
     /// The photos and files the member sent with it (MAR-242). Empty for Marcel's messages.
     public var attachments: [Attachment]
+    /// The side chat this row was sent from, when it is an answer from a side chat (ADR-017). Nil for every other row.
+    public var fromSideChat: SideChatReference?
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
                 time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
-                stopped: Bool = false, offers: [ConnectionOffer] = [], attachments: [Attachment] = []) {
+                stopped: Bool = false, offers: [ConnectionOffer] = [], cards: [A2UICard] = [],
+                attachments: [Attachment] = [], fromSideChat: SideChatReference? = nil) {
         self.id = id
         self.author = author
         self.text = text
@@ -41,16 +46,18 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.approvals = approvals
         self.stopped = stopped
         self.offers = offers
+        self.cards = cards
         self.attachments = attachments
+        self.fromSideChat = fromSideChat
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, attachments
+        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, cards, attachments, fromSideChat
     }
 
     /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
     /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8). One kept
-    /// before photos and files could be sent has no `attachments` (MAR-242).
+    /// before photos and files could be sent has no `attachments` (MAR-242), and one kept before cards none (MAR-227).
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -62,12 +69,26 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         jobLines = try values.decode([String].self, forKey: .jobLines)
         approvals = try values.decodeIfPresent([Approval].self, forKey: .approvals) ?? []
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
-        offers = try values.decodeIfPresent([ConnectionOffer].self, forKey: .offers) ?? []
+        // An offer kept with an empty id or name, as an older version could read from the history, is not one.
+        offers = (try? values.decodeIfPresent([ConnectionOffer].self, forKey: .offers)) ?? []
+        cards = try values.decodeIfPresent([A2UICard].self, forKey: .cards) ?? []
         attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
+        fromSideChat = try values.decodeIfPresent(SideChatReference.self, forKey: .fromSideChat)
     }
 
     /// The small grey line under a reply the member stopped.
-    public static let stoppedLine = "You stopped this reply."
+    public static var stoppedLine: String { String(localized: "You stopped this reply.", bundle: .module) }
+}
+
+/// The side chat an answer was sent from. The title is the one it had when it was sent; nil when it had none.
+public struct SideChatReference: Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String?
+
+    public init(id: String, title: String?) {
+        self.id = id
+        self.title = title
+    }
 }
 
 /// What Marcel did for one reply besides writing: the tools it used, and how long the reply took.
@@ -88,21 +109,23 @@ public struct Work: Codable, Equatable, Sendable {
     /// lasts. Nil when no tool was used: the line shows only then.
     public func line(now: Date) -> String? {
         guard !steps.isEmpty else { return nil }
-        let count = steps.count == 1 ? "1 step" : "\(steps.count) steps"
+        let count = String(localized: "\(steps.count) steps", bundle: .module)
         let took = started.map { Self.duration(from: $0, to: finished ?? now) }
         switch (finished, took) {
-        case (nil, let took?): return "Working · \(took) · \(count)"
-        case (nil, nil): return "Working · \(count)"
-        case (_, let took?): return "Worked \(took) · \(count)"
-        case (_, nil): return "Worked · \(count)"
+        case (nil, let took?): return String(localized: "Working · \(took) · \(count)", bundle: .module)
+        case (nil, nil): return String(localized: "Working · \(count)", bundle: .module)
+        case (_, let took?): return String(localized: "Worked \(took) · \(count)", bundle: .module)
+        case (_, nil): return String(localized: "Worked · \(count)", bundle: .module)
         }
     }
 
     /// "6 s", "1 min 20 s", "2 min". Never negative, whatever the clocks say.
     static func duration(from start: Date, to end: Date) -> String {
         let seconds = max(0, Int(end.timeIntervalSince(start).rounded(.down)))
-        guard seconds >= 60 else { return "\(seconds) s" }
+        guard seconds >= 60 else { return String(localized: "\(seconds) s", bundle: .module) }
         let rest = seconds % 60
-        return rest == 0 ? "\(seconds / 60) min" : "\(seconds / 60) min \(rest) s"
+        return rest == 0
+            ? String(localized: "\(seconds / 60) min", bundle: .module)
+            : String(localized: "\(seconds / 60) min \(rest) s", bundle: .module)
     }
 }

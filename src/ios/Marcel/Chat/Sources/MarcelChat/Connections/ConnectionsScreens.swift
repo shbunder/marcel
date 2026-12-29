@@ -6,8 +6,8 @@ import SwiftUI
 import SafariServices
 #endif
 
-/// Connections as a full screen, opened from the sheet behind the avatar (experience.md, "Building the connection
-/// screens (KIT-4b)"). Every screen is drawn from the `GET /connections` answer; none knows any one connection.
+/// Connections as a full screen of its own, opened at a sign-in from a card in the conversation (MAR-8). From "Your
+/// Marcel" the same screens are pages of that stack (PROFILE-1). Every screen is drawn from the `GET /connections` answer; none knows any one connection.
 public struct ConnectionsScreen: View {
     @Bindable var model: ConnectionsModel
     /// Back to the conversation.
@@ -37,20 +37,33 @@ public struct ConnectionsScreen: View {
             .task { await model.load() }
             .screenFrame(scheme)
             .navigationDestination(for: ConnectionRoute.self) { route in
-                switch route {
-                case .connection(let id):
-                    ConnectionDetailScreen(model: model, id: id, back: { path.removeLast() },
-                                           openForm: { path.append(.form(id)) },
-                                           openList: { path.append(.list(id, $0)) })
-                case .form(let id):
-                    SignInFormScreen(model: model, id: id, back: { path.removeLast() }, close: close)
-                case .list(let id, let list):
-                    EntryListScreen(model: model, id: id, list: list, back: { path.removeLast() },
-                                    open: { path.append(.entry(id, list, $0)) })
-                case .entry(let id, let list, let entry):
-                    EntryEditorScreen(model: model, id: id, list: list, entry: entry, back: { path.removeLast() })
-                }
+                ConnectionDestination(model: model, route: route, open: { path.append($0) },
+                                      back: { path.removeLast() }, close: close)
             }
+        }
+    }
+}
+
+/// The screen a route leads to, in whichever stack it is: this one, or "Your Marcel" (PROFILE-1).
+struct ConnectionDestination: View {
+    var model: ConnectionsModel
+    var route: ConnectionRoute
+    var open: (ConnectionRoute) -> Void
+    var back: () -> Void
+    /// Back to the conversation.
+    var close: () -> Void
+
+    var body: some View {
+        switch route {
+        case .connection(let id):
+            ConnectionDetailScreen(model: model, id: id, back: back, openForm: { open(.form(id)) },
+                                   openList: { open(.list(id, $0)) })
+        case .form(let id):
+            SignInFormScreen(model: model, id: id, back: back, close: close)
+        case .list(let id, let list):
+            EntryListScreen(model: model, id: id, list: list, back: back, open: { open(.entry(id, list, $0)) })
+        case .entry(let id, let list, let entry):
+            EntryEditorScreen(model: model, id: id, list: list, entry: entry, back: back)
         }
     }
 }
@@ -90,7 +103,7 @@ struct ConnectionsListContent: View {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
             case .failed(let sentence):
                 WarningBox(text: sentence)
-                WideButton(title: "Try again", isMain: true) { Task { await model.load() } }
+                WideButton(title: String(localized: "Try again", bundle: .module), isMain: true) { Task { await model.load() } }
             case .loaded where model.groups.isEmpty:
                 Text(model.emptySentence)
                     .foregroundStyle(Neutral.quiet(scheme).color)
@@ -134,7 +147,7 @@ struct ConnectionRowView: View {
         } second: {
             if row.trailing == .signIn {
                 Button { open(.form(row.id)) } label: {
-                    Text("Sign in")
+                    Text("Sign in", bundle: .module)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(look.buttonText.color)
                         .padding(.horizontal, 14)
@@ -143,7 +156,7 @@ struct ConnectionRowView: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: PixelMetrics.minTapTarget)
-                .accessibilityLabel("Sign in to \(row.name)")
+                .accessibilityLabel(String(localized: "Sign in to \(row.name)", bundle: .module))
             }
         }
         .padding(.horizontal, 16)
@@ -231,7 +244,7 @@ struct ConnectionDetailContent: View {
             case .off(let signing, let lock, _):
                 WhatItDoes(tools: page.tools)
                 VStack(alignment: .leading, spacing: 8) {
-                    GroupLabel(text: "Signing in")
+                    GroupLabel(text: String(localized: "Signing in", bundle: .module))
                     RowCard(items: [Identified(signing)]) { item in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.value.title).foregroundStyle(Neutral.text(scheme).color)
@@ -245,8 +258,8 @@ struct ConnectionDetailContent: View {
                 }
             case .on(let given, let family):
                 WhatItDoes(tools: page.tools)
-                givenCard("Signed in with", given)
-                givenCard("Set up by you, for everyone", family)
+                givenCard(String(localized: "Signed in with", bundle: .module), given)
+                givenCard(String(localized: "Set up by you, for everyone", bundle: .module), family)
             case .stopped(let bold, let text, let note):
                 WarningBox(bold: bold, text: text)
                 Text(note).foregroundStyle(Neutral.text(scheme).color)
@@ -344,7 +357,7 @@ struct SwitchOffSheetView: View {
                             .background(ConnectionColors.surface(scheme).color, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Close")
+                    .accessibilityLabel(String(localized: "Close", bundle: .module))
                 }
                 Text(sheet.text).foregroundStyle(Neutral.text(scheme).color)
                 if let problem = model.switchOffProblem { WarningBox(text: problem) }
@@ -559,7 +572,7 @@ struct SwitchedOnContent: View {
             Text(form.switchedOnLine)
                 .foregroundStyle(Neutral.quiet(scheme).color)
             Spacer()
-            WideButton(title: "Back to the conversation", isMain: true, action: close)
+            WideButton(title: String(localized: "Back to the conversation", bundle: .module), isMain: true, action: close)
         }
         .frame(maxWidth: .infinity)
     }
