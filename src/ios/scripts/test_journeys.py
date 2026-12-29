@@ -250,19 +250,6 @@ class TheApp(Steps):
             ],
         )
 
-    def test_pasting_puts_the_text_on_the_clipboard_presses_command_v_and_allows_it(self):
-        allow = node("Button", "Allow Paste", frame=(101, 504, 200, 44))
-        phone, tester = self.phone_and_tester(screen(allow))
-        tester.paste("http://x/pair#c")
-        self.assertEqual(
-            phone.actions(),
-            [
-                ["sh", "-c", 'printf %s "$0" | xcrun simctl pbcopy "$1"', "http://x/pair#c", UDID],
-                ["axe", "key-combo", "--modifiers", "227", "--key", "25", "--udid", UDID],
-                ["axe", "tap", "-x", "201", "-y", "526", "--udid", UDID],
-            ],
-        )
-
     def test_copying_puts_the_words_on_the_simulators_clipboard_as_they_are(self):
         phone, tester = self.phone_and_tester(WELCOME)
         tester.copy("Tap Paste: https://x/pair#c 'quoted'")

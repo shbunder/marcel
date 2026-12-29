@@ -63,15 +63,12 @@ NOTIFICATIONS = "Would Like to Send You Notifications"
 """What iOS's question about notifications says."""
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 """Ctrl-C and a plain kill."""
-DUTCH = ["-AppleLanguages", "(nl)", "-AppleLocale", "nl_BE"]
-"""The app as on a phone set to Dutch (MAR-250). iOS's own questions stay in the simulator's language. Its keyboard is
-then Belgian (AZERTY), on which AXe types other signs than it means ("a" becomes "q"): every text is pasted."""
+DUTCH = ["-AppleLanguages", "(nl)", "-AppleLocale", "nl_NL"]
+"""The app as on a phone set to Dutch (MAR-250). iOS's own questions stay in the simulator's language. The Netherlands,
+not Belgium: a Belgian keyboard is AZERTY, on which AXe types other signs than it means ("a" becomes "q")."""
 STAND_IN_REPLY = ("You said: ", "Heard ")
 """How the stand-in backend's scripted model answers: Marcel's reply, not a text of the app or the server."""
 COMMAND_A, BACKSPACE = ("227", "4"), "42"
-COMMAND_V = ("227", "25")
-ALLOW_PASTE = "Allow Paste"
-"""iOS asks whether the app may paste what another app put on the clipboard; here the simulator's own bridge."""
 """The keys that select everything in a field and delete it."""
 
 
@@ -513,13 +510,6 @@ class Tester:
     def type(self, text: str) -> None:
         self.phone.axe("type", text)
 
-    def paste(self, text: str) -> None:
-        """Puts the text on the simulator's clipboard and pastes it into the field that has focus, as a member pastes
-        a link: whatever the keyboard's layout. iOS asks first whether the app may paste it, and is told yes."""
-        self.phone.run(["sh", "-c", 'printf %s "$0" | xcrun simctl pbcopy "$1"', text, self.phone.udid])
-        self.phone.axe("key-combo", "--modifiers", COMMAND_V[0], "--key", COMMAND_V[1])
-        self.tap(ALLOW_PASTE)
-
     def clear(self) -> None:
         """Empties the field that has focus."""
         self.phone.axe("key-combo", "--modifiers", COMMAND_A[0], "--key", COMMAND_A[1])
@@ -807,11 +797,8 @@ def in_dutch(t: Tester) -> None:
     t.fresh_install(*DUTCH)
     t.see("Welkom bij Marcel")
     t.no_english("the welcome screen")
-    t.tap("Typ de link")
-    t.tap("Link naar de Marcel van je gezin")
-    t.paste(backend.pairing_link)
-    t.no_english("the link")
-    t.tap("Verbinden")
+    t.copy(backend.pairing_link)
+    t.tap("Plak")
     t.see("Stap 1 van 3")
     t.no_english("create your Marcel")
     t.tap(GIRAFFE_IN_DUTCH)
@@ -823,7 +810,7 @@ def in_dutch(t: Tester) -> None:
     t.no_english("the tone")
     t.tap("Begin te praten")
     t.tap("Bericht aan Marcel")
-    t.paste("Hallo van de tester")
+    t.type("Hallo van de tester")
     t.tap("Versturen")
     t.see("Heard 1. Last: Hallo van de tester")
     t.keyboard_away()
@@ -841,11 +828,11 @@ def in_dutch(t: Tester) -> None:
     t.tap("Terug")
     t.out_of_reach()
     t.tap("Bericht aan Marcel")
-    t.paste("Ben je daar")
+    t.type("Ben je daar")
     t.tap("Versturen")
     t.see("Dat lukte niet. Je bericht blijft op deze telefoon bewaard, zodat je het opnieuw kunt proberen.",
           timeout=OUT_OF_REACH)
-    t.see("Marcel, onbereikbaar")
+    t.see("Marcel thuis is onbereikbaar. Je berichten zijn veilig. Opnieuw aan het proberen.")
     t.keyboard_away()
     t.no_english("the failed message")
 
