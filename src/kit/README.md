@@ -70,6 +70,8 @@ service = serve('our-family', media, kit=1)
   something (`read_only=False`) must have `ask` (the question, with `{argument}` blanks and
   `[optional parts]`) and `button` (the words on the yes button); a read-only one may not.
   The type checker points at either mistake, and without them the service does not start.
+  Name the thing it changes in words the member knows, not by its id: see
+  [Say what a change is about](../../docs/make-your-family-service.md#say-what-a-change-is-about).
 - Other words for a changing tool: `may_stand` (may "yes, and do not ask again" be offered),
   `destructive` (True unless said otherwise, the careful side, as in MCP) and `idempotent`.
   `open_world` (whether it reaches outside the family) and `title` fit both kinds;

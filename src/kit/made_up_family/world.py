@@ -306,8 +306,9 @@ class World:
         box.calendar.append(event)
         return event
 
-    def move(self, member: str, event_id: str, day: date, start: time) -> Event:
-        event = self._event(member, event_id)
+    def move(self, member: str, title: str, was: tuple[date, time], to: tuple[date, time]) -> Event:
+        event = self._event(member, title, was)
+        day, start = to
         length = _at(event['end']) - _at(event['start'])
         end = datetime.combine(day, start) + length
         if end.date() != day:
@@ -315,16 +316,21 @@ class World:
         event.update(day=day.isoformat(), start=f'{start:%H:%M}', end=f'{end:%H:%M}')
         return event
 
-    def cancel(self, member: str, event_id: str) -> Event:
-        event = self._event(member, event_id)
+    def cancel(self, member: str, title: str, was: tuple[date, time]) -> Event:
+        event = self._event(member, title, was)
         self._members[member].calendar.remove(event)
         return event
 
-    def _event(self, member: str, event_id: str) -> Event:
-        for event in self._box(member).calendar:
-            if event['id'] == event_id:
-                return event
-        raise RefusedError(f'There is no appointment {event_id} in your calendar.')
+    def _event(self, member: str, title: str, was: tuple[date, time]) -> Event:
+        """The appointment by what the member read in the question. Never one of two that read the same."""
+        named = (title, was[0].isoformat(), f'{was[1]:%H:%M}')
+        found = [
+            event for event in self._box(member).calendar if (event['title'], event['day'], event['start']) == named
+        ]
+        if len(found) == 1:
+            return found[0]
+        there = f'are {len(found)} appointments' if found else 'is no appointment'
+        raise RefusedError(f'There {there} "{title}" on {named[1]} at {named[2]} in your calendar.')
 
     # Contacts
 

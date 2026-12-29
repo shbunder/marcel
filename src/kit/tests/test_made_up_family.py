@@ -27,6 +27,9 @@ ANN, PIETER = Caller('ann', 'owner'), Caller('pieter', 'parent')
 TODAY = date(2026, 11, 12)
 """A Thursday. The week after it runs from Monday 16 to Sunday 22 November."""
 KEY = 'the-checks-own-key'
+YOGA = {'title': 'Yoga', 'day': '2026-11-22', 'start': '19:00'}
+"""An appointment of Ann's, as the tools that change one are told which it is."""
+NO_YOGA = 'There is no appointment "Yoga" on 2026-11-22 at 19:00 in your calendar.'
 LUCA = 'Luca Janssens <luca.janssens@mail.example>'
 
 
@@ -100,8 +103,8 @@ async def test_reading_runs_at_once_and_every_change_asks_the_member_first(famil
     assert asks == {
         'mail_send': 'Send "{subject}" to {to}?',
         'calendar_add': 'Add "{title}" to your calendar on {day} at {start}?',
-        'calendar_move': 'Move {event_id} to {day} at {start}?',
-        'calendar_cancel': 'Cancel {event_id}?',
+        'calendar_move': 'Move "{title}" on {day} at {start} to {new_day} at {new_start}?',
+        'calendar_cancel': 'Cancel "{title}" on {day} at {start}?',
     }
     assert {
         name: (tool.meta or {}).get('marcel/mayStand') for name, tool in tools.items() if name in asks
@@ -116,6 +119,41 @@ async def test_reading_runs_at_once_and_every_change_asks_the_member_first(famil
     assert {name for name, tool in tools.items() if tool.annotations and tool.annotations.destructive_hint} == {
         'calendar_cancel'
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ('tool', 'arguments', 'question'),
+    [
+        (
+            'calendar_move',
+            {
+                'title': 'Yoga',
+                'day': '2026-11-22',
+                'start': '19:00',
+                'new_day': '2026-11-19',
+                'new_start': '07:30',
+            },
+            'Move "Yoga" on 2026-11-22 at 19:00 to 2026-11-19 at 07:30?',
+        ),
+        (
+            'calendar_cancel',
+            {'title': 'Yoga', 'day': '2026-11-22', 'start': '19:00'},
+            'Cancel "Yoga" on 2026-11-22 at 19:00?',
+        ),
+    ],
+)
+async def test_the_card_names_the_appointment_as_the_member_knows_it_and_never_by_an_id(
+    family: ModuleType, tool: str, arguments: dict[str, str], question: str
+) -> None:
+    """MAR-368. The card's details are the call's arguments, all of them, so an id among them would be read too."""
+    async with connect(family.service, caller=ANN) as client:
+        [declared] = [listed for listed in await client.list_tools() if listed.name == tool]
+        await client.call_tool(tool, arguments)
+
+    assert (declared.meta or {})['marcel/asks'].format(**arguments) == question
+    assert list(declared.input_schema['properties']) == list(arguments), 'the details: nothing else, and no id'
+    assert declared.input_schema['required'] == list(arguments), 'so no blank of the question can be empty'
 
 
 @pytest.mark.anyio
@@ -396,7 +434,7 @@ async def test_an_appointment_that_cannot_be_is_not_added(family: ModuleType, gi
 
 @pytest.mark.anyio
 async def test_a_moved_appointment_keeps_its_length_and_its_id(family: ModuleType) -> None:
-    moved = await call(family, 'calendar_move', {'event_id': 'yoga-2026-11-22', 'day': '2026-11-19', 'start': '7:30'})
+    moved = await call(family, 'calendar_move', YOGA | {'new_day': '2026-11-19', 'new_start': '7:30'})
 
     assert moved == {
         'id': 'yoga-2026-11-22',
@@ -416,27 +454,39 @@ async def test_a_moved_appointment_keeps_its_length_and_its_id(family: ModuleTyp
 @pytest.mark.parametrize(
     ('given', 'said'),
     [
-        ({'event_id': 'yoga'}, 'There is no appointment yoga in your calendar.'),
-        ({'start': '23:00'}, 'An appointment ends on the day it starts.'),
+        ({'title': 'Judo'}, 'There is no appointment "Judo" on 2026-11-22 at 19:00 in your calendar.'),
+        ({'day': '2026-11-21'}, 'There is no appointment "Yoga" on 2026-11-21 at 19:00 in your calendar.'),
+        ({'start': '18:00'}, 'There is no appointment "Yoga" on 2026-11-22 at 18:00 in your calendar.'),
+        ({'new_start': '23:00'}, 'An appointment ends on the day it starts.'),
         ({'day': 'Sunday'}, 'Give the day as 2026-11-12.'),
+        ({'new_day': 'Sunday'}, 'Give the day as 2026-11-12.'),
     ],
 )
 async def test_an_appointment_that_cannot_move_stays(family: ModuleType, given: dict[str, str], said: str) -> None:
-    arguments = {'event_id': 'yoga-2026-11-22', 'day': '2026-11-22', 'start': '21:00', **given}
+    arguments = {**YOGA, 'new_day': '2026-11-22', 'new_start': '21:00', **given}
 
     assert f'{said} Nothing was changed.' in await refused(family, 'calendar_move', arguments)
     assert titles(await call(family, 'calendar_list', {'first_day': '2026-11-16', 'days': 7})) == NEXT_WEEK
 
 
 @pytest.mark.anyio
+async def test_of_two_appointments_the_question_cannot_tell_apart_neither_changes(family: ModuleType) -> None:
+    await call(family, 'calendar_add', {**YOGA, 'end': '20:00'})
+    before = family.WORLD.state()
+
+    said = await refused(family, 'calendar_cancel', YOGA)
+
+    assert 'There are 2 appointments "Yoga" on 2026-11-22 at 19:00 in your calendar. Nothing was changed.' in said
+    assert family.WORLD.state() == before
+
+
+@pytest.mark.anyio
 async def test_a_cancelled_appointment_is_gone_and_nothing_else(family: ModuleType) -> None:
-    cancelled = await call(family, 'calendar_cancel', {'event_id': 'yoga-2026-11-22'})
+    cancelled = await call(family, 'calendar_cancel', YOGA)
 
     assert (cancelled['id'], cancelled['title']) == ('yoga-2026-11-22', 'Yoga')
     assert titles(await call(family, 'calendar_list', {'first_day': '2026-11-16', 'days': 7})) == NEXT_WEEK[:-1]
-    assert 'There is no appointment yoga-2026-11-22 in your calendar. Nothing was changed.' in await refused(
-        family, 'calendar_cancel', {'event_id': 'yoga-2026-11-22'}
-    )
+    assert f'{NO_YOGA} Nothing was changed.' in await refused(family, 'calendar_cancel', YOGA)
 
 
 # --- Each member their own ------------------------------------------------------------------
@@ -478,9 +528,9 @@ async def test_a_member_whose_first_change_is_an_appointment_has_it_in_their_own
 async def test_a_member_who_has_nothing_yet_finds_nothing_to_move_or_cancel(family: ModuleType) -> None:
     async with connect(family.service, caller=PIETER) as client:
         with pytest.raises(ToolError) as error:
-            await client.call_tool('calendar_cancel', {'event_id': 'yoga-2026-11-22'})
+            await client.call_tool('calendar_cancel', YOGA)
 
-    assert 'There is no appointment yoga-2026-11-22 in your calendar. Nothing was changed.' in str(error.value)
+    assert f'{NO_YOGA} Nothing was changed.' in str(error.value)
     assert list(family.WORLD.state()['members']) == ['ann']
 
 
@@ -522,7 +572,7 @@ async def test_the_checks_read_the_whole_world_with_the_key(family: ModuleType, 
 @pytest.mark.anyio
 async def test_a_reset_brings_back_the_world_as_it_was(family: ModuleType, world_key: str) -> None:
     fresh = family.WORLD.state()
-    await call(family, 'calendar_cancel', {'event_id': 'yoga-2026-11-22'})
+    await call(family, 'calendar_cancel', YOGA)
     await call(family, 'mail_send', {'to': 'a@mail.example', 'subject': 'Hi', 'text': '.'}, caller=PIETER)
 
     answer = await web(family, 'POST', '/world/reset', world_key, json={'today': '2026-11-12'})

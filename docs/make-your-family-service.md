@@ -143,6 +143,35 @@ service = serve('our-family', notes, kit=1)  # every connector, in the order the
 - The full rules (names, lengths, at most 10 tools a connector) are in the kit's README, under
   "Declaring tools".
 
+### Say what a change is about
+
+The member says yes to what `ask` says, so name the thing in words they know: the title of an appointment and when
+it is, not its id. Marcel can only fill the blanks of `ask` with what the AI gives in the call. It does not look
+anything up. So make those words arguments of the tool, and let the tool find the thing by them:
+
+```python
+@calendar.tool(
+    read_only=False,
+    summary='I move an appointment in your calendar',
+    ask='Move "{title}" on {day} at {start} to {new_day} at {new_start}?',
+    button='Move it',
+)
+def calendar_move(title: str, day: str, start: str, new_day: str, new_start: str) -> Event:
+    """Move an appointment. `title`, `day` and `start`: which one it is and when it is now, from calendar_list."""
+    ...
+```
+
+- Below the question the card shows every argument of the call with its name and whole value. An id among them is
+  shown there too, so leave it out when the tool can do without.
+- The AI can get a word wrong. When nothing matches, or more than one thing does, change nothing and raise an error
+  that says so.
+- If you cannot find the thing without its id, keep the id as an argument, out of `ask`, beside the words that are in
+  it. Compare those words with the thing that has the id before you change it, and refuse when they differ. Without
+  that check the member can say yes to one thing while another changes.
+- Give the arguments that `ask` needs no default, so the AI always fills them in.
+
+The made-up family's calendar (`src/kit/made_up_family/`) works this way.
+
 ## 4. Add a sign-in and a client
 
 If a connector needs each member's own account, declare a form for it. The member fills it in in the

@@ -187,7 +187,7 @@ def mail_send(to: str, subject: str, text: str, caller: Caller) -> Mail:
 def calendar_list(caller: Caller, first_day: str = '', days: int = 7) -> Events:
     """The member's appointments from `first_day` (as 2026-12-18; left out, today) for `days` days, in order.
 
-    Each has an id, to move or cancel it with.
+    To move or cancel one, give its title, day and start exactly as they are here.
     """
     first = _day(first_day) if first_day else WORLD.today
     return {'events': WORLD.events(caller.member, first, days)}
@@ -209,30 +209,36 @@ def calendar_add(title: str, day: str, start: str, end: str, caller: Caller, pla
 @calendar.tool(
     read_only=False,
     summary='I move an appointment in your calendar',
-    ask='Move {event_id} to {day} at {start}?',
+    ask='Move "{title}" on {day} at {start} to {new_day} at {new_start}?',
     button='Move it',
     destructive=False,
     idempotent=True,
     open_world=False,
 )
-def calendar_move(event_id: str, day: str, start: str, caller: Caller) -> Event:
-    """Move an appointment, by its id from calendar_list, to another day or time. It keeps its length.
+def calendar_move(title: str, day: str, start: str, new_day: str, new_start: str, caller: Caller) -> Event:
+    """Move an appointment to another day or time. It keeps its length.
 
-    `day` as 2026-12-18, `start` as 19:00.
+    `title`, `day` and `start`: which one it is and when it is now, from calendar_list. `new_day` as 2026-12-18,
+    `new_start` as 19:00; give both, also the one that stays the same.
     """
-    return _unchanged(lambda: WORLD.move(caller.member, event_id, _day(day), _time(start)))
+    return _unchanged(
+        lambda: WORLD.move(caller.member, title, (_day(day), _time(start)), (_day(new_day), _time(new_start)))
+    )
 
 
 @calendar.tool(
     read_only=False,
     summary='I cancel an appointment in your calendar',
-    ask='Cancel {event_id}?',
+    ask='Cancel "{title}" on {day} at {start}?',
     button='Remove it',
     open_world=False,
 )
-def calendar_cancel(event_id: str, caller: Caller) -> Event:
-    """Take an appointment out of the calendar, by its id from calendar_list. Gives what was cancelled."""
-    return _unchanged(lambda: WORLD.cancel(caller.member, event_id))
+def calendar_cancel(title: str, day: str, start: str, caller: Caller) -> Event:
+    """Take an appointment out of the calendar: the one with this title, day and start from calendar_list.
+
+    Gives what was cancelled.
+    """
+    return _unchanged(lambda: WORLD.cancel(caller.member, title, (_day(day), _time(start))))
 
 
 @contacts.tool(read_only=True, summary='I look through your contacts', open_world=False)

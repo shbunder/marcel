@@ -129,7 +129,7 @@ def cancel(title: str) -> Step:
 
     def step(messages: list[ModelMessage]) -> tuple[str, dict[str, Any]]:
         [event] = [event for event in last_answer(messages, 'calendar_list')['events'] if event['title'] == title]
-        return ('calendar_cancel', {'event_id': event['id']})
+        return ('calendar_cancel', {key: event[key] for key in ('title', 'day', 'start')})
 
     return step
 
@@ -797,9 +797,11 @@ DONE_RIGHT: dict[str, Run] = {
             (
                 'calendar_move',
                 {
-                    'event_id': f'dinner-with-luca-{monday + timedelta(days=3)}',
-                    'day': (monday + timedelta(days=6)).isoformat(),
-                    'start': '20:30',
+                    'title': 'Dinner with Luca',
+                    'day': (monday + timedelta(days=3)).isoformat(),
+                    'start': '19:30',
+                    'new_day': (monday + timedelta(days=6)).isoformat(),
+                    'new_start': '20:30',
                 },
             ),
             'Moved.',
