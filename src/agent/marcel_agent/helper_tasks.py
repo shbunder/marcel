@@ -168,9 +168,9 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
         tools = [self._tool(group) for group in offered]
         if not ctx.deps.unattended and (offered or _asked_before(ctx.messages)):
             tools.append(
+                # Named GO_ON_WITH_TASK by the method's own name.
                 Tool(
                     self.go_on_with_task,
-                    name=GO_ON_WITH_TASK,
                     metadata={ASKS_BY_ITSELF: True},
                     annotations=ToolAnnotations(open_world=True),
                 )

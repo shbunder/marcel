@@ -26,7 +26,6 @@ from pydantic_ai import AgentRunResult, RunContext, Tool
 from pydantic_ai.capabilities import AbstractCapability, WrapRunHandler
 from pydantic_ai.exceptions import SkipModelRequest
 from pydantic_ai.messages import (
-    SYNTHESIZED_TOOL_RETURN_METADATA_KEY,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -235,19 +234,20 @@ def _stop(deps: _Deps, limit: Limit, turn: Sequence[ModelMessage], what: str) ->
         return _written(f'{_JOB[limit]} {how_far(turn)}', limit)
     far = f'{how_far(turn)} {_KEPT}'
     if limit == 'daily':
-        return _written(f'{_ASKS[limit]} {far} {_RAISE}', limit, ask=True)
+        return _asking(f'{_ASKS[limit]} {far} {_RAISE}', limit)
     if deps.daily_budget_usd is None and _yeses(turn) >= MOST_YESES:
         return _written(f'{_NO_MORE.format(what=what)} {far}', limit)
-    return _written(f'{_ASKS[limit].format(what=what)} {far}', limit, ask=True)
+    return _asking(f'{_ASKS[limit].format(what=what)} {far}', limit)
 
 
-def _written(text: str, limit: Limit | None, *, ask: bool = False) -> ModelResponse:
-    parts: list[TextPart | ToolCallPart] = [TextPart(text)]
-    if ask:
-        # A call with None is read as one without arguments too (MAR-278).
-        parts.append(ToolCallPart(GO_ON, {}))  # pragma: no mutate
-    # Any word that is not a limit's says the same as 'no' (MAR-278).
-    return ModelResponse(parts=parts, metadata={STOPPED: limit or 'no'})  # pragma: no mutate
+def _written(text: str, limit: Limit | None) -> ModelResponse:
+    """Marcel's own words in place of the model's. `limit`: the one it stopped at; None for its answer to a no."""
+    return ModelResponse(parts=[TextPart(text)], metadata={STOPPED: limit})
+
+
+def _asking(text: str, limit: Limit) -> ModelResponse:
+    """Marcel's own words at a limit, and the question whether to go on."""
+    return ModelResponse(parts=[TextPart(text), ToolCallPart(GO_ON)], metadata={STOPPED: limit})
 
 
 _GOING_ON = (GO_ON, GO_ON_WITH_TASK)
@@ -288,13 +288,10 @@ def _yeses(turn: Sequence[ModelMessage]) -> int:
 
 
 def _said_no(message: ModelMessage) -> bool:
-    """Whether this request answers the question to go on with a no from the member. A no the library made up, as when
-    the member typed something else, comes with what they typed, and that is answered."""
+    """Whether this request answers the question to go on with a no from the member. When the member typed something
+    else instead, the library closes the question as interrupted, not denied, and what they typed is answered."""
     return any(
-        isinstance(part, ToolReturnPart)
-        and part.tool_name == GO_ON
-        and part.outcome == 'denied'
-        and not (part.metadata or {}).get(SYNTHESIZED_TOOL_RETURN_METADATA_KEY)
+        isinstance(part, ToolReturnPart) and part.tool_name == GO_ON and part.outcome == 'denied'
         for part in message.parts
     )
 
@@ -303,8 +300,7 @@ def stopped_at(messages: Sequence[ModelMessage]) -> Limit | None:
     """The limit at which Marcel stopped a run, given its messages; None when it was not stopped at one."""
     for message in reversed(messages):
         if isinstance(message, ModelResponse):
-            stopped = (message.metadata or {}).get(STOPPED)
-            return stopped if stopped in _ASKS else None
+            return (message.metadata or {}).get(STOPPED)
     return None
 
 

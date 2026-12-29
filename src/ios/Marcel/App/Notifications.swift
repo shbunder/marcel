@@ -58,6 +58,21 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
+    /// What "This phone" shows under Notifications (PROFILE-1).
+    static func shown() async -> PhoneSettings.Notifications {
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .notDetermined: .notAsked
+        case .denied: .off
+        default: .on
+        }
+    }
+
+    /// iOS's own settings for Marcel's notifications: only there can the member turn them on or off.
+    static func openSettings() {
+        guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
         guard let push else { return }
         Task { try? await push.give(token, sandbox: Self.sandbox) }

@@ -18,7 +18,7 @@ import jwt
 import pytest
 
 from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MARCELS_OWN_TOOLS, TAKEN_TOOL_NAMES
-from marcel_agent.connections import CONNECTION_OFFER, KitService, OfferConnections
+from marcel_agent.connections import CONNECTION_OFFER, KitService, OfferConnections, not_answering
 from marcel_agent.proofs import Proofs
 from tests.support.app_driver import AppDriver, events_in, reply_text, start_marcel
 from tests.unit.test_files import streaming
@@ -99,6 +99,13 @@ def told_marcel(events: list[dict[str, Any]]) -> str:
     return reply_text('\n'.join(f'data: {json.dumps(event)}' for event in events))
 
 
+def refusal(connection: str, can: str) -> str:
+    return (
+        f'{connection} is not a connection this person can have. No card was shown. '
+        f'The connections they can have: {can}.'
+    )
+
+
 # The card.
 
 
@@ -123,9 +130,11 @@ def test_the_card_stays_in_the_conversation_the_app_loads(marcel: AppDriver) -> 
 def test_marcel_is_told_the_card_is_shown_and_that_it_never_asks_for_the_sign_in_itself(marcel: AppDriver) -> None:
     told = told_marcel(offer(marcel, 'mail'))
 
-    assert 'card' in told
-    assert 'Mail' in told
-    assert 'password' in told
+    assert told == (
+        'A card to connect Mail is shown under your words. Mail is off now. With its Connect button the person signs '
+        'in themselves, in the app: never ask them for a password, key or code yourself, and never repeat one they '
+        'give you.'
+    )
 
 
 def test_marcel_is_told_whether_it_is_on_already(marcel: AppDriver) -> None:
@@ -188,11 +197,7 @@ def test_an_offer_of_a_connection_the_member_cannot_have_is_refused_and_no_card_
 def test_a_refusal_tells_marcel_which_connections_the_member_can_have(marcel: AppDriver, kit: StandIn) -> None:
     told = told_marcel(offer(marcel, 'bank'))
 
-    assert told.startswith('bank is not a connection this person can have. No card was shown.')
-    for can in ('mail', 'calendar', 'photos', 'school'):
-        assert can in told
-    for cannot in ('bank', 'games', 'later'):
-        assert f'`{cannot}`' not in told.split('No card was shown', 1)[1]
+    assert told == refusal('bank', '`mail`, `calendar`, `photos`, `school`')
 
 
 def test_a_refusal_is_said_even_when_the_member_can_have_none(marcel: AppDriver, kit: StandIn) -> None:
@@ -200,8 +205,7 @@ def test_a_refusal_is_said_even_when_the_member_can_have_none(marcel: AppDriver,
 
     told = told_marcel(offer(marcel, 'bank'))
 
-    assert 'No card was shown' in told
-    assert 'none' in told
+    assert told == refusal('bank', 'none')
 
 
 @pytest.mark.parametrize(
@@ -211,7 +215,28 @@ def test_a_refusal_is_said_even_when_the_member_can_have_none(marcel: AppDriver,
 def test_a_list_marcel_cannot_read_offers_nothing(marcel: AppDriver, kit: StandIn, answer: object) -> None:
     kit.answer = answer
 
-    assert cards_in(offer(marcel, 'mail')) == []
+    events = offer(marcel, 'mail')
+
+    assert cards_in(events) == []
+    assert told_marcel(events) == refusal('mail', 'none')
+
+
+def test_a_connection_of_any_of_the_services_is_offered(proofs: Proofs) -> None:
+    lists = [listed(('mail', 'Mail', 'off')), listed(('games', 'Games', 'off'))]
+    services = [
+        KitService(ADDRESS, service=SERVICE, proofs=proofs, transport=httpx2.MockTransport(_answering(its)))
+        for its in lists
+    ]
+    with start_marcel(connections=[OfferConnections(services)]) as marcel:
+        offered = [cards_in(offer(marcel, connection)) for connection in ('mail', 'games')]
+
+    assert [card['content']['name'] for [card] in offered] == ['Mail', 'Games']
+
+
+def _answering(answer: object) -> StandIn:
+    service = StandIn()
+    service.answer = answer
+    return service
 
 
 def test_a_service_that_does_not_answer_offers_nothing_and_says_so(marcel: AppDriver, kit: StandIn) -> None:
@@ -220,7 +245,7 @@ def test_a_service_that_does_not_answer_offers_nothing_and_says_so(marcel: AppDr
     events = offer(marcel, 'mail')
 
     assert cards_in(events) == []
-    assert 'not answering' in told_marcel(events)
+    assert told_marcel(events) == f'{not_answering(SERVICE)} No card was shown.'
 
 
 def test_a_service_that_refuses_offers_nothing(marcel: AppDriver, kit: StandIn) -> None:

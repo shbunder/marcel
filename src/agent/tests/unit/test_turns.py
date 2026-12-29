@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time as computer
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
@@ -375,6 +376,20 @@ def test_the_familys_new_day_is_their_next_midnight_also_across_a_change_of_the_
     assert new_day(brussels, late) == datetime(2026, 3, 30, tzinfo=brussels)
     assert as_the_app_reads_it(new_day(brussels, late)) == '2026-03-29T22:00:00Z'
     assert as_the_app_reads_it(new_day(UTC, late)) == '2026-03-30T00:00:00Z'
+    # Far from this computer's own zone: already the 30th there.
+    kiritimati = ZoneInfo('Pacific/Kiritimati')
+    assert new_day(kiritimati, late) == datetime(2026, 3, 31, tzinfo=kiritimati)
+
+
+def test_the_app_reads_the_same_moment_whatever_zone_this_computer_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a computer set to UTC, its own zone and UTC are the same, and nothing would tell them apart."""
+    monkeypatch.setenv('TZ', 'Asia/Tokyo')
+    computer.tzset()
+    try:
+        assert as_the_app_reads_it(datetime(2026, 3, 29, 22, tzinfo=UTC)) == '2026-03-29T22:00:00Z'
+    finally:
+        monkeypatch.undo()
+        computer.tzset()
 
 
 def test_any_other_error_says_no_time_to_try_again(marcel: AppDriver) -> None:
@@ -507,6 +522,71 @@ async def _past_the_wait_for_the_apps_word(turn: Turn, seen_within: float) -> No
     await nothing_else_moves()
     move_the_loops_clock(seen_within)
     await nothing_else_moves()
+
+
+def test_the_wait_for_the_apps_word_lasts_as_long_as_the_server_was_told() -> None:
+    unheard: list[frozenset[str]] = []
+
+    async def scenario() -> None:
+        async def reply() -> AsyncIterator[str]:
+            yield 'only'
+
+        async def told(shown_on: frozenset[str]) -> None:
+            unheard.append(shown_on)
+
+        turn = Turns(seen_within=3600).start(
+            'ann', reply(), media_type=None, run_id='run-1', when_unheard=Unheard(told)
+        )
+        await _past_the_wait_for_the_apps_word(turn, 1800)
+        assert unheard == []
+        await _past_the_wait_for_the_apps_word(turn, 1801)
+        await asyncio.wait_for(turn.ended(), PATIENCE)
+
+    asyncio.run(scenario())
+    assert unheard == [frozenset()]
+
+
+def test_once_every_phone_of_the_member_has_shown_a_turn_nobody_is_told() -> None:
+    """MAR-306: with one phone still to show it, the others are told; with none left, nobody is."""
+    unheard: list[frozenset[str]] = []
+
+    async def scenario(*shown_on: str) -> None:
+        async def reply() -> AsyncIterator[str]:
+            yield 'only'
+
+        async def told(phones: frozenset[str]) -> None:
+            unheard.append(phones)
+
+        unless = Unheard(told, phones=lambda: {'phone', 'ipad'})
+        turn = Turn(reply(), media_type=None, run_id='run-1', seen_within=60, when_unheard=unless)
+        for phone in shown_on:
+            turn.seen(phone)
+        await _past_the_wait_for_the_apps_word(turn, 60)
+        await asyncio.wait_for(turn.ended(), PATIENCE)
+
+    asyncio.run(scenario('ipad'))
+    assert unheard == [frozenset({'ipad'})]
+    asyncio.run(scenario('ipad', 'phone'))
+    assert unheard == [frozenset({'ipad'})]
+
+
+@pytest.mark.anyio
+async def test_a_stop_of_a_turn_that_cannot_be_stopped_waits_for_its_end() -> None:
+    go_on = asyncio.Event()
+
+    async def reply() -> AsyncIterator[str]:
+        yield 'first'
+        await go_on.wait()
+        yield 'last'
+
+    turn = Turn(reply(), media_type=None, run_id='run-1')
+    stopping = asyncio.ensure_future(turn.stop())
+    await nothing_else_moves()
+    assert not stopping.done()
+
+    go_on.set()
+    await asyncio.wait_for(stopping, PATIENCE)
+    assert [piece async for piece in turn.follow()] == ['first', 'last']
 
 
 def test_a_turn_stopped_with_the_server_is_not_announced() -> None:

@@ -6,7 +6,7 @@ import XCTest
 
 @testable import MarcelChat
 
-/// The look of "Create your Marcel" and Settings, light and dark, compared with the PNGs in `__Snapshots__`.
+/// The look of "Create your Marcel" and "Your Marcel", light and dark, compared with the PNGs in `__Snapshots__`.
 @MainActor
 final class YourMarcelSnapshotTests: XCTestCase {
     private struct Screen<Content: View>: View {
@@ -68,24 +68,46 @@ final class YourMarcelSnapshotTests: XCTestCase {
         check(CreateMarcel(model: model), "CreateAvatarNothingChosen", variants: [.light, .dark])
     }
 
-    /// "Look" from Settings, with the member's own avatar chosen.
-    func testTheLookFromSettings() {
+    /// "Your Marcel" behind the avatar (PROFILE-1): the animal, its name, and the rows, with a connection that needs
+    /// the member.
+    func testYourMarcel() {
+        let juno = Assistant(name: "Juno", tone: "warm", avatar: "axolotl")
+        Snapshot.assert(Screen(avatar: juno.look) { YourMarcelContent(assistant: juno, needsYou: 1, back: {}) { _ in } },
+                        named: "YourMarcel", variants: [.light, .dark, .largestText], padding: 0)
+    }
+
+    /// Look and name: the name on top, then the same chooser as at first start.
+    func testLookAndName() {
         let model = YourMarcelModel(assistant: Assistant(name: "Juno", tone: "warm", avatar: "axolotl"),
                                     client: client) { _ in }
         Snapshot.assert(Screen(avatar: model.avatar) {
-            ScreenHeader(title: YourMarcelModel.Part.avatar.title(model), back: {})
-            PartContent(part: .avatar, model: model)
-            PartButtons(part: .avatar, model: model, title: "Save") {}
-        }, named: "SettingsLook", variants: [.light, .dark, .largestText], padding: 0)
+            ChoicePageContent(page: .lookAndName, model: model, back: {})
+            PartButtons(model: model, title: "Save", canSave: model.canSave(.lookAndName)) {}
+        }, named: "LookAndName", variants: [.light, .dark, .largestText], padding: 0)
     }
 
-    func testSettings() {
+    /// Behaviour: today the tone.
+    func testBehaviour() {
+        let model = YourMarcelModel(assistant: Assistant(name: "Juno", tone: "warm", avatar: "axolotl"),
+                                    client: client) { _ in }
+        Snapshot.assert(Screen(avatar: model.avatar) {
+            ChoicePageContent(page: .behaviour, model: model, back: {})
+            PartButtons(model: model, title: "Save", canSave: model.canSave(.behaviour)) {}
+        }, named: "Behaviour", variants: [.light, .dark, .largestText], padding: 0)
+    }
+
+    /// This phone: notifications, Face ID, the widget, the home server, and disconnecting.
+    func testThisPhone() async {
         let juno = Assistant(name: "Juno", tone: "warm", avatar: "axolotl")
-        Snapshot.assert(Screen(avatar: juno.look) { SettingsContent(assistant: juno, back: {}, open: { _ in }) },
-                        named: "Settings", variants: [.light, .dark, .largestText], padding: 0)
+        let settings = PhoneSettings(faceID: true, lock: { _ in }, notifications: { .on }, openNotifications: {})
+        await settings.refresh()
+        let phone = PairedBackend(address: URL(string: "https://marcel.example")!)
+        Snapshot.assert(Screen(avatar: juno.look) {
+            ThisPhoneContent(settings: settings, phone: phone, back: {}, widget: {}, disconnect: {})
+        }, named: "ThisPhone", variants: [.light, .dark, .largestText], padding: 0)
     }
 
-    /// How to add the Home Screen widget, behind its row in Settings (APP-WIDGET).
+    /// How to add the Home Screen widget, behind its row on "This phone" (APP-WIDGET).
     func testTheWidgetHowTo() {
         let juno = Assistant(name: "Juno", tone: "warm", avatar: "frog")
         Snapshot.assert(Screen(avatar: juno.look) { WidgetHowToContent(assistant: juno, back: {}) },

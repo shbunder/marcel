@@ -27,10 +27,13 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var offers: [ConnectionOffer]
     /// The photos and files the member sent with it (MAR-242). Empty for Marcel's messages.
     public var attachments: [Attachment]
+    /// The side chat this row was sent from, when it is an answer from a side chat (ADR-017). Nil for every other row.
+    public var fromSideChat: SideChatReference?
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
                 time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
-                stopped: Bool = false, offers: [ConnectionOffer] = [], attachments: [Attachment] = []) {
+                stopped: Bool = false, offers: [ConnectionOffer] = [], attachments: [Attachment] = [],
+                fromSideChat: SideChatReference? = nil) {
         self.id = id
         self.author = author
         self.text = text
@@ -42,10 +45,11 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.stopped = stopped
         self.offers = offers
         self.attachments = attachments
+        self.fromSideChat = fromSideChat
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, attachments
+        case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, attachments, fromSideChat
     }
 
     /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
@@ -64,10 +68,22 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
         offers = try values.decodeIfPresent([ConnectionOffer].self, forKey: .offers) ?? []
         attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
+        fromSideChat = try values.decodeIfPresent(SideChatReference.self, forKey: .fromSideChat)
     }
 
     /// The small grey line under a reply the member stopped.
     public static let stoppedLine = "You stopped this reply."
+}
+
+/// The side chat an answer was sent from. The title is the one it had when it was sent; nil when it had none.
+public struct SideChatReference: Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String?
+
+    public init(id: String, title: String?) {
+        self.id = id
+        self.title = title
+    }
 }
 
 /// What Marcel did for one reply besides writing: the tools it used, and how long the reply took.
