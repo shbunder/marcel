@@ -20,6 +20,7 @@ import base64
 import contextlib
 import typing
 from collections.abc import AsyncGenerator, Sequence
+from dataclasses import asdict
 from typing import Any
 
 import anyio
@@ -142,6 +143,7 @@ def description(service: Service, connectors: Sequence[Connector]) -> dict[str, 
                 'for': connector.for_,
                 'main': connector.main,
                 'optIn': connector.opt_in,
+                **({} if connector.helper is None else {'helper': asdict(connector.helper)}),
             }
             for connector in connectors
         ],

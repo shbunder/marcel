@@ -215,7 +215,13 @@ def test_the_real_backend_starts_from_its_environment(data_dir: Path, monkeypatc
     assert client.post('/agent', json={}).status_code == 401
 
 
-MODEL_SETTINGS = ['MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL', 'MARCEL_JOB_MODEL']
+MODEL_SETTINGS = [
+    'MARCEL_MODEL',
+    'MARCEL_FALLBACK_MODEL',
+    'MARCEL_SIDE_CHAT_MODEL',
+    'MARCEL_JOB_MODEL',
+    'MARCEL_HELPER_MODEL',
+]
 
 
 @pytest.mark.parametrize('key', [None, ''])
@@ -590,7 +596,7 @@ def test_a_settings_file_with_the_old_setting_stops_build_in_process_with_its_se
     assert stopped.value.code == ONE_SERVICE
 
 
-@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB'])
+@pytest.mark.parametrize('setting', ['MARCEL_MAX_USD_PER_TURN', 'MARCEL_MAX_USD_PER_JOB', 'MARCEL_MAX_USD_PER_TASK'])
 def test_a_dollar_cap_of_0_stops_the_start_with_its_sentence_alone(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:

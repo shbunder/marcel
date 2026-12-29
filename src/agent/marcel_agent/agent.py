@@ -63,7 +63,7 @@ from pydantic_ai_harness.spend_limits import (
 from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
-from marcel_agent.at_the_limit import GO_ON, StopAtTheLimit
+from marcel_agent.at_the_limit import GO_ON, GO_ON_WITH_TASK, StopAtTheLimit, WorkClock
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
@@ -123,6 +123,8 @@ class MemberDeps:
     yes_began: Callable[[str], bool] | None = None
     # Whether Marcel may search the web and read pages for this member (WEB-1).
     web: bool = True
+    # How long this turn or job has worked, for its time limit.
+    clock: WorkClock = field(default_factory=WorkClock, compare=False)
 
     @classmethod
     def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
@@ -615,8 +617,8 @@ HIDDEN_WHEN_UNATTENDED = frozenset(
 )
 """Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
 it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; it does not ask to go on at its
-limit (MAR-226); and it cannot wait for the phone, which nobody is holding. Nor is it offered OFFER_CONNECTION,
-which hides itself (connections.py)."""
+limit (MAR-226); and it cannot wait for the phone, which nobody is holding. Nor is it offered OFFER_CONNECTION
+and GO_ON_WITH_TASK, which hide themselves (connections.py, helper_tasks.py)."""
 
 
 @dataclass(kw_only=True)
@@ -728,6 +730,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
     # Whether these answers look something up on the web (WEB-1), apart from the conversation: then the searches
     # are logged too, which cost money of their own.
     web: bool = False
+    # The tool whose helper gave these answers (MAR-278), so its tasks are told apart too.
+    helper: str = ''
 
     async def after_model_request(
         self, ctx: RunContext[MemberDeps], *, request_context: ModelRequestContext, response: ModelResponse
@@ -735,6 +739,8 @@ class LogUsage(AbstractCapability[MemberDeps]):
         usage = response.usage
         # So the cost report tells what jobs cost apart (JOB-4).
         run = 'job' if ctx.deps.unattended else 'message'
+        if self.helper:
+            run = self.helper
         if self.web:
             run = f'web searches={getattr(usage, "web_searches", 0)}'
         _log.info(
@@ -789,14 +795,18 @@ MARCELS_OWN_TOOLS = frozenset(
 """The names of the tools Marcel has of its own. A connection service's tool by one of these names is
 left out: two tools of one name would stop every message (KIT-8b). A test keeps this list exact."""
 
-TAKEN_TOOL_NAMES = MARCELS_OWN_TOOLS | {READ_TOOL_NAME, GREP_TOOL_NAME, OFFER_CONNECTION}
+TAKEN_TOOL_NAMES = MARCELS_OWN_TOOLS | {READ_TOOL_NAME, GREP_TOOL_NAME, OFFER_CONNECTION, GO_ON_WITH_TASK}
 """Marcel's own tool names, the model library's two for long results: those stay hidden behind
-read_file, yet still take their names (WS-1c), and the offer of a connection (MAR-8). A connection's tool by any of
-these is left out."""
+read_file, yet still take their names (WS-1c), the offer of a connection (MAR-8), and the question of a helper's task
+(MAR-278). A connection's tool by any of these is left out."""
 
 
 TURN_BUDGET = 'turn'
 """The name of the budget of one run: a message's, or a job's. The library names a budget only in its error's text."""
+
+
+DAILY_BUDGET = 'daily'
+"""The name of the member's budget of a day."""
 
 
 def spent_its_own_limit(error: Exception) -> bool:
@@ -807,7 +817,7 @@ def spent_its_own_limit(error: Exception) -> bool:
 type MarcelAgent = Agent[MemberDeps, str | DeferredToolRequests]
 
 # Marcel is told the hour, not only the day: "this evening" and "is it still open?" need it.
-_announce_the_hour = partial(AnnounceCurrentTime[MemberDeps], precision='hour')
+announce_the_hour = partial(AnnounceCurrentTime[MemberDeps], precision='hour')
 
 
 MEMORY = 'memory'
@@ -918,21 +928,21 @@ def build_agent(
     # One for the conversation and for what is looked up on the web for it (WEB-1), so both count in one limit.
     limits = SpendLimits(
         [
-            # Counted per day, which is the library's default window.
-            Budget(name='daily', usd=daily_budget, scope=member_id),
+            daily_limit(),
             # Dollars of one message, or of one job (JOB-4), at the model's prices, so tokens read from the
             # cache count at their price and not in full, as a long conversation's steps do (AUDIT-2).
             Budget(name=TURN_BUDGET, usd=run_budget, window='run'),
         ],
-        store=kept.spending or InMemorySpendStore(),
+        # Asked for by name: an empty store in memory counts as nothing.
+        store=InMemorySpendStore() if kept.spending is None else kept.spending,
         # The day of the daily budget is the family's own: it starts over at their midnight, not at UTC's (MAR-205).
         clock=family_clock(settings.timezone),
     )
     # At a limit, the step under way is finished and kept, and the member is asked whether to go on (MAR-226).
     at_the_limit = StopAtTheLimit(
-        limits=limits, daily='daily', turn=TURN_BUDGET, max_seconds=settings.max_seconds_per_turn
+        limits=limits, daily=DAILY_BUDGET, turn=TURN_BUDGET, max_seconds=settings.max_seconds_per_turn
     )
-    the_hour = _announce_the_hour(timezone=settings.timezone)
+    the_hour = announce_the_hour(timezone=settings.timezone)
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
@@ -990,6 +1000,11 @@ def build_agent(
 def member_id(ctx: RunContext[MemberDeps]) -> str:
     """Keeps memory and spending apart per member. The model cannot choose this value."""
     return ctx.deps.member_id
+
+
+def daily_limit() -> Budget[MemberDeps]:
+    """What the member may spend a day, on everything together. Counted per day, the library's default window."""
+    return Budget(name=DAILY_BUDGET, usd=daily_budget, scope=member_id)
 
 
 def daily_budget(ctx: RunContext[MemberDeps]) -> Decimal | None:

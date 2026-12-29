@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # The model jobs run on (JOB-4). Empty: the default for the main model's provider (JOB_MODELS), so a
     # family on another provider needs no Anthropic key.
     job_model: str = ''
+    # The model a helper works with that does a task in the browser (MAR-278). Empty: the model of the
+    # conversation, or of the job, that asked for it.
+    helper_model: str = ''
     # Where the family lives, as a time zone name such as Europe/Brussels. Marcel is told the
     # day and the hour in this zone.
     timezone: str = 'UTC'
@@ -78,6 +81,10 @@ class Settings(BaseSettings):
     # Ends a turn that is still not finished after this long. Without it, a model or a tool
     # that never answers would keep that member from sending another message.
     max_seconds_per_turn: PositiveFloat = 900
+    # One task of a helper, such as one in the browser (MAR-278): at either, whichever comes first, Marcel asks
+    # whether to go on. The dollars count in the member's daily limit too, and the message's own clock stands still.
+    max_usd_per_task: Decimal = Decimal('5')
+    max_seconds_per_task: PositiveFloat = 1200
 
     @model_validator(mode='after')
     def _side_chats_use_the_main_model_unless_told(self) -> Self:
@@ -104,6 +111,7 @@ class Settings(BaseSettings):
         for setting, dollars in (
             ('MARCEL_MAX_USD_PER_TURN', self.max_usd_per_turn),
             ('MARCEL_MAX_USD_PER_JOB', self.max_usd_per_job),
+            ('MARCEL_MAX_USD_PER_TASK', self.max_usd_per_task),
         ):
             if dollars <= 0:
                 raise NoSpendingAllowedError(
@@ -131,7 +139,7 @@ class OneServiceOnlyError(ValueError):
 
 
 class NoSpendingAllowedError(Exception):
-    """A dollar cap of 0 or less: every message or job would fail, so the start stops with its sentence, no
+    """A dollar cap of 0 or less: every message, job or task would fail, so the start stops with its sentence, no
     traceback. Not a ValueError: pydantic would wrap that in lines of its own."""
 
 

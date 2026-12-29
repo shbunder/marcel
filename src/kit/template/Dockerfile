@@ -3,8 +3,9 @@ FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /bin/uv
 
-# git, to fetch Marcel's connection kit from its repository (see pyproject.toml).
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+# git, to fetch Marcel's connection kit from its repository (see pyproject.toml). libatomic1, for the kit's extra
+# `browser`: the library that steers the browser does not start without it.
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV UV_COMPILE_BYTECODE=1 \

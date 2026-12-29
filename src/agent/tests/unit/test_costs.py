@@ -285,3 +285,22 @@ def test_what_was_looked_up_on_the_web_has_a_line_of_its_own_with_the_price_of_i
     assert printed[3].split()[-1] == '0.03'
     # Nor does it split the gap between two messages.
     assert printed[-2:] == ['ann     0     1      0', 'all     0     1      0']
+
+
+def test_a_helpers_tasks_have_a_line_of_their_own_and_are_no_messages() -> None:
+    lines = [
+        _usage('2026-12-14T08:00:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=message',
+        _usage('2026-12-14T08:01:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=browse',
+        _usage('2026-12-14T08:02:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=browse',
+        _usage('2026-12-14T08:03:00Z', 'claude-opus-5-5', 'ann', (0, 0, 0, 0), 'anthropic') + ' run=web searches=1',
+        _usage('2026-12-14T08:10:00Z', 'claude-opus-5-5', 'ann', (1000, 0, 0, 0), 'anthropic') + ' run=message',
+    ]
+
+    printed = report(answers_in(lines)).splitlines()
+
+    assert [line.split()[:4] for line in printed[1:4]] == [
+        ['2026-12-14', 'ann', 'messages', '2'],
+        ['2026-12-14', 'ann', 'web', '1'],
+        ['2026-12-14', 'ann', 'browse', '2'],
+    ]
+    assert printed[-2:] == ['ann     0     1      0', 'all     0     1      0']

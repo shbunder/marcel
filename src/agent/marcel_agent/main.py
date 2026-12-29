@@ -25,6 +25,7 @@ from marcel_agent.connections import KitService, OfferConnections
 from marcel_agent.conversations import MemberConversations, split_shared_conversations
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
+from marcel_agent.helper_tasks import HelpWithTasks
 from marcel_agent.jobs import Jobs
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import ApplePush, Push, PushAddresses
@@ -96,6 +97,7 @@ def _models(settings: Settings) -> list[tuple[str, str]]:
             ('MARCEL_FALLBACK_MODEL', settings.fallback_model),
             ('MARCEL_SIDE_CHAT_MODEL', settings.side_chat_model),
             ('MARCEL_JOB_MODEL', settings.job_model),
+            ('MARCEL_HELPER_MODEL', settings.helper_model),
         )
         if model not in ('', 'test')
     ]
@@ -207,6 +209,7 @@ def assemble(
     split_shared_conversations(data)
     jobs = Jobs(data / MEMBERS, settings.timezone)
     conversations = MemberConversations(data / MEMBERS, two_copies=writes_its_own(settings.model))
+    spending = SqliteSpendStore(data / 'spending.sqlite')
     agent = build_agent(
         settings,
         memory_store=memory_store(data / MEMBERS),
@@ -215,8 +218,10 @@ def assemble(
             *(service.capability() for service in services),
             # Marcel offers one of the member's connections with a card (MAR-8), only where there is a service.
             *([OfferConnections(services)] if services else []),
+            # A goal for a helper with one connection's steps, such as the browser's (MAR-278).
+            *([HelpWithTasks(services, settings, spending)] if services else []),
         ],
-        kept=Kept(jobs=jobs, conversations=conversations, spending=SqliteSpendStore(data / 'spending.sqlite')),
+        kept=Kept(jobs=jobs, conversations=conversations, spending=spending),
     )
     push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
     backups = BackupWatch(

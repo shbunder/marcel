@@ -14,7 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, StringConstraints
 from pydantic_ai import CancellationToken, UsageLimits
 from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord, ConversationStore
-from pydantic_ai.exceptions import RunCancelled, RunTimedOut
+from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from marcel_agent import attachments, history, pairing_page
 from marcel_agent.agent import MarcelAgent, MemberDeps
+from marcel_agent.at_the_limit import WorkClock
 from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
@@ -362,14 +363,14 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
 
 
 def _stopped_or_took_too_long(
-    store: ConversationStore, member_id: str
+    store: ConversationStore, member_id: str, clock: WorkClock
 ) -> Callable[[RunCancelled], Coroutine[Any, Any, None]]:
     """What ends a turn of the member's conversation that was cut short: by the member (MAR-259), or by its time limit
     (MAR-226). Either keeps what was done and written so far."""
 
     async def cut_short(cancelled: RunCancelled) -> None:
-        hung = await keep_what_was_written(store, member_id, cancelled, hung=isinstance(cancelled, RunTimedOut))
-        if isinstance(cancelled, RunTimedOut):
+        hung = await keep_what_was_written(store, member_id, cancelled, hung=clock.ran_out)
+        if clock.ran_out:
             raise TookTooLongError(_KEPT_AFTER_TOO_LONG + _broken_off(hung))
 
     return cut_short
@@ -496,11 +497,12 @@ async def _connected(service: KitService | None, member: Member) -> str | None:
     return next(on, None)
 
 
-def _deps(member: Member, sent_before: SentBefore, conversation_id: str) -> MemberDeps:
+def _deps(member: Member, sent_before: SentBefore, conversation_id: str, clock: WorkClock) -> MemberDeps:
     """What a turn of this conversation knows of the member, and where it looks whether a yes to a question began."""
     return replace(
         MemberDeps.of(member),
         yes_began=lambda question: sent_before.begun(member.id, conversation_id, {question}),
+        clock=clock,
     )
 
 
@@ -873,12 +875,15 @@ def _conversation(
         member = member_for(credentials)
         await _take_in(request, conversations, member)
         store = conversations.for_the_model(member.id)
-        # What the member's stop fires (MAR-259).
+        # What the member's stop fires (MAR-259), and the turn's time limit. A turn belongs to the server and
+        # outlives the connection, so nothing else ends one that is stuck. And while it runs, the member cannot
+        # send another message. Not the library's own time limit: that would hold a helper's task to it (MAR-278).
         stopping = CancellationToken()
+        clock = WorkClock(answering.max_seconds_per_turn, stopping.cancel)
         response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member, sent_before, member.id),
+            deps=_deps(member, sent_before, member.id, clock),
             # The history lives here, not in the app. One conversation per member, named by the
             # server, so an app can neither read nor fork someone else's.
             conversation_store=store,
@@ -887,11 +892,8 @@ def _conversation(
             # The library's default cap counts requests over the whole conversation, which would
             # end an endless conversation after 50. Spending is capped by the agent's budgets instead.
             usage_limits=UsageLimits(request_limit=None),
-            # A turn belongs to the server and outlives the connection, so nothing else ends one
-            # that is stuck. And while it runs, the member cannot send another message.
-            timeout=answering.max_seconds_per_turn,
             cancellation_token=stopping,
-            on_cancel=_stopped_or_took_too_long(store, member.id),
+            on_cancel=_stopped_or_took_too_long(store, member.id, clock),
         )
         if not isinstance(response, StreamingResponse):
             # The request was refused before a turn began; the answer says why.
@@ -1138,16 +1140,18 @@ def _side_chat_turns(
         """One turn of a side chat, streamed back as AG-UI events, handled like a turn of `/agent`."""
         member, record = await found(credentials, side_chat_id)
         await _take_in(request, conversations, member)
+        stopping = CancellationToken()
+        clock = WorkClock(answering.max_seconds_per_turn, stopping.cancel)
         response = await PlainAdapter.where(answering.jobs.zone).dispatch_request(
             request,
             agent=answering.agent,
-            deps=_deps(member, sent_before, side_chat_id),
+            deps=_deps(member, sent_before, side_chat_id, clock),
             model=answering.side_chat_model,
             conversation_store=conversations.for_the_model(member.id),
             conversation_scope=member.id,
             conversation_id=side_chat_id,
             usage_limits=UsageLimits(request_limit=None),
-            timeout=answering.max_seconds_per_turn,
+            cancellation_token=stopping,
             on_cancel=_took_too_long,
         )
         if not isinstance(response, StreamingResponse):

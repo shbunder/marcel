@@ -16,7 +16,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
 
-from marcel_agent.at_the_limit import ASKED, GO_ON, NOT_FINISHED, SAID_NO, WENT_ON
+from marcel_agent.at_the_limit import ASKED, GO_ON, NOT_FINISHED, SAID_NO, WENT_ON, WorkClock
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_UNSURE
 from tests.support.app_driver import (
@@ -326,3 +326,62 @@ def test_a_job_without_anybody_there_stops_at_its_limit_keeps_what_it_has_and_sa
     assert shown['questions'] == []
     assert pushed in ([], [JOB_UNSURE])
     assert [record.getMessage() for record in caplog.records] == ['A job was stopped at its limit']
+
+
+# The clock a message, a job or a helper's task is worked on by (MAR-278).
+
+
+async def _clock_told(clock: WorkClock) -> list[float]:
+    """What the clock says after 10 seconds of work, 20 it stands still for, and 5 of work; and once it is over."""
+    told = []
+    with clock.running():
+        move_the_loops_clock(10)
+        with clock.standing_still():
+            move_the_loops_clock(20)
+            told.append(clock.elapsed())
+        move_the_loops_clock(5)
+        # Part of what is counted already, so counted once.
+        with clock.running():
+            move_the_loops_clock(1)
+        told.append(clock.elapsed())
+    move_the_loops_clock(100)
+    told.append(clock.elapsed())
+    with clock.running():
+        move_the_loops_clock(4)
+    return [*told, clock.elapsed()]
+
+
+def test_a_clock_counts_only_the_time_that_was_worked() -> None:
+    assert asyncio.run(_clock_told(WorkClock())) == pytest.approx([10, 16, 16, 20], abs=0.5)
+
+
+def test_a_clock_ends_the_work_once_so_much_was_worked() -> None:
+    ended: list[float] = []
+
+    async def works() -> tuple[bool, bool]:
+        clock = WorkClock(30, on_end=lambda: ended.append(clock.elapsed()))
+        with clock.running():
+            move_the_loops_clock(20)
+            with clock.standing_still():
+                move_the_loops_clock(1000)
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.01)
+            before = clock.ran_out
+            move_the_loops_clock(11)
+            await asyncio.sleep(0.01)
+        return before, clock.ran_out
+
+    assert asyncio.run(works()) == (False, True)
+    assert ended == pytest.approx([31], abs=0.5)
+
+
+def test_work_that_is_done_is_not_ended_any_more() -> None:
+    async def works() -> bool:
+        clock = WorkClock(30)
+        with clock.running():
+            pass
+        move_the_loops_clock(1000)
+        await asyncio.sleep(0.01)
+        return clock.ran_out
+
+    assert asyncio.run(works()) is False
