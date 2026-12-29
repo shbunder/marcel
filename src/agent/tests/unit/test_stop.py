@@ -22,6 +22,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.at_the_limit import NOT_FINISHED
+from marcel_agent.introduction import IntroductionPart
 from marcel_agent.stopped import keep_what_was_written
 from tests.support.app_driver import AppDriver, events_in, reply_text, turn_body
 
@@ -59,6 +60,30 @@ def test_a_stop_ends_the_running_turn_and_keeps_what_was_written_marked_as_stopp
     assert shown['running'] is False
     # The model goes on from it: the stopped message is the second one it heard.
     assert marcel.say('ann', 'A short one then') == 'Heard 3. Last: A short one then'
+
+
+def test_a_stopped_first_message_after_the_introduction_stays_once_under_it(marcel: AppDriver) -> None:
+    """MAR-362: the library sends the introduction and the member's first message to the model as one request. Stopped,
+    that request was kept as it was, so the introduction showed twice and the member's message not at all."""
+    marcel.client.post('/assistant/introduction', headers=ANN)
+    marcel.say_and_lose_the_connection('ann', 'Tell me a long story', marcel_finishes=False)
+
+    marcel.client.post('/agent/stop', headers=ANN)
+
+    shown = marcel.client.get('/conversation', headers=ANN).json()
+    said = [(message['role'], str(message.get('content'))[:9], message.get('stopped')) for message in shown['messages']]
+    assert said == [
+        ('assistant', "Hi, I'm M", None),
+        ('user', 'Tell me a', None),
+        ('assistant', 'Heard 1. ', True),
+    ]
+    # Stored as a finished turn stores it: the introduction once, then the member's message in a request of its own.
+    portal = marcel.client.portal
+    assert portal is not None
+    stored = portal.call(marcel.conversations.of('ann').load, 'ann')
+    assert stored is not None
+    assert sum(isinstance(part, IntroductionPart) for message in stored.messages for part in message.parts) == 1
+    assert marcel.say('ann', 'A short one then') == 'Heard 2. Last: A short one then'
 
 
 def test_what_a_stopped_turn_wrote_is_kept_in_the_conversation_as_the_model_library_marks_it(
