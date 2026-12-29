@@ -19,7 +19,7 @@ tool that changes something can never slip through without its question.
 
 import inspect
 import typing
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal, overload
@@ -110,6 +110,20 @@ class Helper:
     ends: str
     """The connector's own reading tool that ends a task and clears what it left. Called before a task and after it;
     the helper is not offered it."""
+    starts: str | None = None
+    """The connector's own reading tool that begins a task at a site Marcel names, called by Marcel's code with
+    `site` before the helper starts, and `alone` in a job. The helper is not offered it either (MAR-359)."""
+
+
+@dataclass(frozen=True)
+class Screen:
+    """A connection screen of a connector's own, at `path` (under the service's root, such as `/sites/look`).
+    `handle` is given the request and the `Caller`, and answers with what is sent back as JSON; GET without a
+    `method`. Only the app reaches it: a personal token is refused, and so is a child."""
+
+    path: str
+    handle: Callable[..., Awaitable[dict[str, Any]]]
+    method: str = 'POST'
 
 
 @dataclass(frozen=True)
@@ -186,6 +200,8 @@ class Connector:
         self.main = main
         self.opt_in = opt_in
         self.helper = helper
+        self.screens: list[Screen] = []
+        """Screens of its own, beside the usual ones: the browser's kept sites (MAR-359)."""
         self.tools: list[Declared] = []
         self.tasks: list[Task] = []
 

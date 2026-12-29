@@ -6,7 +6,9 @@ Run it where the service's settings are: it reads the data folder from `MARCEL_K
 key from `MARCEL_KIT_SECRET_KEY`. First it checks that the key opens every kept sign-in: a copy
 whose key does not is no backup. Then it copies the data folder and the key into
 `<copies>/<day>/data` and `<copies>/<day>/key`, readable by its own user alone, and keeps the newest
-`--keep` days. A second copy on the same day replaces the first. Last, and only when all of that
+`--keep` days. A second copy on the same day replaces the first. The passwords kept for sites, their sessions and
+what opens them (`sites/`, sites.py) are never copied: after the server is lost, members type them again (MAR-359).
+Last, and only when all of that
 worked, it touches `<backups>/<name>.last-backup`, the stamp marcel-agent watches to tell the owner
 when a backup stops working (OPS-8). A run that fails leaves earlier copies and the stamp as they were.
 """
@@ -16,11 +18,12 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 
 from marcel_kit.kept import DATA, SECRET_KEY, Keep
+from marcel_kit.sites import FOLDER as SITES
 
 STAMP = '.last-backup'
 KEEP = 14
@@ -54,7 +57,7 @@ def back_up(data: Path, key: str, copies: Path, *, day: date, keep: int) -> Path
     unfinished = copies / f'.{target.name}.unfinished'
     shutil.rmtree(unfinished, ignore_errors=True)
     unfinished.mkdir(mode=0o700)
-    shutil.copytree(data, unfinished / 'data', symlinks=True)
+    shutil.copytree(data, unfinished / 'data', symlinks=True, ignore=_not_the_sites(data))
     with os.fdopen(os.open(unfinished / 'key', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as file:
         file.write(key + '\n')
     shutil.rmtree(target, ignore_errors=True)
@@ -63,6 +66,15 @@ def back_up(data: Path, key: str, copies: Path, *, day: date, keep: int) -> Path
     for old in days[:-keep]:
         shutil.rmtree(old)
     return target
+
+
+def _not_the_sites(data: Path) -> Callable[[str, list[str]], list[str]]:
+    """Leaves out the kept sites' folder, at the top of the data folder only."""
+
+    def left_out(folder: str, names: list[str]) -> list[str]:
+        return [SITES] if Path(folder) == data and SITES in names else []
+
+    return left_out
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None, today: date | None = None) -> int:

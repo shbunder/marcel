@@ -24,7 +24,12 @@ from marcel_kit.caller import Caller
 
 
 class SignInRefused(Exception):  # noqa: N818 -- it reads as what happened: the sign-in was refused
-    """The outside did not accept the sign-in. The message is the reason, in plain words, for the member."""
+    """The outside did not accept the sign-in. The message is the reason, in plain words, for the member. `why`: a
+    name for the reason, by which the app says it in the member's own language; left out, the app shows the message."""
+
+    def __init__(self, message: str, why: str | None = None) -> None:
+        super().__init__(message)
+        self.why = why
 
 
 class TaskFailed(Exception):  # noqa: N818 -- it reads as what happened: the task failed

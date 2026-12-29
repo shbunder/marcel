@@ -103,8 +103,11 @@ def helper_problems(helper: object) -> list[str]:
 
 def ends_problems(helper: dict[str, Any], readers: Sequence[str]) -> list[str]:
     """`readers`: the reading tools of the helper's connector."""
-    ends = helper.get('ends')
-    return [] if ends in readers else [f'helper: ends {ends!r} is not a reading tool of this connector']
+    ends, starts = helper.get('ends'), helper.get('starts')
+    problems = [] if ends in readers else [f'helper: ends {ends!r} is not a reading tool of this connector']
+    if starts is not None and starts not in readers:
+        problems.append(f'helper: starts {starts!r} is not a reading tool of this connector')
+    return problems
 
 
 def asks_problems(asks: object, arguments: set[str]) -> list[str]:

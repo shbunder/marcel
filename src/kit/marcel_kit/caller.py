@@ -63,12 +63,15 @@ class Door(TokenVerifier):
         self._keys = {key.key_id: key for key in jwt.PyJWKSet.from_dict(dict(agent_keys)).keys} if agent_keys else {}
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        caller = self._personal(token) or self._from_note(token)
+        """`by` in the claims says how the caller came in: `note`, from marcel-agent, which only the app's screens
+        and Marcel send; or `token`, a personal one, which a member's own Claude sends."""
+        personal = self._personal(token)
+        caller = personal or self._from_note(token)
         if caller is None:
             return None
-        return AccessToken(
-            token=token, client_id=caller.member, scopes=[], claims={'sub': caller.member, 'role': caller.role}
-        )
+        by = 'token' if personal else 'note'
+        claims = {'sub': caller.member, 'role': caller.role, 'by': by}
+        return AccessToken(token=token, client_id=caller.member, scopes=[], claims=claims)
 
     def _personal(self, token: str) -> Caller | None:
         # Every token is compared, in constant time, so the time taken says nothing about any of them.

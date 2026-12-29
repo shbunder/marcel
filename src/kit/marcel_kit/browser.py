@@ -28,6 +28,12 @@ the person does that themselves. Code does not recognise every such page, so eac
 
 **What this does not stop.** A plain read goes, also one that carries text in its address, and a badly built site can
 order by one. A form that is sent as a plain read is asked about, but by the page, which the page's own code can undo.
+
+**Signed in at a kept site** (MAR-359). A member can keep a password for a site, in the app (site_screens.py). Marcel
+names the site when it starts a task (`browser_start`, which Marcel's code calls and the helper never does), and code
+signs in there before the helper starts (signing.py). Such a task is for that one site: it opens no page of another,
+nothing but a plain read leaves, and nobody is asked, also after the site has ended the session. Every answer is
+searched for the password at the gate. The session is kept, encrypted, for the next task.
 """
 
 import asyncio
@@ -36,6 +42,7 @@ import json
 import logging
 import os
 import re
+import typing
 from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -57,8 +64,13 @@ from playwright.async_api import (
 from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector, Helper, Picture
 from marcel_kit.gate import ORDERS, ORDERS_AT, REFUSED, not_public
+from marcel_kit.kept import KeyChangedError
 from marcel_kit.orders import Orders
 from marcel_kit.sending import FORM, Sending, may_order
+from marcel_kit.signing import NOT_KEPT, ON_A_PAGE_SAID, Signer, Window
+from marcel_kit.site_screens import screens
+from marcel_kit.sites import ON_A_PAGE, Site, Sites
+from marcel_kit.sites import sites as kept_sites
 
 BROWSER = 'MARCEL_KIT_BROWSER'
 GATE = 'MARCEL_KIT_GATE'
@@ -123,6 +135,12 @@ _NO_ORDER = (
     'Nothing was sent, and the person is not asked. They can do this themselves, on their phone, at the address of '
     'this page: say so in your answer.'
 )
+_ONLY_LOOKS = (
+    'Signed in at a site, this browser only looks: nothing is sent, and the person is not asked. They can do this '
+    'themselves, on their phone, at the address of this page: say so in your answer.'
+)
+_ONE_SITE = 'This task is for {site} only. Open only its own pages.'
+_NO_SITES = 'This browser keeps no sign-ins here: the family has not given it a data folder and a key.'
 _THEMSELVES = (
     'What this page sends is another thing each time, so the person cannot say yes to it here. Nothing was sent. They '
     'can do this themselves, on their phone, at the address of this page: say so in your answer.'
@@ -258,6 +276,11 @@ class Closed(TypedDict):
     closed: bool
 
 
+class Started(TypedDict):
+    site: str
+    signedIn: bool
+
+
 @dataclass(frozen=True)
 class _Click:
     """The last thing done on a page that may have sent something: a click, Enter, or a choice from a list."""
@@ -303,6 +326,10 @@ class _Task:
     differed: Counter[str] = field(default_factory=Counter[str])
     """How often something else was sent than the member said yes to, by where it goes."""
     idle: asyncio.TimerHandle | None = None
+    site: Site | None = None
+    """The kept site this task is signed in at, if any. For good: a page cannot get out of it."""
+    stops: bool = False
+    """Whether a page showed the password, so that the task ends after this step."""
 
     @property
     def page(self) -> Page:
@@ -352,6 +379,8 @@ class Browsers:
         self._library: Playwright | None = None
         self._starting = asyncio.Lock()
         self._closing: set[asyncio.Task[bool]] = set()
+        self.sites: Sites | None = None
+        """Where the sessions of kept sites are kept, once the connector is made."""
 
     @contextlib.asynccontextmanager
     async def step(self, member: str, *, opens: bool = False) -> AsyncGenerator[_Task]:
@@ -359,7 +388,7 @@ class Browsers:
         place = self._places.setdefault(member, _Place())
         try:
             async with asyncio.timeout(STEP_WITHIN), place.step:
-                task = await self._of(place, opens=opens)
+                task = await self._of(place, member, opens=opens)
                 task.form = None
                 if task.idle is not None:
                     task.idle.cancel()
@@ -367,6 +396,8 @@ class Browsers:
                     yield task
                 finally:
                     task.idle = asyncio.get_running_loop().call_later(self._idle, self._close_soon, member)
+                    if task.stops:
+                        await self._end(place, member)
         except TimeoutError:
             raise ToolError(_TOO_LONG) from None
         except ConnectionError as error:
@@ -374,9 +405,9 @@ class Browsers:
         except Error as error:
             raise ToolError(_BROKE if place.task is None or _gone(place.task) else _in_words(error)) from error
 
-    async def _of(self, place: _Place, *, opens: bool) -> _Task:
+    async def _of(self, place: _Place, member: str, *, opens: bool) -> _Task:
         if place.task is not None and _gone(place.task):
-            await self._end(place)
+            await self._end(place, member)
             if not opens:
                 raise ToolError(_BROKE)
         if place.task is None:
@@ -385,7 +416,7 @@ class Browsers:
             place.task = await self._open()
         return place.task
 
-    async def _open(self) -> _Task:
+    async def _open(self, session: dict[str, Any] | None = None, *, helper: bool = True) -> _Task:
         try:
             async with asyncio.timeout(WAITS_FOR_A_PLACE):
                 await self._free.acquire()
@@ -393,7 +424,7 @@ class Browsers:
             raise ToolError(_NO_PLACE) from None
         self._in_use += 1
         try:
-            return await self._started()
+            return await self._started(session, helper=helper)
         except BaseException as error:
             await self._leave()
             if isinstance(error, Error | OSError):
@@ -415,9 +446,10 @@ class Browsers:
                 library, self._library = self._library, None
                 await library.stop()
 
-    async def _started(self) -> _Task:
+    async def _started(self, session: dict[str, Any] | None, *, helper: bool) -> _Task:
         """A Chromium of its own, which the browser's server starts for this connection and ends with it. It has a door
-        of its own at the gate, and trusts the gate's key and no other that is not a site's own."""
+        of its own at the gate, and trusts the gate's key and no other that is not a site's own. `session`: a kept
+        site's, or none. `helper`: whether it is for the helper, or for code alone."""
         async with self._starting:
             if self._library is None:
                 self._library = await async_playwright().start()
@@ -432,21 +464,51 @@ class Browsers:
             raise
         try:
             gate = f'http://{urlsplit(self.gate).hostname}:{orders.port}'
-            context = await browser.new_context(proxy={'server': gate}, service_workers='block', accept_downloads=False)
+            context = await browser.new_context(
+                proxy={'server': gate},
+                service_workers='block',
+                accept_downloads=False,
+                storage_state=typing.cast(Any, session),
+            )
             context.set_default_timeout(_ACTS_WITHIN)
             task = _Task(browser, context, orders)
 
             def held_back(_: object, form: dict[str, Any]) -> None:
                 task.form = form
 
-            await context.expose_binding('marcelHeldBack', held_back)
-            await context.add_init_script(_HOLDS_BACK)
+            if helper:
+                await context.expose_binding('marcelHeldBack', held_back)
+                await context.add_init_script(_HOLDS_BACK)
             await context.new_page()
         except BaseException:
             orders.close()
             await browser.close()
             raise
         return task
+
+    async def window(self, session: dict[str, Any] | None) -> Window:
+        """A browser for code alone, as a sign-in needs: no helper, nothing of the helper's in its pages."""
+        task = await self._open(session, helper=False)
+
+        async def close() -> None:
+            await self._ended(task)
+
+        return Window(task.context, task.orders, close)
+
+    async def start_at(self, member: str, site: Site, session: dict[str, Any] | None) -> None:
+        """Open the member's browser for a task at a kept site, signed in with this session. It is that site's for
+        good: the gate refuses all but a read, and every page of another site."""
+        place = self._places.setdefault(member, _Place())
+        async with place.step:
+            await self._end(place, member)
+            task = place.task = await self._open(session)
+            task.site = site
+            task.orders.for_site({site.name, *site.names}, site.user, site.password)
+            task.idle = asyncio.get_running_loop().call_later(self._idle, self._close_soon, member)
+
+    def site_of(self, member: str) -> str | None:
+        place = self._places.get(member)
+        return place.task.site.name if place and place.task and place.task.site else None
 
     def _close_soon(self, member: str) -> None:
         closing = asyncio.get_running_loop().create_task(self.close(member))
@@ -461,7 +523,7 @@ class Browsers:
             return False
         async with place.step:
             was_open = place.task is not None
-            await self._end(place)
+            await self._end(place, member)
         return was_open
 
     async def close_all(self) -> None:
@@ -469,18 +531,40 @@ class Browsers:
         for member in list(self._places):
             await self.close(member)
 
-    async def _end(self, place: _Place) -> None:
+    async def _end(self, place: _Place, member: str) -> None:
         task, place.task = place.task, None
         if task is None:
             return
         if task.idle is not None:
             task.idle.cancel()
+        if task.site is not None and self.sites is not None:
+            await self._keep_session(member, task)
+        await self._ended(task)
+
+    async def _ended(self, task: _Task) -> None:
         try:
             with contextlib.suppress(Error):
                 await task.browser.close()
         finally:
             task.orders.close()
             await self._leave()
+
+    async def _keep_session(self, member: str, task: _Task) -> None:
+        """Keep what the site's session is now, for the next task: unless a page showed the password."""
+        assert task.site is not None and self.sites is not None
+        try:
+            seen = task.stops or (not task.orders.closed and (await task.orders.report()).seen)
+            site = self.sites.get(member, task.site.name)
+            if site is None:
+                return
+            if seen:
+                site.stopped, site.session = ON_A_PAGE, None
+            else:
+                site.session = dict(await task.context.storage_state(indexed_db=True))
+                site.used = self.sites.now()
+            self.sites.keep(member, site)
+        except (Error, OSError, KeyChangedError) as error:
+            _log.warning('The session of a site could not be kept', exc_info=error)
 
 
 def _gone(task: _Task) -> bool:
@@ -506,6 +590,12 @@ def _opened_only_if_public(address: str) -> str:
     if _at_home(host):
         raise ToolError(_AT_HOME)
     return address.strip()
+
+
+def _of_the_site(site: Site, address: str) -> bool:
+    """Whether an address is of this kept site: one of its names, or a host under one."""
+    host = urlsplit(address).hostname or ''
+    return any(host == name or host.endswith('.' + name.removeprefix('www.')) for name in (site.name, *site.names))
 
 
 def _at_home(host: str) -> bool:
@@ -622,7 +712,16 @@ async def _about_a_form(click: _Click, form: dict[str, Any]) -> _Question | None
 
 async def _look_what_was_sent(task: _Task) -> None:
     """What was held back since the last look. What the last click sent to the page's own site is asked about, and the
-    helper is told of the rest."""
+    helper is told of the rest. At a kept site nothing is asked about, and a page that showed the password ends the
+    task."""
+    if task.site is not None:
+        report = await task.orders.report()
+        for sending in report.held:
+            task.tell(sending, 'not sent: signed in at a site, this browser only looks')
+        if report.seen:
+            task.stops = True
+            raise ToolError(ON_A_PAGE_SAID.format(site=task.site.name))
+        return
     click = task.click
     if click is not None and task.form is not None and (question := await _about_a_form(click, task.form)):
         raise _ask(task, [question])
@@ -702,12 +801,22 @@ async def _act(task: _Task, on: str, again: _Acts, *, enter: bool = False) -> No
     page = task.page
     click = _Click(on, element, again, page, tuple(task.context.pages), page.url)
     form = await element.evaluate(_WOULD_SEND, enter)
-    if form is not None and (question := await _about_a_form(click, form)):
+    if form is not None and task.site is not None:
+        await _only_a_read(element, form)
+    elif form is not None and (question := await _about_a_form(click, form)):
         raise _ask(task, [question])
     task.click = click
     await _do(click)
     await _settled(task.page)
     await _look_what_was_sent(task)
+
+
+async def _only_a_read(element: Locator, form: dict[str, Any]) -> None:
+    """At a kept site a form that is a plain read, such as the site's own search, goes without a question. Any other
+    is not sent."""
+    if form['secret'] or not form['reads']:
+        raise ToolError(_ONLY_LOOKS)
+    await element.evaluate(_LET_GO, [form['address'], form['body']])
 
 
 def _asked_about(task: _Task, said: dict[str, str]) -> _Question:
@@ -788,20 +897,66 @@ ICON = Path(__file__).with_name('browser.png')
 """The connector's icon."""
 
 
-def browser(browsers: Browsers | None = None, *, for_: str = 'adults') -> Connector:
-    """The connector, for `serve`. `for_`: who may have it. `browsers`: left out, as the family's settings say."""
+def browser(browsers: Browsers | None = None, *, for_: str = 'adults', sites: Sites | None = None) -> Connector:
+    """The connector, for `serve`. `for_`: who may have it. `browsers`: left out, as the family's settings say.
+    `sites`: where members' kept sites are; left out, in the service's data folder, with its key."""
     open_now = browsers or Browsers()
     made = Connector(
         'browser',
-        'A browser for public web pages, without signing in',
+        'A browser for web pages, also signed in at a site the member keeps a password for',
         for_=for_,
         png=ICON,
         icon='globe',
-        helper=Helper(tool='browse', description=WHAT_FOR, how=HOW, ends='browser_close'),
+        helper=Helper(tool='browse', description=WHAT_FOR, how=HOW, ends='browser_close', starts='browser_start'),
     )
+    kept = sites or _kept_sites()
+    open_now.sites = kept
+    signer = Signer(kept, open_now.window) if kept is not None else None
     _add_looking(made, open_now)
     _add_acting(made, open_now)
+    _add_signing_in(made, open_now, signer)
+    if signer is not None:
+
+        async def closes(member: str, site: str) -> None:
+            if open_now.site_of(member) == site:
+                await open_now.close(member)
+
+        made.screens = screens(signer, closes=closes)
     return made
+
+
+def _kept_sites() -> Sites | None:
+    try:
+        return kept_sites()
+    except ValueError:
+        return None
+
+
+def _add_signing_in(made: Connector, open_now: Browsers, signer: Signer | None) -> None:
+    @made.tool(read_only=True, summary='I sign in at a site you keep a password for')
+    async def browser_start(site: str, caller: Caller, alone: bool = False) -> Started:
+        """Only Marcel's code calls this, before a task at a kept site. Signs in there, by code, and makes the task
+        that site's. `alone`: a job, with nobody there to type a code."""
+        if signer is None:
+            raise ToolError(_NO_SITES)
+        kept = signer.sites.get(caller.member, site.strip().lower())
+        if kept is None:
+            names = ', '.join(sorted(found.name for found in signer.sites.all_of(caller.member))) or 'none'
+            raise ToolError(f'{NOT_KEPT.format(site=site)} Kept now: {names}.')
+        await open_now.close(caller.member)
+        said = await signer.renew(caller.member, kept, alone=alone)
+        if said is not None:
+            raise ToolError(said)
+        signed = signer.sites.get(caller.member, kept.name)
+        assert signed is not None
+        await open_now.start_at(caller.member, signed, signed.session)
+        return {'site': signed.name, 'signedIn': True}
+
+    @made.every('daily 04:00')
+    def browser_forget_old_sessions() -> None:
+        """Sessions that were not used for 30 days go; the passwords stay until the member forgets them."""
+        if signer is not None:
+            signer.sites.forget_old_sessions()
 
 
 def _add_looking(made: Connector, open_now: Browsers) -> None:
@@ -810,6 +965,8 @@ def _add_looking(made: Connector, open_now: Browsers) -> None:
         """Open a web page by its address, and get its outline. Only public pages: nothing on the home network."""
         wanted = _opened_only_if_public(address)
         async with open_now.step(caller.member, opens=True) as task:
+            if task.site is not None and not _of_the_site(task.site, wanted):
+                raise ToolError(_ONE_SITE.format(site=task.site.name))
             task.click = None
             await _go(task.page, wanted)
             return await _shown(task)
@@ -889,5 +1046,7 @@ def _add_acting(made: Connector, open_now: Browsers) -> None:
         step said: anything else is not sent.
         """
         async with open_now.step(caller.member) as task:
+            if task.site is not None:
+                raise ToolError(_ONLY_LOOKS)
             await _send(task, {'on': on, 'site': site, 'address': address, 'sends': sends})
             return await _shown(task)

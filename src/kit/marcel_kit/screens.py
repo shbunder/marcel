@@ -103,7 +103,13 @@ def routes(service: Service, door: Door, keep: Keep | None) -> list[Route]:
         return {'connection': shown(connector, caller, keep)}
 
     entries = '/connections/{id}/lists/{list}/entries'
+    own = [
+        Route(screen.path, _answered(screen.handle, door, keep, app_only=True), methods=[screen.method])
+        for connector in service.connectors
+        for screen in connector.screens
+    ]
     return [
+        *own,
         Route('/connections', _answered(listing, door, keep)),  # GET, as for every route not told otherwise
         Route('/connections/{id}/sign-in', _answered(signing_in, door, keep), methods=POST),
         Route('/connections/{id}/switch-off', _answered(switching_off, door, keep), methods=POST),
@@ -113,8 +119,11 @@ def routes(service: Service, door: Door, keep: Keep | None) -> list[Route]:
     ]
 
 
-def _answered(handle: Handler, door: Door, keep: Keep | None) -> Callable[[Request], Awaitable[JSONResponse]]:
-    """Let in only a caller the door accepts, write down that the service met them, and answer in JSON."""
+def _answered(
+    handle: Handler, door: Door, keep: Keep | None, *, app_only: bool = False
+) -> Callable[[Request], Awaitable[JSONResponse]]:
+    """Let in only a caller the door accepts, write down that the service met them, and answer in JSON. `app_only`:
+    a screen a personal token cannot use, nor a child (MAR-359)."""
 
     async def endpoint(request: Request) -> JSONResponse:
         tokens = [found[1] for header in request.headers.getlist(AUTHORIZATION) if (found := BEARER.fullmatch(header))]
@@ -122,18 +131,39 @@ def _answered(handle: Handler, door: Door, keep: Keep | None) -> Callable[[Reque
         if access is None:
             return JSONResponse({'error': WHO}, status_code=401)
         caller = Caller(access.claims['sub'], access.claims['role'])
+        if app_only and (refused := _not_for(caller, access.claims.get('by'))):
+            return JSONResponse(refused, status_code=403)
         try:
             meet(caller, keep)
             return JSONResponse(await handle(request, caller))
         except NotAccepted as no:
             return JSONResponse({'error': str(no)}, status_code=no.status)
         except SignInRefused as refused:
-            return JSONResponse({'refused': str(refused)}, status_code=422)
+            why = {} if refused.why is None else {'why': refused.why}
+            return JSONResponse({'refused': str(refused), **why}, status_code=422)
         except KeyChangedError as error:
             key_changed(error)
             return JSONResponse({'error': f'The service {KEY_CHANGED}'}, status_code=500)
 
     return endpoint
+
+
+APP_ONLY = 'only the app can use this screen: a password is typed there, and a personal token never sees it'
+ADULTS_ONLY = 'only an adult can keep a password for a site'
+
+
+def _not_for(caller: Caller, by: object) -> dict[str, str] | None:
+    """Why a screen of the app alone is refused to this caller, or None."""
+    if by != 'note':
+        return {'error': APP_ONLY, 'why': 'app-only'}
+    if caller.role == 'child':
+        return {'error': ADULTS_ONLY, 'why': 'adults-only'}
+    return None
+
+
+async def body_of(request: Request) -> dict[str, Any]:
+    """The JSON object a request brings. Raises NotAccepted when it is not one."""
+    return await _body(request)
 
 
 async def _body(request: Request) -> dict[str, Any]:
@@ -160,6 +190,7 @@ def shown(connector: Connector, caller: Caller, keep: Keep | None) -> dict[str, 
         'reads': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'reads'],
         'writes': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'writes'],
         'signIn': _sign_in(connector, caller),
+        'sites': bool(connector.screens) and caller.role != 'child',
         'lists': [_list(listed, seen) for listed in connector.lists],
     }
 

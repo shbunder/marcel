@@ -49,6 +49,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from marcel_kit import password as kept_password
 from marcel_kit.sending import READS, SOCKET, Sending, is_what_it_says, only_reads
 
 HOME = 'MARCEL_KIT_HOME'
@@ -216,24 +217,126 @@ def sites_own() -> ssl.SSLContext:
     return checks
 
 
+@dataclasses.dataclass(frozen=True)
+class _Site:
+    """The kept site a task is for (MAR-359). `names`: its own, and those its sign-in may be at. The password is held
+    for the whole task, to put it in and to look for it in what comes back."""
+
+    names: frozenset[str] = dataclasses.field(repr=False)
+    password: str = dataclasses.field(repr=False)
+    user: str = dataclasses.field(repr=False)
+
+    def owns(self, host: str) -> bool:
+        """Whether a page at this host is of the site: one of its names, or under one without `www.`."""
+        return any(host == name or host.endswith('.' + name.removeprefix('www.')) for name in self.names)
+
+
+@dataclasses.dataclass
+class _Armed:
+    """The way through for a sign-in (ADR-031 point 2, rule 8): the learned sendings, each once, in their order."""
+
+    sendings: list[kept_password.Learned]
+    stand_in: str = dataclasses.field(repr=False)
+    until: float
+    code: str = dataclasses.field(default='', repr=False)
+
+
 @dataclasses.dataclass
 class _Kept:
-    """What the gate keeps for one browser: what it held back since it was last asked, and the one yes there may be."""
+    """What the gate keeps for one browser: what it held back since it was last asked, and the one yes there may be.
+    For a task at a kept site, also the site, what set-up learns, and the way through for its sign-in."""
 
     held: list[Sending] = dataclasses.field(default_factory=list[Sending])
     yes: Sending | None = None
     used: bool = False
     lines: set[asyncio.Task[Any]] = dataclasses.field(default_factory=set[asyncio.Task[Any]])
     """The browser's connections, which end with it."""
+    site: _Site | None = None
+    learning: dict[str, str] | None = dataclasses.field(default=None, repr=False)
+    """The secrets set-up types, to learn which sending carries each."""
+    learned: list[kept_password.Seen] = dataclasses.field(default_factory=list[kept_password.Seen])
+    armed: _Armed | None = None
+    sent: bool = False
+    """Whether the password went out since the way was opened."""
+    spoiled: bool = False
+    """Whether a sending broke the rules of the sign-in, so that the password was not put in."""
+    seen: bool = False
+    """Whether a page of the task showed the password."""
 
     def lets_go(self, sending: Sending) -> bool:
-        """Whether the person said yes to just this. A yes counts once."""
-        if sending.whole and sending == self.yes:
+        """Whether the person said yes to just this. A yes counts once. At a kept site nobody is asked."""
+        if self.site is None and sending.whole and sending == self.yes:
             self.yes, self.used = None, True
             return True
+        self.keep(sending)
+        return False
+
+    def keep(self, sending: Sending) -> None:
         if len(self.held) < _MOST_HELD:
             self.held.append(sending)
-        return False
+
+    def signs_in(self, sending: Sending, headers: Mapping[str, str], now: float) -> Sending | None:
+        """The sending as it may go during a sign-in, with the password put in where it belongs. None: it may not."""
+        if self.site is None:
+            return None
+        armed = self.armed if self.armed is not None and now < self.armed.until else None
+        secrets = {
+            'user': self.site.user,
+            'stand_in': armed.stand_in if armed else '',
+            'code': armed.code if armed else '',
+        }
+        if self.learning is not None:
+            secrets = {**secrets, **self.learning}
+            if len(self.learned) < _MOST_HELD:
+                self.learned.append(kept_password.seen(sending, headers, secrets))
+            return None
+        if armed is None or not armed.sendings:
+            return None
+        found = kept_password.seen(sending, headers, secrets)
+        if not armed.sendings[0].fits(found) or sending.may_order():
+            if found.carries and found.holds.keys() != {'user'}:
+                # The stand-in is spent: nothing of this sign-in goes any more.
+                self.spoiled, self.armed = True, None
+            return None
+        step = armed.sendings.pop(0)
+        if step.step != 'password':
+            return sending
+        self.sent = True
+        body = kept_password.put_in(sending, armed.stand_in, self.site.password)
+        return dataclasses.replace(sending, body=body)
+
+    def answered_sign_in(self) -> None:
+        """Once the last learned sending is answered, the way is closed."""
+        if self.armed is not None and not self.armed.sendings:
+            self.armed = None
+
+    def ordered(self, asked: Mapping[str, Any], now: float) -> None:
+        """Take an order of the family's service about a kept site."""
+        if site := asked.get('site'):
+            self.site = _Site(frozenset(site['names']), site['password'], site['user'])
+        if 'learn' in asked:
+            self.learning, self.learned = asked['learn'], []
+        if 'arm' in asked:
+            arm = asked['arm']
+            self.sent = self.spoiled = False
+            self.armed = arm and _Armed(
+                [kept_password.Learned.heard(learned) for learned in arm['sendings']],
+                arm['stand_in'],
+                now + arm['for'],
+                arm.get('code', ''),
+            )
+        if 'code' in asked and self.armed is not None:
+            self.armed.code = asked['code']
+
+    def report(self) -> dict[str, Any]:
+        learned, self.learned = self.learned, []
+        return {
+            'learned': [found.told() for found in learned],
+            'sent': self.sent,
+            'spoiled': self.spoiled,
+            'seen': self.seen,
+            'armed': self.armed is not None and bool(self.armed.sendings),
+        }
 
 
 @dataclasses.dataclass(frozen=True)
@@ -322,8 +425,10 @@ class Gate:
                     if asked['yes'] is not None:
                         kept.used = False
                     kept.yes = asked['yes'] and Sending.heard(asked['yes'])
+                kept.ordered(asked, time.monotonic())
                 held, kept.held = kept.held, []
-                _tell(writer, {'held': [sending.told() for sending in held], 'used': kept.used})
+                told = {'held': [sending.told() for sending in held], 'used': kept.used}
+                _tell(writer, {**told, **kept.report()} if kept.site else told)
                 await writer.drain()
         except OSError as gone:
             _ended_early(gone)
@@ -383,28 +488,32 @@ class Gate:
         headers = {name.decode(): value.decode('latin-1') for name, value in asked.headers}  # pragma: no mutate
         method = asked.method.decode()
         body, whole = await line.body()
+        if kept.site is not None and _opens_a_page(headers) and not kept.site.owns(way.host):
+            raise NotOpenedError('this task is for one site, and opens no page of another')
+        signing_in = False
         if not only_reads(method, path, headers):
             # What is more than it says cannot be shown for what it is, so nobody can say yes to it.
             whole = whole and is_what_it_says(method, headers)
             what = SOCKET if 'upgrade' in headers else method
             sending = Sending(what, f'{way.scheme}://{way.named}{path}', headers.get('content-type', ''), body, whole)
-            if not kept.lets_go(sending):
+            goes = kept.signs_in(sending, headers, time.monotonic()) if way.scheme == 'https' else None
+            if goes is None and not kept.lets_go(sending):
                 await _hold(line, headers)
                 return
+            if goes is not None:
+                body, signing_in = goes.body, True
         if inside is None:
             way = await self._checked(way)
-        await self._fetch(line, asked, way, path, body)
+        if kept.site is None:
+            await self._fetch(line, asked, way, path, body)
+            return
+        await self._fetch_watched(line, kept, asked, way, path, body, signing_in=signing_in)
 
     async def _fetch(self, line: _Line, asked: h11.Request, way: _Way, path: str, body: bytes) -> None:
         """Ask the site, and pass its answer on as it comes."""
         site = await self._reached(way)
         try:
-            headers = [(name, value) for name, value in asked.headers.raw_items() if name.lower() not in _NOT_PASSED_ON]
-            told = [(b'Host', way.named.encode()), *headers, (b'Connection', b'close')]
-            if asked.method.decode() not in READS:
-                told.append((b'Content-Length', b'%d' % len(body)))
-            request = h11.Request(method=asked.method, target=path, headers=told)
-            answer = await self._answered(site, way, request, body)
+            answer = await self._answered(site, way, _request(asked, way, path, body), body)
             kept = [(name, value) for name, value in answer.headers.raw_items() if name.lower() not in _FOR_ONE_LINE]
             await line.says(h11.Response(status_code=answer.status_code, headers=kept, reason=answer.reason))
             while isinstance(piece := await site.hears(), h11.Data):
@@ -412,6 +521,51 @@ class Gate:
             await line.says(h11.EndOfMessage())
         finally:
             site.writer.close()
+
+    async def _fetch_watched(  # noqa: PLR0913 -- each is a separate part of one request
+        self, line: _Line, kept: _Kept, asked: h11.Request, way: _Way, path: str, body: bytes, *, signing_in: bool
+    ) -> None:
+        """Ask the site for a task that holds a password, and pass its answer on only once it was searched for it
+        (MAR-359). In the answer to the sign-in the password is replaced by the stand-in; on any other page, or in an
+        answer that cannot be taken apart, the page is not passed on, and the service hears it."""
+        assert kept.site is not None
+        site = await self._reached(way)
+        try:
+            answer = await self._answered(site, way, _request(asked, way, path, body), body)
+            content, whole = b'', True
+            while isinstance(piece := await site.hears(), h11.Data):
+                content += piece.data
+                if len(content) > kept_password.LARGEST_ANSWER:
+                    whole = False
+                    break
+        finally:
+            site.writer.close()
+        stand_in = kept.armed.stand_in if kept.armed else kept_password.stand_in()
+        if signing_in:
+            kept.answered_sign_in()
+        headers = [(name.decode(), value.decode('latin-1')) for name, value in answer.headers.raw_items()]
+        shown = _searched(content if whole else None, headers, kept.site.password, stand_in, signing_in=signing_in)
+        if shown is None:
+            kept.seen = True
+            _log.warning('A page of %s was not passed on: it may show a kept password', way.host)
+            await _refuse(line, 403, 'Not shown: this page may show a kept password.', 'password')
+            return
+        passed = [
+            (name, value)
+            for name, value in headers
+            if name.lower().encode()
+            not in (*_FOR_ONE_LINE, b'content-length', b'transfer-encoding', b'content-encoding')
+        ]
+        await line.says(
+            h11.Response(
+                status_code=answer.status_code,
+                headers=[*passed, ('Content-Length', str(len(shown)))] if _has_body(asked, answer) else passed,
+                reason=answer.reason,
+            )
+        )
+        if _has_body(asked, answer):
+            await line.says(h11.Data(data=shown))
+        await line.says(h11.EndOfMessage())
 
     async def _answered(self, site: _Line, way: _Way, request: h11.Request, body: bytes) -> h11.Response:
         """How a site begins its answer to this."""
@@ -461,6 +615,47 @@ class Gate:
         if not older:
             raise NotOpenedError(f'{host} has only an IPv6 address, which this browser does not use')
         return dataclasses.replace(way, address=older[0])
+
+
+def _request(asked: h11.Request, way: _Way, path: str, body: bytes) -> h11.Request:
+    headers = [(name, value) for name, value in asked.headers.raw_items() if name.lower() not in _NOT_PASSED_ON]
+    told = [(b'Host', way.named.encode()), *headers, (b'Connection', b'close')]
+    if asked.method.decode() not in READS:
+        told.append((b'Content-Length', b'%d' % len(body)))
+    return h11.Request(method=asked.method, target=path, headers=told)
+
+
+def _has_body(asked: h11.Request, answer: h11.Response) -> bool:
+    return asked.method != b'HEAD' and answer.status_code not in (204, 304)
+
+
+def _opens_a_page(headers: Mapping[str, str]) -> bool:
+    """Whether a request opens a page, or a page in a frame: what a task at one site does only at that site."""
+    return headers.get('sec-fetch-mode') == 'navigate' or headers.get('sec-fetch-dest') in (
+        'document',
+        'iframe',
+        'frame',
+    )
+
+
+def _searched(
+    content: bytes | None, headers: Sequence[tuple[str, str]], password: str, stand_in: str, *, signing_in: bool
+) -> bytes | None:
+    """What of an answer may be passed on, unpacked: None when it may show the password, or cannot be searched."""
+    if content is None or kept_password.holds_it(headers, password):
+        return None
+    said = {name.lower(): value for name, value in headers}
+    kind = said.get('content-type', '')
+    try:
+        content = kept_password.unpacked(content, said.get('content-encoding', ''))
+        if not kept_password.searched(kind):
+            return content
+        if signing_in:
+            content = kept_password.cleaned(content, kind, password, stand_in)
+        shows = kept_password.shows(kept_password.texts(content, kind), password)
+    except kept_password.Unreadable:
+        return None
+    return None if shows else content
 
 
 def _tunnel(target: bytes) -> _Way:
