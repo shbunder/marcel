@@ -4,7 +4,9 @@ version = "0.6.0"
 description = "The connection kit: build a family's own connection service for Marcel, as a plain MCP server."
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "cryptography>=51.0.1",
     "fastmcp>=4.2.9",
+    "h11>=0.16.0",
     "pydantic>=2.14.4",
     "pyjwt[crypto]>=2.15.1",
     "starlette>=1.10.0",
@@ -101,7 +103,7 @@ root_packages = ["marcel_kit"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The kit is built in layers: the checks, the tokens command, the backup and the browser, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door, the rules and the browser's gate"
+name = "The kit is built in layers: the checks, the tokens command, the backup and the browser, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door, the rules and the service's line to the browser's gate, the gate, and what a sending is"
 type = "layers"
 layers = [
     "marcel_kit.testing | marcel_kit.tokens | marcel_kit.backup | marcel_kit.browser",
@@ -110,7 +112,9 @@ layers = [
     "marcel_kit.connections",
     "marcel_kit.declare",
     "marcel_kit.signins | marcel_kit.kept",
-    "marcel_kit.caller | marcel_kit.rules | marcel_kit.clock | marcel_kit.gate",
+    "marcel_kit.caller | marcel_kit.rules | marcel_kit.clock | marcel_kit.orders",
+    "marcel_kit.gate",
+    "marcel_kit.sending",
 ]
 # Service.app() is the one handle a family gives uvicorn. It imports the web app only when it is
 # called, inside the method, so declaring tools never loads the web app.
