@@ -36,7 +36,6 @@ import json
 import logging
 import os
 import re
-import time
 from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -680,19 +679,18 @@ def _is_the_clicks(task: _Task, click: _Click | None, sending: Sending) -> bool:
 async def _close_empty(task: _Task, click: _Click) -> None:
     """Close the pages that opened for what was held back, and so stayed empty."""
     for page in task.context.pages:
-        if page not in click.before and page.url in ('', 'about:blank'):
+        if page not in click.before and page.url == 'about:blank':
             await page.close()
 
 
-async def _act(task: _Task, on: str, again: _Acts, *, enter: bool | None = False) -> None:
-    """Do this on the page, unless that would send a form. `enter`: whether it presses Enter; None: neither that nor a
-    click."""
+async def _act(task: _Task, on: str, again: _Acts, *, enter: bool = False) -> None:
+    """Do this on the page, unless that would send a form. `enter`: whether it presses Enter."""
     element = await _on(task, on)
     task.click = None
     await _look_what_was_sent(task)
     page = task.page
     click = _Click(on, element, again, page, tuple(task.context.pages), page.url)
-    form = None if enter is None else await element.evaluate(_WOULD_SEND, enter)
+    form = await element.evaluate(_WOULD_SEND, enter)
     if form is not None and (question := await _about_a_form(click, form)):
         raise _ask(task, [question])
     task.click = click
@@ -746,12 +744,13 @@ async def _send_past_the_gate(task: _Task, question: _Question) -> None:
     orders.yes(question.sending)
     try:
         await click.again(click.element)
-        until = time.monotonic() + _SENT_WITHIN
         held, used = await orders.held()
-        while not used and not _same_place(held, question) and time.monotonic() < until:
-            await asyncio.sleep(_SETTLES)
-            more, used = await orders.held()
-            held += more
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(_SENT_WITHIN):
+                while not used and not _same_place(held, question):
+                    await asyncio.sleep(_SETTLES)
+                    more, used = await orders.held()
+                    held += more
     finally:
         # Also when this step is broken off: a yes is for this step only.
         orders.no_more()
@@ -764,11 +763,9 @@ async def _send_past_the_gate(task: _Task, question: _Question) -> None:
         return
     if _same_place(held, question):
         task.differed[question.sending.where] += 1
-        if task.differed[question.sending.where] >= _DIFFERS_AT_MOST:
-            raise ToolError(_THEMSELVES)
     if questions := await _to_ask(task, click, held):
         raise _ask(task, questions, _CHANGED)
-    raise ToolError(' '.join([_NOT_SENT, *task.tells()]))
+    raise ToolError('\n'.join(task.tells()) or _NOT_SENT)
 
 
 def _same_place(held: Sequence[Sending], question: _Question) -> bool:
@@ -863,7 +860,7 @@ def _add_acting(made: Connector, open_now: Browsers) -> None:
     async def browser_choose(on: str, option: str, caller: Caller) -> Done:
         """Choose an option of a list (a combobox with options), by the list's ref and the option's words."""
         async with open_now.step(caller.member) as task:
-            await _act(task, on, lambda element: element.select_option(label=option), enter=None)
+            await _act(task, on, lambda element: element.select_option(label=option))
             return {'address': task.page.url, 'done': f'Chose {option}.', 'held': task.tells()}
 
     @made.tool(

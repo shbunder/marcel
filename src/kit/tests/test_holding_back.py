@@ -135,7 +135,11 @@ async def asked(step: Step, scheme: str = 'http', what: str = 'button "Keep me p
 async def test_a_yes_lets_one_sending_go_and_no_second(server: str, scheme: str) -> None:
     twice = SUBSCRIBE.replace("onclick=\"fetch('/subscribe'", "onclick=\"for (const _ of [1, 2, 3]) fetch('/subscribe'")
     async with browsing(server, {'/': twice}) as (site, step):
-        said = await asked(step, scheme)
+        shown = await step('open', address=f'{scheme}://shop.test/')
+        button = ref(shown, 'button "Keep me posted"')
+        with pytest.raises(ToolError) as refused:
+            await step('click', on=button)
+        said = exactly(refused)
         after = await step('send', **said)
         assert said['address'] == f'{scheme}://shop.test/subscribe'
         assert said['sends'] == 'who: anna'
@@ -289,6 +293,77 @@ async def test_a_yes_is_over_when_the_page_did_not_send_in_time(server: str, mon
         await asyncio.sleep(1.5)
 
     assert site.sent == []
+
+
+async def test_what_the_page_sends_between_two_steps_is_nobodys_click(server: str) -> None:
+    pages = {
+        '/': SUBSCRIBE
+        + """<div role="button" tabindex="0">Nothing</div>
+        <script>send = (name) => fetch(name, {method: 'POST', body: 'x'})</script>"""
+    }
+    async with browsers_on(server, pages) as (site, browsers), steps_of(browsers) as step:
+        shown = await step('open', address='http://shop.test/')
+        async with browsers.step('anna') as task:
+            await task.page.evaluate("send('/one').then(() => 0)")
+        clicked = await step('click', on=ref(shown, 'button "Nothing"'))
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=ref(shown, 'button "Keep me posted"'))
+        # One thing to ask, so there is nothing to choose from.
+        assert str(refused.value) == the_browser._ASKS + json.dumps(exactly(refused))
+        async with browsers.step('anna') as task:
+            await task.page.evaluate("send('/two').then(() => 0)")
+        sent = await step('send', **exactly(refused))
+
+    assert clicked['held'] == ['POST shop.test/one: not sent, because nobody clicked for it']
+    assert sent['held'] == ['POST shop.test/two: not sent, because nobody clicked for it']
+    assert site.sent == [('/subscribe', 'who=anna')]
+
+
+async def test_after_a_yes_what_was_sent_elsewhere_instead_is_said(server: str) -> None:
+    pages = {
+        '/': """<div role="button" tabindex="0" onclick="window.times = (window.times || 0) + 1;
+        for (const path of times === 1 ? ['/subscribe'] : ['http://other.test/a', 'http://other.test/b'])
+          navigator.sendBeacon(path, 'anna')">Keep me posted</div>"""
+    }
+    async with browsing(server, pages) as (site, step):
+        said = await asked(step)
+        with pytest.raises(ToolError) as refused:
+            await step('send', **said)
+
+    assert sorted(str(refused.value).split('\n')) == [
+        f'POST other.test/{path}: not sent, because it is for another site' for path in 'ab'
+    ]
+    assert site.sent == []
+
+
+async def test_a_frame_that_goes_away_shows_no_money() -> None:
+    class Gone:
+        async def evaluate(self, _: str) -> str:
+            raise the_browser.Error('Frame was detached')
+
+    class Left:
+        frames = (Gone(),)
+
+        async def aria_snapshot(self, mode: str) -> str:
+            assert mode == 'ai'
+            return '- text: € 89' if self.priced else '- text: Hello'
+
+        priced = False
+
+    page: Any = Left()
+    assert not await the_browser._shows_money(page)
+    page.priced = True
+    assert await the_browser._shows_money(page)
+
+
+def test_the_address_counts_in_what_a_person_can_be_shown() -> None:
+    click: Any = the_browser._Click('e1', None, None, None, (), '')  # type: ignore[arg-type]
+    room = the_browser.LONGEST_SENT - len('https://shop.test/in')
+
+    for longer, fits in ((0, True), (1, False)):
+        sending = the_browser.Sending('POST', 'https://shop.test/in', '', b'a ' + b'x' * (room - 2 + longer))
+        with contextlib.nullcontext() if fits else pytest.raises(ToolError, match='more than the person can be shown'):
+            assert the_browser._question(click, sending).said['address'] == 'https://shop.test/in'
 
 
 async def test_what_nobody_clicked_or_is_for_another_site_is_refused_quietly_and_told(server: str) -> None:
@@ -464,6 +539,7 @@ COLLECT = '<label><input type="radio" name="pay" value="collection" checked> Pay
         # Where the text of the page does not say it, but a field, a frame or what is sent does.
         ('<input aria-label="Total" value="89 euro">', ''),
         ('<iframe src="/total"></iframe>', ''),
+        ('<p aria-hidden="true">Total: € 89,00</p>', ''),
         ('', '<input type="hidden" name="paymentMethod" value="3">'),
     ],
 )
