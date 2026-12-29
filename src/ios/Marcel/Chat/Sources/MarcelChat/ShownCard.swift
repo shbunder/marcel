@@ -86,10 +86,8 @@ private struct CardPart: View {
             }
         case .button(let words, let fills):
             Button { fill(fills) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "text.cursor").accessibilityHidden(true)
-                    Text(words).fixedSize(horizontal: false, vertical: true)
-                }
+                // Its words alone: no icon before them (the owner, SIDE-1b's question).
+                Text(words).fixedSize(horizontal: false, vertical: true)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Neutral.text(scheme).color)
                 .padding(.horizontal, 16)
