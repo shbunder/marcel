@@ -102,6 +102,8 @@ public struct BackendTransport: ConversationServer {
     // MARK: The live stream
 
     public func liveChanges() -> AsyncThrowingStream<Int, Error>? {
+        // The stream tells of the main conversation only: a side chat would load again at each change there (SIDE-1b).
+        guard sideChatId == nil else { return nil }
         let (stream, continuation) = AsyncThrowingStream<Int, Error>.makeStream()
         let task = Task {
             do {

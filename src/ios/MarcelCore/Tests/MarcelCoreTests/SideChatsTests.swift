@@ -166,4 +166,11 @@ final class SideChatsTests: XCTestCase {
         XCTAssertEqual(page.messages, [])
         XCTAssertTrue(server.requests.isEmpty, "a side chat's older messages are not asked of the backend")
     }
+
+    func testASideChatDoesNotListenToTheMainConversationsChanges() async throws {
+        let transport = BackendTransport(address: address, tokens: tokens, session: server.session)
+
+        XCTAssertNil(transport.sideChat("side-1").liveChanges(), "the live stream is the main conversation's")
+        XCTAssertTrue(server.requests.isEmpty)
+    }
 }
