@@ -85,7 +85,9 @@ public struct WaitingForThePhone: Equatable, Sendable {
 
     /// Nil when nothing in these stored messages waits for the phone.
     fileprivate init?(_ stored: [SoFar.Message]) {
-        guard let at = stored.lastIndex(where: { $0.role == "user" }) else { return nil }
+        // A reply the member stopped asks nothing any more (MAR-259).
+        guard let at = stored.lastIndex(where: { $0.role == "user" }), !stored[at...].contains(where: \.stopped)
+        else { return nil }
         var reply = Reply()
         for message in stored[at...] {
             if message.role == "assistant" {
@@ -159,14 +161,15 @@ public enum ConversationHistory {
     /// `"older"` of `GET /conversation`: where the older messages begin, or null.
     private struct Older: Decodable { var older: String? }
 
-    /// The rows; `assistant` is the name in the sentence that stands in for an approval.
+    /// The rows, each of Marcel's with the cards of what it asked in it (MAR-10). `assistant` is kept for the callers.
     public static func messages(from data: Data, assistant: String = Assistant.marcel.name) throws -> [ChatMessage] {
         let soFar = try JSONDecoder().decode(SoFar.self, from: data)
+        let cards = questions(from: data)
         var rows: [ChatMessage] = []
         var reply: ReplySoFar?
         var asked: Date?
         func endReply() {
-            if let done = reply?.row(assistant: assistant) { rows.append(done) }
+            if let done = reply?.row() { rows.append(done) }
             reply = nil
         }
         for message in soFar.messages {
@@ -174,16 +177,22 @@ public enum ConversationHistory {
             switch message.role {
             case "user":
                 endReply()
-                rows.append(ChatMessage(id: message.id, author: .member, text: message.content ?? "", time: time))
+                rows.append(ChatMessage(id: message.id, author: .member, text: message.content ?? "", time: time,
+                                        attachments: message.attachments))
                 asked = time
             case "assistant":
+                // What Marcel says after a question it asked stands under the card, as a reply of its own.
+                if reply?.approvals.isEmpty == false { endReply() }
                 if reply == nil { reply = ReplySoFar(id: message.id, time: time, asked: asked) }
-                reply?.add(message, at: time)
+                reply?.add(message, at: time, cards: cards)
             case "tool":
                 reply?.answered(message.toolCallId, at: time)
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
+            case "activity" where message.activityType == ConnectionOffer.activity:
+                // A connection Marcel offered in this reply, as the backend wrote it (MAR-8).
+                if let offer = message.offer { reply?.offers.append(offer) }
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -196,6 +205,14 @@ public enum ConversationHistory {
         }
         endReply()
         return rows
+    }
+
+    /// The cards of the questions in a page, by their id. A card that cannot be read is left out.
+    static func questions(from data: Data) -> [String: Approval] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let questions = object["questions"] as? [[String: Any]] else { return [:] }
+        let cards = questions.compactMap { Approval(json: $0) }
+        return Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The backend's times: ISO 8601, with or without fractions of a second.
@@ -213,6 +230,12 @@ private struct ReplySoFar {
     var paragraphs: [String] = []
     var steps: [String] = []
     var jobLines: [String] = []
+    /// The connections Marcel offered in this reply (MAR-8).
+    var offers: [ConnectionOffer] = []
+    /// What Marcel asked the member's yes for in this reply (MAR-10).
+    var approvals: [Approval] = []
+    /// The member stopped this reply (MAR-259).
+    var stopped = false
     /// The tool calls nobody answered yet, by call id, with the tool's name.
     var waiting: [String: String] = [:]
     var last: Date?
@@ -223,11 +246,14 @@ private struct ReplySoFar {
         self.asked = asked
     }
 
-    mutating func add(_ message: SoFar.Message, at time: Date?) {
+    mutating func add(_ message: SoFar.Message, at time: Date?, cards: [String: Approval]) {
         if let text = message.content, !text.isEmpty { paragraphs.append(text) }
+        stopped = stopped || message.stopped
         for call in message.toolCalls ?? [] {
             steps.append(call.function.name)
             waiting[call.id] = call.function.name
+            // The backend's question id for a call: the model library's.
+            if let card = cards["int-" + call.id] { approvals.append(card) }
         }
         last = time ?? last
     }
@@ -237,18 +263,19 @@ private struct ReplySoFar {
         last = time ?? last
     }
 
-    func row(assistant: String) -> ChatMessage {
-        // A tool call nobody answered waits for the member's say-so, or else for the phone (MAR-120). An open
-        // approval is what the member must answer, so its sentence alone shows (MAR-121 review).
+    func row() -> ChatMessage {
+        // A phone tool nobody answered, that is not a question on a card, waits for the phone (MAR-120).
         var shown = paragraphs
-        if waiting.values.contains(where: { !PhoneAnswer.tools.contains($0) }) {
-            shown.append(Reply.approvalsComeLater(assistant: assistant))
-        } else if waiting.values.contains(where: PhoneAnswer.tools.contains) {
+        // A stopped reply waits for nothing: a tool it was calling was stopped with it (MAR-259).
+        let asked = Set(approvals.map(\.id))
+        if !stopped,
+           waiting.contains(where: { PhoneAnswer.tools.contains($0.value) && !asked.contains("int-" + $0.key) }),
+           approvals.allSatisfy({ !$0.isOpen }) {
             shown.append(Reply.waitingForThePhone)
         }
-        let work = steps.isEmpty ? nil : Work(steps: steps, started: asked, finished: last)
+        let work = steps.isEmpty ? nil : Work(steps: steps, started: self.asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines)
+                           jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers)
     }
 }
 
@@ -267,17 +294,46 @@ private struct SoFar: Decodable {
 
         var id: String
         var role: String
-        /// Text only. A message whose content is something else (a picture) shows without text.
+        /// The words. Of a member's message with photos or files (MAR-242), its words parts joined.
         var content: String?
+        /// The photos and files of a member's message, by their addresses (MAR-242).
+        var attachments: [Attachment] = []
         var toolCalls: [Call]?
         var toolCallId: String?
         var activityType: String?
         /// An activity's content, such as what a job did.
         var note: Note?
+        /// An activity's content when it is a connection Marcel offered (MAR-8).
+        var offer: ConnectionOffer?
+        /// Marcel's words in a reply the member stopped (MAR-259).
+        var stopped: Bool
 
         struct Note: Decodable { var text: String? }
 
-        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType }
+        /// One part of a member's message: words, or a photo or file (MAR-242).
+        struct Part: Decodable {
+            struct Source: Decodable {
+                var type: String
+                var value: String
+                var mimeType: String?
+            }
+
+            var type: String
+            var text: String?
+            var source: Source?
+
+            func attachment(id: String) -> Attachment? {
+                guard type == "image" || type == "document", let source else { return nil }
+                let mediaType = source.mimeType ?? (type == "image" ? "image/jpeg" : "application/pdf")
+                switch source.type {
+                case "url": return Attachment(id: id, mediaType: mediaType, address: source.value)
+                case "data": return Attachment(id: id, mediaType: mediaType, data: Data(base64Encoded: source.value))
+                default: return nil
+                }
+            }
+        }
+
+        enum CodingKeys: CodingKey { case id, role, content, toolCalls, toolCallId, activityType, stopped }
 
         init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -288,6 +344,13 @@ private struct SoFar: Decodable {
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
+            offer = try? values.decodeIfPresent(ConnectionOffer.self, forKey: .content)
+            stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+            if content == nil, let parts = try? values.decodeIfPresent([Part].self, forKey: .content) {
+                let messageId = id
+                content = parts.compactMap(\.text).joined(separator: " ")
+                attachments = parts.enumerated().compactMap { at, part in part.attachment(id: "\(messageId).\(at)") }
+            }
         }
     }
 

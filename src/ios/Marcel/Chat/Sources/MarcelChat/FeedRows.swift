@@ -2,63 +2,130 @@ import MarcelCore
 import PixelKit
 import SwiftUI
 
-/// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left.
+/// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left, with a card under it
+/// for each thing it asks the member's yes for (MAR-10), and for each connection it offered (MAR-8).
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
+    /// Gives the bytes of a photo of the member's message: its own, or fetched from the backend (MAR-242).
+    var bytes: (Attachment) async -> Data? = { $0.data }
+    var assistant = Assistant.marcel.name
+    /// The question whose answer is on its way; nil when none is.
+    var answering: String?
+    /// Whether a card's buttons work now.
+    var canAnswer = true
+    var answer: (String, Bool) -> Void = { _, _ in }
+    /// The member's connections, for the cards of connections Marcel offered (MAR-8). Nil: the app has none.
+    var connections: ConnectionsModel?
+    /// Opens the app's own sign-in for an offered connection.
+    var connect: (ConnectionRoute) -> Void = { _ in }
 
     var body: some View {
         switch message.author {
-        case .member: UserBubble(text: message.text, look: look)
-        case .marcel: MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines)
+        case .member: UserBubble(text: message.text, look: look, attachments: message.attachments, bytes: bytes)
+        case .marcel:
+            VStack(alignment: .leading, spacing: 12) {
+                if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
+                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
+                                stopped: message.stopped, isArriving: message.isArriving)
+                }
+                ForEach(message.approvals) { approval in
+                    ApprovalCard(approval: approval, look: look, assistant: assistant,
+                                 isSending: answering == approval.id || !canAnswer,
+                                 answer: { yes in answer(approval.id, yes) })
+                }
+                ForEach(message.offers) { offer in
+                    let card = OfferCard(offer, connection: connections?.connection(offer.connection),
+                                         assistant: assistant)
+                    ConnectionOfferCard(card: card, look: look,
+                                        connect: connections == nil ? nil : card.route.map { route in { connect(route) } })
+                        // Whether it is on already, and the sign-in "Connect" opens, come from the member's list.
+                        .task { if let connections, connections.phase != .loaded { await connections.load() } }
+                }
+            }
         }
     }
 }
 
-/// Your message: a rounded bubble on the right in the soft tint of your Marcel's colour (ADR-015).
+/// Your message: a rounded bubble on the right in the soft tint of your Marcel's colour (ADR-015). A long press on it
+/// opens Copy and Share (MAR-140).
 struct UserBubble: View {
     var text: String
     var look: MemberLook
+    /// The photos and files sent with it, above its words (MAR-242).
+    var attachments: [Attachment] = []
+    var bytes: (Attachment) async -> Data? = { $0.data }
+
+    @State private var sharing = false
 
     var body: some View {
         HStack {
             Spacer(minLength: 64)
-            ChatBubble(text, look: look)
+            VStack(alignment: .trailing, spacing: 6) {
+                if !attachments.isEmpty { SentAttachments(attachments: attachments, bytes: bytes) }
+                // The menu sits on the bubble, not the whole row, so its preview is the bubble in its own shape.
+                if !text.isEmpty || attachments.isEmpty {
+                    ChatBubble(text, look: look)
+                        .contentShape(.contextMenuPreview, ChatBubbleShape())
+                        .modifier(MessageMenu(text: text, sharing: $sharing))
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You said: \(text)")
+        .accessibilityLabel(Self.said(text, attachments))
+        .modifier(MessageActions(text: text, share: { sharing = true }))
+    }
+
+    /// What VoiceOver reads: "You said: What does this say?, with Photo and Scan".
+    static func said(_ text: String, _ attachments: [Attachment]) -> String {
+        guard !attachments.isEmpty else { return "You said: \(text)" }
+        let titles = attachments.map(\.title)
+        let with = titles.count == 1 ? titles[0] : titles.dropLast().joined(separator: ", ") + " and " + titles.last!
+        return text.isEmpty ? "You sent \(with)" : "You said: \(text), with \(with)"
     }
 }
 
 /// Marcel's reply: plain formatted text across the full width, no bubble, drawn by PixelKit's shared Markdown view
-/// in its chat style, with the work line at its foot when a tool was used.
+/// in its chat style, with the work line at its foot when a tool was used. A long press on it opens Copy and Share,
+/// which take the whole answer; no menu while it is still arriving (MAR-140).
 struct MarcelReply: View {
     var text: String
     var work: Work?
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     var jobLines: [String]
+    /// The member stopped it while it was written (MAR-259).
+    var stopped = false
+    /// True while more of the text is on its way.
+    var isArriving = false
 
     @Environment(\.openURL) private var openURL
+    @State private var sharing = false
 
     var body: some View {
         let parts = ItemMarkdown.parse(text)
+        let copied: String? = isArriving ? nil : MessageCopy.reply(text: text, jobLines: jobLines)
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty {
                 // Not combined into one element: each paragraph, heading and table row is read on its own, so a
                 // heading is only the heading. Each part's web links are named actions of that part alone, so the
-                // "Open" action sits on the sentence that holds the link (MAR-104).
+                // "Open" action sits on the sentence that holds the link (MAR-104). Copy and Share are on every part:
+                // each copies the whole answer.
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
                         MarkdownView(parts: [part], style: .chat)
                             .modifier(LinkActions(links: part.links, open: { openURL($0) }))
+                            .modifier(MessageActions(text: copied, share: { sharing = true }))
                     }
                 }
             }
             ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
             if let work, !work.steps.isEmpty { WorkLine(work: work) }
+            // The same small grey line as a job's: it is the app's word, not Marcel's.
+            if stopped { JobLine(text: ChatMessage.stoppedLine) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(MessageMenu(text: copied, sharing: $sharing))
     }
 }
 
@@ -140,7 +207,7 @@ struct UnsentRow: View {
     var body: some View {
         let line = FailureLine(message)
         VStack(alignment: .leading, spacing: 8) {
-            UserBubble(text: message.text, look: look)
+            UserBubble(text: message.text, look: look, attachments: message.attachments ?? [])
             Text(line.sentence)
                 .font(.body)
                 .foregroundStyle(Neutral.text(scheme).color)

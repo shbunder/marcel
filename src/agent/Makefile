@@ -5,6 +5,7 @@
 PORT ?= 7420
 # Four at a time: several sessions share one computer, and a check of one must leave room for the others.
 TESTS_AT_ONCE ?= 4
+# And one run of all the tests at a time on a computer: `factory.turn` waits for the one that runs (MAR-319).
 
 .PHONY: install fmt lint types test crap arch check other-provider mutation mutation-changed mutation-group check-all run
 
@@ -24,7 +25,7 @@ types:
 
 test:  ## All tests, with branch coverage (floor: 95%, set in pyproject.toml)
 	@mkdir -p .quality
-	uv run pytest -n $(TESTS_AT_ONCE) --cov --cov-report=term --cov-report=json:.quality/coverage.json
+	uv run python -m factory.turn pytest -n $(TESTS_AT_ONCE) --cov --cov-report=term --cov-report=json:.quality/coverage.json
 
 crap: test  ## No function may be both complicated and poorly tested
 	uv run python -m factory.crap .quality/coverage.json --max 10
@@ -53,7 +54,7 @@ mutation-group:  ## One part of the nightly run, with the same bar: make mutatio
 	files=$$(uv run python -m factory.night_groups $(GROUP) $(GROUPS)) && $(MAKE) mutation-changed PLANT_IN="$$files"
 
 other-provider:  ## The tests again, as a family on another provider. Free: still the scripted stand-in model.
-	MARCEL_MODEL=openai:gpt-5 uv run pytest -n $(TESTS_AT_ONCE)
+	MARCEL_MODEL=openai:gpt-5 uv run python -m factory.turn pytest -n $(TESTS_AT_ONCE)
 
 check-all: check other-provider mutation  ## Everything. Run before calling a story done.
 	@echo "check-all: every gate passed"

@@ -155,13 +155,12 @@ def test_a_turn_that_fails_after_cancelling_a_job_puts_it_back_as_it_was(marcel:
 
 
 @pytest.mark.parametrize('first', ['add', 'cancel'])
-def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> None:
+def test_a_turn_that_runs_out_of_time_keeps_its_job_changes(first: str) -> None:
+    """What the turn did is kept, as its steps are (MAR-226)."""
     # The test says when the ten minutes are over, and only once the job has been changed, so the computer's
     # speed decides nothing.
     ten_minutes = 600
     with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
-        # Not what is tested: it makes a turn that is never ended fail this test instead of hanging it.
-        marcel.patience.seconds = 60
         kept = marcel.jobs.add('ann', 'Check the parcel.', datetime(2026, 12, 16, 9, 30), 'once')
         change = schedule() if first == 'add' else ('cancel_job', {'job_id': kept.id})
 
@@ -176,8 +175,8 @@ def test_a_turn_that_runs_out_of_time_takes_back_its_job_changes(first: str) -> 
         stuck = marcel.get_turn(token='ann-app-token')
 
         assert events_in(stuck.text)[-1]['code'] == 'took_too_long'
-        assert marcel.jobs.of('ann') == [kept]
-        assert lines_kept(marcel) == []
+        assert [job.instruction for job in marcel.jobs.of('ann')] == changed
+        assert len(lines_kept(marcel)) == 1
 
 
 def test_another_tools_line_for_the_app_is_not_taken_for_a_job_line() -> None:

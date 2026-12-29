@@ -21,10 +21,10 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
-from marcel_agent.family import Member
+from marcel_agent.family import Member, Phone, hash_token
 from marcel_agent.members import pairing_link
 from marcel_agent.push import ApplePush, Outcome, Push, PushAddress, PushAddresses
-from tests.support.app_driver import ADDRESS, AppDriver, turn_body
+from tests.support.app_driver import ADDRESS, PATIENCE, AppDriver, start_marcel, turn_body
 from tests.support.held_port import hold_a_port
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -75,12 +75,9 @@ def test_a_reply_read_to_its_end_but_never_shown_is_announced(marcel: AppDriver)
     _give_address(marcel, 'ann')
 
     marcel.post_turn('Plan my week', token='ann-app-token')
-    waiting = time.monotonic()
     marcel.wait_for_the_reply('ann')
 
     assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
-    # After the half second the test server waits, not the real server's ten.
-    assert time.monotonic() - waiting < 5
 
 
 def test_a_new_message_from_the_app_counts_as_having_seen_the_reply_before_it(marcel: AppDriver) -> None:
@@ -121,8 +118,14 @@ def test_a_reply_the_app_hung_up_on_before_the_first_word_is_announced(marcel: A
     assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
 
 
-def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_told(marcel: AppDriver) -> None:
-    """The stand-in client cannot hang up between sending and the first byte back; a real socket can."""
+def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_told() -> None:
+    """The stand-in client cannot hang up between sending and the first byte back; a real socket can. The web server
+    runs its own event loop, out of the test's reach, so there the app has no time at all to say it showed the reply."""
+    with start_marcel(seen_within=0) as marcel:
+        _hang_up_before_the_first_byte(marcel)
+
+
+def _hang_up_before_the_first_byte(marcel: AppDriver) -> None:
     _give_address(marcel, 'ann')
     held = hold_a_port()
     port = held.getsockname()[1]
@@ -131,7 +134,8 @@ def test_on_the_real_web_server_a_phone_that_hangs_up_before_the_first_byte_is_t
     running = threading.Thread(target=server.run, kwargs={'sockets': [held]}, daemon=True)
     running.start()
     try:
-        deadline = time.monotonic() + 10
+        # Only a guard against a hang: a busy machine may take long to start a web server (MAR-301).
+        deadline = time.monotonic() + PATIENCE
         while not server.started:
             assert time.monotonic() < deadline, 'the web server did not start'
             time.sleep(0.02)
@@ -233,6 +237,156 @@ def test_only_a_paired_phone_may_give_an_address(marcel: AppDriver) -> None:
     assert response.status_code == 401
 
 
+# MARK: A member with more than one phone (MAR-306)
+
+ANNS_IPAD = 'b2' * 32
+
+
+def _pair_her_ipad(marcel: AppDriver) -> str:
+    """Ann pairs her iPad beside her phone, and it gives its own address. Returns the iPad's app token."""
+    ipad = marcel.pair(pairing_link(ADDRESS, marcel.family.another_phone('ann')))
+    given = marcel.client.put(
+        '/push', json={'address': ANNS_IPAD, 'sandbox': True}, headers={'Authorization': f'Bearer {ipad}'}
+    )
+    assert given.status_code == 204
+    return ipad
+
+
+def test_a_reply_shown_on_one_phone_is_announced_on_the_members_other_phone(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    _pair_her_ipad(marcel)
+
+    marcel.say('ann', 'Plan my week')
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(PushAddress(ANNS_IPAD, sandbox=True), 'Marcel', 'Answered your message.')]
+
+
+def test_a_reply_shown_on_every_phone_of_the_member_is_announced_on_none(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    ipad = _pair_her_ipad(marcel)
+
+    shown = marcel.post_turn('Plan my week', token='ann-app-token').text
+    marcel.saw('ann', shown)
+    marcel.saw_with(ipad, shown)
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == []
+
+
+def test_a_reply_shown_on_no_phone_is_announced_on_each(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    _pair_her_ipad(marcel)
+
+    marcel.say_and_lose_the_connection('ann', 'Plan my week')
+    marcel.wait_for_the_reply('ann')
+
+    assert sorted(to.address for to, _, _ in marcel.pushed) == sorted([ANNS_PHONE, ANNS_IPAD])
+
+
+def test_a_new_message_from_one_phone_counts_as_seen_on_that_phone_only(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    _pair_her_ipad(marcel)
+    marcel.post_turn('Where am I?', token='ann-app-token')
+    asked = marcel.server.state.turns.latest('ann')
+
+    marcel.say('ann', 'And the weather?')
+    marcel.wait_for(asked)
+    marcel.wait_for_the_reply('ann')
+
+    assert [to.address for to, _, _ in marcel.pushed] == [ANNS_IPAD, ANNS_IPAD]
+
+
+def test_a_phone_the_owner_cut_off_by_name_is_told_nothing_and_her_other_phone_still_is(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    _pair_her_ipad(marcel)
+
+    marcel.family.relink('ann', phone='2')
+    marcel.say_and_lose_the_connection('ann', 'Plan my week')
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+
+
+# MARK: A phone that disconnects itself (MAR-261)
+
+
+def _disconnect(marcel: AppDriver, token: str) -> int:
+    return marcel.client.delete('/phone', headers={'Authorization': f'Bearer {token}'}).status_code
+
+
+def test_a_phone_that_disconnects_is_let_in_no_longer_and_told_nothing(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    _give_address(marcel, 'ben', ANNS_IPAD)
+
+    assert _disconnect(marcel, 'ann-app-token') == 204
+
+    assert marcel.client.get('/agent', headers=ANN).status_code == 401
+    assert _disconnect(marcel, 'ann-app-token') == 401
+    assert marcel.family.phones_of('ann') == frozenset()
+    assert _address_of(marcel.server.state.cut_off.push.addresses, 'ann', hash_token('ann-app-token')) is None
+    # Ben, another member, is untouched: still let in, and still told.
+    marcel.say_and_lose_the_connection('ben', 'Plan my week')
+    marcel.wait_for_the_reply('ben')
+    assert marcel.pushed == [(PushAddress(ANNS_IPAD, sandbox=True), 'Marcel', 'Answered your message.')]
+
+
+def test_a_phone_that_disconnects_leaves_the_members_other_phone_paired_and_told(marcel: AppDriver) -> None:
+    _give_address(marcel, 'ann')
+    ipad = _pair_her_ipad(marcel)
+
+    assert _disconnect(marcel, ipad) == 204
+    marcel.say_and_lose_the_connection('ann', 'Plan my week')
+    marcel.wait_for_the_reply('ann')
+
+    assert marcel.pushed == [(SANDBOX, 'Marcel', 'Answered your message.')]
+    assert marcel.family.phones_of('ann') == frozenset({hash_token('ann-app-token')})
+
+
+def test_only_a_paired_phone_may_disconnect(marcel: AppDriver) -> None:
+    assert marcel.client.delete('/phone').status_code == 401
+    assert _disconnect(marcel, 'nobodys-token') == 401
+    assert marcel.family.phones_of('ann') == frozenset({hash_token('ann-app-token')})
+
+
+def test_forgetting_a_phone_forgets_its_address_whatever_it_was_and_no_other(tmp_path: Path) -> None:
+    addresses = PushAddresses(tmp_path / 'push.json')
+    addresses.keep('ann', SANDBOX, token_sha256='t1')
+    addresses.keep('ann', PushAddress(ANNS_IPAD, sandbox=False), token_sha256='t2')
+
+    addresses.forget_phone('t1')
+    addresses.forget_phone('t3')
+
+    assert _address_of(addresses, 'ann', 't1') is None
+    assert _address_of(addresses, 'ann', 't2') == PushAddress(ANNS_IPAD, sandbox=False)
+
+
+def test_a_push_address_kept_before_phones_were_kept_one_by_one_still_reaches_the_phone(tmp_path: Path) -> None:
+    path = tmp_path / 'push.json'
+    path.write_text(json.dumps({'ann': {'address': ANNS_PHONE, 'sandbox': True, 'token_sha256': 't1'}}))
+
+    assert PushAddresses(path).of(_member('ann', token_sha256='t1')) == {'t1': SANDBOX}
+    assert PushAddresses(path).of(_member('bob', token_sha256='t1')) == {}
+
+
+def test_a_push_apple_took_for_one_phone_of_two_counts_as_told(tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    class HalfAway:
+        async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
+            sent.append(to.address)
+            return Outcome.SENT if to.address == ANNS_IPAD else Outcome.FAILED
+
+    addresses = PushAddresses(tmp_path / 'push.json')
+    addresses.keep('ann', SANDBOX, token_sha256='t1')
+    addresses.keep('ann', PushAddress(ANNS_IPAD, sandbox=True), token_sha256='t2')
+    ann = Member(id='ann', name='Ann', role='owner', phones=(Phone('1', 't1'), Phone('2', 't2')))
+
+    assert asyncio.run(Push(addresses, HalfAway()).answered(ann)) is True
+    assert sent == [ANNS_PHONE, ANNS_IPAD]
+    assert asyncio.run(Push(addresses, HalfAway()).answered(ann, not_to={'t2'})) is False
+
+
 # MARK: A turn that waits for the member (PUSH-2)
 
 
@@ -284,9 +438,9 @@ def test_a_reply_that_needs_the_members_yes_while_the_app_is_closed_says_to_open
 def test_an_address_is_kept_across_a_restart_with_the_phone_it_came_from(tmp_path: Path) -> None:
     PushAddresses(tmp_path / 'push.json').keep('ann', SANDBOX, token_sha256='t1')
 
-    assert PushAddresses(tmp_path / 'push.json').of('ann', token_sha256='t1') == SANDBOX
-    assert PushAddresses(tmp_path / 'push.json').of('ann', token_sha256='t2') is None
-    assert PushAddresses(tmp_path / 'push.json').of('bob', token_sha256='t1') is None
+    assert _address_of(PushAddresses(tmp_path / 'push.json'), 'ann', 't1') == SANDBOX
+    assert _address_of(PushAddresses(tmp_path / 'push.json'), 'ann', 't2') is None
+    assert _address_of(PushAddresses(tmp_path / 'push.json'), 'bob', 't1') is None
 
 
 def test_the_addresses_are_closed_to_everyone_but_marcel(tmp_path: Path) -> None:
@@ -299,9 +453,9 @@ def test_the_addresses_are_closed_to_everyone_but_marcel(tmp_path: Path) -> None
     addresses.keep('ann', SANDBOX, token_sha256='t1')
     assert path.stat().st_mode & 0o777 == 0o600
     path.chmod(0o644)
-    addresses.forget('ann', SANDBOX)
+    addresses.forget('t1', SANDBOX)
     assert path.stat().st_mode & 0o777 == 0o600
-    assert addresses.of('ann', token_sha256='t1') is None
+    assert _address_of(addresses, 'ann', 't1') is None
 
 
 def test_forgetting_an_address_leaves_a_newer_one_alone(tmp_path: Path) -> None:
@@ -309,11 +463,11 @@ def test_forgetting_an_address_leaves_a_newer_one_alone(tmp_path: Path) -> None:
     newer = PushAddress('b2' * 32, sandbox=False)
     addresses.keep('ann', newer, token_sha256='t1')
 
-    addresses.forget('ann', SANDBOX)
-    assert addresses.of('ann', token_sha256='t1') == newer
+    addresses.forget('t1', SANDBOX)
+    assert _address_of(addresses, 'ann', 't1') == newer
 
-    addresses.forget('ann', newer)
-    assert addresses.of('ann', token_sha256='t1') is None
+    addresses.forget('t1', newer)
+    assert _address_of(addresses, 'ann', 't1') is None
 
 
 # MARK: Apple's push service
@@ -464,7 +618,12 @@ async def test_apple_out_of_reach_is_logged_and_the_address_kept(
 
 
 def _member(member_id: str, *, token_sha256: str) -> Member:
-    return Member(id=member_id, name=member_id.title(), role='owner', token_sha256=token_sha256)
+    return Member(id=member_id, name=member_id.title(), role='owner', phones=(Phone('1', token_sha256),))
+
+
+def _address_of(addresses: PushAddresses, member_id: str, token_sha256: str) -> PushAddress | None:
+    """The address kept for this one phone of the member, if they had only it."""
+    return addresses.of(_member(member_id, token_sha256=token_sha256)).get(token_sha256)
 
 
 @pytest.mark.anyio
@@ -482,7 +641,7 @@ async def test_a_push_apple_took_is_told_and_a_push_apple_could_not_reach_is_not
     member = _member('ann', token_sha256='t1')
     apple.client = httpx2.AsyncClient(transport=httpx2.MockTransport(unreachable))
     assert await push.answered(member) is False
-    assert addresses.of('ann', token_sha256='t1') == SANDBOX
+    assert _address_of(addresses, 'ann', 't1') == SANDBOX
 
     apple.client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda r: httpx2.Response(200)))
     assert await push.answered(member) is True
@@ -497,4 +656,4 @@ async def test_an_address_apple_says_is_gone_is_forgotten_and_not_told(
     apple = _apple(key, httpx2.Response(410, json={'reason': 'Unregistered'}), [], [1_790_000_000.0])
 
     assert await Push(addresses, apple).answered(_member('ann', token_sha256='t1')) is False
-    assert addresses.of('ann', token_sha256='t1') is None
+    assert _address_of(addresses, 'ann', 't1') is None

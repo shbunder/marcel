@@ -3,12 +3,13 @@ import MarcelCore
 import MarcelWelcome
 import PixelKit
 import SwiftUI
+import UIKit
 
 /// The welcome screen until the phone is paired, then "Create your Marcel" for a member who has no avatar yet, then the
 /// conversation. No tab bar. While paired, the Face ID lock
 /// covers everything (`AppLock`). The conversation is loaded from the backend on start and whenever the app comes
-/// back from the background; when the backend no longer knows this phone, the app forgets it and shows the welcome
-/// screen again.
+/// back from the background; when the backend no longer knows this phone, the app forgets the pairing and shows the
+/// welcome screen again with the reason, keeping the member's unsent messages (MAR-205).
 struct RootView: View {
     private let start: AppStart
     private let notifications: Notifications?
@@ -25,7 +26,7 @@ struct RootView: View {
         _lock = State(initialValue: lock)
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
-                                                assistant: start.assistant))
+                                                assistant: start.assistant, disconnecting: start.disconnecting))
     }
 
     var body: some View {
@@ -35,7 +36,7 @@ struct RootView: View {
             // The one place the member's avatar and its colours are set; every screen reads them.
             .memberAvatar(phone.avatar)
             // Whichever screen shows and whichever request found out.
-            .onChange(of: phone.signedOut) { _, out in if out { phone.forget() } }
+            .onChange(of: phone.signedOut) { _, out in if out { phone.refused() } }
             .onChange(of: scenePhase) { _, now in
                 if now == .active { notifications?.cleared() }
                 phone.scene(now)
@@ -48,11 +49,12 @@ struct RootView: View {
                 CreateMarcelScreen(create: create) { member.created() }
             } else {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
-                           yours: member.yours, showsSheet: start.showsSheet, disconnect: phone.forget)
+                           yours: member.yours, showsSheet: start.showsSheet,
+                           disconnect: { Task { await phone.disconnect() } })
                     .task { await begin(member) }
             }
         } else {
-            WelcomeView(pair: pair)
+            WelcomeView(note: note, pair: pair)
                 .task {
                     guard let link = start.pairingLink else { return }
                     try? await pair(link)
@@ -60,18 +62,28 @@ struct RootView: View {
         }
     }
 
+    /// Why the welcome screen shows on a phone that was paired.
+    private var note: String? {
+        if phone.noLongerConnected { return WelcomeView.noLongerConnected }
+        return phone.serverNotTold ? WelcomeView.serverNotTold : nil
+    }
+
     private func begin(_ member: MemberModel) async {
         let chat = member.chat
         // Something announced while the app is open (a job's note) shows at once.
         notifications?.arrived = { Task { await chat.reload() } }
-        // The conversation first: iOS may ask the member about notifications, and that waits for their answer.
         await chat.reload()
         if let first = start.firstMessage, !saidFirst {
             saidFirst = true
             chat.draft = first
             chat.send()
         }
-        if let push = start.push { await notifications?.start(push(member.backend)) }
+        // iOS's question about notifications comes after the first message Marcel answers, and holds nothing up
+        // (MAR-208).
+        if let push = start.push, let notifications {
+            notifications.use(push(member.backend), standIn: start.pushAddress)
+            chat.ask(notifications)
+        }
     }
 
     private func pair(_ text: String) async throws {

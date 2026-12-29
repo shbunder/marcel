@@ -277,6 +277,7 @@ def _group_problems(groups: list[dict[str, Any]]) -> list[str]:
             + rules.one_line_problems('description', group.get('description'))
             + rules.flag_problems(group, 'main')
             + rules.flag_problems(group, 'optIn')
+            + (rules.helper_problems(group['helper']) if 'helper' in group else [])
         )
         problems += [f'connector {group.get("id")!r}: {problem}' for problem in found]
     if sum(group.get('main') is True for group in groups) > 1:
@@ -315,6 +316,8 @@ def _belonging_problems(name: str, meta: dict[str, Any], groups: dict[Any, dict[
 
 def _reader_problems(meta: dict[str, Any], hints: dict[str, Any]) -> list[str]:
     problems = [] if hints.get('destructiveHint') is False else ['only reads, so destructiveHint must be false']
+    # Sent only by a tool that declares it.
+    problems += rules.flag_problems(meta, 'marcel/ownSource') if 'marcel/ownSource' in meta else []
     if any(key in meta for key in QUESTION):
         problems.append('only reads, so it must not carry marcel/asks, marcel/button or marcel/mayStand')
     return problems
@@ -329,6 +332,8 @@ def _writer_problems(meta: dict[str, Any], arguments: set[str]) -> list[str]:
     problems += rules.flag_problems(meta, 'marcel/mayStand')
     if meta.get('marcel/startsLoaded') is True:
         problems.append('changes something, and only a reading tool may start loaded')
+    if 'marcel/ownSource' in meta:
+        problems.append(rules.WRITES_NO_OWN_SOURCE)
     return problems
 
 

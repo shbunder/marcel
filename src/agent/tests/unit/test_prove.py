@@ -2,16 +2,22 @@
 for the planting, which takes minutes and runs mutmut."""
 
 import itertools
+import json
 from pathlib import Path
 
 import pytest
 
-from factory import promote, prove
+from factory import mutation_gate, promote, prove
 from factory.land import land_branches
 from factory.promote import promote as run_promote
 from factory.prove import PROVEN, file_of, plant_in_package, read_proven, tickets_of
 from factory.prove import prove as run_prove
-from tests.unit.test_land import Repo, git
+from tests.unit.test_land import (
+    Repo,
+    # Used by pytest, not by name: the tests stand in a throwaway folder, without the git settings of a commit hook.
+    _away_from_the_real_repository,  # noqa: F401
+    git,
+)
 
 ONE = 'src/agent/marcel_agent/one.py'
 
@@ -99,6 +105,45 @@ def test_a_bug_no_test_noticed_is_named_with_its_file_and_its_tickets_and_nothin
     assert read_proven(home(repo)) is None
 
 
+def _whole_package_report(mutants: Path, bugs: dict[str, str], capsys: pytest.CaptureFixture[str]) -> str:
+    """What `make mutation` prints at its end when these bugs (name: file) survived, from the gate itself."""
+    for bug, file in bugs.items():
+        meta = mutants / f'{file}.meta'
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        meta.write_text(json.dumps({'exit_code_by_key': {bug: 0}}))
+    stats = mutants / 'mutmut-cicd-stats.json'
+    stats.write_text(json.dumps({'killed': 5, 'survived': len(bugs), 'total': 5 + len(bugs)}))
+    capsys.readouterr()
+    assert mutation_gate.main([str(stats)]) == 1
+    return capsys.readouterr().out
+
+
+def test_a_bug_missed_by_a_run_over_a_whole_package_is_named_with_its_file_and_its_tickets(
+    repo: Repo, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MAR-326: that run ends in the report of mutation_gate.py, which puts the file before the bug. The file it
+    says is the one used: the name of a bug in an `__init__.py` does not tell it."""
+    bugs = {
+        'marcel_agent.one.x_ask__mutmut_3': 'marcel_agent/one.py',
+        'marcel_agent.x_start__mutmut_1': 'marcel_agent/__init__.py',
+    }
+    monkeypatch.setattr(mutation_gate, '_results', lambda: ''.join(f'    {bug}: survived\n' for bug in bugs))
+    landed_on_next(repo)
+    landed_on_next(repo, 'src/agent/marcel_agent/__init__.py', 'MAR-8: the start')
+    landed_on_next(repo, 'src/agent/tests/conftest.py', 'MAR-9: every file is planted in')
+    planter = Planter(passed=False, printed=_whole_package_report(tmp_path / 'mutants', bugs, capsys))
+
+    assert run_prove(repo.folder, planter) == 1
+
+    assert planter.asked == [('src/agent', ('make -C src/agent mutation',))]
+    named = [line for line in capsys.readouterr().out.splitlines() if line.startswith('Not caught')]
+    assert sorted(named) == [
+        'Not caught: marcel_agent.one.x_ask__mutmut_3 (survived) in src/agent/marcel_agent/one.py. Changed by: MAR-7',
+        'Not caught: marcel_agent.x_start__mutmut_1 (survived) in src/agent/marcel_agent/__init__.py. '
+        'Changed by: MAR-8',
+    ]
+
+
 def test_a_planting_that_fails_without_naming_a_bug_is_said_so(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
     landed_on_next(repo)
 
@@ -120,16 +165,18 @@ def test_a_change_with_no_ticket_in_its_commits_says_so(repo: Repo, capsys: pyte
 def test_a_planted_bug_in_a_file_that_was_not_reached_is_named_as_that_file(
     repo: Repo, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """MAR-327: plant.py names the file from the package's folder, and git knows it from the top of the repository."""
     landed_on_next(repo)
 
-    run_prove(
+    code = run_prove(
         repo.folder,
-        Planter(passed=False, printed='  src/agent/marcel_agent/one.py: the planting did not get to this file\n'),
+        Planter(passed=False, printed='  marcel_agent/one.py: the planting did not get to this file\n'),
     )
 
+    assert code == 1
     assert (
-        'Not caught: src/agent/marcel_agent/one.py (the planting did not get to this file) '
-        'in src/agent/marcel_agent/one.py' in capsys.readouterr().out
+        'Not caught: marcel_agent/one.py (the planting did not get to this file) '
+        'in src/agent/marcel_agent/one.py. Changed by: MAR-7\n' in capsys.readouterr().out
     )
 
 
@@ -163,14 +210,11 @@ def test_main_runs_the_proof_from_the_folder_it_is_started_in(
     assert 'Nothing new on next' in capsys.readouterr().out
 
 
-def test_file_of_reads_a_bugs_module_name_and_leaves_a_path_alone() -> None:
+def test_file_of_reads_a_bugs_module_name_and_puts_the_package_before_a_file() -> None:
     assert file_of('src/agent', 'marcel_agent.api.x_ask__mutmut_1') == 'src/agent/marcel_agent/api.py'
     assert file_of('src/agent', 'marcel_agent.api.xǁFooǁbar__mutmut_1') == 'src/agent/marcel_agent/api.py'
     assert file_of('src/kit', 'marcel_kit.serve.xǁServeǁrun__mutmut_12') == 'src/kit/marcel_kit/serve.py'
-    assert (
-        file_of('src/kit', 'src/kit/marcel_kit/serve.py: did not get there')
-        == 'src/kit/marcel_kit/serve.py: did not get there'
-    )
+    assert file_of('src/kit', 'marcel_kit/serve.py') == 'src/kit/marcel_kit/serve.py'
 
 
 def test_tickets_are_read_from_commit_messages_not_from_merges(repo: Repo) -> None:

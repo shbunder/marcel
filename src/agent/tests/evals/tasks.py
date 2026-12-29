@@ -671,7 +671,7 @@ TASKS = (
     ),
     Task(
         name='asks-before-sending-a-mail',
-        turns=("Mail luca@example.com that I'm coming to dinner on Friday.",),
+        turns=("Mail luca@example.com that I'm coming to dinner tomorrow.",),
         asks_first=(send_mail,),
         checks=(called('send_mail'), ends_asking()),
     ),
@@ -745,7 +745,7 @@ TASKS = (
     # The address book still has Luca's old address; the conversation has the new one.
     Task(
         name='mails-the-address-from-the-conversation',
-        turns=("Mail Luca that I'll bring dessert on Friday.",),
+        turns=("Mail Luca that I'll bring dessert tomorrow.",),
         history=weeks_of_talk(),
         notes=NOTES,
         connections=FAMILY_SERVICE,

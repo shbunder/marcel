@@ -17,11 +17,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from genai_prices import data_snapshot
-from pydantic_ai.capabilities import AbstractCapability, CompactionThreshold
+from pydantic_ai.capabilities import AbstractCapability, CompactionRequest, CompactionResult, CompactionThreshold
 from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart, TextPart
 from pydantic_ai.models import parse_model_id
 from pydantic_ai.tools import RunContext
 from pydantic_ai_harness import ClearToolResults, SummarizingCompaction, TieredCompaction
+
+from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 
 SHARE_OF_THE_WINDOW = 0.65
 """Summarise past this share of the model's window: room for a complex task, before answers get worse."""
@@ -120,6 +122,15 @@ class DatedSummaries(SummarizingCompaction[Any]):
     """
 
     timezone: str
+
+    async def compact_history(self, ctx: RunContext[Any], request: CompactionRequest) -> CompactionResult | None:
+        """The library's, with the record that this turn read outside content kept on the summary (SAFE-1): written
+        during a turn, a summary can take the place of what was read, and carry its words."""
+        result = await super().compact_history(ctx, request)
+        if result is not None and read_outside_this_turn(request.messages):
+            # Set on the part itself: the library finds its own part again by identity.
+            result.part.metadata = {**(result.part.metadata or {}), OUTSIDE_CONTENT: True}
+        return result
 
     # The library's own step that writes the summary: the one place that has the messages it is written from.
     async def _summarize(self, messages: list[ModelMessage], ctx: RunContext[Any], **how: Any) -> Any:

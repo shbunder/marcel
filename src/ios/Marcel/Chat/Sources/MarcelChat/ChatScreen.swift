@@ -14,11 +14,14 @@ public struct ChatScreen: View {
     var connections: ConnectionsModel?
     /// The member's own assistant, for Settings behind the avatar.
     var yours: YourMarcelModel
+    /// Where "Ask Marcel" (Siri, Shortcuts, the Action button) leaves what was said, for the message box (MAR-235).
+    var inbox: AskInbox
     var disconnect: () -> Void
 
-    /// The full screens behind the sheet.
-    private enum Place: String, Identifiable {
+    /// The full screens behind the sheet, and the sign-in a connection card opens (MAR-8).
+    private enum Place: Hashable, Identifiable {
         case connections, settings
+        case connect(ConnectionRoute)
         var id: Self { self }
     }
 
@@ -36,6 +39,8 @@ public struct ChatScreen: View {
     /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
     @State private var grown: Growth?
     @State private var earlierAnchor: Growth?
+    /// The picker the plus asked for (MAR-242).
+    @State private var picking: AttachmentSource?
     @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
     @Environment(\.memberLook) private var look
@@ -46,11 +51,13 @@ public struct ChatScreen: View {
     private static let end = "chat.end"
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, showsSheet: Bool = false, disconnect: @escaping () -> Void = {}) {
+                yours: YourMarcelModel, inbox: AskInbox = .shared, showsSheet: Bool = false,
+                disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.inbox = inbox
         self.disconnect = disconnect
         _showsSheet = State(initialValue: showsSheet)
     }
@@ -58,19 +65,22 @@ public struct ChatScreen: View {
     public var body: some View {
         feed
             .safeAreaInset(edge: .top, spacing: 0) {
-                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord) { showsSheet = true }
+                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord,
+                                 needsYou: connections?.needsYou ?? 0) { showsSheet = true }
                     // Under the avatar, over the messages: they blur as they scroll up behind it.
                     .background(alignment: .top) { BlurBand(statusBar: statusBar) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Never disabled for typing; only the send button waits for the reply to finish.
-                ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                                  focused: $typing, sendEnabled: model.canSend, look: look) {
-                    if model.send() != nil { following.sent() }
+                VStack(spacing: 0) {
+                    // Above the composer, not in the list: a row that comes and goes is not asked of the list (MAR-115).
+                    if let line = model.outOfReachLine { OutOfReachLine(text: line) }
+                    composer
                 }
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
+            // So the avatar's mark turns orange when a connection needs the member, before the menu is opened (MAR-210).
+            .task { await connections?.load() }
             .sheet(isPresented: $showsSheet, onDismiss: {
                 place = opens
                 opens = nil
@@ -97,11 +107,25 @@ public struct ChatScreen: View {
                         }
                     case .settings:
                         SettingsScreen(model: yours) { place = nil }
+                    case .connect(let route):
+                        // The same screens as Connections, opened at the offered connection's sign-in.
+                        if let connections {
+                            ConnectionsScreen(model: connections, path: [route]) { place = nil }.memberAvatar(avatar)
+                        }
                     }
                 }
                 .onOpenURL(perform: openedFromWidget)
             }
             .onOpenURL(perform: openedFromWidget)
+            .onChange(of: inbox.asked, initial: true) { askedMarcel() }
+    }
+
+    /// "Ask Marcel" opened the app: the conversation comes to the front with what was said in the message box, the
+    /// keyboard up so it can be changed before it is sent.
+    private func askedMarcel() {
+        guard inbox.deliver(to: model) else { return }
+        (showsSheet, place, opens) = (false, nil, nil)
+        typing = true
     }
 
     /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
@@ -109,6 +133,21 @@ public struct ChatScreen: View {
     private func openedFromWidget(_ url: URL) {
         guard url == AskWidget.url else { return }
         (showsSheet, place, opens) = (false, nil, nil)
+    }
+
+    /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259). The plus adds a photo or
+    /// file, which waits above the field with a cross until it is sent (MAR-242).
+    private var composer: some View {
+        ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
+                          focused: $typing, sendEnabled: model.canSend, look: look,
+                          stop: model.canStop ? { model.stop() } : nil,
+                          plus: AnyView(PlusMenu(look: look) { picking = $0 }),
+                          hasAttachments: !model.attachments.isEmpty) {
+            if model.send() != nil { following.sent() }
+        } accessory: {
+            AttachmentTray(attachments: model.attachments, problem: model.attachmentProblem) { model.remove($0) }
+        }
+        .modifier(AttachmentPickers(source: $picking, model: model))
     }
 
     /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
@@ -127,7 +166,13 @@ public struct ChatScreen: View {
                     ForEach(Feed.items(model.messages)) { item in
                         switch item {
                         case .day(let text, _): DayLineView(text: text)
-                        case .message(let message): FeedRow(message: message, look: look)
+                        case .message(let message):
+                            FeedRow(message: message, look: look, bytes: { await model.bytes(of: $0) },
+                                    assistant: model.assistantName,
+                                    answering: model.answeringQuestion, canAnswer: model.canAnswer,
+                                    answer: { question, yes in
+                                        if model.answer(question, yes: yes) != nil { following.sent() }
+                                    }, connections: connections, connect: { place = .connect($0) })
                         }
                     }
                     ForEach(model.unsent) { message in
@@ -267,11 +312,14 @@ enum FeedMetrics {
 }
 
 /// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
-/// here. It is the one button: it opens the sheet. The blur band behind it is see-through, not a backdrop.
+/// here. It is the one button: it opens the menu (the sheet), and a small mark on it says so (MAR-210). The blur band
+/// behind it is see-through, not a backdrop.
 struct ChatAvatarButton: View {
     var name: String
     var avatar: AvatarState
     var word: String?
+    /// How many connections need the member: the mark is orange when any do.
+    var needsYou = 0
     var open: () -> Void
     @Environment(\.memberAvatar) private var look
 
@@ -279,6 +327,7 @@ struct ChatAvatarButton: View {
         Button(action: open) {
             VStack(spacing: 0) {
                 LivingAvatarView(look: look, state: avatar, box: FeedMetrics.avatar, name: name)
+                    .menuMark(needsYou: needsYou > 0)
                 if let word { StatusWord(text: word) }
             }
             .contentShape(Rectangle())
@@ -289,12 +338,68 @@ struct ChatAvatarButton: View {
         // One button in words for VoiceOver. Without it, VoiceOver tools find the avatar's own "Marcel is free" and the
         // status word inside the button, as buttons of their own.
         .accessibilityRepresentation { Button(word.map { "\(name), \($0)" } ?? name, action: open) }
-        .accessibilityHint("Shows your connections, settings and this phone")
+        .accessibilityValue(Self.needsYouSentence(needsYou))
+        .accessibilityHint("Opens the menu: your connections, settings and this phone")
         .accessibilityAddTraits(.isHeader)
+    }
+
+    static func needsYouSentence(_ count: Int) -> String {
+        switch count {
+        case ...0: ""
+        case 1: "1 connection needs you"
+        default: "\(count) connections need you"
+        }
     }
 }
 
-/// "answering", "out of reach", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
+extension View {
+    /// The menu mark on the avatar's lower right, close to its feet.
+    func menuMark(needsYou: Bool) -> some View {
+        overlay(alignment: .bottomTrailing) { AvatarMenuMark(needsYou: needsYou).offset(x: -10, y: -6) }
+    }
+}
+
+/// The small mark on the avatar that says it opens a menu: three pixel dots on a square plate. Quiet grey, or orange
+/// with dark dots when a connection needs the member. Square and wordless, so it is not taken for the orange speech
+/// bubble beside the avatar (MAR-165), which has a tail and a word.
+struct AvatarMenuMark: View {
+    var needsYou: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in Rectangle().fill(dots.color).frame(width: 4, height: 4) }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 5)
+        .background(plate.color)
+        .overlay(Rectangle().strokeBorder(edge.color, lineWidth: 2))
+        .accessibilityHidden(true)
+    }
+
+    private var plate: PixelColor { needsYou ? ConnectionColors.needsYou : Neutral.background(scheme) }
+    private var dots: PixelColor { needsYou ? Neutral.shadowGrey : Neutral.quiet(scheme) }
+    private var edge: PixelColor { needsYou ? Neutral.text(scheme) : Neutral.quiet(scheme) }
+}
+
+/// Out of reach, in plain words above the composer (MAR-208): readable text, not a small grey word, so a conversation
+/// shown from the phone's copy does not look like lost history.
+struct OutOfReachLine: View {
+    var text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Neutral.text(scheme).color)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, FeedMetrics.inset)
+            .padding(.vertical, PixelMetrics.steps(2))
+    }
+}
+
+/// "answering", "ran into a problem" under the avatar: small, grey, in the pixel font, in capitals.
 struct StatusWord: View {
     var text: String
     @Environment(\.colorScheme) private var scheme

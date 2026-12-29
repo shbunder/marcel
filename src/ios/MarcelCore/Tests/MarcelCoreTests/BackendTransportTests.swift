@@ -105,6 +105,25 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 1, "tried once: the backend then announces the reply, which is harmless")
     }
 
+    /// MAR-259: the member's stop goes to the backend, which stops whatever of theirs is running.
+    func testStoppingATurnAsksTheBackendToStopIt() async throws {
+        server.on("POST /agent/stop", .status(204))
+
+        await transport.stopTurn()
+
+        let request = try XCTUnwrap(server.requests.first)
+        XCTAssertEqual("\(request.method) \(request.path)", "POST /agent/stop")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+    }
+
+    func testStoppingATurnWhileOfflineFailsQuietly() async {
+        server.on("POST /agent/stop", .offline)
+
+        await transport.stopTurn()
+
+        XCTAssertEqual(server.requests.count, 1, "tried once: the reply then simply goes on")
+    }
+
     func testEveryMessageAndTurnGetsAFreshId() async throws {
         answerTurns(with: "plain-reply.sse")
 
@@ -240,6 +259,61 @@ final class BackendTransportTests: XCTestCase {
         let last = replies(try await updates(transport.send("Mail the plumber"))).last
 
         XCTAssertEqual(last?.outcome, .needsApproval)
+    }
+
+    // MARK: Answering a question (MAR-10)
+
+    func testAYesGoesToTheBackendAsTheProtocolsResumeWithNoMessage() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        let last = replies(try await updates(transport.answer("int-call_mail_1", yes: true))).last
+
+        XCTAssertEqual(last?.outcome, .finished)
+        let body = try XCTUnwrap(server.requests.first?.json)
+        XCTAssertEqual((body["messages"] as? [Any])?.count, 0)
+        let resume = try XCTUnwrap(body["resume"] as? [[String: Any]])
+        XCTAssertEqual(resume.count, 1)
+        XCTAssertEqual(resume.first?["interruptId"] as? String, "int-call_mail_1")
+        XCTAssertEqual(resume.first?["status"] as? String, "resolved")
+        XCTAssertEqual((resume.first?["payload"] as? [String: Any])?["approved"] as? Bool, true)
+        XCTAssertNotNil(body["runId"] as? String)
+    }
+
+    func testANoSaysSo() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.answer("int-call_mail_1", yes: false))
+
+        let resume = try XCTUnwrap(server.requests.first?.json?["resume"] as? [[String: Any]])
+        XCTAssertEqual((resume.first?["payload"] as? [String: Any])?["approved"] as? Bool, false)
+    }
+
+    func testAMessageCarriesNoResume() async throws {
+        answerTurns(with: "plain-reply.sse")
+
+        _ = try await updates(transport.send("Hello"))
+
+        XCTAssertNil(server.requests.first?.json?["resume"])
+    }
+
+    /// The backend refuses a second yes, and an answer to a question answered before (MAR-200).
+    func testAnAnswerTheBackendHadBeforeIsBusy() async throws {
+        server.on("POST /agent", .status(409))
+
+        let error = await failure(of: transport.answer("int-call_mail_1", yes: true))
+
+        XCTAssertEqual(error as? TransportError, .busy)
+        XCTAssertEqual(server.requests.count, 1, "never sent again by itself")
+    }
+
+    func testAnAnswerWhoseConnectionBrokeIsFollowedAgainNotSentAgain() async throws {
+        answerTurns(with: "plain-reply.sse", breaks: true)
+        answerCatchUp(with: "plain-reply.sse")
+
+        let last = replies(try await updates(transport.answer("int-call_mail_1", yes: true))).last
+
+        XCTAssertEqual(last?.outcome, .finished)
+        XCTAssertEqual(server.requests.filter { $0.method == "POST" }.count, 1)
     }
 
     // MARK: Refusals
@@ -496,6 +570,89 @@ final class BackendTransportTests: XCTestCase {
 
         XCTAssertEqual(error as? TransportError, .signedOut)
         XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    // MARK: A Keychain that cannot be read (MAR-205)
+
+    func testAKeychainThatCannotBeReadIsNotSignedOutAndAsksNothing() async {
+        let transport = BackendTransport(address: address, tokens: UnreadableTokens(), session: server.session,
+                                         retryDelays: [.zero])
+
+        let sending = await failure(of: transport.send("Hi"))
+        var loading: Error?
+        do { _ = try await transport.conversation() } catch { loading = error }
+
+        XCTAssertEqual(sending as? TransportError, .tokenUnreadable)
+        XCTAssertEqual(loading as? TransportError, .tokenUnreadable)
+        XCTAssertEqual(TransportError.tokenUnreadable.passes, true, "tried again later, as out of reach")
+        XCTAssertTrue(server.requests.isEmpty)
+    }
+
+    // MARK: The tunnel's error pages (MAR-205)
+
+    func testTheTunnelsErrorPagesMidAnswerAreOutOfReachAndTheWholeAnswerArrivesOnce() async throws {
+        answerTurns(with: "cut-mid-reply.sse", breaks: true)
+        var tries = 0
+        server.on("GET /agent") { [unowned self] _ in
+            tries += 1
+            switch tries {
+            case 1: return .tunnel(530)
+            case 2: return .tunnel(502)
+            case 3: return .tunnel(503)
+            default:
+                let runId = server.requests.first?.json?["runId"] as? String ?? "?"
+                return .stream(try! recorded("replay.sse", runId: runId))
+            }
+        }
+        let transport = BackendTransport(address: address, tokens: tokens, session: server.session,
+                                         retryDelays: Array(repeating: .zero, count: 5))
+
+        let all = try await updates(transport.send("Count slowly"))
+
+        XCTAssertEqual(tries, 4)
+        XCTAssertEqual(all.filter { $0 == .reconnecting }.count, 4)
+        let last = try XCTUnwrap(replies(all).last)
+        XCTAssertEqual(last.text, "One, two, three, four, five, done.")
+        XCTAssertEqual(last.outcome, .finished)
+        XCTAssertEqual(server.requests.filter { $0.method == "POST" }.count, 1, "sent once")
+    }
+
+    func testAMessageThatMeetsTheTunnelsErrorPageIsLookedForAndNotRefused() async throws {
+        server.on("POST /agent", .tunnel(530))
+        answerCatchUp(with: "replay.sse")
+
+        let all = try await updates(transport.send("Count slowly"))
+
+        XCTAssertEqual(replies(all).last?.text, "One, two, three, four, five, done.")
+        XCTAssertEqual(server.requests.map { "\($0.method) \($0.path)" }, ["POST /agent", "GET /agent"])
+    }
+
+    func testTheTunnelsErrorPagesWhileLoadingAreOutOfReach() async {
+        for status in [502, 503, 504, 520, 522, 524, 530] {
+            server.on("GET /conversation", .tunnel(status))
+            var error: Error?
+            do { _ = try await transport.conversation() } catch let thrown { error = thrown }
+            XCTAssertEqual(error as? TransportError, .unreachable, "\(status)")
+        }
+    }
+
+    func testMarcelAgentsOwn503KeepsItsMeaning() async {
+        server.on("POST /agent", .json(503, #"{"detail":"Marcel cannot keep track of messages right now"}"#))
+
+        let error = await failure(of: transport.send("Hi"))
+
+        XCTAssertEqual(error as? TransportError, .refused(503))
+        XCTAssertEqual(server.requests.count, 1, "not looked for: it was not taken")
+    }
+
+    func testTheTunnelGivingUpForGoodIsOutOfReachWithNoNumber() async {
+        server.on("POST /agent", .tunnel(530))
+        server.on("GET /agent", .tunnel(530))
+
+        let error = await failure(of: transport.send("Hi"))
+
+        XCTAssertEqual(error as? TransportError, .unreachable)
+        XCTAssertFalse((error as? TransportError)?.sentence(assistant: "Marcel").contains("530") ?? true)
     }
 
     // MARK: A dropped connection

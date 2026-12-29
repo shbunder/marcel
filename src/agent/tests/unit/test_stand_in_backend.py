@@ -3,9 +3,10 @@
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,8 +14,16 @@ from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo
 
-from tests.support.app_driver import events_in, reply_text, turn_body
-from tests.support.stand_in_backend import HELD, PHONE_SAID, HeldBack, main, start
+from marcel_agent.family import FamilyFile
+from tests.support.app_driver import (
+    PATIENCE,
+    events_in,
+    move_the_loops_clock,
+    nothing_else_moves,
+    reply_text,
+    turn_body,
+)
+from tests.support.stand_in_backend import HELD, PHONE_SAID, PUSHED, HeldBack, main, start
 
 
 def test_pairs_a_phone_and_answers_with_the_scripted_model(tmp_path: Path) -> None:
@@ -29,6 +38,32 @@ def test_pairs_a_phone_and_answers_with_the_scripted_model(tmp_path: Path) -> No
         second = client.post('/agent', json=turn_body('And again'), headers={'Authorization': f'Bearer {token}'})
     assert reply_text(first.text) == 'Heard 1. Last: Hello'
     assert reply_text(second.text) == 'Heard 2. Last: And again'
+
+
+def test_a_notification_is_written_down_for_the_phone_that_did_not_show_the_reply(tmp_path: Path) -> None:
+    """MAR-306: two phones of Tess, each with its own address; the one that showed the reply is not told."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        phone = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        code = FamilyFile(tmp_path / 'family.json').another_phone('tess')
+        ipad = client.post('/pair', json={'code': code}).json()['token']
+        for token, address in ((phone, 'a1' * 32), (ipad, 'b2' * 32)):
+            given = client.put('/push', json={'address': address, 'sandbox': True}, headers=_bearer(token))
+            assert given.status_code == 204
+        shown = client.post('/agent', json=turn_body('Hello'), headers=_bearer(phone)).text
+        [run_id] = [event['runId'] for event in events_in(shown) if event['type'] == 'RUN_STARTED']
+        assert client.post('/agent/seen', json={'runId': run_id}, headers=_bearer(phone)).status_code == 204
+        deadline = time.monotonic() + 30
+        while not (tmp_path / PUSHED).exists():
+            assert time.monotonic() < deadline, 'nothing was written down'
+            time.sleep(0.1)
+    assert [json.loads(line) for line in (tmp_path / PUSHED).read_text().splitlines()] == [
+        {'address': 'b2' * 32, 'sandbox': True, 'title': 'Marcel', 'body': 'Answered your message.'}
+    ]
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {'Authorization': f'Bearer {token}'}
 
 
 def test_the_family_is_one_member_called_tess_whose_marcel_has_no_avatar_yet(tmp_path: Path) -> None:
@@ -88,7 +123,7 @@ def test_it_asks_the_phone_where_it_is_and_takes_the_answer_later(tmp_path: Path
         answered = client.post('/agent', json=answer, headers=headers)
     assert call['function'] == {'name': 'phone_location', 'arguments': '{}'}
     assert reply_text(answered.text) == 'Heard 1. Last: Is it dry where I am'
-    assert (tmp_path / PHONE_SAID).read_text() == '{"place":"Gent"}'
+    assert (tmp_path / PHONE_SAID).read_text() == '{"place":"Gent"}\n'
 
 
 def test_it_asks_the_phone_for_the_calendar_and_takes_the_answer_later(tmp_path: Path) -> None:
@@ -110,6 +145,76 @@ def test_it_asks_the_phone_for_the_calendar_and_takes_the_answer_later(tmp_path:
     assert after[0] == message
 
 
+ANNA = {
+    'people': [
+        {'name': 'Anna Peeters', 'phones': [{'label': 'mobile', 'number': '+32 470 12 34 56'}], 'mails': []},
+    ]
+}
+
+
+def _answer(client: TestClient, headers: dict[str, str], content: str) -> tuple[str, dict[str, Any]]:
+    """The phone answers the question the conversation ends with. Gives the answer's stream, and the conversation."""
+    [call] = client.get('/conversation', headers=headers).json()['messages'][-1]['toolCalls']
+    answer = turn_body('')
+    answer['messages'] = [{'id': 'a', 'role': 'tool', 'toolCallId': call['id'], 'content': content}]
+    answered = client.post('/agent', json=answer, headers=headers)
+    return answered.text, call
+
+
+def test_text_someone_finds_them_in_the_contacts_then_hands_off_the_message(tmp_path: Path) -> None:
+    """MAR-231: the find-then-hand-off journey. The phone gets both questions; the member sends, so the answer comes as
+    always once the phone has opened the message."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Text Anna I am late'), headers=headers)
+        found, find = _answer(client, headers, json.dumps(ANNA))
+        answered, hand_off = _answer(client, headers, '{"opened":"message"}')
+    assert find['function'] == {'name': 'phone_contacts', 'arguments': '{"name":"Anna"}'}
+    assert [event['toolCallName'] for event in events_in(found) if event['type'] == 'TOOL_CALL_START'] == [
+        'phone_hand_off'
+    ]
+    assert hand_off['function']['name'] == 'phone_hand_off'
+    assert json.loads(hand_off['function']['arguments']) == {
+        'kind': 'message',
+        'to': '+32 470 12 34 56',
+        'text': 'I am late',
+    }
+    assert reply_text(answered) == 'Heard 1. Last: Text Anna I am late'
+    assert (tmp_path / PHONE_SAID).read_text() == json.dumps(ANNA, separators=(',', ':')) + '\n{"opened":"message"}\n'
+
+
+@pytest.mark.parametrize(
+    'phone_says',
+    [
+        '{"error":"The member has not allowed Marcel to see their contacts."}',
+        '{"people":[]}',
+        '{"people":[{"name":"Anna Peeters","phones":[],"mails":["anna@example.com"]}]}',
+    ],
+)
+def test_without_a_number_to_text_it_answers_at_once(tmp_path: Path, phone_says: str) -> None:
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Text Anna I am late'), headers=headers)
+        answered, _ = _answer(client, headers, phone_says)
+    assert reply_text(answered) == 'Heard 1. Last: Text Anna I am late'
+    assert (tmp_path / PHONE_SAID).read_text() == phone_says + '\n'
+
+
+def test_find_someone_asks_the_contacts_by_the_name_typed(tmp_path: Path) -> None:
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        client.post('/agent', json=turn_body('Find Anna'), headers=headers)
+        answered, find = _answer(client, headers, json.dumps(ANNA))
+    assert find['function'] == {'name': 'phone_contacts', 'arguments': '{"name":"Anna"}'}
+    assert reply_text(answered) == 'Heard 1. Last: Find Anna'
+
+
 def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None:
     app, link = start(tmp_path, port=7466)
     held = tmp_path / HELD
@@ -126,14 +231,14 @@ def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None
                 assert not asked.done()
                 assert client.get('/conversation', headers=headers).json()['running'] is True
                 held.unlink() if pieces is None else held.write_text(pieces)
-            answer = asked.result(timeout=5)
+            answer = asked.result(timeout=PATIENCE)
     assert reply_text(answer.text) == 'Heard 1. Last: Hello'
 
 
 def _wait_until_running(client: TestClient, headers: dict[str, str]) -> None:
     """Waits until the backend shows the turn as running: the phone's request has reached the turn, however long
-    that took on a busy machine. Fails after ten seconds, when it never does."""
-    deadline = time.monotonic() + 10
+    that took on a busy machine. Fails after the patience (`PATIENCE`), when it never does."""
+    deadline = time.monotonic() + PATIENCE
     while not client.get('/conversation', headers=headers).json()['running']:
         assert time.monotonic() < deadline, 'the turn never showed as running'
         time.sleep(0.01)
@@ -149,10 +254,22 @@ async def test_the_file_says_how_many_pieces_of_an_answer_may_come(tmp_path: Pat
     for says, comes in (('', 0), ('0', 0), ('1', 1)):
         file.write_text(says)
         answer = HeldBack(tmp_path).reply([ModelRequest(parts=[UserPromptPart('Hello')])], info)
-        came = [await asyncio.wait_for(anext(answer), 5) for _ in range(comes)]
+        came = [await asyncio.wait_for(anext(answer), PATIENCE) for _ in range(comes)]
         assert came == ['Heard 1. '][:comes]
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(anext(answer), 0.2)
+        assert not await _comes_while_the_file_stays(answer), f'a piece came while the file said {says!r}'
+
+
+async def _comes_while_the_file_stays(answer: AsyncIterator[str]) -> bool:
+    """Whether the answer's next piece comes while the file stays as it is. The held answer looks at the file again
+    and again: the loop's clock is moved on past many of its looks, so how slow the machine is decides nothing."""
+    next_piece = asyncio.ensure_future(anext(answer))
+    for _ in range(20):
+        await nothing_else_moves()
+        move_the_loops_clock(1)
+    await nothing_else_moves()
+    came = next_piece.done()
+    next_piece.cancel()
+    return came
 
 
 def test_a_note_needs_the_folder_of_a_backend(capsys: pytest.CaptureFixture[str]) -> None:

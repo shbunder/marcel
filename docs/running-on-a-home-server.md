@@ -79,10 +79,64 @@ docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members a
   `<` or `>`. The default is Marcel.
 - `--tone` is how their assistant speaks to them: `plain` (clear and to the point, the
   default), `warm` (kind and encouraging) or `playful` (light, with a touch of humour).
+- `--web off` keeps Marcel from using the web for that member (see [The web](#the-web)).
 - You don't need to restart marcel-agent.
 - `MARCEL_PUBLIC_URL` in `.env.local` must hold the address phones reach Marcel at, starting with
   `https://`, for example `https://marcel.example.org`, because the pairing link is built from it. If
   you add it while Marcel is running, run `docker compose up -d` before you add a member.
+- `MARCEL_GET_THE_APP` in `.env.local` is the one line the pairing page shows under "Open the Marcel app and paste
+  this link", on how to get the app, for example "Get Marcel from TestFlight: https://…". Empty: no line.
+
+## The web
+
+When the model is Claude at Anthropic, Marcel can search the web and read a page or PDF. Anthropic does the
+searching and fetches the pages: nothing on your home network is reached, and your server opens no page itself.
+Each use is a short call of its own to the conversation's model. That call sees the question Marcel asks, and none
+of the member's notes, files or conversation.
+
+- **On for everyone** unless you switch it off for a member, for example a child:
+
+  ```sh
+  docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change cas --web off
+  ```
+
+  `--web on` puts it back. It holds from their next message. `list` shows who has the web off.
+- **Asking first.** After one search or page, every further one in the same message asks the member first, and so does
+  writing a note. The same goes after Marcel has read a mail or anything else from outside.
+- **Links.** Marcel reads only a link the member typed themselves, or one a search found. For a link in a mail, the
+  member pastes it. A job reads only what a search found.
+- **Limits.** One message uses the web at most 5 times. One use makes at most 3 searches or reads one page, of which
+  about 25,000 tokens are read. Anthropic does not hold a PDF to that size.
+- **Cost.** $10 per 1,000 searches, and the text at the model's normal price. Both count in the limit of one message
+  and in the member's daily limit.
+
+## The browser
+
+If your family's connection service has the kit's browser (see
+[A browser for web pages](make-your-family-service.md#a-browser-for-web-pages)), Marcel can also click around on
+public web pages: follow links, use a site's filters, fill in a form. A helper does it: a second, short conversation
+that knows the goal and nothing else of the member. Marcel's own conversation gets the answer and the addresses of the
+pages, not the pages. It works with any provider's model.
+
+- **It does not sign in**, and never fills in a password. Every task begins with an empty browser, and nothing of it
+  is kept.
+- **It cannot reach your home.** Addresses on the home network, and your home's own public address, are refused.
+- **A form is sent only after a yes.** The card shows the site and what the form holds, read from the page by code.
+  A page can also send something without a form, on any click. Marcel is told to ask first there too, but code cannot
+  always tell, so nothing stops it.
+- **The limit of one task** is $5 or 20 minutes, whichever comes first. Then Marcel says how far it is and asks
+  whether to go on. A yes gives the same again. While it waits for an answer, the page stays open for half an hour.
+- **Cost.** Every step counts in the member's daily limit, which is checked before each step.
+- **A job** never asks. Its task stops at the job's own limit and says what it found.
+- `--web off` takes the browser away from that member too.
+
+To change the limits or the model, set them in `.env.local` and run `docker compose up -d`:
+
+```sh
+MARCEL_MAX_USD_PER_TASK=2
+MARCEL_MAX_SECONDS_PER_TASK=600
+MARCEL_HELPER_MODEL=anthropic:claude-sonnet-5-5
+```
 
 ## Side chats and their model
 
@@ -119,17 +173,22 @@ If `MARCEL_MODEL` is not a Claude model and `MARCEL_JOB_MODEL` is empty, jobs us
 
 ```sh
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members list
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members another-phone ben
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben
+docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members relink ben --phone 2
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --role parent --daily-budget 4.50
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members change ben --assistant-name Juno --tone warm
 docker compose exec marcel-agent /app/.venv/bin/python -m marcel_agent.members remove ben
 ```
 
-- `list` shows every member: id, name, role, daily limit, whether their phone is paired, and
+- `list` shows every member: id, name, role, daily limit, the numbers of their paired phones, and
   their assistant's name and tone.
-- `relink` disconnects that member's phone immediately and prints a new pairing link, also as a
-  QR code to scan. Use it when a phone is lost or replaced, or when a link expired before it was used.
-- `change` sets a member's role (`--role`), daily limit (`--daily-budget`), or takes the limit
+- A member can use Marcel on several phones or iPads at the same time. `another-phone` prints a pairing link
+  for one more; the phones already paired stay so. Each phone gets the next number: 1, 2, 3.
+- `relink` disconnects every phone of that member immediately and prints a new pairing link, also as a
+  QR code to scan. Use it when a phone is lost or replaced, or when a link expired before it was used. With
+  `--phone 2` only that phone is disconnected and their other phones stay paired; `list` shows the numbers.
+- `change` sets a member's role (`--role`), daily limit (`--daily-budget`), use of the web (`--web`), or takes the limit
   away (`--no-daily-limit`), and renames their assistant (`--assistant-name`) or changes its
   tone (`--tone`). Options you leave out keep their value. You cannot change the role of the only owner.
   A new name reaches the assistant with the member's next message, and the app shows it the
@@ -165,7 +224,7 @@ Four addresses answer without an app token. `GET /health` needs nothing and retu
 `{"status":"ok"}`. `GET /pair` needs nothing and shows anyone the same plain page, which says to paste
 the pairing link in the app. `POST /pair` needs an unused pairing code that has not expired, and
 returns an app token. `GET /.well-known/jwks.json` needs nothing and returns the public key that
-connection services check Marcel's notes with. Every other address needs an app token.
+connection services check Marcel's proofs with. Every other address needs an app token.
 
 ## The data folder
 
@@ -189,7 +248,7 @@ Contents:
 
 | File | What |
 |---|---|
-| `family.json` | Members, roles, daily limits, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (in the app's Settings, or `PATCH /assistant`) |
+| `family.json` | Members, roles, daily limits, who has the web off, each member's assistant name, tone and avatar. Written by the add-member command, by pairing, and when a member changes their own assistant (in the app's Settings, or `PATCH /assistant`) |
 | `family.json.lock` | Empty. Keeps two changes to the family file from happening at the same moment |
 | `conversations.sqlite.split` | Every member's conversation and side chats as they were kept before 2026-12-15, in one database for all members, `conversations.sqlite`. At the first start after the update each member's part is moved into their own database (below), checked to be whole, and this file is renamed, so the move is done once. Not used after that, and not in the nightly backup. Delete it once the members' conversations are there in the app |
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
@@ -197,6 +256,7 @@ Contents:
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
 | `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
 | `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, which services have stopped answering and since when, and what still waits to be told, so a restart neither repeats nor loses it |
+| `connections-kept.json` | The groups and tools the connection service offered when marcel-agent last read them. Used only when marcel-agent starts while the service is out of reach, so that Marcel can still say in words that a tool is not answering. Holds no sign-in and nothing a member said. Written again each time the service is read; may be removed |
 | `family-jobs.json` | The jobs of the whole family, in the same form as a member's `jobs.json`, each with the owner who added it. Only an owner can have Marcel add, list or cancel one ("make this a job for the family"). It runs as the owner who added it, or as the family's first owner when that member no longer is one: it uses that owner's connections and daily limit, and what it did goes to their conversation and phone only. Made with the first such job, and in the nightly backup |
 | `apple-push-key.p8` | Only if you set up notifications (below): the key Apple's push service checks |
 | `members/<member id>/` | Each member's own files, in three folders: `inbox/` (what arrived from outside; Marcel can read it but not change it), `work/` and `outputs/` (Marcel reads and writes here), and `memory/`: Marcel's notes about the member as plain Markdown, with `MEMORY.md` as the main page. Marcel's memory tools are the only ones that change `memory/`; its file tools cannot reach it. A tool result of 10,000 characters or more (a long web page, a big search) is kept in `.pydantic-ai-harness/tool-output/` there, so Marcel reads it in parts instead of sending it whole with every message; Marcel can read it but not change it, and the nightly backup removes the ones older than a week. Made the first time the member talks to Marcel, and opened by the service user only (mode 700). Marcel can never reach another member's folder |
@@ -392,13 +452,13 @@ Point marcel-agent at it with two settings in `.env.local`:
 | `MARCEL_CONNECTIONS_SERVICE` | The service's name, as written in `Service('<name>', ...)`. Required: marcel-agent does not start without it |
 
 How to make the service and run it here: [Make your family's connection service](make-your-family-service.md).
-Every call to it carries a note signed by marcel-agent that names the member and the service's name.
+Every call to it carries a proof signed by marcel-agent that names the member and the service's name.
 
 `MARCEL_CONNECTIONS` is no longer read. A settings file that still has it stops marcel-agent from
 starting, with one sentence saying what to change. Remove that line from `.env.local` and start again.
 
 The app's connection screens go through marcel-agent, which forwards these requests to the service
-with a signed note that names the member:
+with a signed proof that names the member:
 
 | The app asks | What it does |
 |---|---|
@@ -411,8 +471,9 @@ with a signed note that names the member:
 
 - marcel-agent sends them to the same host and port as the service's MCP address, at
   `/connections`. The service must serve both from there; the kit does.
-- The app gets the service's responses unchanged. If the service does not respond within 20 seconds,
-  the app gets status 503 with a one-sentence explanation.
+- The app gets the service's responses unchanged, also its sentence that its key changed (status 500).
+  If the service does not respond within 20 seconds, the app gets status 503 with a one-sentence
+  explanation.
 - These requests do not go through the AI.
 
 The family's service stores the sign-ins, and marcel-agent has no copy of them. Set
@@ -486,6 +547,16 @@ make rollback DESPITE_DATA_CHANGE=yes
 Changes to the family since that copy are then lost. If a phone was cut off or a member removed since, do that
 again at once, because the copy lets the old phone in.
 
+**Which commits are proven** is written in `~/.local/state/marcel/proofs.json` (under `$XDG_STATE_HOME` when
+that is set; `MARCEL_PROOFS` names another file), for every copy of the repository on this computer, under the
+address of the repository's origin. `make prove` writes it, in whatever folder Kairos proves in, and
+`make deploy-prod` reads it here: the two folders need not be the same. Each copy also keeps its own last proof
+in `.git/marcel-proven.json`, which `make promote` reads. A proof from before 28 December 2026 was written only
+there; it counts as soon as `make prove` or `make promote` has run once more in that folder, also when it has
+nothing to do. If `proofs.json` cannot be read, `make deploy-prod` refuses every version and `make prove` proves
+nothing, until you repair it or move it away. Never write a commit in it by hand: only what passed `make prove`
+goes live.
+
 What is live is written in `docker-compose.override.yml` and `.marcel-live/`, in the same folder. Git ignores
 both. Because of the first, every `docker compose` command on this page keeps to the version that is live. After
 a change to `.env.local`, `docker compose up -d marcel-agent` still works, and `--build` builds nothing.
@@ -498,14 +569,17 @@ started from:
 
 1. If `docker volume ls` shows `marcel-data`, do [Moving from the Docker volume](#moving-from-the-docker-volume)
    first.
-2. Run `git pull`. The version before keeps the settings it runs with, also if `.env` changes now.
+2. Run `git checkout main`, then `git pull`. A folder on one commit of its own (`git status` says "HEAD
+   detached at ...", as after installing one particular commit) cannot pull until it is back on main. The
+   version before keeps the settings it runs with, also if `.env` changes now.
 3. Look in `.env.local` for `MARCEL_CONNECTIONS`. A version after 20 December 2026 does not start while it has a
    value: put a `#` before it, and name the one service in `MARCEL_CONNECTIONS_URL` and
    `MARCEL_CONNECTIONS_SERVICE`. If you forget, step 1 above stops the deploy and nothing changes.
 4. If you set `MARCEL_DATA_FOLDER` or `MARCEL_BACKUP_FOLDER` when you started Marcel, set them in this shell too.
    Without them the command refuses.
-5. Run `make deploy-prod`. If it says the commit is not proven or has no image, run `make prove` and
-   `make promote`, or `make image`, in this same folder.
+5. Run `make deploy-prod`. If it says the commit is not proven, it has not passed `make prove` on this computer
+   yet: wait for Kairos to prove and promote it, or run `make prove` and `make promote` yourself in the folder
+   Kairos works in. If it has no image, run `make image COMMIT=...`.
 
 From an image of before 24 December 2026 it shows two changes to the data, both in `family.json`. So if this
 first move fails, it does not go back by itself: follow the message.
@@ -665,7 +739,7 @@ repository:
 
 marcel-agent logs the number of tokens for every model answer, without any text from the conversation.
 The command below adds them up per member and day (UTC), with the member's jobs on a line of their own,
-marked `jobs`. It prints the number of answers, the tokens by how they are billed, how often the prompt
+marked `jobs`, what was looked up on the web on another, marked `web`, and tasks in the browser on one marked `browse`. It prints the number of answers, the tokens by how they are billed, how often the prompt
 cache had expired, the number of pauses longer than five minutes, the largest prompt and the cost in dollars:
 
 ```sh
@@ -678,13 +752,15 @@ Below that it counts the gaps between each member's messages over the whole log:
 conversation is read in again at full price. A cache that lives an hour would also cover the middle
 column, but costs more to write. A gap runs from one answer to the next. The steps of one message are
 not counted, unless Marcel waited longer than 5 minutes between them, for example for the member's
-approval. Jobs are left out. The log does not tell side chats from the main
+approval. Jobs, looks on the web and tasks in the browser are left out. The log does not tell side chats from the main
 conversation, so their answers count too.
 
 Docker deletes the log when it recreates the container, for example during an update. Run the command
 before you update if you want to keep the numbers.
 
 ## Notifications
+
+The app asks iOS whether it may show notifications after the first message Marcel answers, not when it opens.
 
 When Marcel finishes a reply that the app did not show, the member gets a notification with the
 assistant's name and one of these texts:
@@ -706,8 +782,9 @@ seconds after the reply ends, marcel-agent sends the notification. This also cov
 its signal or was switched off during the reply. App versions from before 16 December 2026 do not
 confirm replies, so marcel-agent sends a notification for every reply to those.
 
-Each phone sends its push address when the app starts, and marcel-agent stores it in `push.json`. After
-`members relink`, the old phone gets no more notifications.
+Each phone sends its push address when the app starts, and marcel-agent stores it in `push.json`. A member
+with several phones gets the notification on each phone that did not show the reply. After `members relink`,
+the phones cut off get no more notifications.
 
 Notifications need a paid Apple developer membership and a key that you create once:
 

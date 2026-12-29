@@ -10,8 +10,8 @@ import functools
 import json
 import logging
 import threading
-import time
 from collections.abc import AsyncIterator, Generator, Iterator
+from concurrent.futures import Future
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -30,7 +30,7 @@ from marcel_agent.agent import HIDDEN_WHEN_UNATTENDED, MemberDeps
 from marcel_agent.config import Settings
 from marcel_agent.job_runs import JOB_DONE, JOB_FAILED, JOB_UNSURE, NEEDS_YOU, job_note_in
 from marcel_agent.jobs import UnreadableJobsError
-from tests.support.app_driver import JOB_MODEL, MAIN_MODEL, AppDriver, start_marcel, turn_body
+from tests.support.app_driver import JOB_MODEL, MAIN_MODEL, AppDriver, nothing_else_moves, start_marcel, turn_body
 from tests.support.cached_steps import PRICED_MODEL
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -125,6 +125,9 @@ def test_a_job_run_cannot_change_notes_schedule_jobs_or_ask_the_phone(marcel: Ap
         'cancel_job',
         'phone_location',
         'phone_calendar',
+        'phone_contacts',
+        'phone_hand_off',
+        'go_on',
     } == HIDDEN_WHEN_UNATTENDED
 
 
@@ -260,13 +263,15 @@ def test_a_job_that_reaches_its_dollar_limit_stops_and_says_so(caplog: pytest.Lo
     assert notes == [
         {
             'instruction': BINS,
-            'text': f'This job reached the most that one job may spend, so it stopped before it was done: {BINS}',
+            # How far it came, as Marcel says it at its limit (MAR-226), and what the job was.
+            'text': 'I stopped before I was done: this job reached the most that one job may spend. '
+            f'So far I have done 1 step for this (current time). The job was: {BINS}',
         }
     ]
     assert pushed == [JOB_UNSURE]
     # Stopped as planned: one line in the log, and no traceback.
     assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
-        ('A job was stopped at the most one job may spend', None)
+        ('A job was stopped at its limit', None)
     ]
     assert moved.at == datetime(2026, 12, 14, 9, 0)
 
@@ -284,19 +289,45 @@ def test_a_job_of_a_member_whose_daily_limit_is_spent_does_not_run_and_anothers_
     assert anns.startswith('Heard 1.')
 
 
+def next_round(marcel: AppDriver) -> None:
+    """Let the server's own round of jobs, every minute, come once more and finish (MAR-24). The minute passes when
+    the test says so, and the round is done when nothing in the server moves, so the computer's speed decides
+    nothing. Started with `run_jobs_every=60`."""
+    # The server's loop is first left to wait for its next minute: one moved on before it waits would not see it.
+    marcel.settle()
+    marcel.let_the_server_wait(60)
+    marcel.settle()
+
+
+def finished(marcel: AppDriver, running: Future[None]) -> None:
+    """Wait until the server has done what it can, then say whether a run of jobs started with the portal ended.
+    One that is still waiting fails the test at once, rather than after a time on the clock (MAR-24)."""
+    marcel.settle()
+    if not running.done():
+        # Stopped, or the server would wait for it on its way out, and the test would hang instead of failing.
+        running.cancel()
+        pytest.fail('the jobs are still running though nothing in the server moves')
+    running.result()
+
+
 def test_a_job_has_the_time_limit_of_a_turn() -> None:
     async def endless(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
         yield 'Thinking. '
-        # Long past the limit, but short enough that a run without one fails the test instead of hanging.
-        await asyncio.sleep(2)
+        await asyncio.Event().wait()
         yield 'Done after all.'
 
-    with start_marcel(Settings(max_seconds_per_turn=0.2)) as marcel:
+    # The test says when the ten minutes are over, and only once the job has begun, so the computer's speed
+    # decides nothing. Less than the standard limit, so a job that kept to that one fails.
+    ten_minutes = 600
+    with start_marcel(Settings(max_seconds_per_turn=ten_minutes)) as marcel:
         marcel.jobs.add('ann', BINS, NOW, 'once')
         portal = marcel.client.portal
         assert portal is not None
         with marcel.agent.override(model=FunctionModel(stream_function=endless)):
-            portal.start_task_soon(marcel.server.state.jobs.run_due).result(timeout=3)
+            running = portal.start_task_soon(marcel.server.state.jobs.run_due)
+            marcel.settle()
+            marcel.let_the_server_wait(ten_minutes)
+            finished(marcel, running)
         notes = job_notes(marcel)
 
     assert notes == [{'instruction': BINS, 'text': f'This job could not be done this time: {BINS}'}]
@@ -399,14 +430,10 @@ def test_a_job_of_someone_no_longer_in_the_family_does_not_run_and_the_others_st
 
 
 def test_the_server_runs_due_jobs_on_its_own() -> None:
-    with start_marcel(run_jobs_every=0.01) as marcel:
+    with start_marcel(run_jobs_every=60) as marcel:
         marcel.jobs.add('ann', BINS, NOW, 'once')
-        deadline = time.monotonic() + 3
+        next_round(marcel)
         # A job is moved on before it runs, so its note is what shows it ran.
-        # Until the round has ended, the note is kept and also still on the job list.
-        # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
-        while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
-            time.sleep(0.01)
         notes = job_notes(marcel)
 
     assert marcel.jobs.of('ann') == []
@@ -434,14 +461,15 @@ def test_a_job_that_ends_while_marcel_answers_the_member_adds_its_note_in_the_ro
     marcel.jobs.add('ann', BINS, NOW, 'once')
     with marcel.agent.override(model=FunctionModel(stream_function=slow)):
         running = portal.start_task_soon(marcel.server.state.jobs.run_due)
-        assert job_started.wait(3)
+        marcel.settle()
+        assert job_started.is_set()
         with marcel.client.stream('POST', '/agent', json=turn_body('Hello'), headers=ANN) as response:
             for piece in response.iter_text():
                 if 'TEXT_MESSAGE_CONTENT' in piece:
                     break
         portal.call(job_may_end.set)
         # The job is done; its note is left for the next round, after the answer.
-        running.result(timeout=3)
+        finished(marcel, running)
         meanwhile = stored_notes(marcel)
         portal.call(turn_may_end.set)
         marcel.wait_for_the_reply('ann')
@@ -456,25 +484,22 @@ def test_a_job_that_ends_while_marcel_answers_the_member_adds_its_note_in_the_ro
 def test_the_server_carries_on_after_a_round_of_jobs_fails(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'), start_marcel(run_jobs_every=0.01) as marcel:
+    with caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'), start_marcel(run_jobs_every=60) as marcel:
         members = marcel.jobs.members
 
         def unreadable() -> list[str]:
             raise PermissionError('the members folder cannot be listed')
 
+        marcel.settle()
         monkeypatch.setattr(marcel.jobs, 'members', unreadable)
         marcel.jobs.add('ann', BINS, NOW, 'once')
-        deadline = time.monotonic() + 3
-        while not caplog.records and time.monotonic() < deadline:
-            time.sleep(0.01)
+        next_round(marcel)
+        failed = [record.getMessage() for record in caplog.records]
         monkeypatch.setattr(marcel.jobs, 'members', members)
-        # Until the round has ended, the note is kept and also still on the job list.
-        # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
-        while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
-            time.sleep(0.01)
+        next_round(marcel)
         notes = job_notes(marcel)
 
-    assert caplog.records[0].getMessage() == 'Running the due jobs failed; trying again later'
+    assert failed == ['Running the due jobs failed; trying again later']
     assert len(notes) == 1
 
 
@@ -533,28 +558,15 @@ def test_a_job_cancelled_while_an_earlier_one_runs_does_not_run_and_the_next_one
 
     with marcel.agent.override(model=FunctionModel(stream_function=held.reply)):
         running = held.portal.start_task_soon(marcel.server.state.jobs.run_due)
-        assert held.started_one.wait(3)
+        marcel.settle()
+        assert held.started_one.is_set()
         assert marcel.jobs.cancel('ann', later.id)
         held.let_them_end()
-        running.result(timeout=3)
+        finished(marcel, running)
 
     # The one after it still runs.
     assert len(held.started) == 2
     assert [note['instruction'] for note in job_notes(marcel)] == [BINS, 'Feed the cat.']
-
-
-async def nothing_else_moves() -> None:
-    """Returns once everything else in the server waits for the caller, however slow the machine is (TEST-1).
-
-    Counted in turns of the event loop, not in seconds. A busy machine makes each one longer, not more of them.
-    Only work in a worker thread (the conversation store's) takes a number of turns that depends on the
-    machine, so while there is any the count starts again.
-    """
-    threads = anyio.to_thread.current_default_thread_limiter()
-    quiet_turns = 0
-    while quiet_turns < 1000:
-        await asyncio.sleep(0)
-        quiet_turns = 0 if threads.borrowed_tokens else quiet_turns + 1
 
 
 def test_one_members_slow_job_does_not_hold_up_anothers_and_each_answer_reaches_its_own_member(
@@ -595,10 +607,11 @@ def test_a_note_waits_while_the_member_owes_an_answer_to_a_question_asked_during
 
     with marcel.agent.override(model=FunctionModel(stream_function=held.reply)):
         running = held.portal.start_task_soon(marcel.server.state.jobs.run_due)
-        assert held.started_one.wait(3)
+        marcel.settle()
+        assert held.started_one.is_set()
         question = marcel.ask_marcel_to_send_a_mail('ann')
         held.let_them_end()
-        running.result(timeout=3)
+        finished(marcel, running)
         meanwhile = stored_notes(marcel)
         marcel.answer('ann', question, approve=False)
         marcel.run_due_jobs()
@@ -616,11 +629,12 @@ def test_a_note_waits_while_something_else_writes_to_the_conversation(marcel: Ap
 
     with marcel.agent.override(model=FunctionModel(stream_function=held.reply)):
         running = held.portal.start_task_soon(marcel.server.state.jobs.run_due)
-        assert held.started_one.wait(3)
+        marcel.settle()
+        assert held.started_one.is_set()
         busy = turns.kept_busy('ann')
         held.portal.call(busy.__enter__)
         held.let_them_end()
-        running.result(timeout=3)
+        finished(marcel, running)
         meanwhile = stored_notes(marcel)
         held.portal.call(busy.__exit__, None, None, None)
         marcel.run_due_jobs()
@@ -642,11 +656,12 @@ def test_a_job_still_running_when_the_server_stops_is_stopped_with_it() -> None:
             stopped.append(True)
             raise
 
-    with start_marcel(run_jobs_every=0.01) as marcel:
+    with start_marcel(run_jobs_every=60) as marcel:
         # Not an override: the server's own loop started before the test could enter one.
         marcel.server.state.jobs.model = FunctionModel(stream_function=endless)
         marcel.jobs.add('ann', BINS, NOW, 'once')
-        assert waiting.wait(3)
+        next_round(marcel)
+        assert waiting.is_set()
 
     assert stopped == [True]
 
@@ -657,22 +672,18 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
 ) -> None:
     with (
         caplog.at_level(logging.ERROR, logger='marcel_agent.job_runs'),
-        start_marcel(settings, run_jobs_every=0.01) as marcel,
+        start_marcel(settings, run_jobs_every=60) as marcel,
     ):
 
         async def broken(record: Any, **kwargs: Any) -> None:
             raise OSError('the disk is full')
 
+        marcel.settle()
         monkeypatch.setattr(marcel.conversations.of('ann'), 'write_record', broken)
         marcel.jobs.add('ann', BINS, NOW, 'once')
-        deadline = time.monotonic() + 3
-        while not caplog.records and time.monotonic() < deadline:
-            time.sleep(0.01)
+        next_round(marcel)
         monkeypatch.undo()
-        # Until the round has ended, the note is kept and also still on the job list.
-        # Waiting on what is kept, not on what the app shows, a mistake there fails at once, not at the deadline.
-        while (not stored_notes(marcel) or marcel.jobs.outcomes('ann')) and time.monotonic() < deadline:
-            time.sleep(0.01)
+        next_round(marcel)
         notes = job_notes(marcel)
 
     record = caplog.records[0]
@@ -689,10 +700,7 @@ def test_a_note_that_cannot_be_kept_is_logged_and_added_once_it_can_be(
 # JOB-2: jobs that do not stop or vanish quietly.
 
 
-def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The app shows each reply. A minute to say so: no computer is too slow for that, and a reply not said
-    # to be shown fails `wait_for_the_reply`, which waits five seconds.
-    monkeypatch.setattr('tests.support.app_driver.SEEN_WITHIN', 60)
+def test_a_question_left_open_holds_up_the_jobs_note_but_not_the_job() -> None:
     with start_marcel() as marcel:
         phone(marcel)
         question = marcel.ask_marcel_to_send_a_mail('ann')
@@ -1623,11 +1631,7 @@ def test_a_job_that_was_missed_or_cut_off_is_told_to_its_own_member_only(marcel:
 
 
 @pytest.mark.parametrize(('busy', 'free'), [('ann', 'ben'), ('ben', 'ann')])
-def test_a_note_waits_for_its_own_members_conversation_and_not_for_anothers(
-    busy: str, free: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A minute to say the question was shown: on a slow computer the phone would otherwise be told of that too.
-    monkeypatch.setattr('tests.support.app_driver.SEEN_WITHIN', 60)
+def test_a_note_waits_for_its_own_members_conversation_and_not_for_anothers(busy: str, free: str) -> None:
     with start_marcel() as marcel:
         both_phones(marcel)
         marcel.ask_marcel_to_send_a_mail(busy)

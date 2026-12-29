@@ -8,7 +8,14 @@ public enum PhoneAnswer: Equatable, Sendable {
     case located(place: String, latitude: Double, longitude: Double, timeZone: String)
     /// The member's calendar and reminders for the days asked (PHONE-1).
     case calendar(CalendarPage)
-    /// The member has not allowed Marcel to see this: "where this phone is", "their calendar and reminders".
+    /// The people in the member's contacts whose name matches the one asked (MAR-231).
+    case contacts(ContactsPage)
+    /// A message, mail, call or route opened for the member to send or start, or not (MAR-231).
+    case handedOff(HandOff)
+    /// The phone has nothing that opens this hand-off, such as Mail when it is not installed.
+    case couldNotOpen(HandOff)
+    /// The member has not allowed Marcel to see this: "where this phone is", "their calendar and reminders",
+    /// "their contacts".
     case notAllowed(to: String)
     /// Marcel asked in a way the phone cannot answer; the sentence says what is wrong.
     case wrongQuestion(String)
@@ -16,7 +23,7 @@ public enum PhoneAnswer: Equatable, Sendable {
     case unknown
 
     /// The tools the phone answers, by the names marcel-agent gives them.
-    public static let tools: Set<String> = ["phone_location", "phone_calendar"]
+    public static let tools: Set<String> = ["phone_location", "phone_calendar", "phone_contacts", "phone_hand_off"]
 
     /// The answer as the model reads it: JSON with its keys in a fixed order.
     public var json: String {
@@ -25,6 +32,11 @@ public enum PhoneAnswer: Equatable, Sendable {
             ["place": place, "latitude": Self.aboutAKilometre(latitude),
              "longitude": Self.aboutAKilometre(longitude), "time_zone": timeZone]
         case let .calendar(page): page.json
+        case let .contacts(page): page.json
+        case let .handedOff(handOff): handOff.json
+        case let .couldNotOpen(handOff):
+            ["error": "This phone could not open \(handOff.app), so nothing was opened and nothing was sent.",
+             "sent": false]
         case let .notAllowed(what): ["error": "The member has not allowed Marcel to see \(what)."]
         case let .wrongQuestion(sentence): ["error": sentence]
         case .unknown: ["error": "This phone could not tell where it is just now."]

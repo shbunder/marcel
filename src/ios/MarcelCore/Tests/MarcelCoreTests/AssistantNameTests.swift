@@ -126,29 +126,7 @@ final class AssistantNameTests: XCTestCase {
         XCTAssertEqual(loaded.assistant, Assistant(name: "Juno", tone: "plain"), "a missing tone is plain")
     }
 
-    func testAnApprovalInTheConversationIsSpokenOfByTheAssistantsName() throws {
-        let json = """
-        {"messages": [
-            {"id": "a", "role": "user", "content": "Mail the plumber"},
-            {"id": "b", "role": "assistant", "toolCalls": [
-                {"id": "t1", "type": "function", "function": {"name": "send_mail", "arguments": "{}"}}]}
-        ], "times": {}, "assistant": {"name": "Juno", "tone": "warm"}}
-        """
-
-        let rows = try ConversationHistory.conversation(from: Data(json.utf8)).messages
-
-        XCTAssertEqual(rows.last?.text, "Juno wants to do something; approvals come later.")
-    }
-
     // MARK: Sentences that name the assistant
-
-    func testALiveApprovalIsSpokenOfByTheAssistantsName() {
-        var reply = Reply()
-        reply.apply(.text(messageId: "m", delta: "Shall I?"))
-        reply.apply(.runFinished(interrupts: ["Approve send_mail?"]))
-
-        XCTAssertEqual(reply.shownText(assistant: "Juno"), "Shall I?\n\nJuno wants to do something; approvals come later.")
-    }
 
     func testWhatWentWrongNamesTheAssistantButTheServerStaysMarcel() {
         XCTAssertEqual(TransportError.busy.sentence(assistant: "Juno"),

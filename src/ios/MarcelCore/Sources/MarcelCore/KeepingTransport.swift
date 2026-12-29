@@ -55,7 +55,7 @@ public actor KeepingTransport: ChatTransport {
         var page = try await server.conversation()
         var before = copy
         if let known = copy?.latest, known != page.latest {
-            before = copy?.without(try await server.changes(after: known))
+            before = try await withoutChanges(after: known)
         }
         guard !forgotten else { throw CancellationError() }
         // A message that waits for the phone's answer is one the phone still has to send: it is kept there (MAR-98).
@@ -80,6 +80,19 @@ public actor KeepingTransport: ChatTransport {
         page.older = Self.cursor(in: now, at: start)
         fill()
         return page
+    }
+
+    /// The copy without what left the conversation since `known`. When that cannot be asked, the copy is dropped and
+    /// filled again from the newest page, so what did arrive is shown meanwhile (MAR-298). Not when the phone is
+    /// signed out, its Keychain could not be read, or the load was let go of: then the load fails as it is.
+    private func withoutChanges(after known: ConversationMark) async throws -> ConversationCopy? {
+        do {
+            return copy?.without(try await server.changes(after: known))
+        } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+                || [.signedOut, .tokenUnreadable].contains(error as? TransportError) { throw error }
+            return nil
+        }
     }
 
     public func earlier(before cursor: String) async throws -> Conversation {
@@ -150,8 +163,9 @@ public actor KeepingTransport: ChatTransport {
 
     // MARK: A turn
 
-    public nonisolated func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
-        let turn = server.send(text, id: id, earlier: earlier)
+    public nonisolated func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
+        let turn = server.send(text, attachments: attachments, id: id, earlier: earlier)
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -173,6 +187,27 @@ public actor KeepingTransport: ChatTransport {
     }
 
     public nonisolated func follow() -> AsyncThrowingStream<TurnUpdate, Error> { server.follow() }
+
+    /// The answer goes to the backend as it is. Once its turn is over, the copy takes in what it added.
+    public nonisolated func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        let answered = server.answer(question, yes: yes)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await update in answered { continuation.yield(update) }
+                    if !Task.isCancelled { await catchUp() }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+    /// The backend's live stream as it is: what it tells is loaded through `conversation`, which keeps it.
+    public nonisolated func liveChanges() -> AsyncThrowingStream<Int, Error>? { server.liveChanges() }
     public func has(_ ids: [String]) async throws -> Set<String> { try await server.has(ids) }
+    public func attachment(at address: String) async throws -> Data { try await server.attachment(at: address) }
     public func seen(_ runId: String) async { await server.seen(runId) }
+    public func stopTurn() async { await server.stopTurn() }
 }

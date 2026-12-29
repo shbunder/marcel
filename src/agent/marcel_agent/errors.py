@@ -6,28 +6,77 @@ server's log: its text is written for developers, and can hold things the member
 A question for the member is the model library's AG-UI interrupt. Its `message` is the one
 standard place for the words the member is shown, so a tool's own question (see
 connections.py) goes there. The button has no standard place; it travels in the interrupt's
-`metadata`, beside a copy of the question, so the app can tell a declared question from the
-library's own "Approve tool(arguments)?".
+`metadata`, beside a copy of the question, so the app can tell a declared question from an
+"Approve tool(arguments)?" of the library or of connections.py. Every question also carries the card the app
+draws (`metadata.card`, questions.py): the connection's words with each value the AI chose kept apart.
 """
 
 import logging
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, time, timedelta, tzinfo
+from typing import ClassVar, cast
 
-from ag_ui.core import BaseEvent, RunFinishedEvent
-from pydantic_ai.messages import NativeToolReturnPart
+from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.messages import NativeToolReturnPart, ToolCallPart
+from pydantic_ai.tools import DeferredToolApprovalResult, DeferredToolRequests, ToolApproved
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
-from pydantic_ai.ui.ag_ui._interrupt import Interrupt, RunFinishedInterruptOutcome
+from pydantic_ai.ui.ag_ui._interrupt import (
+    Interrupt,
+    RunFinishedInterruptOutcome,
+    RunFinishedSuccessOutcome,
+    resume_entry_to_approval,
+)
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
 from marcel_agent.agent import spent_its_own_limit
+from marcel_agent.questions import own_card
 
 _log = logging.getLogger(__name__)
 
 
 class TookTooLongError(Exception):
     """A turn ran past its time limit. Its text is written for the member."""
+
+
+_WENT_WRONG = "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment."
+_NOT_FINISHED = "Something went wrong on Marcel's side, so this was not finished."
+_MAY_HAVE_BEEN_DONE = 'What you said yes to may have been done, and it will not be done again.'
+
+
+def _answers(run: object) -> list[tuple[str, DeferredToolApprovalResult]]:
+    """Each question this request answers, by its id, as the model library reads the answer. With one malformed
+    answer among them nothing is answered: the library then ends the run with an error before any is carried out.
+    Not a run, nothing is answered."""
+    if not isinstance(run, RunAgentInput):
+        return []
+    try:
+        return [(entry.interrupt_id, resume_entry_to_approval(entry)) for entry in run.resume or []]
+    except UserError:
+        return []
+
+
+def questions_answered(run: object) -> list[str]:
+    """The ids of the questions this request answers, yes or no."""
+    return [question for question, _ in _answers(run)]
+
+
+def questions_said_yes(run: object) -> list[str]:
+    """The ids of the questions this request says yes to."""
+    return [question for question, approval in _answers(run) if isinstance(approval, ToolApproved)]
+
+
+def new_day(zone: tzinfo, now: datetime) -> datetime:
+    """The next midnight where the family lives, after `now`: when the daily spending limit starts over (MAR-205)."""
+    tomorrow = now.astimezone(zone).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, time(), tzinfo=zone)
+
+
+def as_the_app_reads_it(moment: datetime) -> str:
+    """A moment in ISO 8601, in UTC, to the second: `2026-12-28T23:00:00Z`."""
+    return moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def plainly(error: Exception) -> tuple[str, str]:
@@ -43,10 +92,13 @@ def plainly(error: Exception) -> tuple[str, str]:
         )
     if isinstance(error, SpendLimitExceeded):
         return 'daily_limit', "You have reached today's spending limit. A parent can raise it."
-    return 'failed', "Something went wrong on Marcel's side, so this message was not answered. Try again in a moment."
+    return 'failed', _WENT_WRONG
 
 
 class _PlainEventStream(AGUIEventStream):
+    # Where the family lives, for when the daily limit starts over. Set by the adapter that builds the stream.
+    zone: tzinfo = UTC
+
     async def before_stream(self) -> AsyncIterator[BaseEvent]:
         # The turn says what it answers, in the protocol's own place for it: a question is in the conversation
         # only once its turn is over, and another phone can open the app meanwhile (MAR-103).
@@ -56,11 +108,19 @@ class _PlainEventStream(AGUIEventStream):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
         code, sentence = plainly(error)
+        # A yes to a question may have been carried out before the turn failed (MAR-200). Whatever stopped the turn
+        # is said, and then that; but not to try the yes again.
+        if questions_said_yes(self.run_input):
+            sentence = f'{_NOT_FINISHED if sentence == _WENT_WRONG else sentence} {_MAY_HAVE_BEEN_DONE}'
         if code == 'failed':
             _log.error('A turn ended with an error', exc_info=error)
         # The library writes the error event from the error's text, so it is handed the sentence.
+        # At the daily limit the app says "Try again" from the family's next midnight on (MAR-205).
+        update: dict[str, str] = {'code': code}
+        if code == 'daily_limit':
+            update['tryAgainAt'] = as_the_app_reads_it(new_day(self.zone, datetime.now(UTC)))
         async for event in super().on_error(Exception(sentence)):
-            yield event.model_copy(update={'code': code})
+            yield event.model_copy(update=update)
 
     async def handle_builtin_tool_return(self, part: NativeToolReturnPart) -> AsyncIterator[BaseEvent]:
         # LIB-1: Claude may send the result of its own tool search only in its next reply, after the
@@ -72,32 +132,61 @@ class _PlainEventStream(AGUIEventStream):
         async for event in super().handle_builtin_tool_return(part):
             yield event
 
+    def _build_outcome(self) -> RunFinishedInterruptOutcome | RunFinishedSuccessOutcome | None:
+        """How the turn ended, with each question in the words its tool declared, if it did, and the card the app
+        draws for it (MAR-10)."""
+        outcome = super()._build_outcome()
+        output = self._result.output if self._result is not None else None
+        if not isinstance(outcome, RunFinishedInterruptOutcome) or not isinstance(output, DeferredToolRequests):
+            return outcome
+        calls: dict[str, ToolCallPart] = {call.tool_call_id: call for call in output.approvals}
+        interrupts = [_asked(interrupt, calls.get(interrupt.tool_call_id or '')) for interrupt in outcome.interrupts]
+        return outcome.model_copy(update={'interrupts': interrupts})
+
     async def after_stream(self) -> AsyncIterator[BaseEvent]:
         async for event in super().after_stream():
-            yield _in_declared_words(event)
+            yield _as_stopped(event) if self.cancelled is not None else event
 
 
-def _in_declared_words(event: BaseEvent) -> BaseEvent:
-    """The last event of a turn, with each question in the words its tool declared, if it did."""
-    if not isinstance(event, RunFinishedEvent) or not isinstance(event.outcome, RunFinishedInterruptOutcome):
-        return event
-    interrupts = [_asked(interrupt) for interrupt in event.outcome.interrupts]
-    return event.model_copy(update={'outcome': event.outcome.model_copy(update={'interrupts': interrupts})})
+def _as_stopped(event: BaseEvent) -> BaseEvent:
+    """The last event of a turn the member stopped (MAR-259), with AG-UI's own outcome for it. The library gives that
+    only to an app that says it speaks AG-UI 1.0; without it, a stopped turn would read as one that finished."""
+    return event.model_copy(update={'outcome': RunFinishedCancelledOutcome()})
 
 
-def _asked(interrupt: Interrupt) -> Interrupt:
-    question = (interrupt.metadata or {}).get('question')
-    return interrupt if question is None else interrupt.model_copy(update={'message': question})
+UNDECLARED = 'undeclared'
+"""Where connections.py puts the question of a call that has none in its tool's own words. The app gets it as the
+message, with no button, as it gets the library's own question."""
+
+
+def _asked(interrupt: Interrupt, call: ToolCallPart | None) -> Interrupt:
+    """The question in the words its tool declared, if it did, with the card the app draws. One asked without a card,
+    as the library asks about Marcel's own tools after a mail or a page (SAFE-1), gets one in Marcel's own words."""
+    asked = dict(interrupt.metadata or {})
+    message = asked.pop(UNDECLARED, None) or asked.get('question') or interrupt.message
+    if 'card' not in asked and call is not None:
+        asked['card'] = own_card(call.tool_name, call.args_as_dict())
+    return interrupt.model_copy(update={'message': message, 'metadata': asked or None})
 
 
 class PlainAdapter(AGUIAdapter):
     """The model library's AG-UI handling, except that errors reach the app in plain words, a
-    question in its tool's own words, a turn says first what it answers (MAR-103), and a search
-    result whose search the stream did not see is left out (LIB-1)."""
+    question in its tool's own words, a turn says first what it answers (MAR-103), a search
+    result whose search the stream did not see is left out (LIB-1), and a stopped turn says so (MAR-259).
+    `where` gives one for the family's time zone, which says when the daily limit starts over (MAR-205)."""
+
+    zone: ClassVar[tzinfo] = UTC
+
+    @classmethod
+    def where(cls, zone: tzinfo) -> type['PlainAdapter']:
+        """The adapter for a family that lives in this time zone."""
+        return type(cls.__name__, (cls,), {'zone': zone})
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()
         # The library's own stream, exactly as it was set up, made to answer errors plainly. A
         # subclass that only adds a method, so swapping the class changes nothing else.
         built.__class__ = _PlainEventStream
-        return built
+        plain = cast(_PlainEventStream, built)
+        plain.zone = self.zone
+        return plain

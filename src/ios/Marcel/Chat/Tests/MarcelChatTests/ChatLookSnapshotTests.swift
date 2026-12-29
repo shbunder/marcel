@@ -1,3 +1,4 @@
+import AvatarKit
 import MarcelCore
 import PixelKit
 import SwiftUI
@@ -44,6 +45,12 @@ final class ChatLookSnapshotTests: XCTestCase {
         }.padding(16)), named: "ChatStatusOverText", padding: 0)
     }
 
+    /// MAR-208: out of reach, in plain words above the composer, readable at every text size.
+    func testOutOfReachInPlainWords() {
+        Snapshot.assert(Ground(content: OutOfReachLine(text: "Can't reach Marcel at home. Your messages are safe. Trying again.")),
+                        named: "ChatOutOfReach", variants: Snapshot.Variant.allCases, padding: 0)
+    }
+
     func testTheSheetBehindTheAvatar() {
         let phone = PairedBackend(address: URL(string: "https://marcel.example")!,
                                   pairedAt: Date(timeIntervalSince1970: 1_797_066_000))
@@ -53,5 +60,19 @@ final class ChatLookSnapshotTests: XCTestCase {
         Snapshot.assert(Ground(content: PhoneSheetContent(name: "Juno", rows: rows, close: {}, tap: { _ in })),
                         named: "PhoneSheet", variants: Snapshot.Variant.allCases + [.largestOrdinaryText, .firstLargeText],
                         padding: 0)
+    }
+
+    /// MAR-210: the small mark on the avatar that says it opens the menu, quiet, and orange when a connection needs
+    /// the member. On the still avatar: the living one moves with the clock, so its picture differs between runs.
+    func testTheAvatarsMenuMark() {
+        let giraffe = AvatarLook(code: "giraffe")!
+        Snapshot.assert(Ground(content: HStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { needsYou in
+                AvatarStillView(look: giraffe, box: FeedMetrics.avatar)
+                    .frame(width: FeedMetrics.avatar, height: FeedMetrics.avatar)
+                    .menuMark(needsYou: needsYou)
+                    .frame(maxWidth: .infinity)
+            }
+        }.padding(.bottom, 4)), named: "AvatarMark", variants: Snapshot.Variant.allCases, padding: 0)
     }
 }

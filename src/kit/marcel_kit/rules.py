@@ -6,6 +6,7 @@ problems it finds, in plain words; an empty list means the rule holds.
 """
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 KIT = 1
@@ -28,6 +29,8 @@ PNG = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
 """How every PNG file starts: its signature, then the header of its first part."""
 VERB = re.compile(r'[a-z][a-z0-9_]*')
 BLANK = re.compile(r'\{([^{}]*)\}')
+
+WRITES_NO_OWN_SOURCE = "changes something, and only a reading tool may be the member's own source"
 
 
 def kit_problems(kit: object) -> list[str]:
@@ -81,6 +84,27 @@ def tool_name_problems(name: str, connector_id: str, what: str = 'tool') -> list
     if verb != name and VERB.fullmatch(verb):
         return []
     return [f'{what} name {name!r} must be {connector_id}_<verb>: lowercase letters, digits and _']
+
+
+def helper_problems(helper: object) -> list[str]:
+    """What a connector for a helper says of it: the name of the one tool Marcel sees, what that tool is for, and
+    what the helper is told."""
+    said = helper if isinstance(helper, dict) else {}
+    tool, description, how = said.get('tool'), said.get('description'), said.get('how')
+    problems = []
+    if not (isinstance(tool, str) and CONNECTOR_ID.fullmatch(tool)):
+        problems.append(f'helper: tool {tool!r} must be lowercase letters, digits and _, starting with a letter')
+    if not (isinstance(description, str) and description.strip()):
+        problems.append('helper: needs a description, which Marcel reads')
+    if not (isinstance(how, str) and how.strip()):
+        problems.append('helper: needs how, what the helper is told about its steps')
+    return problems
+
+
+def ends_problems(helper: dict[str, Any], readers: Sequence[str]) -> list[str]:
+    """`readers`: the reading tools of the helper's connector."""
+    ends = helper.get('ends')
+    return [] if ends in readers else [f'helper: ends {ends!r} is not a reading tool of this connector']
 
 
 def asks_problems(asks: object, arguments: set[str]) -> list[str]:

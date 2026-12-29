@@ -9,22 +9,35 @@ extension EnvironmentValues {
 }
 
 /// The welcome screen (wireframes, Welcome): the avatar, "Welcome to Marcel" in bold, one grey line, and one thing at a
-/// time: first "Scan the code" and "Paste the link", then the camera, or the paste field with "Connect". "Back" returns
-/// to the two choices. `pair` gets what was scanned or pasted and throws the reason it did not work.
+/// time: first "Scan the code", "Paste" and "Type the link", then the camera, or the link field with "Connect". "Back"
+/// returns to the choices. `pair` gets what was scanned or pasted and throws the reason it did not work. "Paste" is the
+/// system's paste button, which pairs at once with what is copied, with no question from iOS (MAR-209).
 public struct WelcomeView: View {
     @State private var flow: WelcomeFlow
+    private let note: String?
+
+    /// After disconnecting from a home server that could not be reached (MAR-261).
+    public static let serverNotTold = "This phone is disconnected, but Marcel's server could not be told. "
+        + "Ask the person who runs Marcel at home to cut this phone off."
+
+    /// After Marcel's server refused this phone's sign-in (MAR-205). The same words as the conversation's.
+    public static let noLongerConnected =
+        "This phone is no longer connected to Marcel. Ask for a new link to connect it again."
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.welcomeStill) private var still
     @Environment(\.dynamicTypeSize) private var textSize
 
-    public init(pair: @escaping (String) async throws -> Void) {
+    /// `note`: one sentence shown under the grey line, such as `serverNotTold`.
+    public init(note: String? = nil, pair: @escaping (String) async throws -> Void) {
         _flow = State(initialValue: WelcomeFlow(pair: pair))
+        self.note = note
     }
 
     /// A given flow, for the snapshot tests of each step.
-    init(flow: WelcomeFlow) {
+    init(flow: WelcomeFlow, note: String? = nil) {
         _flow = State(initialValue: flow)
+        self.note = note
     }
 
     public var body: some View {
@@ -37,6 +50,13 @@ public struct WelcomeView: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .frame(maxWidth: 300)
+                if let note {
+                    Text(note)
+                        .font(.subheadline)
+                        .foregroundStyle(Neutral.text(scheme).color)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 300)
+                }
                 step
                 if let problem = flow.problem {
                     Text(problem)
@@ -76,14 +96,23 @@ public struct WelcomeView: View {
         case .choose:
             VStack(spacing: PixelMetrics.steps(3)) {
                 WelcomeButton(title: "Scan the code", fills: true, enabled: true) { flow.scan() }
-                WelcomeButton(title: "Paste the link", isMain: false, fills: true, enabled: true) { flow.paste() }
+                WelcomePasteButton(still: still, enabled: !flow.working) { copied in
+                    Task { await flow.paste(copied) }
+                }
+                // Quiet grey words, as "Back": for a link that cannot be copied, or nothing is copied yet (iOS greys
+                // "Paste" out then).
+                Button("Type the link") { flow.type() }
+                    .font(.subheadline)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
+                    .buttonStyle(.plain)
             }
         case .scan:
             Group {
                 if still {
                     Neutral.field(scheme).color
                 } else {
-                    QRScannerView { code in Task { await flow.scanned(code) } }
+                    QRScannerView { code in await flow.scanned(code) }
                 }
             }
             // With large text the box takes the full width and more height, for the note that there is no camera.
@@ -214,6 +243,42 @@ struct WelcomeField: View {
         .padding(.horizontal, 14)
         .frame(minHeight: PixelMetrics.minTapTarget)
         .background(Capsule().fill(Neutral.field(scheme).color))
+    }
+}
+
+/// "Paste": the system's paste button, so iOS asks nothing before it hands over what is copied (an app reading the
+/// clipboard itself gets the "Allow Paste" question first). Its words and icon are the system's; it gets the colour and
+/// shape of the screen's other buttons. Still, for the pictures, a stand-in of the same size and look: `ImageRenderer`
+/// does not draw the system's button. The real one is in the simulator screenshots the owner approved (MAR-209).
+struct WelcomePasteButton: View {
+    var still: Bool
+    var enabled: Bool
+    var paste: ([String]) -> Void
+
+    @Environment(\.memberLook) private var look
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        Group {
+            if still {
+                // A filled system button, as the paste button is: the same room around its words and white words.
+                Button {} label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .tint(look.button.color)
+                    // At xxxLarge the paste button stays about as small as at xxLarge (WelcomeLargeTextTests).
+                    .dynamicTypeSize(textSize == .xxxLarge ? .xxLarge : textSize)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+            } else {
+                PasteButton(payloadType: String.self, onPaste: paste)
+                    .buttonBorderShape(.capsule)
+                    .tint(look.button.color)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+                    .disabled(!enabled)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

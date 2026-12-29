@@ -7,6 +7,7 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var texts: [String] = []
+    private var files: [[Attachment]] = []
     private var tries: [(id: String, earlier: [String])] = []
     private var turn: AsyncThrowingStream<TurnUpdate, Error>.Continuation?
     private var reply = Reply()
@@ -21,6 +22,13 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
 
     /// Every text sent, in order.
     var sent: [String] { lock.withLock { texts } }
+    /// The photos and files each message was sent with, in order (MAR-242).
+    var sentAttachments: [[Attachment]] { lock.withLock { files } }
+    /// The bytes `attachment(at:)` gives, by address; one not here is refused.
+    var stored: [String: Data] = [:]
+    /// The addresses asked for.
+    private var fetched: [String] = []
+    var fetchedAddresses: [String] { lock.withLock { fetched } }
     /// The id each was sent under, and the ids of the tries before it.
     var sentAs: [(id: String, earlier: [String])] { lock.withLock { tries } }
     /// How often the conversation was loaded.
@@ -41,6 +49,34 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     private(set) var copyIsForgotten = false
 
     func held() -> Conversation? { copy }
+
+    /// While set, the transport has a live stream of changes (MAR-160), told by hand with `changed`.
+    var isLive = false
+    private var liveStreams: [AsyncThrowingStream<Int, Error>.Continuation] = []
+    private var liveOpen = 0
+    /// How often the live stream was opened.
+    var liveOpens: Int { lock.withLock { liveStreams.count } }
+    /// How many live streams are open now.
+    var liveOpenNow: Int { lock.withLock { liveOpen } }
+
+    func liveChanges() -> AsyncThrowingStream<Int, Error>? {
+        guard isLive else { return nil }
+        let (stream, continuation) = AsyncThrowingStream<Int, Error>.makeStream()
+        continuation.onTermination = { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { liveOpen -= 1 }
+        }
+        lock.withLock {
+            liveStreams.append(continuation)
+            liveOpen += 1
+        }
+        return stream
+    }
+
+    /// The backend tells the newest change number down the live stream that is open.
+    func changed(_ number: Int) { lock.withLock { liveStreams.last }?.yield(number) }
+    /// The live stream that is open ends: the connection dropped. With an error: it was refused.
+    func liveDrops(_ error: Error? = nil) { lock.withLock { liveStreams.last }?.finish(throwing: error) }
     func forget() { copyIsForgotten = true }
 
     /// While set, saying a reply was shown hangs, as on a weak connection, until `answerSeen()`.
@@ -130,7 +166,17 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         return furtherBack.intersection(ids)
     }
 
-    func send(_ text: String, id: String, earlier: [String]) -> AsyncThrowingStream<TurnUpdate, Error> {
+    func attachment(at address: String) async throws -> Data {
+        let data = lock.withLock {
+            fetched.append(address)
+            return stored[address]
+        }
+        guard let data else { throw TransportError.refused(404) }
+        return data
+    }
+
+    func send(_ text: String, attachments: [Attachment], id: String, earlier: [String])
+        -> AsyncThrowingStream<TurnUpdate, Error> {
         let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
         continuation.onTermination = { [weak self] ending in
             guard case .cancelled = ending, let self else { return }
@@ -138,7 +184,24 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         }
         lock.withLock {
             texts.append(text)
+            files.append(attachments)
             tries.append((id, earlier))
+            turn = continuation
+            turns += 1
+            reply = Reply()
+            reply.apply(.runStarted(runId: "r\(turns)"))
+        }
+        return stream
+    }
+
+    private var answered: [(question: String, yes: Bool)] = []
+    /// Every answer to a question, in order (MAR-10).
+    var answers: [(question: String, yes: Bool)] { lock.withLock { answered } }
+
+    func answer(_ question: String, yes: Bool) -> AsyncThrowingStream<TurnUpdate, Error> {
+        let (stream, continuation) = AsyncThrowingStream<TurnUpdate, Error>.makeStream()
+        lock.withLock {
+            answered.append((question, yes))
             turn = continuation
             turns += 1
             reply = Reply()
@@ -186,6 +249,8 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     func toolDone(_ name: String) { apply(.toolResult(id: name)) }
     /// The backend's own line for a job added or cancelled (JOB-3).
     func jobLine(_ text: String) { apply(.jobLine(text: text)) }
+    /// Marcel offered one of the member's connections (MAR-8).
+    func offer(_ offer: ConnectionOffer) { apply(.connectionOffer(offer)) }
     /// Marcel asked the phone; the transport answers it and posts the answer.
     func askThePhone() { lock.withLock { turn }?.yield(.askingThePhone) }
     /// The connection broke; the transport tries to get the turn back.
@@ -211,15 +276,30 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
         lock.withLock { turn }?.finish()
     }
 
-    /// The turn waits for the member's say-so.
-    func askApproval() {
-        apply(.runFinished(interrupts: ["Approve send_mail?"]))
+    /// The card the turn asks with by default.
+    static let mailCard = Approval(id: "int-send_mail", sentence: [.words("Send "), .value("Dinner"), .words("?")],
+                                   button: "Send", details: [.init(name: "text", value: "Friday?")])
+
+    /// The turn waits for the member's yes.
+    func askApproval(_ card: Approval = HandTransport.mailCard) {
+        apply(.runFinished(interrupts: [card]))
         lock.withLock { turn }?.finish()
     }
 
     /// The turn failed on the backend (RUN_ERROR).
-    func fail(_ message: String, code: String? = "failed") {
-        apply(.runError(message: message, code: code))
+    func fail(_ message: String, code: String? = "failed", tryAgainAt: Date? = nil) {
+        apply(.runError(message: message, code: code, tryAgainAt: tryAgainAt))
+        lock.withLock { turn }?.finish()
+    }
+
+    /// How often the chat asked the backend to stop the running turn (MAR-259).
+    var stops: Int { lock.withLock { stopsAsked } }
+    private var stopsAsked = 0
+
+    /// As the backend does: the turn ends as stopped, with what was written so far.
+    func stopTurn() async {
+        lock.withLock { stopsAsked += 1 }
+        apply(.runStopped)
         lock.withLock { turn }?.finish()
     }
 

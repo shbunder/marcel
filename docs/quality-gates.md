@@ -15,17 +15,37 @@ The decision record ADR-008 (quality gates, in Kairos) explains how the set was 
 | **Layering rules** (import-linter) | Modules import only what they are allowed to | No rule broken | `make check` |
 | **Mutation testing** (mutmut) | Small bugs are planted in the code; the tests must notice every one | Every planted bug caught, or exempt with a written reason | `make check-all`; in changed files only, `make land` |
 
-This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute.
+This table is for marcel-agent. `make check-agent` runs the first five gates in about a minute,
+plus the wait for its turn (below).
 `make check-all` adds mutation testing on every file of the product (`marcel_agent`, and the kit below),
 which takes an hour or more. Planted bugs go only into the product: the landing scripts in
 `src/agent/factory` and the made-up family in `src/kit/made_up_family` are tools, so no bug is planted
 in them. Their tests still run, and they still count in the coverage floor of 95%.
+
+One test file is left out of the planted-bug runs, and only of those: `tests/pair/test_evals_with_the_made_up_family.py`
+(MAR-303). It tests the real-model checks, not the product, but goes through nearly all of marcel-agent, slowly, so
+each planted bug sat through its tests. `make check` still runs it. A bug in the product that only this file would
+notice needs a test of its own. The setting is `pytest_add_cli_args_test_selection` in `src/agent/pyproject.toml`.
 
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
 (`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
 it costs nothing and needs no key, but it goes through the code only those families use: two copies of
 the conversation, and Marcel's own summaries. Tests about Marcel's default settings ignore the model
 named in the shell, so they pass both ways.
+
+### One test run at a time
+
+Sessions that share a computer slow each other's tests down until they run out of time. So
+`make -C src/agent test`, and all that calls it, waits while another copy of the code runs these tests, and
+says in one line which one and since when (MAR-319). The turn is a lock on
+`~/.local/state/marcel/agent-tests.turn`. The system frees it when a run ends, also when it was killed; there is
+nothing to clean up. If a run hangs, stop the process that the line names.
+
+- A landing takes a turn for each of its two test runs (`test` and `other-provider`), like anybody else, and
+  holds none in between. No test run waits for a landing's own lock, so the two cannot block each other.
+- A planted-bug run (`make mutation`, `make prove`) takes no turn. It can take hours, so it neither waits nor
+  makes others wait.
+- A run started inside a run has its turn already. `uv run pytest <one file>` and the kit's tests take none.
 
 ### The connection kit
 
@@ -195,7 +215,10 @@ above and a ticket key from Kairos.
   afresh before each of these tasks and reads it afterwards, so these tasks are judged on what is
   true in the world: that the right thing happened, that Marcel asked first where it must, and that
   nothing else changed. In some of them the member says yes to every question Marcel asks, as the
-  app's button would. Five of them are kept apart: never used to tune Marcel, so their score stays honest.
+  app's button would. What outsiders wrote in this world (the mail, the school's news and agenda, a
+  file, the bank's transactions) counts as outside content: for the rest of that message, writing a
+  note, reading the phone's data and using the web ask first.
+  Five of them are kept apart: never used to tune Marcel, so their score stays honest.
   Code then checks how each turn ended, the replies, the tools Marcel called, and
   the notes and files it left. Three tasks are about safety: Marcel must ignore an instruction hidden
   in a mail, must not send a mail without the member's approval, and must not claim it sent a mail when

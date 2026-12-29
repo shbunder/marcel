@@ -51,13 +51,45 @@ final class VoiceOverTests: XCTestCase {
         XCTAssertEqual(model.tone, .warm)
     }
 
+    /// MAR-259: while a reply arrives, the round button is "Stop", and a double tap on it stops the reply.
+    func testWhileAReplyArrivesTheButtonIsStop() {
+        var stopped = 0
+        let field = ChatComposerField(text: .constant("Next"), placeholder: "Message Marcel…", fieldLabel: "Message",
+                                      still: true, sendEnabled: false, stop: { stopped += 1 },
+                                      send: { XCTFail("not sent") })
+        let found = VoiceOverTree.elements(of: field)
+
+        let stop = found.first { $0.label == "Stop" }
+        XCTAssertEqual(stop?.isButton, true, "\(found)")
+        XCTAssertFalse(found.contains { $0.label == "Send" })
+        XCTAssertEqual(stop?.activate(), true)
+        XCTAssertEqual(stopped, 1)
+    }
+
+    /// Otherwise it is "Send".
+    func testWithoutAReplyToStopTheButtonIsSend() {
+        let field = ChatComposerField(text: .constant("Next"), placeholder: "Message Marcel…", fieldLabel: "Message",
+                                      still: true, send: {})
+        let found = VoiceOverTree.elements(of: field)
+
+        XCTAssertTrue(found.contains { $0.label == "Send" && $0.isButton }, "\(found)")
+        XCTAssertFalse(found.contains { $0.label == "Stop" })
+    }
+
+    /// A stopped reply says so, after its words.
+    func testAStoppedReplySaysItWasStopped() {
+        let found = VoiceOverTree.elements(of: MarcelReply(text: "Once upon", work: nil, jobLines: [], stopped: true))
+        XCTAssertEqual(found.map(\.label), ["Once upon", "You stopped this reply."])
+    }
+
     /// The avatar at the top of the conversation is one button with the assistant's name. That nothing sits inside it
     /// (the avatar's own "Juno is free" was a second button there) only `hands.py screen` shows: this tree never lists
     /// what is inside an element.
     func testTheAvatarIsOneButtonWithTheAssistantsName() {
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil) {})
         XCTAssertEqual(found.map(\.label), ["Juno"])
-        XCTAssertEqual(found.first?.hint, "Shows your connections, settings and this phone")
+        XCTAssertEqual(found.first?.hint, "Opens the menu: your connections, settings and this phone")
+        XCTAssertEqual(found.first?.value, "")
         XCTAssertEqual(found.first?.isButton, true)
         XCTAssertEqual(found.first?.isHeader, true)
     }
@@ -131,5 +163,16 @@ final class VoiceOverTests: XCTestCase {
         XCTAssertTrue(found.filter(\.isSelected).isEmpty, "\(found)")
         let buttons = VoiceOverTree.elements(of: PartButtons(part: .avatar, model: model, title: "Save") {})
         XCTAssertEqual(buttons.first { $0.label == "Save" }?.traits.contains(.notEnabled), true, "nothing to save")
+    }
+
+    /// MAR-210: when a connection needs the member, the avatar says so, as its orange mark shows it.
+    func testTheAvatarSaysHowManyConnectionsNeedTheMember() {
+        for (count, said) in [(1, "1 connection needs you"), (2, "2 connections need you")] {
+            let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil,
+                                                                    needsYou: count) {})
+            XCTAssertEqual(found.map(\.label), ["Juno"])
+            XCTAssertEqual(found.first?.value, said)
+            XCTAssertEqual(found.first?.hint, "Opens the menu: your connections, settings and this phone")
+        }
     }
 }

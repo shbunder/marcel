@@ -8,11 +8,17 @@ files is plant.py's. Each bug no test noticed is named, with its file and the ti
 When none is left, the commit of `next` is written down in git's folder, and `make promote`
 (factory/promote.py) moves main to exactly that commit and to no other.
 
+It is also written down for the whole computer, outside every copy of the repository (`proofs_file()`), under the
+repository's own name: the live Marcel is started from another copy than the one Kairos proves in, and
+`make deploy-prod` there reads it (MAR-337). Each run also names its copy there, so a proof that copy wrote in
+its own git folder before counts too, without copying it.
+
 Nothing new on `next` (it is main, or it was proven already): it says so and does nothing.
 """
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -38,9 +44,12 @@ from factory.land import (
 
 PROVEN = 'marcel-proven.json'
 """In git's folder: the commit of `next` that the last proof passed, when, and the commits that passed earlier."""
+PROOFS = 'MARCEL_PROOFS'
+"""Where the computer's record of proofs is, when not in the usual place (`proofs_file()`)."""
 PACKAGES = ('src/agent', 'src/kit')
-_PROBLEM = re.compile(r'^  (?P<bug>[^\s:]+): (?P<outcome>.+)$', re.MULTILINE)
-"""One line of plant.py's report for a bug nobody noticed: two spaces, the bug's name, its outcome."""
+_PROBLEM = re.compile(r'^  (?:(?P<file>[^\s:]+\.py): )?(?P<bug>[^\s:]+): (?P<outcome>.+)$', re.MULTILINE)
+"""One line of a report for a bug nobody noticed: two spaces, the bug's name, its outcome. The report of a run
+over a whole package (mutation_gate.py) says the file first, named from the package's folder; plant.py's does not."""
 _MUTANT = re.compile(r'\.x(?:_|ǁ)')
 """Where a mutmut bug's module name ends: `.x_name` for a function, `.xǁClassǁmethod` for a method."""
 _TICKET = re.compile(r'([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+[a-z]?)\b')
@@ -66,9 +75,9 @@ def plant_in_package(tree: Path, package: str, commands: tuple[str, ...]) -> tup
 def file_of(package: str, bug: str) -> str:
     """The file a planted bug is in, from its name: `marcel_agent.api.x_ask__mutmut_1` and a method's
     `marcel_agent.api.xǁFooǁbar__mutmut_1` are both `marcel_agent/api.py`.
-    A line that names a file (the planting did not reach it) is its own file."""
+    A file the planting did not get to stands there itself, named from the package's folder."""
     if not _MUTANT.search(bug):
-        return bug
+        return f'{package}/{bug}'
     module = _MUTANT.split(bug, maxsplit=1)[0]
     return f'{package}/{module.replace(".", "/")}.py'
 
@@ -93,25 +102,107 @@ def read_proven(home: Path) -> dict[str, object] | None:
         return None
 
 
-def all_proven(home: Path) -> list[str]:
-    """Every commit a proof on this computer passed, the last one first. `make deploy-prod` puts no other live."""
+def _in_this_copy(home: Path) -> list[str]:
+    """Every commit a proof passed, as this copy of the repository wrote it in its own git folder."""
     record = read_proven(home) or {}
     earlier = record.get('earlier')
     commits = [record.get('commit'), *(earlier if isinstance(earlier, list) else ())]
     return [str(commit) for commit in commits if commit]
 
 
+class UnreadableProofsError(Exception):
+    """The computer's record of proofs is there, but is not one: nothing in it counts, and nothing is added."""
+
+
+def proofs_file() -> Path:
+    """The record of proofs of this computer, the same for each copy of the repository on it: in the home folder of
+    the user who runs Kairos and the live Marcel, outside every copy, so none of them keeps its own."""
+    if named := os.environ.get(PROOFS):
+        return Path(named)
+    state = os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local' / 'state')
+    return Path(state) / 'marcel' / 'proofs.json'
+
+
+def repository_of(home: Path) -> str:
+    """The repository a copy is of: the address of its origin, without how it is reached
+    (`git@github.com:a/b.git` and `https://token@github.com/a/b` are both `github.com/a/b`).
+    A copy without an origin is a repository of its own."""
+    found = subprocess.run(
+        ['git', 'config', '--get', 'remote.origin.url'], cwd=home, capture_output=True, text=True, check=False
+    )
+    address = found.stdout.strip()
+    if not address:
+        return str(home.resolve())
+    address = re.sub(r'^[a-z][a-z0-9+.-]*://', '', address)
+    host, slash, path = address.partition('/')
+    address = host.rsplit('@', 1)[-1].replace(':', '/', 1) + slash + path
+    return address.removesuffix('/').removesuffix('.git').lower()
+
+
+def _read_proofs() -> dict[str, dict[str, list[str]]]:
+    file = proofs_file()
+    try:
+        record = json.loads(file.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise UnreadableProofsError(f'The record of proofs, {file}, cannot be read: {error}') from error
+    repositories = record.get('repositories') if isinstance(record, dict) else None
+    if not isinstance(repositories, dict):
+        raise UnreadableProofsError(f'The record of proofs, {file}, is not one: it names no repositories.')
+    return repositories
+
+
+def _proofs_of(home: Path) -> dict[str, list[str]]:
+    one = _read_proofs().get(repository_of(home))
+    if not isinstance(one, dict):
+        return {'commits': [], 'copies': []}
+    return {key: [item for item in one.get(key) or [] if isinstance(item, str)] for key in ('commits', 'copies')}
+
+
+def all_proven(home: Path) -> list[str]:
+    """Every commit a proof on this computer passed for the repository this copy is of, the last one first:
+    in the computer's record, and in the git folder of each copy that ever proved or promoted, this one too.
+    `make deploy-prod` puts no other live. Raises UnreadableProofsError when the computer's record cannot be read."""
+    proofs = _proofs_of(home)
+    commits = list(proofs['commits'])
+    for copy in [str(home), *proofs['copies']]:
+        commits.extend(commit for commit in _in_this_copy(Path(copy)) if commit not in commits)
+    return commits
+
+
+def remember(home: Path, commit: str | None = None) -> None:
+    """Writes in the computer's record that this copy proves this repository, the commit it proved first,
+    and what it wrote in its own git folder before. A record that cannot be read is not written over."""
+    file = proofs_file()
+    repositories = _read_proofs()
+    name = repository_of(home)
+    proofs = _proofs_of(home)
+    commits = [commit] if commit else []
+    for known in [*proofs['commits'], *_in_this_copy(home)]:
+        if known not in commits:
+            commits.append(known)
+    copies = proofs['copies'] if str(home) in proofs['copies'] else [*proofs['copies'], str(home)]
+    repositories[name] = {'commits': commits, 'copies': copies}
+    file.parent.mkdir(parents=True, exist_ok=True)
+    written = file.with_name(f'{file.name}.{os.getpid()}')
+    written.write_text(json.dumps({'repositories': repositories}, indent=2) + '\n')
+    written.replace(file)
+
+
 def _write_proven(home: Path, commit: str, planted_in: list[str]) -> None:
     proved = datetime.now(UTC).isoformat(timespec='seconds')
-    record = {'commit': commit, 'proved': proved, 'planted_in': planted_in, 'earlier': all_proven(home)}
+    record = {'commit': commit, 'proved': proved, 'planted_in': planted_in, 'earlier': _in_this_copy(home)}
     (home / PROVEN).write_text(json.dumps(record, indent=2) + '\n')
+    remember(home, commit)
 
 
 def _not_caught(tree: Path, package: str, printed: str, span: tuple[str, str]) -> list[str]:
     """One line for each planted bug that no test noticed, with its file and the tickets that changed it."""
     lines = []
     for found in _PROBLEM.finditer(printed):
-        file = file_of(package, found.group('bug'))
+        said = found.group('file')
+        file = f'{package}/{said}' if said else file_of(package, found.group('bug'))
         tickets = ', '.join(tickets_of(tree, *span, file)) or 'no ticket named in its commits'
         lines.append(f'Not caught: {found.group("bug")} ({found.group("outcome")}) in {file}. Changed by: {tickets}')
     return lines
@@ -139,6 +230,11 @@ def _plant_all(
 def prove(start: Path, plant: Planter = plant_in_package) -> int:
     home = home_of(start)
     with _one_at_a_time(home):
+        try:
+            remember(home)
+        except UnreadableProofsError as error:
+            print(f'{error} Nothing is proven until it is repaired or moved away.')  # noqa: T201
+            return 1
         tree = _landing_folder(home)
         main = newest(tree, MAIN)
         next_ = newest(tree, NEXT)
