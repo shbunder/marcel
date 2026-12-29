@@ -225,6 +225,25 @@ def test_every_command_of_the_dev_deploy_names_the_test_marcel_only(repo: Repo, 
     assert dev.did('container inspect') == ['container inspect marcel-test', 'container inspect marcel-test-family']
 
 
+def test_the_members_are_readied_with_the_new_images_and_not_with_a_build(
+    repo: Repo, dev: StandInDocker, home: Path
+) -> None:
+    deploy_dev.main([], docker=dev)
+    added = dev.did(' run ')
+    FamilyFile(home / '.marcel-test/family.json').change('ann', no_daily_limit=True)
+    repo.commit('src/agent/code.py')
+    dev.asked.clear()
+    dev._inside = lambda services, words: ''
+
+    assert deploy_dev.main([], docker=dev) == 0
+
+    (limited,) = dev.did(' run ')
+    assert limited.endswith('marcel_agent.members change ann --daily-budget 2')
+    assert len(added) == 3
+    # The second file names the images. Without it compose would build them from this folder.
+    assert all(command.count(' -f ') == 2 and 'images.yml' in command for command in [*added, limited])
+
+
 def test_a_settings_file_that_is_there_is_left_as_it_is(repo: Repo, dev: StandInDocker, home: Path) -> None:
     settings = marcel_test.settings_file(home)
     settings.parent.mkdir(parents=True)
