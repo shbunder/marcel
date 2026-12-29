@@ -9,6 +9,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from marcel_agent.attachments import shown_by_address
+from marcel_agent.cards import CARD
 from marcel_agent.connections import CONNECTION_OFFER
 from marcel_agent.cut_off import Begun, cut_off_in
 from marcel_agent.introduction import introduction_in
@@ -122,13 +123,14 @@ def _without_summaries(messages: Sequence[Message]) -> list[Message]:
 _SUMMARY_ACTIVITY = 'pydantic_ai_compaction'
 
 
-_KEPT_WITH_RESULTS = (JOB_LINE, CONNECTION_OFFER)
+_KEPT_WITH_RESULTS = (JOB_LINE, CONNECTION_OFFER, CARD)
 """What a tool of the server's keeps with its result for the app: a job's line (JOB-3), the card of a connection
-offered (MAR-8)."""
+offered (MAR-8), a card Marcel showed (MAR-227)."""
 
 
 def _job_lines(message: ModelMessage) -> list[ActivityMessage]:
-    """The lines a job tool kept with its result (JOB-3), and the cards of connections offered (MAR-8), for the app."""
+    """The lines a job tool kept with its result (JOB-3), the cards of connections offered (MAR-8) and the cards
+    Marcel showed (MAR-227), for the app."""
     return [
         # The id is a stand-in: for_the_app gives every message its id from where it is stored (JOB-3).
         ActivityMessage(

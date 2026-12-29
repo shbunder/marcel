@@ -3,7 +3,8 @@ import PixelKit
 import SwiftUI
 
 /// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left, with a card under it
-/// for each thing it asks the member's yes for (MAR-10), and for each connection it offered (MAR-8).
+/// for each thing it asks the member's yes for (MAR-10), for each connection it offered (MAR-8), and for each card it
+/// showed (MAR-227).
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
@@ -23,6 +24,8 @@ struct FeedRow: View {
     var connections: ConnectionsModel?
     /// Opens the app's own sign-in for an offered connection.
     var connect: (ConnectionRoute) -> Void = { _ in }
+    /// Puts the words of a card's button in the message field (MAR-227). Nothing is sent.
+    var fill: (String) -> Void = { _ in }
 
     var body: some View {
         switch message.author {
@@ -47,13 +50,17 @@ struct FeedRow: View {
                              isSending: answering == approval.id || !canAnswer,
                              answer: { yes in answer(approval.id, yes) })
             }
-            ForEach(message.offers) { offer in
+            // By place: one connection offered twice in one reply is two cards, each with an id of its own.
+            ForEach(Array(message.offers.enumerated()), id: \.offset) { _, offer in
                 let card = OfferCard(offer, connection: connections?.connection(offer.connection),
                                      assistant: assistant)
                 ConnectionOfferCard(card: card, look: look,
                                     connect: connections == nil ? nil : card.route.map { route in { connect(route) } })
                     // Whether it is on already, and the sign-in "Connect" opens, come from the member's list.
                     .task { if let connections, connections.phase != .loaded { await connections.load() } }
+            }
+            ForEach(Array(message.cards.enumerated()), id: \.offset) { _, card in
+                ShownCard(card: card, look: look, fill: fill)
             }
             if let answers, !message.isArriving, !message.text.isEmpty {
                 SendToConversationLine(state: answers.state(message)) { answers.send(message) }

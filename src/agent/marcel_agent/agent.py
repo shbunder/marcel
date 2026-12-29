@@ -64,6 +64,7 @@ from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
 from marcel_agent.at_the_limit import GO_ON, GO_ON_WITH_TASK, StopAtTheLimit, WorkClock
+from marcel_agent.cards import SHOW, ShowCards
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
@@ -613,11 +614,12 @@ OFFER_CONNECTION = 'offer_connection'
 It comes with the family's connection service (connections.py), not with Marcel itself."""
 
 HIDDEN_WHEN_UNATTENDED = frozenset(
-    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', GO_ON, *(tool.name for tool in PHONE_TOOLS)}
+    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', GO_ON, SHOW, *(tool.name for tool in PHONE_TOOLS)}
 )
 """Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
 it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; it does not ask to go on at its
-limit (MAR-226); and it cannot wait for the phone, which nobody is holding. Nor is it offered OFFER_CONNECTION
+limit (MAR-226); it cannot wait for the phone, which nobody is holding; and it shows no card, which nobody would see
+(MAR-227). Nor is it offered OFFER_CONNECTION
 and GO_ON_WITH_TASK, which hide themselves (connections.py, helper_tasks.py)."""
 
 
@@ -790,6 +792,8 @@ MARCELS_OWN_TOOLS = frozenset(
         'load_capability',
         # Whether to go on at a message's limit (MAR-226).
         GO_ON,
+        # A card in the conversation (MAR-227).
+        SHOW,
     }
 )
 """The names of the tools Marcel has of its own. A connection service's tool by one of these names is
@@ -974,6 +978,8 @@ def build_agent(
         LogUsage(),
         # A tool call that was cut off may already have done what it was for (MAR-200).
         SaysWhenAnActionMayBeDone(),
+        # A card under Marcel's words, in A2UI (MAR-227).
+        ShowCards(),
     ]
     if kept.jobs is not None:
         capabilities.append(KeepJobs(jobs=kept.jobs))

@@ -426,6 +426,11 @@ answer goes to a cache on disk, and the backend answers `GET /conversation` with
   for a connection without a form), so the card never asks for a password. Whether it is on comes from the member's
   connections (`GET /connections`, loaded when the card shows): after a sign-in that worked, the card says "Mail is
   on" and has no button.
+- **A card Marcel shows** (MAR-227) stands under what Marcel said (`ShownCard.swift`), in the connection card's quiet
+  look, never with the coloured edge and filled button of a card that asks for a yes. `A2UICard.swift` reads the
+  activity `a2ui_card` (A2UI 1.0: text, image, row, column, list, button) from the stream and from the conversation.
+  A card it cannot read in full is shown as its words. A button only puts its words in the message field
+  (`ChatModel.fill`): it never sends. Its texts for VoiceOver are in `ShownCard.Words`.
 
 ## Development switches
 
