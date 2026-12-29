@@ -30,19 +30,30 @@ final class ChatLookSnapshotTests: XCTestCase {
         }.padding(16)), named: "ChatLabels", variants: [.light, .dark], padding: 0)
     }
 
-    /// MAR-108: the status word under the avatar stays readable with a full line of text behind it, as the blur band
-    /// leaves it at its foot. The text here is sharp, which is the case that failed.
-    func testTheStatusWordReadsOverAFullLineOfText() {
-        Snapshot.assert(Ground(content: ZStack {
+    /// APP-4c (ADR-025): the avatar and its word stand on the plain ground, with no blur and no glow, and full lines of
+    /// text scrolled up behind them fade out just under the avatar. The word reads without a plate of its own. On the
+    /// still avatar: the living one moves with the clock.
+    func testTheTopOfTheChatOverFullLinesOfText() {
+        let giraffe = AvatarLook(code: "giraffe")!
+        Snapshot.assert(Ground(content: ZStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(0..<5, id: \.self) { _ in
+                ForEach(0..<4, id: \.self) { _ in
                     Text("Your message is here, a full line of text that runs right across the place the word stands.")
                         .font(.body)
                 }
             }
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            StatusWord(text: "out of reach")
-        }.padding(16)), named: "ChatStatusOverText", padding: 0)
+            VStack(spacing: 0) {
+                AvatarStillView(look: giraffe, box: FeedMetrics.avatar)
+                    .frame(width: FeedMetrics.avatar, height: FeedMetrics.avatar)
+                    .menuMark(needsYou: false)
+                StatusWord(text: "out of reach")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 4)
+            .onPlainGround()
+        }), named: "ChatTopOverText", variants: [.light, .dark, .largestText, .darkLargestText], padding: 0)
     }
 
     /// MAR-208: out of reach, in plain words above the composer, readable at every text size.
