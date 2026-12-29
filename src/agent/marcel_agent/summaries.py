@@ -53,7 +53,8 @@ Write Marcel's notes on the conversation below, under these exact headings, in t
 Who came up, and how they relate to the member.
 
 ## Promises
-What Marcel or the member promised to do, and by when.
+What Marcel or the member promised to do, and by when. Every reminder and appointment to come is here too, \
+with its day and time.
 
 ## Open tasks
 For each: what is done, what is next, and why.
@@ -66,6 +67,21 @@ What the member likes, dislikes or asked to be done a certain way, in their own 
 
 ## Current topic
 What the conversation is about right now.
+
+What stays in the notes, however long the conversation gets:
+- A promise, a reminder or an appointment stays, with its day and time, until that day is past. One that is \
+set, saved or arranged is still to come, not finished.
+- A lasting fact about a person or a project stays for good, even when it is saved elsewhere and when \
+nobody has mentioned it for a long time.
+- A fact read in a mail, a document or another tool result stays while the member may still need it: the fact \
+itself with its exact times, amounts, names and places, not only that something was read, and where it was read. \
+Name what it is about and who wrote it in full, never only what kind of thing it is: another of that kind may follow.
+- When a plan changes, change only what was said to change, and keep the rest with what it was said of.
+- When one person, place or thing takes the place of another, what was read or said about the old one is not true \
+of the new one. Keep it as a fact about the old one, by name, and write that it is not known for the new one until \
+someone says it or it is read.
+Shorten what is finished, what was said many times and the current topic, but never leave out any of these to \
+save room.
 
 Start each line with its date in full (for example 17 December 2026) and end it with where it came \
 from: "the member said", "Marcel said", or the tool or document it was read in. Before each message \
@@ -81,6 +97,14 @@ the notes much shorter than the conversation. Respond only with the notes.
 {messages}
 </messages>\
 """
+
+UPDATE_INSTRUCTION = """\
+The previous summary is the only record of the older messages: they are not above. A line is not stale because \
+the messages above do not mention it or do not confirm it. Copy every promise, reminder, appointment and lasting \
+fact, and every fact read in a mail or a document, with all its details. Take one out only when its day is past, \
+when the member took it back, or when newer words replace it: then write the newer ones in its place.\
+"""
+"""Added to the library's own words for an update, which ask to remove stale details (MAR-352)."""
 
 
 def writes_its_own(model: str) -> bool:
@@ -158,6 +182,7 @@ def own_summaries(window: int | None, timezone: str) -> list[AbstractCapability[
         keep_tokens=KEEP_WORD_FOR_WORD,
         summary_prompt=SUMMARY_PROMPT,
         instructions=SUMMARY_INSTRUCTIONS,
+        incremental_instruction=UPDATE_INSTRUCTION,
     )
     # Measured against the main model's window, or an assumed one: a model whose window the library
     # does not know, such as a side chat's, would otherwise never be summarised, only warned about.
