@@ -1398,6 +1398,7 @@ STOPPED = "You stopped this reply."
 
 def stop_a_reply(t: Tester) -> None:
     question = "You said: Tell me a long story"
+    greeting = "Hi, I'm Marcel, your own assistant."
     t.paired()
     assert t.backend is not None
     t.backend.hold_answers(after=1)
@@ -1410,6 +1411,8 @@ def stop_a_reply(t: Tester) -> None:
     t.gone("answering")
     t.see("Send")
     t.see_once_above(question, STOPPED)
+    # The first message after the introduction (MAR-362): the stopped turn's load shows each once.
+    t.see_once_above(greeting, question)
     t.backend.let_answers_go()
     t.send("A short one then")
     t.see("Heard 2. Last: A short one then")
@@ -1417,6 +1420,8 @@ def stop_a_reply(t: Tester) -> None:
     t.restart()
     t.see("Heard 2. Last: A short one then")
     t.see_once_above(STOPPED, "You said: A short one then")
+    t.see_once_above(question, STOPPED)
+    t.see_once_above(greeting, question)
     t.not_see("Last: Tell me a long story")
 
 
@@ -1779,7 +1784,8 @@ JOURNEYS = [
         'Say "Tell me a long story" while the answer is held after its first words; tap "Stop"; say "A short one then"; '
         "close and open the app",
         f'Stop in place of Send while it answers; "Heard 1." with "{STOPPED}" under it, Send again, then "Heard 2. Last: '
-        'A short one then"; after opening again the stopped reply is still there, and never its rest', stop_a_reply,
+        'A short one then"; after opening again the stopped reply is still there, and never its rest; each time the greeting '
+        'and the message once', stop_a_reply,
     ),
     Journey(
         "phone-answer-lost", "The phone's own answer does not reach Marcel", "Paired, in the conversation",

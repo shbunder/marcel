@@ -9,10 +9,12 @@ A turn that ran out of time is kept the same way (MAR-226): a step that hung is 
 nor the member takes it for done, nor for not done.
 """
 
+from dataclasses import replace
+
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationStore
 from pydantic_ai.exceptions import RunCancelled
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolCallPart
 
 from marcel_agent.at_the_limit import broken_off, unfinished
 
@@ -29,6 +31,19 @@ async def keep_what_was_written(
     if steps:
         written.append(broken_off(steps, stopped.run_id))
     conversation = await store.load(member_id, scope=member_id) or Conversation(conversation_id=member_id)
-    conversation.messages += written
+    conversation.messages += _without_what_is_kept(written, conversation.messages)
     await store.save(conversation, scope=member_id)
     return steps
+
+
+def _without_what_is_kept(written: list[ModelMessage], kept: list[ModelMessage]) -> list[ModelMessage]:
+    """What the turn wrote, without what the library merged into its first request from the stored request the
+    conversation ends with. Only the introduction is stored that way (MAR-6): the member's first message is then sent
+    to the model in one request with it. Kept as it was, the introduction showed twice and the member's message not at
+    all (MAR-362). A finished turn is saved apart from it the same way, by the library itself."""
+    last = kept[-1] if kept else None
+    first = next(iter(written), None)
+    if not isinstance(last, ModelRequest) or not isinstance(first, ModelRequest):
+        return written
+    own = [part for part in first.parts if part not in last.parts]
+    return [replace(first, parts=own), *written[1:]]
