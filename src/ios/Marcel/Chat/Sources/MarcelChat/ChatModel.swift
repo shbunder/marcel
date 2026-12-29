@@ -226,6 +226,12 @@ public final class ChatModel {
         return start(text, attachments: attachments)
     }
 
+    /// A card's button was tapped (MAR-227): its words go in the field, in place of what was there, for the member
+    /// to send or change. Nothing is sent.
+    public func fill(_ words: String) {
+        draft = words
+    }
+
     // MARK: Photos and files
 
     /// Puts a photo or file in the message box, to go with the next message (MAR-242). One the backend would refuse (a
@@ -550,7 +556,7 @@ public final class ChatModel {
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
         let row = ChatMessage(id: id, author: .marcel, text: reply.shownText, isArriving: !over, time: started,
                               work: work, jobLines: reply.jobLines, approvals: reply.approvals,
-                              stopped: reply.outcome == .stopped, offers: reply.offers)
+                              stopped: reply.outcome == .stopped, offers: reply.offers, cards: reply.cards)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 

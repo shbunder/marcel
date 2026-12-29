@@ -239,6 +239,21 @@ final class InDutchTests: LargeTextTests {
         assertDutch(texts.filter { !$0.hasPrefix("Vault") && $0 != "Marcel" }, "the cards and the widget")
     }
 
+    /// MAR-227: a card Marcel shows. Its words and its button's words are the model's; the picture's name and the
+    /// button's hint are the app's, in Dutch.
+    func testACardMarcelShowsIsDutch() {
+        let card = A2UICard(root: .column([
+            .image(URL(string: "https://example.org/a.png")!),
+            .text("Treinen naar Gent", style: .heading),
+            .button(words: "Herinner me", fills: "Herinner me aan de trein van 08:12"),
+        ]), text: "Treinen naar Gent")
+        let found = VoiceOverTree.elements(of: ShownCard(card: card, look: .standIn, fill: { _ in }))
+
+        XCTAssertEqual(found.first?.label, "Afbeelding")
+        XCTAssertEqual(found.last?.hint, "Zet deze woorden in je bericht. Er wordt niets verstuurd.")
+        assertDutch(read(ShownCard(card: card, look: .standIn, fill: { _ in })), "a card Marcel shows")
+    }
+
     func testAConnectionsListsAreDutch() async throws {
         let model = await connections([Sample.calendars()])
         let page = try XCTUnwrap(model.listPage("ics_calendar", list: "calendars"))

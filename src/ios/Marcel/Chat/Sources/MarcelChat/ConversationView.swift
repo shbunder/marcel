@@ -93,7 +93,8 @@ struct ConversationView: View {
                                     answering: model.answeringQuestion, canAnswer: model.canAnswer,
                                     answer: { question, yes in
                                         if model.answer(question, yes: yes) != nil { following.sent() }
-                                    }, connections: connections, connect: connect)
+                                    }, connections: connections, connect: connect,
+                                    fill: { model.fill($0); typing.wrappedValue = true })
                         }
                     }
                     ForEach(model.unsent) { message in

@@ -1044,6 +1044,16 @@
         }
       }
     },
+    "Picture": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afbeelding"
+          }
+        }
+      }
+    },
     "Plain": {
       "localizations": {
         "nl": {
@@ -1060,6 +1070,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Speels"
+          }
+        }
+      }
+    },
+    "Puts these words in your message. Nothing is sent.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet deze woorden in je bericht. Er wordt niets verstuurd."
           }
         }
       }
