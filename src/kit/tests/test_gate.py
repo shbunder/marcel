@@ -14,7 +14,7 @@ import re
 import socket
 import ssl
 import tempfile
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -552,7 +552,15 @@ async def test_when_a_task_ends_its_door_is_shut_and_its_connections_end() -> No
         writer.close()
 
 
-async def test_a_gate_that_says_nothing_is_not_waited_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def folder() -> Generator[Path]:
+    """One with a short name: macOS takes no socket at a path of over 103 letters, and that of `tmp_path` can be longer
+    (MAR-357)."""
+    with tempfile.TemporaryDirectory() as made:
+        yield Path(made)
+
+
+async def test_a_gate_that_says_nothing_is_not_waited_for(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(the_orders, '_BEGINS_WITHIN', 0.1)
     left = asyncio.Event()
 
@@ -561,8 +569,8 @@ async def test_a_gate_that_says_nothing_is_not_waited_for(tmp_path: Path, monkey
         left.set()
         writer.close()
 
-    async with await asyncio.start_unix_server(silent, tmp_path / 'a'):
-        begins = asyncio.create_task(Orders.to(str(tmp_path / 'a')))
+    async with await asyncio.start_unix_server(silent, folder / 'a'):
+        begins = asyncio.create_task(Orders.to(str(folder / 'a')))
         # It gives up by itself: `wait` ends nothing.
         assert (await asyncio.wait({begins}, timeout=5))[0] == {begins}
         with pytest.raises(TimeoutError):
@@ -570,7 +578,7 @@ async def test_a_gate_that_says_nothing_is_not_waited_for(tmp_path: Path, monkey
         await asyncio.wait_for(left.wait(), 5)
 
 
-async def test_a_gate_that_goes_is_noticed(tmp_path: Path) -> None:
+async def test_a_gate_that_goes_is_noticed(folder: Path) -> None:
     async def goes(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.write(b'{"port": 1, "key": "k"}\n')
         writer.close()
@@ -578,16 +586,16 @@ async def test_a_gate_that_goes_is_noticed(tmp_path: Path) -> None:
     async def says_nothing(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.close()
 
-    async with await asyncio.start_unix_server(goes, tmp_path / 'a'):
-        orders = await Orders.to(str(tmp_path / 'a'))
+    async with await asyncio.start_unix_server(goes, folder / 'a'):
+        orders = await Orders.to(str(folder / 'a'))
         assert (orders.port, orders.key) == (1, 'k')
         with pytest.raises(ConnectionError):
             await orders.held()
         assert orders.closed
         orders.close()
-    async with await asyncio.start_unix_server(says_nothing, tmp_path / 'b'):
+    async with await asyncio.start_unix_server(says_nothing, folder / 'b'):
         with pytest.raises(ConnectionError, match=r'^the gate has gone$'):
-            await Orders.to(str(tmp_path / 'b'))
+            await Orders.to(str(folder / 'b'))
 
 
 # What is not opened.
@@ -768,11 +776,19 @@ async def test_the_way_to_a_site_is_closed_when_it_said_everything_also_when_it_
     assert [way.closed for way in ways] == [True]
 
 
-async def test_the_gate_stands_at_the_address_it_is_given_alone() -> None:
-    """Not on every network of the computer."""
+async def test_the_gate_stands_at_the_address_it_is_given_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not on every network of the computer. Read off its doors: a Mac has no second address of its own to try."""
+    doors: list[tuple[str, int]] = []
+    opens = asyncio.start_server
+
+    async def seen(*how: Any, **more: Any) -> asyncio.Server:
+        door = await opens(*how, **more)
+        doors.extend(socket.getsockname()[:2] for socket in door.sockets)
+        return door
+
+    monkeypatch.setattr(asyncio, 'start_server', seen)
     async with standing() as gate:
-        with pytest.raises(ConnectionRefusedError):
-            await asyncio.open_connection('127.0.0.2', gate.orders.port)
+        assert [host for host, port in doors if port == gate.orders.port] == ['127.0.0.1']
 
 
 async def test_a_service_that_breaks_off_is_said_in_the_log_and_its_door_closes(
@@ -782,10 +798,10 @@ async def test_a_service_that_breaks_off_is_said_in_the_log_and_its_door_closes(
         service = socket.socket(socket.AF_UNIX)
         await asyncio.to_thread(service.connect, gate.socket)
         port = json.loads(await asyncio.to_thread(service.recv, 1000))['port']
-        service.sendall(b'{}\n')
-        await asyncio.sleep(0.2)
         with caplog.at_level(logging.DEBUG, logger='marcel_kit.gate'):
-            # It never read the answer, so for the gate this is no ordinary end.
+            # It is gone before the gate can answer, so for the gate this is no ordinary end. Nothing is waited for in
+            # between: an answer that is there but not read is an error on Linux only.
+            service.sendall(b'{}\n')
             service.close()
             await asyncio.sleep(0.2)
         with pytest.raises(ConnectionRefusedError):
