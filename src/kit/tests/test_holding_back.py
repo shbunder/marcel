@@ -384,6 +384,24 @@ async def test_a_window_that_opened_for_what_was_held_back_is_closed_again(serve
     assert site.sent == [('/in', 'who=anna')]
 
 
+async def test_a_search_from_a_window_that_closes_itself_goes_after_a_yes(server: str) -> None:
+    pages = {
+        '/': """<title>One</title><div role="button" tabindex="0" onclick="window.open('/two')">Two</div>""",
+        '/two': """<form action="/find" target="_blank"><input name="q" value="boots"></form>
+        <div role="button" tabindex="0" onclick="document.forms[0].submit(); window.times = (window.times || 0) + 1;
+          if (times === 2) window.close()">Find</div>""",
+        '/find': '<title>Found</title>',
+    }
+    async with browsing(server, pages) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        shown = await step('click', on=ref(shown, 'button "Two"'))
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=ref(shown, 'button "Find"'))
+        await step('send', **exactly(refused))
+
+    assert site.heard[-1] == 'GET shop.test/find?q=boots'
+
+
 async def test_what_was_asked_about_on_a_page_that_is_gone_is_not_sent(server: str) -> None:
     async with browsing(server, {'/': SUBSCRIBE, '/next': '<title>Next</title>'}) as (site, step):
         said = await asked(step)

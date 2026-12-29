@@ -120,6 +120,15 @@ class Sending:
     def holds_a_password(self) -> bool:
         return any(value and _PASSWORD.search(name) for name, value in self.fields() or [])
 
+    def is_for_the_site_of(self, page: str) -> bool:
+        """Whether it stays with the site of the page at this address: its host without www, or one under it."""
+        own = (urlsplit(page).hostname or '').removeprefix('www.')
+        return bool(own) and (self.host == own or self.host.endswith(f'.{own}'))
+
+    def may_order(self) -> bool:
+        """Whether its address or content names an amount of money or a choice of payment."""
+        return may_order(filter(None, [self.address, self.shown()]))
+
     def told(self) -> dict[str, Any]:
         """As the gate and the service tell it to each other."""
         return {**dataclasses.asdict(self), 'body': base64.b64encode(self.body).decode()}
@@ -154,12 +163,6 @@ def is_what_it_says(method: str, headers: Mapping[str, str]) -> bool:
 def may_order(texts: Iterable[str]) -> bool:
     """Whether one of these shows an amount of money or a choice of payment. It does not know every way to say so."""
     return any(_AMOUNT.search(text) or _PAYING.search(_BETWEEN_WORDS.sub(' ', text)) for text in texts)
-
-
-def same_site(host: str, page: str) -> bool:
-    """Whether an address is the page's own site: the page's host without its www, or one under it."""
-    own = page.lower().removeprefix('www.')
-    return bool(own) and (host.lower() == own or host.lower().endswith(f'.{own}'))
 
 
 def _short(value: str) -> str:

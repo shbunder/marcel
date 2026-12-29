@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from marcel_kit.sending import FORM, SOCKET, Sending, may_order, only_reads, same_site
+from marcel_kit.sending import FORM, SOCKET, Sending, may_order, only_reads
 
 HERE = 'https://shop.test/in'
 
@@ -227,18 +227,32 @@ def test_other_text_is_no_order(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ('host', 'page', 'same'),
+    ('address', 'page', 'same'),
     [
-        ('shop.test', 'shop.test', True),
-        ('SHOP.test', 'www.Shop.test', True),
-        ('api.shop.test', 'www.shop.test', True),
-        ('shop.test', 'nl.shop.test', False),
-        ('other.test', 'shop.test', False),
-        ('myshop.test', 'shop.test', False),
-        ('shop.test.evil.test', 'shop.test', False),
-        ('', '', False),
-        ('shop.test', '', False),
+        ('https://shop.test/in', 'https://shop.test/a', True),
+        ('http://SHOP.test/in', 'https://www.Shop.test/', True),
+        ('https://api.shop.test/', 'https://www.shop.test:443/', True),
+        ('https://shop.test/', 'https://nl.shop.test/', False),
+        ('https://other.test/', 'https://shop.test/', False),
+        ('https://myshop.test/', 'https://shop.test/', False),
+        ('https://shop.test.evil.test/', 'https://shop.test/', False),
+        ('/', 'about:blank', False),
+        ('https://shop.test/', 'about:blank', False),
+        ('https://xxxx/', 'about:blank', False),
     ],
 )
-def test_a_site_is_its_host_and_what_is_under_it(host: str, page: str, same: bool) -> None:
-    assert same_site(host, page) is same
+def test_a_site_is_its_host_and_what_is_under_it(address: str, page: str, same: bool) -> None:
+    assert Sending('POST', address).is_for_the_site_of(page) is same
+
+
+@pytest.mark.parametrize(
+    ('address', 'body', 'may'),
+    [
+        (HERE, b'who=anna', False),
+        (f'{HERE}/checkout', b'who=anna', True),
+        (HERE, b'pay_later=1', True),
+        (HERE, b'\xff', False),
+    ],
+)
+def test_a_sending_that_names_money_may_be_an_order(address: str, body: bytes, may: bool) -> None:
+    assert Sending('POST', address, FORM, body).may_order() is may

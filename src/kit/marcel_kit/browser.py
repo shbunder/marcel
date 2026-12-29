@@ -59,7 +59,7 @@ from marcel_kit.caller import Caller
 from marcel_kit.declare import Connector, Helper, Picture
 from marcel_kit.gate import ORDERS, ORDERS_AT, REFUSED, not_public
 from marcel_kit.orders import Orders
-from marcel_kit.sending import FORM, Sending, may_order, same_site
+from marcel_kit.sending import FORM, Sending, may_order
 
 BROWSER = 'MARCEL_KIT_BROWSER'
 GATE = 'MARCEL_KIT_GATE'
@@ -280,8 +280,11 @@ class _Question:
     click: _Click
     said: dict[str, str]
     sending: Sending
-    reads: bool = False
-    """A form that is sent as a plain read: held back and let go in the page, and not at the gate."""
+
+    @property
+    def reads(self) -> bool:
+        """Whether it is a form sent as a plain read: held back and let go in the page, and not at the gate."""
+        return self.sending.method == 'GET'
 
 
 @dataclass
@@ -568,7 +571,7 @@ async def _on(task: _Task, ref: str) -> Locator:
     return found
 
 
-def _question(click: _Click, sending: Sending, *, reads: bool = False) -> _Question:
+def _question(click: _Click, sending: Sending) -> _Question:
     """What to ask the member about this. Refused when they could not be shown it, or it is a sign-in."""
     shown = sending.shown()
     if sending.holds_a_password():
@@ -576,7 +579,7 @@ def _question(click: _Click, sending: Sending, *, reads: bool = False) -> _Quest
     if shown is None or len(shown) + len(sending.address) > LONGEST_SENT:
         raise ToolError(_TOO_MUCH)
     said = {'on': click.on, 'site': sending.host, 'address': sending.address, 'sends': shown}
-    return _Question(click, said, sending, reads)
+    return _Question(click, said, sending)
 
 
 def _ask(task: _Task, questions: Sequence[_Question], why: str = _ASKS) -> ToolError:
@@ -587,9 +590,9 @@ def _ask(task: _Task, questions: Sequence[_Question], why: str = _ASKS) -> ToolE
     return ToolError(why + (_ONE_OF if len(said) > 1 else '') + '\n'.join(said))
 
 
-async def _shows_money(page: Page, *also: str) -> bool:
+async def _shows_money(page: Page) -> bool:
     """Whether the page, or one in it, shows an amount or a way to pay: its text, and what its fields are and hold."""
-    texts = list(also)
+    texts: list[str] = []
     for frame in page.frames:
         # A frame that goes away meanwhile shows nothing.
         with contextlib.suppress(Error):
@@ -604,14 +607,14 @@ async def _about_a_form(click: _Click, form: dict[str, Any]) -> _Question | None
         raise ToolError(_NO_SIGN_IN)
     if form['reads']:
         # The page may show prices, as a shop does around its search field. The gate stops nobody from reading.
-        question = _question(click, Sending('GET', form['address'], FORM, form['body'].encode()), reads=True)
-        if may_order([form['around'], question.said['sends']]):
+        question = _question(click, Sending('GET', form['address'], FORM, form['body'].encode()))
+        if question.sending.may_order() or may_order([form['around']]):
             raise ToolError(_NO_ORDER)
         return question
     sending = Sending('POST', form['address'], FORM, form['body'].encode())
-    if not same_site(sending.host, urlsplit(click.page.url).hostname or ''):
+    if not sending.is_for_the_site_of(click.site):
         raise ToolError(_ELSEWHERE)
-    if await _shows_money(click.page, sending.address, sending.shown() or ''):
+    if sending.may_order() or await _shows_money(click.page):
         raise ToolError(_NO_ORDER)
     return _question(click, sending) if form['plain'] else None
 
@@ -656,7 +659,7 @@ async def _can_be_done_again(click: _Click) -> bool:
 
 async def _about_a_sending(task: _Task, click: _Click, sending: Sending) -> _Question:
     """What to ask about something the gate held back. Refused when the member is not to be asked."""
-    if await _shows_money(click.page, sending.address, sending.shown() or ''):
+    if sending.may_order() or await _shows_money(click.page):
         raise ToolError(_NO_ORDER)
     if task.differed[sending.where] >= _DIFFERS_AT_MOST:
         raise ToolError(_THEMSELVES)
@@ -667,7 +670,7 @@ def _is_the_clicks(task: _Task, click: _Click | None, sending: Sending) -> bool:
     """Whether this may be what was clicked for. If not, the helper is told."""
     if click is None or sending.by_itself:
         task.tell(sending, 'not sent, because nobody clicked for it')
-    elif not same_site(sending.host, urlsplit(click.site).hostname or ''):
+    elif not sending.is_for_the_site_of(click.site):
         task.tell(sending, 'not sent, because it is for another site')
     else:
         return True
@@ -740,12 +743,11 @@ async def _send_a_read(task: _Task, question: _Question) -> None:
 
 async def _send_past_the_gate(task: _Task, question: _Question) -> None:
     click, orders = question.click, task.orders
-    held: list[Sending] = []
-    used = False
     orders.yes(question.sending)
     try:
         await click.again(click.element)
         until = time.monotonic() + _SENT_WITHIN
+        held, used = await orders.held()
         while not used and not _same_place(held, question) and time.monotonic() < until:
             await asyncio.sleep(_SETTLES)
             more, used = await orders.held()
