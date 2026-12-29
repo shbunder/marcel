@@ -119,7 +119,11 @@ machine (`127.0.0.1` or `localhost`). For any other link the app explains why it
 camera, so paste or type the link there (`xcrun simctl pbcopy <id>` fills the simulator's clipboard). VoiceOver calls the field "Link to your family's Marcel".
 
 **Create your Marcel (AVATAR-3).** Shows once, straight after pairing, to a member who never picked an avatar. Three
-steps. The avatar: "Shuffle" draws another of the fifteen ready-made animals. The name, at most 30 letters. The tone (plain, warm or playful), each
+steps. The look: the fifteen ready-made animals, still, in three rows of five under their names in the pixel font
+(Savanna, Water, Night and stories). A tap chooses one; it gets a ring in the button colour, and the screen takes its
+colours at once. "Continue" is off until one is chosen. VoiceOver reads each row's name as a heading, each animal by
+its words ("A golden giraffe with chestnut patches and a bow") and "Selected" on the chosen one. At the largest text
+sizes a row that does not fit wraps; the animals keep their size. The name, at most 30 letters. The tone (plain, warm or playful), each
 with the same answer said its way; VoiceOver reads each as one button ("Plain. Short and to the point. For example: …"),
 and says "Selected" only for the chosen one. Each step is saved on the backend as it is left (`PATCH /assistant`), so an app
 closed halfway loses nothing. After the last step the app asks the backend for the assistant's introduction
@@ -127,8 +131,9 @@ closed halfway loses nothing. After the last step the app asks the backend for t
 conversation opens all the same. When a step cannot be saved, the reason shows and "Do this later" goes on to the
 conversation. A second phone, or a backend that does not name the assistant, goes straight to the conversation.
 
-**Settings.** A row in the sheet behind the avatar. It lists your Marcel's avatar, name and tone; each opens the same
-choice as above, with "Back" to leave it as it was. Notifications and Face ID (in the wireframe) are not there yet.
+**Settings.** A row in the sheet behind the avatar. It lists your Marcel's look, name and tone; each opens the same
+choice as above, with "Back" to leave it as it was. "Look" opens the three rows with the member's own animal chosen;
+a member whose saved code this version does not know sees the stand-in, and nothing is chosen until they tap one. Notifications and Face ID (in the wireframe) are not there yet.
 
 **The home-screen widget (APP-WIDGET).** One small widget, "Ask your Marcel" in the gallery: the member's avatar on the
 soft tint of its main colour (the bubble's), and "Ask Juno" under it. Tapping it opens `marcel://conversation`: the app

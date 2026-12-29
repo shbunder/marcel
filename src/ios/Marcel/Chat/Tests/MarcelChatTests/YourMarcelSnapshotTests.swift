@@ -29,7 +29,7 @@ final class YourMarcelSnapshotTests: XCTestCase {
     /// Creating, with the same four avatars every time.
     private func create() -> CreateMarcel {
         let model = YourMarcelModel(assistant: .marcel, client: client) { _ in }
-        model.shows(AvatarLook(code: "frog")!, others: ["duck", "bat", "narwhal"].map { AvatarLook(code: $0)! })
+        model.choose(AvatarLook(code: "frog")!)
         return CreateMarcel(model: model)
     }
 
@@ -60,6 +60,23 @@ final class YourMarcelSnapshotTests: XCTestCase {
         client.fails(.outOfReach)
         await create.next()
         check(create, "CreateTone", variants: [.light, .dark, .largestText])
+    }
+
+    /// The look step before a tap: the stand-in's colours, nothing chosen, "Continue" off.
+    func testTheAvatarStepWithNothingChosen() {
+        let model = YourMarcelModel(assistant: .marcel, client: client) { _ in }
+        check(CreateMarcel(model: model), "CreateAvatarNothingChosen", variants: [.light, .dark])
+    }
+
+    /// "Look" from Settings, with the member's own avatar chosen.
+    func testTheLookFromSettings() {
+        let model = YourMarcelModel(assistant: Assistant(name: "Juno", tone: "warm", avatar: "axolotl"),
+                                    client: client) { _ in }
+        Snapshot.assert(Screen(avatar: model.avatar) {
+            ScreenHeader(title: YourMarcelModel.Part.avatar.title(model), back: {})
+            PartContent(part: .avatar, model: model)
+            PartButtons(part: .avatar, model: model, title: "Save") {}
+        }, named: "SettingsLook", variants: [.light, .dark, .largestText], padding: 0)
     }
 
     func testSettings() {
