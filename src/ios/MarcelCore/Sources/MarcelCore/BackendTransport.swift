@@ -8,8 +8,9 @@ import Foundation
 ///   the latest turn is an earlier one, the message never arrived.
 /// - A message sent before is looked up in the conversation first (`lookUp`). When it waits there for the phone's
 ///   answer, the phone is asked again and only that answer is posted (MAR-113).
-/// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107).
-public struct BackendTransport: ChatTransport {
+/// - `conversation` loads `GET /conversation?limit=50`; `earlier` loads the page before a given one, with `before=` (MAR-107);
+///   `changes` asks what came after a change number, with `after=` (MAR-141).
+public struct BackendTransport: ConversationServer {
     public let address: URL
     private let tokens: any TokenSource
     private let session: URLSession
@@ -27,7 +28,8 @@ public struct BackendTransport: ChatTransport {
 
     /// How many stored messages the app shows, and how many it looks through for a message sent before: the most the
     /// backend gives.
-    static let shownMessages = 50, searchedMessages = 200
+    public static let shownMessages = 50
+    static let searchedMessages = 200
 
     /// How often one message may go back and forth with the phone's answers before the turn is left as it is.
     static let mostRoundsWithThePhone = 3
@@ -54,10 +56,22 @@ public struct BackendTransport: ChatTransport {
         return Set(soFar.messages.map(\.id)).intersection(ids).subtracting([soFar.waiting?.asked].compactMap(\.self))
     }
 
+    public func changes(after mark: ConversationMark) async throws -> ConversationChanges {
+        var query = [URLQueryItem(name: "after", value: String(mark.number))]
+        if let entry = mark.entry { query.append(URLQueryItem(name: "after_entry", value: entry)) }
+        return try ConversationHistory.changes(from: try await load(query))
+    }
+
     private func conversation(newest limit: Int, before cursor: String? = nil) async throws -> Conversation {
-        var request = try request("conversation")
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+        let data = try await load(query)
+        return cursor == nil ? try ConversationHistory.conversation(from: data) : try ConversationHistory.earlier(from: data)
+    }
+
+    /// `GET /conversation` with this query.
+    private func load(_ query: [URLQueryItem]) async throws -> Data {
+        var request = try request("conversation")
         request.url = request.url?.appending(queryItems: query)
         let (data, response): (Data, URLResponse)
         do {
@@ -66,8 +80,7 @@ public struct BackendTransport: ChatTransport {
             throw TransportError.unreachable
         }
         switch Self.status(response) {
-        case 200:
-            return cursor == nil ? try ConversationHistory.conversation(from: data) : try ConversationHistory.earlier(from: data)
+        case 200: return data
         case 401: throw TransportError.signedOut
         case let status: throw TransportError.refused(status)
         }

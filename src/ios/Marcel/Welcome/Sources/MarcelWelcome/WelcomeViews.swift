@@ -196,7 +196,9 @@ struct WelcomeField: View {
     var body: some View {
         Group {
             if still {
+                // One line, as the real field: the still drawing is laid out as the screen is (MAR-180).
                 Text(text.isEmpty ? placeholder : text)
+                    .lineLimit(1)
                     .foregroundStyle((text.isEmpty ? Neutral.quiet(scheme) : Neutral.text(scheme)).color)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {

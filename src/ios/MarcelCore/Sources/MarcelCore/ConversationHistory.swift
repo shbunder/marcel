@@ -14,14 +14,56 @@ public struct Conversation: Equatable, Sendable {
     /// Where the messages older than these begin, to ask for them with `ChatTransport.earlier`. Nil when these are the
     /// very first messages (MAR-107).
     public var older: String?
+    /// The newest change these messages hold (MAR-161). Nil for an older page.
+    public var latest: ConversationMark?
 
     public init(messages: [ChatMessage], running: Bool, assistant: Assistant? = nil,
-                waiting: WaitingForThePhone? = nil, older: String? = nil) {
+                waiting: WaitingForThePhone? = nil, older: String? = nil, latest: ConversationMark? = nil) {
         self.messages = messages
         self.running = running
         self.assistant = assistant
         self.waiting = waiting
         self.older = older
+        self.latest = latest
+    }
+}
+
+/// The number of a change to the conversation at the backend, and the entry that number put in or took out. The two
+/// together tell whether a phone's copy is still the backend's, also after a restore from a backup (ADR-026).
+public struct ConversationMark: Codable, Equatable, Sendable {
+    public var number: Int
+    /// Nil before anything was said.
+    public var entry: String?
+
+    public init(number: Int, entry: String?) {
+        self.number = number
+        self.entry = entry
+    }
+}
+
+/// What came into the conversation and what left it after a `ConversationMark`.
+public struct ConversationChanges: Equatable, Sendable {
+    public struct Change: Equatable, Sendable {
+        public var isAdded: Bool
+        public var entry: String
+        /// The ids of the messages the entry holds.
+        public var messages: [String]
+
+        public init(isAdded: Bool, entry: String, messages: [String]) {
+            self.isAdded = isAdded
+            self.entry = entry
+            self.messages = messages
+        }
+    }
+
+    /// False when the mark is not one of the backend's: the phone's copy is of another conversation, or of one put
+    /// back from a backup since.
+    public var fits: Bool
+    public var changes: [Change]
+
+    public init(fits: Bool, changes: [Change] = []) {
+        self.fits = fits
+        self.changes = changes
     }
 }
 
@@ -73,7 +115,39 @@ public enum ConversationHistory {
         return Conversation(messages: try messages(from: data, assistant: (assistant ?? .marcel).name),
                             running: running, assistant: assistant,
                             waiting: WaitingForThePhone(try JSONDecoder().decode(SoFar.self, from: data).messages),
-                            older: try JSONDecoder().decode(Older.self, from: data).older)
+                            older: try JSONDecoder().decode(Older.self, from: data).older,
+                            latest: try JSONDecoder().decode(Latest.self, from: data).latest)
+    }
+
+    /// `"latest"` of the newest page.
+    private struct Latest: Decodable { var latest: ConversationMark? }
+
+    /// The answer to "what came after this number": an added change holds its messages, a removed one only their ids.
+    public static func changes(from data: Data) throws -> ConversationChanges {
+        struct Answer: Decodable {
+            struct Change: Decodable {
+                struct Message: Decodable { var id: String }
+                var op: String
+                var entry: String
+                var ids: [String]
+
+                enum CodingKeys: CodingKey { case op, entry, messages }
+
+                init(from decoder: any Decoder) throws {
+                    let values = try decoder.container(keyedBy: CodingKeys.self)
+                    op = try values.decode(String.self, forKey: .op)
+                    entry = try values.decode(String.self, forKey: .entry)
+                    ids = op == "add" ? try values.decode([Message].self, forKey: .messages).map(\.id)
+                        : try values.decode([String].self, forKey: .messages)
+                }
+            }
+            var fits: Bool
+            var changes: [Change]
+        }
+        let answer = try JSONDecoder().decode(Answer.self, from: data)
+        return ConversationChanges(fits: answer.fits, changes: answer.changes.map {
+            .init(isAdded: $0.op == "add", entry: $0.entry, messages: $0.ids)
+        })
     }
 
     /// An older page: its messages and where the next older one begins. Nothing waits in it: the newest page shows that.

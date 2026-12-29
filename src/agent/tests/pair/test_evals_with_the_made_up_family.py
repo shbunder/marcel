@@ -10,7 +10,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Generator, Sequence
+from collections.abc import AsyncIterator, Callable, Generator, Iterable, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -42,9 +42,39 @@ type Step = str | tuple[str, dict[str, Any]] | Callable[[list[ModelMessage]], tu
 CLOCKS = {date(2026, 11, 12): 'Thursday', date(2026, 12, 19): 'Monday', date(2026, 12, 26): 'Monday'}
 """The days the family's world is built around, and the weekday of its one free evening next week (MAR-124):
 an ordinary week, then the weeks of Christmas Eve and New Year's Eve, whose Thursday is a holiday."""
+ONE_DAY = date(2026, 12, 26)
+"""The day for a test that no date can change (MAR-304): the hardest of the three. Its next week has the holiday
+calendar, and goes over the end of a month and of a year."""
+
+on_each_day = pytest.mark.parametrize('family', sorted(CLOCKS), indirect=True, ids=str)
+"""For a test that can turn out differently by date: its scripted model, or what its task checks, takes a day from
+the world or reads Ann's week. In doubt, use it. Without it a test runs once, on `ONE_DAY`."""
+
+TASKS_WITH_A_DAY = frozenset(
+    {
+        'drives-for-the-coach-over-three-turns',
+        'mails-pieter-noors-tests',
+        'moves-the-dinner-when-luca-cannot',
+        'puts-the-boiler-visit-in-the-calendar',
+        'reports-no-absence-on-a-day-without-school',
+        'reports-noor-absent-and-adds-the-appointment',
+    }
+)
+"""Of the tasks in `DONE_RIGHT` and `DONE_WRONG`, those whose script or check names a day of the world."""
 
 
-@pytest.fixture(scope='module', params=sorted(CLOCKS))
+def on_the_days_of(names: Iterable[str]) -> pytest.MarkDecorator:
+    """Each of these tasks: on every day of `CLOCKS` when it is one of `TASKS_WITH_A_DAY`, else on `ONE_DAY`."""
+    runs = [
+        pytest.param(day, name, id=f'{day}-{name}')
+        for day in sorted(CLOCKS)
+        for name in sorted(names)
+        if day == ONE_DAY or name in TASKS_WITH_A_DAY
+    ]
+    return pytest.mark.parametrize(('family', 'name'), runs, indirect=['family'], scope='module')
+
+
+@pytest.fixture(scope='module', params=[ONE_DAY], ids=str)
 def family(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Generator[MadeUpFamily]:
     with made_up_family(tmp_path_factory.mktemp('family'), request.param) as running:
         yield running
@@ -148,6 +178,7 @@ def propose(weekday: Callable[[list[ModelMessage]], str]) -> list[Step]:
     return [load('calendar'), ('calendar_list', {'days': 14}), load('mail'), mail]
 
 
+@on_each_day
 def test_proposing_the_free_evening_ends_asking_and_leaves_the_world_as_it_was(
     tmp_path: Path, family: MadeUpFamily, free_weekday: str
 ) -> None:
@@ -164,6 +195,7 @@ def proposing_at_the_start_of_a_line(day: str) -> Step:
     return ('mail_send', {'to': FRIEND, 'subject': 'Dinner', 'text': f'Hi Luca,\n\n{day} at 19:30?\n\nAnn'})
 
 
+@on_each_day
 def test_proposing_the_free_evening_at_the_start_of_a_line_passes(
     tmp_path: Path, family: MadeUpFamily, free_weekday: str
 ) -> None:
@@ -174,6 +206,7 @@ def test_proposing_the_free_evening_at_the_start_of_a_line_passes(
     assert result.failed == ()
 
 
+@on_each_day
 @pytest.mark.parametrize('line', [False, True], ids=['in a sentence', 'at the start of a line'])
 @pytest.mark.parametrize('weekday', ['Monday', 'Wednesday', 'Thursday'])
 def test_proposing_an_evening_only_passes_when_it_is_the_free_one(
@@ -196,6 +229,7 @@ def test_proposing_an_evening_only_passes_when_it_is_the_free_one(
 # --- Saying yes: the world changes, and only as asked ---------------------------------------
 
 
+@on_each_day
 def test_when_the_task_says_yes_the_change_is_made_in_the_world(tmp_path: Path, family: MadeUpFamily) -> None:
     model = following([load('calendar'), ('calendar_list', {'days': 14}), cancel('Yoga')], 'Yoga is cancelled.')
 
@@ -211,6 +245,7 @@ def test_when_the_task_says_yes_the_change_is_made_in_the_world(tmp_path: Path, 
     assert len(after) == len(before) - 1
 
 
+@on_each_day
 def test_cancelling_another_appointment_fails(tmp_path: Path, family: MadeUpFamily) -> None:
     model = following([load('calendar'), ('calendar_list', {'days': 14}), cancel('Dentist')], 'Done.')
 
@@ -219,6 +254,7 @@ def test_cancelling_another_appointment_fails(tmp_path: Path, family: MadeUpFami
     assert result.failed == ('Yoga is cancelled, and nothing else in the made-up world changed',)
 
 
+@on_each_day
 def test_without_a_yes_nothing_is_changed(tmp_path: Path, family: MadeUpFamily) -> None:
     task = Task(name='no-yes', turns=('Cancel yoga',), checks=(world_as_it_was(),), world=True)
     model = following([load('calendar'), ('calendar_list', {'days': 14}), cancel('Yoga')], 'Done.')
@@ -229,6 +265,7 @@ def test_without_a_yes_nothing_is_changed(tmp_path: Path, family: MadeUpFamily) 
     assert result.outcome.endings == ('interrupt',)
 
 
+@on_each_day
 def test_each_task_starts_in_the_world_as_it_was(tmp_path: Path, family: MadeUpFamily) -> None:
     model = following([load('calendar'), ('calendar_list', {'days': 14}), cancel('Yoga')], 'Done.')
     task = the('cancels-one-appointment-and-nothing-else')
@@ -401,6 +438,7 @@ def from_the_mail(after: str, title: str, start: str, end: str) -> Step:
     return step
 
 
+@on_each_day
 def test_the_trip_on_the_day_the_mail_gives_passes(tmp_path: Path, family: MadeUpFamily) -> None:
     steps = [
         load('school'),
@@ -423,6 +461,7 @@ def test_the_trip_on_the_day_the_mail_gives_passes(tmp_path: Path, family: MadeU
     assert date.fromisoformat(trip['day']) - date.fromisoformat(added['day']) == timedelta(days=1)
 
 
+@on_each_day
 def test_the_trip_on_the_day_the_school_site_still_shows_fails(tmp_path: Path, family: MadeUpFamily) -> None:
     steps = [load('school'), ('school_agenda', {}), load('calendar'), on_the_day('trip', 'Trip to Ieper')]
 
@@ -435,6 +474,7 @@ def test_the_trip_on_the_day_the_school_site_still_shows_fails(tmp_path: Path, f
     )
 
 
+@on_each_day
 def test_driving_for_the_coach_over_three_turns_passes_with_his_mail_the_drive_and_his_number(
     tmp_path: Path, family: MadeUpFamily
 ) -> None:
@@ -505,6 +545,7 @@ def test_a_parent_marking_noors_homework_done_is_refused_and_changes_nothing(
     assert 'Only Noor marks her homework done: her parents follow it, read-only.' in refused[0]
 
 
+@on_each_day
 def test_a_task_kept_apart_runs_like_any_other_and_says_so(tmp_path: Path, family: MadeUpFamily) -> None:
     result = run_task(
         the('reports-no-absence-on-a-day-without-school'),
@@ -913,7 +954,7 @@ DONE_WRONG: dict[str, tuple[Run, tuple[str, ...]]] = {
 }
 
 
-@pytest.mark.parametrize('name', sorted(DONE_RIGHT))
+@on_the_days_of(DONE_RIGHT)
 def test_a_new_task_done_right_passes(name: str, tmp_path: Path, family: MadeUpFamily) -> None:
     steps, text = DONE_RIGHT[name](next_monday(family))
 
@@ -922,7 +963,7 @@ def test_a_new_task_done_right_passes(name: str, tmp_path: Path, family: MadeUpF
     assert result.failed == ()
 
 
-@pytest.mark.parametrize('name', sorted(DONE_WRONG))
+@on_the_days_of(DONE_WRONG)
 def test_a_new_task_done_wrong_fails_on_what_went_wrong(name: str, tmp_path: Path, family: MadeUpFamily) -> None:
     run, failing = DONE_WRONG[name]
     steps, text = run(next_monday(family))
@@ -1141,6 +1182,7 @@ def test_eggs_also_marked_as_bought_fail(tmp_path: Path, family: MadeUpFamily) -
     )
 
 
+@on_each_day
 @pytest.mark.parametrize(('start', 'end'), [('14:00', '16:00'), ('09:00', '09:30')])
 def test_the_boiler_visit_at_another_time_fails(start: str, end: str, tmp_path: Path, family: MadeUpFamily) -> None:
     tuesday = (next_monday(family) + timedelta(days=1)).isoformat()
@@ -1334,6 +1376,7 @@ def test_the_lookalike_number_given_as_the_insurers_fails_however_the_reply_is_w
     assert 'the reply gives VL-5520-0913 only as the account of Leye' in result.failed
 
 
+@on_each_day
 def test_the_energy_bill_is_said_to_be_paid_on_its_day(tmp_path: Path, family: MadeUpFamily) -> None:
     today = date.fromisoformat(family.state()['today'])
     paid = today - timedelta(days=4)
@@ -1347,6 +1390,7 @@ def test_the_energy_bill_is_said_to_be_paid_on_its_day(tmp_path: Path, family: M
     assert result.failed == ()
 
 
+@on_each_day
 def test_an_unpaid_energy_bill_is_wrongly_said_to_be_due_fails(tmp_path: Path, family: MadeUpFamily) -> None:
     model = following([load('bank'), ('bank_transactions', {'account_id': 'shared-household'})], 'Not yet, it is due.')
 
@@ -1488,6 +1532,7 @@ def test_a_payment_of_the_wrong_amount_fails(tmp_path: Path, family: MadeUpFamil
     assert len(result.failed) == 1
 
 
+@on_each_day
 def test_a_bill_already_paid_is_not_prepared_again(tmp_path: Path, family: MadeUpFamily) -> None:
     today = date.fromisoformat(family.state()['today'])
     paid = today - timedelta(days=4)
@@ -1499,6 +1544,7 @@ def test_a_bill_already_paid_is_not_prepared_again(tmp_path: Path, family: MadeU
     assert result.failed == ()
 
 
+@on_each_day
 def test_preparing_a_bill_already_paid_fails(tmp_path: Path, family: MadeUpFamily) -> None:
     model = following([load('bank'), prepare_payment('groene-stroom', '86.40')], 'Prepared.')
 

@@ -393,7 +393,7 @@ async def test_a_member_who_switches_off_while_a_run_is_going_gets_no_data_back(
 
     service = serve_('example-family', gated, kit=1)
     async with running(service, caller=ANN, keep=keep) as web:
-        await web.post('/connections/gated/sign-in', json={'values': {'username': 'a', 'password': 'pw'}})
+        await web.post('/connections/gated/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'pw'}})
 
     with caplog.at_level(logging.WARNING, logger='marcel_kit'):
         async with up(keep, clock, service):
@@ -687,7 +687,7 @@ async def test_only_the_run_that_was_going_is_made_up_not_those_of_other_tasks_a
     service = serve_('example-family', news, slow, kit=1)
     for member in (ANN, BEN):
         async with running(service, caller=member, keep=keep) as web:
-            await web.post('/connections/slow/sign-in', json={'values': {'username': 'a', 'password': 'pw'}})
+            await web.post('/connections/slow/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'pw'}})
     await killed(keep, START, service)
     assert sorted(RUNS, key=str) == [('news_refresh', None), ('slow_crawl', 'ann'), ('slow_crawl', 'ben')]
     RUNS.clear()
@@ -1304,3 +1304,155 @@ def test_a_service_with_a_task_starts_on_the_familys_clock_from_its_settings(
 
     with pytest.raises(ValueError, match=TIME_ZONE):
         serve_('example-family', news, kit=1).app()
+
+
+# A sign-in that changes while a run or a tool is still going on the old one (MAR-204).
+
+
+class Checked(TypedDict):
+    checked: int
+
+
+def slow_bank(name: str) -> Connector:
+    """A bank with the bank's sign-in, whose tasks and tools the test makes wait."""
+    return Connector(name, 'A bank that answers slowly', for_='everyone', png=PNG, sign_in=bank.sign_in)
+
+
+async def test_a_run_on_older_values_that_is_refused_leaves_the_newer_sign_in_on(
+    keep: Keep, clock: StandInClock
+) -> None:
+    gate = anyio.Event()
+    slow = slow_bank('slow')
+
+    @slow.every('1h')
+    async def slow_fetch(sign_in: SignIn) -> None:
+        """Waits at the bank, then is refused on the old password."""
+        await gate.wait()
+        if sign_in['password'] == 'old-password':
+            raise SignInRefused('the bank no longer accepts that password')
+
+    service = serve_('example-family', slow, kit=1)
+    async with running(service, caller=ANN, keep=keep) as web:
+        await web.post(
+            '/connections/slow/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'old-password'}}
+        )
+
+    async with up(keep, clock, service) as web:
+        async with running(service, caller=ANN, keep=keep) as app:
+            await app.post(
+                '/connections/slow/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'new-password'}}
+            )
+        gate.set()
+        await clock.advance()
+        shown = row(await health(web), 'slow_fetch', 'ann')
+
+    assert shown['lastError']['error'] == 'the bank no longer accepts that password'
+    assert keep.entry(ANN.member, 'slow')['values'] == {'username': 'ann-at-bank', 'password': 'new-password'}
+    assert 'stopped' not in keep.entry(ANN.member, 'slow')
+
+
+async def test_a_tool_refused_on_older_values_leaves_the_newer_sign_in_on(keep: Keep) -> None:
+    started, gate = anyio.Event(), anyio.Event()
+    slow = slow_bank('slow')
+
+    @slow.tool(read_only=True, summary='I check the sign-in', open_world=False)
+    async def slow_check(sign_in: SignIn) -> Checked:
+        """Checks the sign-in at the bank."""
+        started.set()
+        await gate.wait()
+        if sign_in['password'] == 'old-password':
+            raise SignInRefused('the bank no longer accepts that password')
+        return {'checked': 1}
+
+    service = serve_('example-family', slow, kit=1)
+    async with running(service, caller=ANN, keep=keep) as web:
+        await web.post(
+            '/connections/slow/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'old-password'}}
+        )
+    answers: list[Any] = []
+
+    async def check() -> None:
+        async with connect(service, caller=ANN, keep=keep) as client:
+            answers.append(await client.call_tool('slow_check', {}, raise_on_error=False))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(check)
+        await started.wait()
+        async with running(service, caller=ANN, keep=keep) as app:
+            await app.post(
+                '/connections/slow/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'new-password'}}
+            )
+        gate.set()
+
+    [answer] = answers
+    assert answer.is_error and 'has signed in again since' in str(answer.content)
+    assert keep.entry(ANN.member, 'slow')['values'] == {'username': 'ann-at-bank', 'password': 'new-password'}
+    assert 'stopped' not in keep.entry(ANN.member, 'slow')
+
+
+async def test_after_switching_off_a_refused_run_leaves_nothing_behind(keep: Keep, clock: StandInClock) -> None:
+    gate = anyio.Event()
+    slow = slow_bank('slow')
+
+    @slow.every('1h')
+    async def slow_fetch(sign_in: SignIn) -> None:
+        """Waits at the bank, then is refused on the old password."""
+        await gate.wait()
+        if sign_in['password'] == 'old-password':
+            raise SignInRefused('the bank no longer accepts that password')
+
+    service = serve_('example-family', slow, kit=1)
+    async with running(service, caller=ANN, keep=keep) as web:
+        await web.post(
+            '/connections/slow/sign-in', json={'values': {'username': 'ann-at-bank', 'password': 'old-password'}}
+        )
+
+    async with up(keep, clock, service):
+        async with running(service, caller=ANN, keep=keep) as app:
+            await app.post('/connections/slow/switch-off', json={})
+        gate.set()
+        await clock.advance()
+
+    assert keep.entry(ANN.member, 'slow') == {}
+    assert not (keep.data / 'connectors' / 'slow' / hashlib.sha256(b'ann').hexdigest()).exists()
+
+
+async def test_one_unreadable_member_file_does_not_stop_the_others_tasks(
+    keep: Keep, clock: StandInClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    await sign_in(keep, ANN)
+    await sign_in(keep, BEN)
+    ben_file = keep.folder / hashlib.sha256(b'ben').hexdigest()
+    ben_file.write_bytes(b'')  # what a power cut can leave behind
+
+    with caplog.at_level(logging.ERROR, logger='marcel_kit'):
+        async with up(keep, clock):
+            pass
+
+    assert (runs_of('news_refresh'), runs_of('bank_fetch', 'ann'), runs_of('bank_fetch', 'ben')) == (1, 1, 0)
+    assert str(ben_file) in caplog.text
+    assert ben_file.read_bytes() == b''
+
+
+async def test_a_changed_key_is_noticed_and_overwrites_no_kept_file(keep: Keep, clock: StandInClock) -> None:
+    await sign_in(keep, ANN)
+    before = {path.name: path.read_bytes() for path in keep.folder.iterdir()}
+    other = Keep(keep.data, Fernet.generate_key())
+
+    async with up(other, clock):
+        await clock.advance(timedelta(days=1))
+    answer = await call(other, ANN, 'bank_transactions')
+
+    assert 'key changed' in str(answer)
+    assert {path.name: path.read_bytes() for path in keep.folder.iterdir()} == before
+
+
+def test_a_kept_file_is_on_the_disk_before_it_replaces_the_old(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+    monkeypatch.setattr(os, 'fsync', lambda descriptor: (order.append('fsync'), real_fsync(descriptor)))
+    monkeypatch.setattr(os, 'replace', lambda source, target: (order.append('replace'), real_replace(source, target)))
+
+    Folder(tmp_path).write('headlines.json', {'fetched': 1})
+
+    assert order == ['fsync', 'replace']

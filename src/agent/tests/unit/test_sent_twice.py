@@ -177,7 +177,11 @@ def test_a_message_whose_turn_was_cut_off_by_a_restart_is_not_run_again_by_the_s
 
         assert (again.status_code, again.json()) == ALREADY_HERE
         assert restarted.model.sent == []
-        assert restarted.client.get(place[0], headers=ANN).json()['messages'] == []
+        # Beside the line that the reply was cut off (BE-7): in a side chat the message, once (MAR-313), in the
+        # conversation nothing. Nothing of the reply.
+        shown = restarted.client.get(place[0], headers=ANN).json()['messages']
+        kept = ['Swimming at five'] if place[0].startswith('/side-chats') else []
+        assert [message['content'] for message in shown if message['role'] != 'activity'] == kept
 
 
 def test_a_message_refused_because_marcel_was_busy_can_be_sent_again_by_the_same_id(

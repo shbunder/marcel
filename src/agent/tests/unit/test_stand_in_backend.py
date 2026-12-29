@@ -47,7 +47,7 @@ def test_a_new_start_makes_a_new_family_in_an_empty_folder(tmp_path: Path) -> No
 def test_no_model_named_in_the_shell_is_ever_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A shell that loaded the family's settings names real models; the stand-in backend uses none of them, side chats
     included."""
-    for setting in ('MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL'):
+    for setting in ('MARCEL_MODEL', 'MARCEL_FALLBACK_MODEL', 'MARCEL_SIDE_CHAT_MODEL', 'MARCEL_JOB_MODEL'):
         monkeypatch.setenv(setting, 'anthropic:claude-opus-5-5')
     monkeypatch.delenv('ANTHROPIC_API_KEY', raising=False)
     app, link = start(tmp_path, port=7466)

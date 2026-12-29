@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic_ai.models.function import FunctionModel
@@ -120,7 +121,7 @@ async def test_each_kind_of_repeat_is_said_back_plainly(members: Path) -> None:
     [
         ('2026-12-15 09:59', 'once', 'That time has passed: it is now Tuesday 15 December 2026, 10:00.'),
         ('next Monday', 'once', 'Give the time as 2026-12-21 08:00, where the family lives.'),
-        ('2026-12-21 08:00', 'hourly', 'A job runs once, daily or weekly.'),
+        ('2026-12-21 08:00', 'hourly', 'A job runs once, daily, weekly or on weekdays.'),
     ],
 )
 async def test_a_job_marcel_cannot_keep_is_refused_with_the_reason(
@@ -487,3 +488,67 @@ def test_each_thing_the_job_loop_keeps_is_one_write_with_no_other_change_in_betw
     jobs.skip('ann', late, 'Missed.', phone='It is not done.')
 
     assert others_wait == [True, True, True, True]
+
+
+# Every weekday: Monday to Friday, not at the weekend (MAR-213).
+
+
+def run_at(jobs: Jobs, clock: Clock, member: str, job: Job) -> Job:
+    """The job's time comes on the family's clock; it runs, and what it is next is returned."""
+    clock.now = job.at.replace(tzinfo=ZoneInfo(BRUSSELS)).astimezone(UTC)
+    assert jobs.start(member, job) is not None
+    [moved] = jobs.of(member)
+    return moved
+
+
+def test_a_job_every_weekday_runs_monday_to_friday_and_not_at_the_weekend(members: Path) -> None:
+    clock = Clock(datetime(2026, 12, 17, 9, 0, tzinfo=UTC))
+    jobs = jobs_in(members, clock)
+    job = jobs.add('ann', 'Overview.', datetime(2026, 12, 18, 7, 0), 'weekdays')
+
+    runs = []
+    for _ in range(6):
+        runs.append(job.at)
+        job = run_at(jobs, clock, 'ann', job)
+
+    assert runs == [
+        datetime(2026, 12, 18, 7, 0),  # Friday
+        datetime(2026, 12, 21, 7, 0),  # Monday, after the weekend
+        datetime(2026, 12, 22, 7, 0),
+        datetime(2026, 12, 23, 7, 0),
+        datetime(2026, 12, 24, 7, 0),
+        datetime(2026, 12, 25, 7, 0),
+    ]
+    assert job.at == datetime(2026, 12, 28, 7, 0)  # Monday again, next week
+
+
+def test_a_weekday_job_keeps_its_hour_across_the_clock_change(members: Path) -> None:
+    # Summer time starts on Sunday 28 March 2027, in Brussels.
+    clock = Clock(datetime(2027, 3, 26, 5, 0, tzinfo=UTC))
+    jobs = jobs_in(members, clock)
+    job = jobs.add('ann', 'Overview.', datetime(2027, 3, 26, 7, 0), 'weekdays')
+
+    friday = run_at(jobs, clock, 'ann', job)
+    assert friday.at == datetime(2027, 3, 29, 7, 0)  # Monday, the first day after the change
+
+    # 07:00 in summer time is 05:00 in UTC: due then, not an hour later and not an hour earlier.
+    clock.now = datetime(2027, 3, 29, 4, 59, tzinfo=UTC)
+    assert jobs.due_of('ann') == []
+    clock.now = datetime(2027, 3, 29, 5, 0, tzinfo=UTC)
+    assert [due.at for due in jobs.due_of('ann')] == [datetime(2027, 3, 29, 7, 0)]
+
+
+def test_a_weekday_job_kept_on_a_weekend_first_runs_on_the_monday(members: Path) -> None:
+    jobs = jobs_in(members)
+
+    job = jobs.add('ann', BINS, datetime(2026, 12, 19, 7, 0), 'weekdays')
+
+    assert job.at == datetime(2026, 12, 21, 7, 0)
+    assert job.said() == 'every weekday at 07:00'
+
+
+def test_a_weekday_job_is_said_back_as_every_weekday(members: Path) -> None:
+    job = Job(id='job-abc123', instruction=BINS, at=datetime(2026, 12, 21, 7, 0), repeat='weekdays')
+
+    assert job.added() == f'Job added: every weekday at 07:00, first on Monday 21 December 2026. {BINS}'
+    assert job.listed() == f'job-abc123: every weekday at 07:00, next on Monday 21 December 2026. {BINS}'

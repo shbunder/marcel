@@ -204,7 +204,7 @@ def _app(service: Servable, caller: Caller, keep: Keep | None, clock: Clock | No
     if isinstance(service, Service):
         door = Door(
             # The test door lets in only its personal token and never reads the service's name, so
-            # no test can tell which name it holds.
+            # no test can tell which name it holds. KIT-1c.
             service.name,  # pragma: no mutate
             personal_tokens={_TOKEN: caller},
         )

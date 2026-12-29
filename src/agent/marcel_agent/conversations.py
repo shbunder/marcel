@@ -390,8 +390,8 @@ def split_shared_conversations(data: Path) -> None:
         tables = _known_tables(db)
         moves: list[tuple[str, Path]] = []
         loose = 0
-        # SQL reads its words in any letter case: no test can tell this line from one in other letters.
         by_member = (
+            # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
             'SELECT scope, count(*) FROM conversation_records GROUP BY scope ORDER BY scope'  # pragma: no mutate
         )
         for scope, count in db.execute(by_member).fetchall():
@@ -416,7 +416,7 @@ def split_shared_conversations(data: Path) -> None:
 
 def _known_tables(db: sqlite3.Connection) -> list[str]:
     """The library's tables in the shared database. Any other table, or other columns, stops the split."""
-    # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+    # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
     query = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"  # pragma: no mutate
     tables = [name for (name,) in db.execute(query)]
     unknown = [name for name in tables if name not in _TABLES]
@@ -451,19 +451,19 @@ def _target(members_dir: Path, scope: str | None) -> Path | None:
 
 
 def _kept_of(db: sqlite3.Connection, scope: str) -> set[tuple[str, str]]:
-    # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+    # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
     query = 'SELECT conversation_id, revision FROM conversation_records WHERE scope = ?'  # pragma: no mutate
     return set(db.execute(query, (scope,)))
 
 
 def _kept_in(database: Path) -> set[tuple[str, str]]:
     with closing(sqlite3.connect(f'file:{database}?mode=ro', uri=True)) as db:
-        # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+        # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
         query = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?"  # pragma: no mutate
         has_records = db.execute(query, ('conversation_records',)).fetchone()[0]
         if not has_records:
             return set()
-        # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+        # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
         return set(db.execute('SELECT conversation_id, revision FROM conversation_records'))  # pragma: no mutate
 
 
@@ -481,7 +481,7 @@ def _move(db: sqlite3.Connection, tables: list[str], scope: str, target: Path) -
             new.execute(sql)
         new.commit()
     unfinished.chmod(0o600)
-    # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+    # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
     db.execute('ATTACH DATABASE ? AS member', (str(unfinished),))  # pragma: no mutate
     try:
         with db:
@@ -492,7 +492,7 @@ def _move(db: sqlite3.Connection, tables: list[str], scope: str, target: Path) -
             if 'media' in tables:
                 db.execute(_MOVE_MEDIA)
             # Every entry, message and branch a record or entry names must have come along.
-            # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+            # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
             missing = db.execute('PRAGMA member.foreign_key_check').fetchall()  # pragma: no mutate
             if missing:
                 raise SplitError(
@@ -500,10 +500,10 @@ def _move(db: sqlite3.Connection, tables: list[str], scope: str, target: Path) -
                     f'cannot be moved whole. {SHARED} was left as it is. Put back the latest backup of the data folder.'
                 )
     except SplitError:
-        # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+        # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
         db.execute('DETACH DATABASE member')  # pragma: no mutate
         unfinished.unlink()
         raise
-    # SQL reads its words in any letter case: no test can tell this line from one in other letters.
+    # SQL reads its words in any letter case: no test can tell this line from one in other letters. DATA-2.
     db.execute('DETACH DATABASE member')  # pragma: no mutate
     unfinished.rename(target)

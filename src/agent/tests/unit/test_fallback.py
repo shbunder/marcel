@@ -1,5 +1,6 @@
 """When the fallback model is tried, and what it is sent (AUDIT-4). Both models are stand-ins."""
 
+import contextlib
 import json
 from collections.abc import AsyncIterator
 
@@ -130,9 +131,9 @@ def _resolving(stand_ins: dict[str, Model]) -> ResolveModelId[MemberDeps]:
     return ResolveModelId(lambda ctx, model_id: stand_ins[model_id])
 
 
-def _agent(*stand_ins: StandIn, main: str = MAIN, fallback: str, side_chat: str = '') -> MarcelAgent:
+def _agent(*stand_ins: StandIn, main: str = MAIN, fallback: str, side_chat: str = '', job: str = '') -> MarcelAgent:
     return build_agent(
-        Settings(model=main, fallback_model=fallback, side_chat_model=side_chat),
+        Settings(model=main, fallback_model=fallback, side_chat_model=side_chat, job_model=job),
         memory_store=InMemoryMemoryStore(),
         toolsets=[],
         connections=[_resolving({stand_in.model_id: stand_in.model for stand_in in stand_ins})],
@@ -213,6 +214,18 @@ async def test_the_key_that_counts_is_that_of_the_model_that_was_asked(
     else:
         with pytest.raises(ModelAuthenticationError):
             await agent.run('Hi', deps=ANN, model=refused)
+
+    assert len(second.sent) == int(tried)
+
+
+@pytest.mark.parametrize(('main', 'job', 'tried'), [(MAIN, MISTRAL, True), (MISTRAL, MAIN, False)])
+async def test_the_key_that_counts_for_a_job_is_that_of_the_job_model(main: str, job: str, tried: bool) -> None:
+    asked = StandIn(job, _http(ModelAuthenticationError, 401, job))
+    second = StandIn(SAME_PROVIDER)
+    agent = _agent(asked, second, main=main, fallback=SAME_PROVIDER, job=job)
+
+    with contextlib.nullcontext() if tried else pytest.raises(ModelAuthenticationError):
+        await agent.run('Hi', deps=ANN, model=job)
 
     assert len(second.sent) == int(tried)
 

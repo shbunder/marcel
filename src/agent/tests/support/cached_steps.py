@@ -12,9 +12,10 @@ from pydantic_ai.usage import RequestUsage
 PRICED_MODEL = 'claude-opus-5-5'
 
 
-def cached_steps(steps: int, *, cached: int = 140_000, written: int = 0) -> FunctionModel:
-    """Asks for `steps` memory writes, then answers. Each request reads `cached` tokens from the cache and writes
-    `written` new ones. A streamed reply (the app's) carries the model's estimate of its usage instead."""
+def cached_steps(steps: int, *, cached: int = 140_000, written: int = 0, tool: str = 'write_memory') -> FunctionModel:
+    """Asks for `steps` memory writes (or for `tool`, without arguments), then answers. Each request reads `cached`
+    tokens from the cache and writes `written` new ones. A streamed reply (the app's) carries the model's
+    estimate of its usage instead."""
     made = 0
 
     def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -27,7 +28,8 @@ def cached_steps(steps: int, *, cached: int = 140_000, written: int = 0) -> Func
             output_tokens=50,
         )
         if made <= steps:
-            return ModelResponse(parts=[ToolCallPart('write_memory', {'content': f'note {made}'})], usage=usage)
+            arguments = {'content': f'note {made}'} if tool == 'write_memory' else {}
+            return ModelResponse(parts=[ToolCallPart(tool, arguments)], usage=usage)
         return ModelResponse(parts=[TextPart('Done')], usage=usage)
 
     async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:

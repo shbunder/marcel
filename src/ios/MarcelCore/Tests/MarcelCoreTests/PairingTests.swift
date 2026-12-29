@@ -155,15 +155,19 @@ final class FakePairingService: PairingService, @unchecked Sendable {
     private let lock = NSLock()
     private var links: [PairingLink] = []
     private let answer: String
+    private let assistant: Assistant?
     var refuse = false
 
-    init(token: String = "app_token") { answer = token }
+    init(token: String = "app_token", assistant: Assistant? = nil) {
+        answer = token
+        self.assistant = assistant
+    }
 
     var asked: [PairingLink] { lock.withLock { links } }
 
     func answer(for link: PairingLink) async throws -> PairingAnswer {
         lock.withLock { links.append(link) }
         if refuse { throw Refused() }
-        return PairingAnswer(token: answer)
+        return PairingAnswer(token: answer, assistant: assistant)
     }
 }

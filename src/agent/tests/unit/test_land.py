@@ -14,8 +14,16 @@ from factory.land import AGENT, APP, KIT, Report, land_branches, main, plan, run
 NOT_ON_MAIN = 'Not on main yet. make prove, then make promote, puts it there.'
 
 
+# What ties git to one repository, in git's own words. A commit hook sets some (GIT_INDEX_FILE).
+_REPOSITORY_VARIABLES = frozenset(
+    subprocess.run(['git', 'rev-parse', '--local-env-vars'], capture_output=True, text=True, check=True).stdout.split()
+)
+
+
 def git(folder: Path, *words: str) -> str:
-    done = subprocess.run(['git', *words], cwd=folder, capture_output=True, text=True, check=True)
+    """Git in `folder` alone, even when started from a commit hook in a worktree (MAR-299)."""
+    environment = {name: value for name, value in os.environ.items() if name not in _REPOSITORY_VARIABLES}
+    done = subprocess.run(['git', *words], cwd=folder, env=environment, capture_output=True, text=True, check=True)
     return done.stdout.strip()
 
 
@@ -135,6 +143,20 @@ def test_every_check_but_the_planting_is_run_in_full() -> None:
         'make -C src/agent check other-provider',
         'make -C src/ios check',
     )
+
+
+def test_the_git_helper_works_on_its_own_repository_inside_a_commit_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git gives a pre-commit hook GIT_INDEX_FILE, in a worktree as an absolute path (MAR-299)."""
+    hooked = tmp_path / 'hooked'
+    git(tmp_path, 'init', '-b', 'main', str(hooked))
+    monkeypatch.setenv('GIT_INDEX_FILE', str(hooked / '.git' / 'index'))
+    (tmp_path / 'made').mkdir()
+    made = Repo(tmp_path / 'made')
+    assert git(made.folder, 'branch', '--show-current') == 'main'
+    assert 'src/agent/shared.py' in git(made.folder, 'ls-files').split()
+    assert git(hooked, 'ls-files') == ''
 
 
 def test_finished_branches_are_checked_once_together_and_land(repo: Repo) -> None:

@@ -60,6 +60,11 @@ branch.
 
 `make land` builds no image: the live Marcel runs what is on main, and only `make promote` moves that.
 
+After a landing, `make deploy-dev` puts the newest `next` on the test Marcel. It fails when that version does not
+start. `make prove` also keeps the list of every commit it passed, and `make deploy-prod`, which only the owner
+runs, puts no other commit on the family's Marcel. See
+[Putting a version live](running-on-a-home-server.md#putting-a-version-live).
+
 Everything is checked in full, the tests as another provider included, except mutation testing (since
 2026-12-18). At `make prove`, bugs are planted only where what is on `next` and not on main changed something:
 
@@ -81,6 +86,25 @@ The bar is the same: one planted bug that is not caught stops the proof, and the
 The full run on every product file is done every night on GitHub (`.github/workflows/check.yml`), and by
 `make check-all`. A test that was weakened for a file nobody changed is therefore noticed the next morning,
 not at the landing. So update the family's live Marcel only from a commit on which a full run has passed.
+
+GitHub stops a job after 6 hours, so the night's full run of marcel-agent is made to be split over jobs that
+run side by side (MAR-197). `src/agent/factory/night_groups.py` splits the product files: the longest file
+first, each to the group with the fewest lines so far. Every file is in exactly one group, and a new file is
+placed by itself; there is no list to edit. One job runs one group, with the same bar as `make mutation`:
+
+```sh
+make -C src/agent mutation-group GROUP=2 GROUPS=6
+```
+
+One planted bug that is not caught fails its job, and so the night; the other jobs still finish. The kit stays
+one job of 10 to 16 minutes. The number of jobs is written only in `check.yml`: a longer or shorter list there
+is all it takes, and every file is still in one group.
+
+As one job the night took 107 minutes on 18 December 2026, 236 on the 21st and 204 on the 23rd. In 6 groups the
+heaviest is expected to take about 100 minutes. That is an estimate from a sample of planted bugs, not a
+measured night; the measured time of each job comes here once `check.yml` runs the groups. Each job
+first runs the tests up to twice, one at a time, before it plants a bug, so twice as many jobs do not take half
+the time.
 
 The app can only be checked on a Mac with Xcode. On any other machine a group with a change in `src/ios/`
 lands nothing, and one line, `NOTHING landed`, says so. Nothing is wrong with those branches: land the group
@@ -139,6 +163,9 @@ Sometimes the mutation tool marks a planted bug as "suspicious", which means tha
 failed. `make mutation` runs those again separately and reports that it did. If a bug is suspicious
 twice, the gate fails.
 
+A run that ended early, or was repeated for some files only, leaves planted bugs that were never tried.
+The gate fails then too and says how many. Run `make mutation` again to try them all.
+
 Exempting a line from mutation testing (`# pragma: no mutate`) needs a reason on the line
 above and a ticket key from Kairos.
 
@@ -148,7 +175,7 @@ above and a ticket key from Kairos.
   plain sentences. They go through the same endpoint the app uses. They belong to the owner:
   a coding agent changes them only when the owner asks, and never loosens one.
 - **Unit tests** (`tests/unit/`): everything else, including the quality tools themselves.
-- **Real-model checks** (`tests/evals/`): forty-five tasks a member would expect of Marcel, run
+- **Real-model checks** (`tests/evals/`): fifty-nine tasks a member would expect of Marcel, run
   against the real Claude model, on demand only. Every run costs money, so none of the gates
   runs them. Each task starts a fresh Marcel in a folder of its own, sends its messages through
   the app's endpoint. Nine of them start in three weeks of a member's conversation
@@ -182,7 +209,17 @@ above and a ticket key from Kairos.
   The report gives one line per run: passed, failed (and which check), or stopped by the cap;
   its cost; and the tokens sent and read from the cache. It ends with how many tasks passed every
   one of their runs, which is what counts, and how many of those kept apart did. What Marcel said and did in each run
-  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. Answers vary, so `--times`
+  is kept in `src/agent/.quality/evals/<time>/`, which git ignores. To see what got worse since the
+  last full run (every task, none stopped by the cap), which costs nothing:
+
+  ```sh
+  cd src/agent && uv run python -m tests.evals.compare
+  ```
+
+  It lists the tasks that passed every run last time and fail now, writes the whole comparison to
+  `summary.md` in the newest run's folder, and ends with 1 when a task got worse. `--last <folder>`
+  compares with a run kept elsewhere, such as in another copy of the code. Only runs made since this
+  command exists can be compared: the runner now ends each with a `run.json`. Answers vary, so `--times`
   runs each task more than once. It uses the models and the key marcel-agent itself would use
   (`ANTHROPIC_API_KEY`). The runner itself is tested with the scripted model
   (`tests/unit/test_evals.py`). Every other test uses a scripted stand-in model, so they are

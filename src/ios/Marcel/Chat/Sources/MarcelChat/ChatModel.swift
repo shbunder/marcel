@@ -9,6 +9,7 @@ import Observation
 ///   replaces what is shown: the backend's ids differ from the ones used while a reply streamed in. A load that fails
 ///   is tried again while the app is in front, and after the next reply (MAR-102). So it is after a message that found
 ///   the home server out of reach (MAR-116).
+/// - It opens on the copy this phone keeps (MAR-141), so it can be read before the backend answers or without it.
 /// - Your message shows the moment you send it; Marcel's reply grows as it arrives. One reply at a time: while one
 ///   is arriving you can type the next message, but not send it.
 /// - A message Marcel did not answer leaves the conversation and is kept on the phone (`unsent`), with the reason,
@@ -100,6 +101,19 @@ public final class ChatModel {
         self.pause = pause
         self.messages = messages
         self.unsent = unsent.load()
+        openOnTheCopy()
+    }
+
+    /// Shows what this phone holds of the conversation, before the backend answers and also while it is out of reach
+    /// (MAR-141). A kept message that is in it reached the backend, so it is not shown as unsent as well.
+    private func openOnTheCopy() {
+        guard let held = transport.held() else { return }
+        messages = held.messages
+        olderCursor = held.older
+        let there = Set(held.messages.map(\.id))
+        guard unsent.contains(where: { !there.isDisjoint(with: $0.ids) }) else { return }
+        unsent.removeAll { !there.isDisjoint(with: $0.ids) }
+        save()
     }
 
     /// What the empty message field says: "Message Juno…".
@@ -159,12 +173,14 @@ public final class ChatModel {
         if unsent.isEmpty, status == .problem { status = .here }
     }
 
-    /// The phone is disconnected: the unsent messages go, and a message still being sent is not kept either.
-    func forgetUnsent() {
+    /// The phone is disconnected: the unsent messages and the copy of the conversation go, and a message still being
+    /// sent is not kept either.
+    func forgetEverything() {
         disconnected = true
         listening?.cancel()
         nextTry?.cancel()
         store.save([])
+        transport.forget()
     }
 
     private func save() {

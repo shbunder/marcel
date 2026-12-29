@@ -114,6 +114,7 @@ def start(folder: Path, *, port: int) -> tuple[FastAPI, str]:
         # get the model library's own stand-in: it costs nothing, but it uses every tool, so it says nothing useful.
         model=MODEL,
         side_chat_model='test',
+        job_model='test',
         fallback_model='none',
         public_url=address,
     )

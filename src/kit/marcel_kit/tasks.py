@@ -23,7 +23,8 @@ itself may be what brings the service down. If the made-up run is cut off by a h
 counts as failed and waits for its next time.
 
 A member's task that raises `SignInRefused` marks the member's sign-in as stopped, as a tool does:
-it does not run for them again until they sign in again.
+it does not run for them again until they sign in again. A sign-in given since the run began is
+left on. A member whose kept sign-ins cannot be read is left out of the run, and the others still run.
 """
 
 import functools
@@ -114,7 +115,7 @@ class Background:
     def tick(self, group: TaskGroup) -> None:
         """Start every run that is due now, and note the ones still going."""
         now = self.clock.now()
-        members = self._members()
+        members = self.keep.met()
         for connector, task in self.tasks:
             targets = self._targets(connector, task, members)
             for caller, seen in targets:
@@ -138,35 +139,31 @@ class Background:
             )
         ]
 
-    def _members(self) -> list[Caller] | None:
-        """The members the service has met, or None when the family's key cannot open their files."""
-        try:
-            return self.keep.met()
-        except KeyChangedError as error:
-            key_changed(error)
-            return None
-
     def _targets(
-        self, connector: Connector, task: Task, members: list[Caller] | None
+        self, connector: Connector, task: Task, members: list[Caller]
     ) -> list[tuple[Caller | None, Look | None]]:
-        """Whom the task runs for: the family, or each member whose connection is on. Rows of the others go."""
+        """Whom the task runs for: the family, or each member whose connection is on. Rows of the others go.
+
+        A member whose kept sign-ins cannot be read is left out, and named in the log: the others still run.
+        """
         if not connector.per_member:
             return [(None, None)]
-        if members is None:
-            return []
-        try:
-            seen = {member: look(connector, member, self.keep) for member in members}
-        except KeyChangedError as error:
-            key_changed(error)
-            return []
-        self._forget_all_but(
-            connector, task, {member.member for member, looked in seen.items() if looked.state in CONNECTED}
-        )
-        return [(member, looked) for member, looked in seen.items() if looked.state == 'on']
+        looked: list[tuple[Caller, Look]] = []
+        for member in members:
+            try:
+                looked.append((member, look(connector, member, self.keep)))
+            except KeyChangedError as error:
+                key_changed(error)
+        self._forget_all_but(connector, task, {member.member: seen.state in CONNECTED for member, seen in looked})
+        return [(member, seen) for member, seen in looked if seen.state == 'on']
 
-    def _forget_all_but(self, connector: Connector, task: Task, members: set[str]) -> None:
-        """Take out the rows of members whose connection is neither on nor stopped: they switched it off."""
-        for key in [key for key in self.rows if key[:2] == (connector.id, task.name) and key[2] not in members]:
+    def _forget_all_but(self, connector: Connector, task: Task, connected: dict[str, bool]) -> None:
+        """Take out the rows of members who switched their connection off: looked at, and neither on nor stopped."""
+        for key in [
+            key
+            for key in self.rows
+            if key[:2] == (connector.id, task.name) and key[2] in connected and not connected[key[2]]
+        ]:
             del self.rows[key]
 
     def _consider(
@@ -209,7 +206,7 @@ class Background:
             raise
         except SignInRefused as refused:
             if caller is not None and isinstance(connector.sign_in, Form):
-                stop(connector, caller, self.keep, str(refused))
+                stop(connector, caller, self.keep, str(refused), given=sign_in.values)
             self._failed(row, _words(str(refused), sign_in))
         except TaskFailed as failed:
             self._failed(row, _words(str(failed), sign_in))

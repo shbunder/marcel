@@ -6,7 +6,7 @@ PORT ?= 7420
 # Four at a time: several sessions share one computer, and a check of one must leave room for the others.
 TESTS_AT_ONCE ?= 4
 
-.PHONY: install fmt lint types test crap arch check other-provider mutation mutation-changed check-all run
+.PHONY: install fmt lint types test crap arch check other-provider mutation mutation-changed mutation-group check-all run
 
 install:  ## Install the pinned libraries
 	uv sync
@@ -48,6 +48,9 @@ mutation:  ## Plant small bugs and make sure the tests catch every one. Slow; a 
 
 mutation-changed:  ## The same, only in the files named, as a landing does: make mutation-changed PLANT_IN="a.py b.py"
 	uv run python -m factory.plant $(PLANT_IN)
+
+mutation-group:  ## One part of the nightly run, with the same bar: make mutation-group GROUP=2 GROUPS=6
+	files=$$(uv run python -m factory.night_groups $(GROUP) $(GROUPS)) && $(MAKE) mutation-changed PLANT_IN="$$files"
 
 other-provider:  ## The tests again, as a family on another provider. Free: still the scripted stand-in model.
 	MARCEL_MODEL=openai:gpt-5 uv run pytest -n $(TESTS_AT_ONCE)

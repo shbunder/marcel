@@ -23,6 +23,8 @@ PROJECT = 'marcel-test'
 DATA = '.marcel-test'
 BACKUPS = 'marcel-test-backups'
 """Its two folders, in the home folder of whoever starts it, as compose.yml names them."""
+SETTINGS = Path('.config', 'marcel-test', 'env.local')
+"""Its private settings, in the home folder too. Not in the data folder: the test Marcel can read that one."""
 
 type Run = Callable[[Sequence[str]], int]
 """Runs a command and gives its exit code."""
@@ -47,44 +49,60 @@ def run_command(command: Sequence[str]) -> int:
     return subprocess.run(command).returncode
 
 
-def _compose(*words: str) -> tuple[str, ...]:
-    return ('docker', 'compose', '-p', PROJECT, '-f', str(SETUP / 'compose.yml'), *words)
+def compose(*words: str, images: Path | None = None) -> tuple[str, ...]:
+    """`images`: a second compose file, which names the images to run instead of building them here."""
+    files = [SETUP / 'compose.yml', *([images] if images else [])]
+    return ('docker', 'compose', '-p', PROJECT, *(word for file in files for word in ('-f', str(file))), *words)
+
+
+def settings_file(home: Path) -> Path:
+    """The test Marcel's private settings. In the home folder, as its data is: the same for every copy of the code."""
+    return home / SETTINGS
+
+
+def make_folders(home: Path) -> None:
+    for folder in (DATA, BACKUPS):
+        # Made here, not by Docker: a folder Docker makes belongs to root, and Marcel could not write to it.
+        (home / folder).mkdir(mode=0o700, exist_ok=True)
+
+
+def adding_members(home: Path, images: Path | None = None) -> Iterator[tuple[str, ...]]:
+    """The commands that add the made-up members who are not there yet."""
+    there = {member.id for member in FamilyFile(home / DATA / 'family.json').members()}
+    for member in MEMBERS:
+        if member.id not in there:
+            yield _adding(member, images)
 
 
 def _steps(action: str, home: Path) -> Iterator[tuple[str, ...]]:
     """The commands of an action, in order."""
     if action == 'stop':
-        yield _compose('down')
+        yield compose('down')
         return
-    _refuse_without_settings()
-    for folder in (DATA, BACKUPS):
-        # Made here, not by Docker: a folder Docker makes belongs to root, and Marcel could not write to it.
-        (home / folder).mkdir(mode=0o700, exist_ok=True)
+    _refuse_without_settings(home)
+    make_folders(home)
     if action == 'update':
-        yield _compose('build')
-    there = {member.id for member in FamilyFile(home / DATA / 'family.json').members()}
-    for member in MEMBERS:
-        if member.id not in there:
-            yield _adding(member)
+        yield compose('build')
+    yield from adding_members(home)
     # An update replaces both containers, also when only the family's code changed: marcel-agent keeps
     # a copy of that service's tools from when it started, and would go on offering the old ones.
     replacing = ('--force-recreate',) if action == 'update' else ()
-    yield _compose('up', '-d', '--wait', *replacing)
+    yield compose('up', '-d', '--wait', *replacing)
 
 
-def _refuse_without_settings() -> None:
-    settings = SETUP / '.env.local'
+def _refuse_without_settings(home: Path) -> None:
+    settings = settings_file(home)
     if not settings.exists():
         sys.exit(
             f"{settings} is missing. Make it, readable by you only, with the test Marcel's own ANTHROPIC_API_KEY in it."
         )
 
 
-def _adding(member: MadeUp) -> tuple[str, ...]:
+def _adding(member: MadeUp, images: Path | None) -> tuple[str, ...]:
     """The owner's own command for a new member. No token is typed: no member has one of their own."""
     add = ('/app/.venv/bin/python', '-m', 'marcel_agent.members', 'add')
     who = (member.name, '--id', member.id, '--role', member.role)
-    return _compose('run', '--rm', '-T', '--no-deps', 'marcel-test', *add, *who)
+    return compose('run', '--rm', '-T', '--no-deps', 'marcel-test', *add, *who, images=images)
 
 
 def main(argv: Sequence[str] | None = None, *, home: Path | None = None, run: Run = run_command) -> int:

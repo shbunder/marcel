@@ -8,7 +8,7 @@ The code is the authority: `src/agent/marcel_agent/api.py` and the tests in `src
 ## Who is asking
 
 Every address below except the four under "Without a token" needs the member's app token. A missing or
-unknown token gets `401`. An app token is
+unknown token gets `401`, before anything of the request's body is read. An app token is
 given once, by pairing, and is kept only as a hash on the server.
 
 marcel-agent answers each member from their own conversation, memory and files. The token decides
@@ -35,6 +35,7 @@ One continuous conversation per member, kept on the server. The phone is shown a
 | `GET /conversation?limit=50` | The newest part of the conversation (`limit`: 1 to 200 stored messages). Nothing is asked of the model |
 | `GET /conversation?limit=50&before=<older>` | The part just before the one that `older` names. Pass the `older` of an earlier answer to go back to the very first message |
 | `GET /conversation?after=<number>&after_entry=<entry>` | Only the changes after `number` (`after` 0 or more; `after_entry` is the entry that number put in the app's copy). `limit` and `before` are not used. See below |
+| `GET /conversation/changes` | A stream of server-sent events that stays open while the app is open. Sends `changed` with `{"number": <the newest change>}` at once, and again each time that number moves. Nothing else is sent: the app then asks `GET /conversation?after=` for what it has not shown. Ends when the app's token is taken back or the server stops |
 | `POST /agent` | One turn. The body is an AG-UI run request; the answer is a stream of AG-UI events (server-sent events). The member's message is in the request |
 | `GET /agent` | The member's latest turn again, from its first event. `204` when there is none. Used by an app whose stream was cut |
 | `POST /agent/seen` | Body `{"runId": "<the turn's id>"}`. The app says it has shown the end of that turn, so it is not announced on the phone. `204` |
@@ -58,8 +59,19 @@ The changes are numbered in order. An app keeps the number of the last change it
 - `changes`: each change in order, with `number`, `op` and `entry`. An `add` carries the entry's `messages`
   and `times`; a `remove` carries only the ids of the messages it showed.
 
+The stream `GET /conversation/changes` is the live half: a phone that has it open is told of a change to the
+conversation within about a second, whichever phone made it. It carries only the number, and nothing is kept for a
+phone that is away: on the next start it asks with `after` as above. A stop of the server does not wait for open
+phones; the image ends their connections after five seconds (`--timeout-graceful-shutdown`).
+
 A message that arrives twice (the same ids) is not answered twice. A second `POST /agent` while the
 previous turn is still running is refused.
+
+A turn that a restart of marcel-agent cuts off is gone, with the member's message. From the next start the
+conversation ends with one line that says so: an `activity` message of type `job_note` whose `content` has only
+`text` (a job's own note also has `instruction`). While the conversation waits for the member's answer to a
+question, the line is only in the newest page (`GET /conversation` without `after`), and gets its place in the
+conversation later, under another id. The phone is told when the app loads neither within half a minute.
 
 A turn that runs past its time limit (15 minutes unless the owner set another) is ended, and the stream
 says so. A member at the daily spending limit is stopped before the model is called. A turn that fails
@@ -89,6 +101,12 @@ its first message.
 
 A side chat that is not the member's own, another member's included, gets `404` with
 `{"detail": "There is no side chat with that id."}`.
+
+A turn in a side chat that a restart of marcel-agent cuts off is told in that side chat only, never in the
+conversation or on the phone. The member's message is kept there, under the id the app gave it and without any
+pictures or files, and after it comes the same line as in [the conversation](#the-conversation). While the side
+chat waits for the member's answer to a question, both are at the end of `GET /side-chats/<id>`, and get their
+place later.
 
 ## Connections
 
@@ -123,6 +141,8 @@ Apple's push service. `204`. The address is kept with the phone it came from.
 ## Errors
 
 - `401`: no token, or an unknown one. The app returns to pairing.
+- `413`: the request's body is over 4 MiB (4,194,304 bytes), on any address. It is refused without being read
+  whole. That is about what the largest model window holds, so a longer message could not be answered.
 - `404`, `409`, `422`: a missing thing, a request in the wrong state, or a body that does not fit. The
   `detail` (or `error`) is one sentence.
 - `503`: the connection service is out of reach or gave an answer that could not be used.

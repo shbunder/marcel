@@ -52,6 +52,11 @@ from tests.support.app_driver import events_in, reply_text, turn_body
 MEMBER = 'ann'
 _TOKEN = 'eval-token'
 _MEMORY = 'memory'
+KEPT = Path('.quality') / 'evals'
+"""Where runs are kept, each in a folder named after its time."""
+RECORD = 'run.json'
+"""In a run's folder once it is over: which tasks it ran, how often, and whether it was full, so
+every task there is and none stopped by the cap. `compare.py` compares with the last full one."""
 
 type Ending = Literal['success', 'interrupt', 'error']
 """How a turn ended: with an answer, with a question for the member (or a tool the phone answers), or with an error."""
@@ -327,17 +332,14 @@ def main(argv: Sequence[str]) -> int:
     if nothing.dollars is None:
         parser.error(f'{settings.model} has no price, so a run could not keep to --spend')
     refuse_to_start_without_a_key(settings)
-    keep = Path('.quality') / 'evals' / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')
+    keep = KEPT / datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S')
     results = run_all(tasks, budget=arguments.spend, times=arguments.times, keep=keep)
-    sys.stdout.write(
-        report(results, planned=len(tasks) * arguments.times, times=arguments.times)
-        + f'\nWhat Marcel said and did: {keep}\n'
-    )
-    return (
-        0
-        if all(result.status == 'passed' for result in results) and len(results) == len(tasks) * arguments.times
-        else 1
-    )
+    planned = len(tasks) * arguments.times
+    full = len(tasks) == len(TASKS) and sum(not result.capped for result in results) == planned
+    record = {'full': full, 'times': arguments.times, 'tasks': [task.name for task in tasks]}
+    _write(keep / RECORD, json.dumps(record, indent=2))
+    sys.stdout.write(report(results, planned=planned, times=arguments.times) + f'\nWhat Marcel said and did: {keep}\n')
+    return 0 if all(result.status == 'passed' for result in results) and len(results) == planned else 1
 
 
 _HEADERS = {'Authorization': f'Bearer {_TOKEN}'}

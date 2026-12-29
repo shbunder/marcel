@@ -95,10 +95,10 @@ root_packages = ["marcel_kit"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The kit is built in layers: the checks and the tokens command, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door and the rules"
+name = "The kit is built in layers: the checks, the tokens command and the backup, the web app, answering and the connection screens, a member's connections, declaring, sign-ins and where they are kept, the door and the rules"
 type = "layers"
 layers = [
-    "marcel_kit.testing | marcel_kit.tokens",
+    "marcel_kit.testing | marcel_kit.tokens | marcel_kit.backup",
     "marcel_kit.app",
     "marcel_kit.answers | marcel_kit.screens | marcel_kit.tasks",
     "marcel_kit.connections",

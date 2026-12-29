@@ -36,6 +36,13 @@ final class HandTransport: ChatTransport, @unchecked Sendable {
     /// The turns the chat said it showed to their end, by run id: "r1" is the first message sent (PUSH-3).
     var seen: [String] { lock.withLock { shown } }
 
+    /// The copy on the phone (MAR-141), and whether it was thrown away.
+    var copy: Conversation?
+    private(set) var copyIsForgotten = false
+
+    func held() -> Conversation? { copy }
+    func forget() { copyIsForgotten = true }
+
     /// While set, saying a reply was shown hangs, as on a weak connection, until `answerSeen()`.
     var seenHangs = false
     private var waitingToBeSeen: [CheckedContinuation<Void, Never>] = []

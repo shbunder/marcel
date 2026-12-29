@@ -37,7 +37,7 @@ from factory.land import (
 )
 
 PROVEN = 'marcel-proven.json'
-"""In git's folder: the commit of `next` that the last proof passed, and when."""
+"""In git's folder: the commit of `next` that the last proof passed, when, and the commits that passed earlier."""
 PACKAGES = ('src/agent', 'src/kit')
 _PROBLEM = re.compile(r'^  (?P<bug>[^\s:]+): (?P<outcome>.+)$', re.MULTILINE)
 """One line of plant.py's report for a bug nobody noticed: two spaces, the bug's name, its outcome."""
@@ -93,8 +93,17 @@ def read_proven(home: Path) -> dict[str, object] | None:
         return None
 
 
+def all_proven(home: Path) -> list[str]:
+    """Every commit a proof on this computer passed, the last one first. `make deploy-prod` puts no other live."""
+    record = read_proven(home) or {}
+    earlier = record.get('earlier')
+    commits = [record.get('commit'), *(earlier if isinstance(earlier, list) else ())]
+    return [str(commit) for commit in commits if commit]
+
+
 def _write_proven(home: Path, commit: str, planted_in: list[str]) -> None:
-    record = {'commit': commit, 'proved': datetime.now(UTC).isoformat(timespec='seconds'), 'planted_in': planted_in}
+    proved = datetime.now(UTC).isoformat(timespec='seconds')
+    record = {'commit': commit, 'proved': proved, 'planted_in': planted_in, 'earlier': all_proven(home)}
     (home / PROVEN).write_text(json.dumps(record, indent=2) + '\n')
 
 
@@ -156,8 +165,9 @@ def prove(start: Path, plant: Planter = plant_in_package) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.parse_args(argv)
-    # Not mutated: without a folder, git runs in this same one.
+    # Not mutated: without a folder, git runs in this same one. MAR-224.
     here = Path.cwd()  # pragma: no mutate
+    # Not mutated: without a folder, git runs in this same one. MAR-224.
     return prove(here)  # pragma: no mutate
 
 

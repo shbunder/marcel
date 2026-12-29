@@ -223,6 +223,29 @@ def test_removing_a_member(data_dir: Path, capsys: pytest.CaptureFixture[str]) -
     assert [member.id for member in FamilyFile(data_dir / 'family.json').members()] == ['ann']
 
 
+def test_someone_who_left_nothing_on_the_server_cannot_come_back(data_dir: Path) -> None:
+    main(['add', 'Ann'])
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['add', 'Ben', '--same-person'])
+
+    assert str(stopped.value) == (
+        "Not added: nothing of an earlier member with the id 'ben' is on the server; "
+        'give the id they had with --id, or leave out --same-person'
+    )
+    assert [member.id for member in FamilyFile(data_dir / 'family.json').members()] == ['ann']
+
+
+def test_someone_who_is_still_in_the_family_is_not_added_as_coming_back(data_dir: Path) -> None:
+    main(['add', 'Ann'])
+    (data_dir / 'members/ann').mkdir(parents=True)
+
+    with pytest.raises(SystemExit) as stopped:
+        main(['add', 'Ann', '--same-person'])
+
+    assert str(stopped.value) == "Not added: there is already a member with the id 'ann'; choose another id"
+
+
 def test_listing_the_family(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     family = FamilyFile(data_dir / 'family.json')
     main(['add', 'Ann'])

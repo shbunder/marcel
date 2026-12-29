@@ -51,8 +51,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('commit', nargs='?')
     asked = parser.parse_args(argv).commit
-    # Not mutated: without a folder, git runs in this same one.
+    # Not mutated: without a folder, git runs in this same one. MAR-224.
     here = Path.cwd()  # pragma: no mutate
+    # Not mutated: without a folder, git runs in this same one. MAR-224.
     return promote(here, asked)  # pragma: no mutate
 
 
