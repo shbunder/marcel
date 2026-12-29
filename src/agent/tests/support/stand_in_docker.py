@@ -3,6 +3,7 @@ docker does, and reads the compose files it is given, so a test can say which ve
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -162,6 +163,7 @@ class StandInDocker:
         return {
             'Id': f'id-{len(self.asked)}-{port}',
             'Image': image,
+            'Created': datetime.now(UTC).isoformat(),
             'Config': {
                 'Labels': {'com.docker.compose.project.working_dir': folder} if folder else old['Config']['Labels'],
                 'Env': old['Config']['Env'],

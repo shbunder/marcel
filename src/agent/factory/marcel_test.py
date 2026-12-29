@@ -43,6 +43,8 @@ MEMBERS = (
     MadeUp('noor', 'Noor Claes', 'member'),
 )
 """The members, with the ids the made-up family's service knows them by (src/kit/made_up_family/world.py)."""
+DAILY_LIMIT = '2'
+"""US dollars a day for each of them. They are made up, but their model is paid for, and the internet can reach them."""
 
 
 def run_command(command: Sequence[str]) -> int:
@@ -66,12 +68,15 @@ def make_folders(home: Path) -> None:
         (home / folder).mkdir(mode=0o700, exist_ok=True)
 
 
-def adding_members(home: Path, images: Path | None = None) -> Iterator[tuple[str, ...]]:
-    """The commands that add the made-up members who are not there yet."""
-    there = {member.id for member in FamilyFile(home / DATA / 'family.json').members()}
+def readying_members(home: Path, images: Path | None = None) -> Iterator[tuple[str, ...]]:
+    """The commands that add the made-up members who are not there yet, and limit those who have no daily limit."""
+    limits = {member.id: member.daily_budget_usd for member in FamilyFile(home / DATA / 'family.json').members()}
     for member in MEMBERS:
-        if member.id not in there:
-            yield _adding(member, images)
+        if member.id not in limits:
+            # No token is typed: no member has one of their own.
+            yield _members('add', member.name, '--id', member.id, '--role', member.role, images=images)
+        elif limits[member.id] is None:
+            yield _members('change', member.id, images=images)
 
 
 def _steps(action: str, home: Path) -> Iterator[tuple[str, ...]]:
@@ -83,7 +88,7 @@ def _steps(action: str, home: Path) -> Iterator[tuple[str, ...]]:
     make_folders(home)
     if action == 'update':
         yield compose('build')
-    yield from adding_members(home)
+    yield from readying_members(home)
     # An update replaces both containers, also when only the family's code changed: marcel-agent keeps
     # a copy of that service's tools from when it started, and would go on offering the old ones.
     replacing = ('--force-recreate',) if action == 'update' else ()
@@ -98,11 +103,10 @@ def _refuse_without_settings(home: Path) -> None:
         )
 
 
-def _adding(member: MadeUp, images: Path | None) -> tuple[str, ...]:
-    """The owner's own command for a new member. No token is typed: no member has one of their own."""
-    add = ('/app/.venv/bin/python', '-m', 'marcel_agent.members', 'add')
-    who = (member.name, '--id', member.id, '--role', member.role)
-    return compose('run', '--rm', '-T', '--no-deps', 'marcel-test', *add, *who, images=images)
+def _members(*words: str, images: Path | None) -> tuple[str, ...]:
+    """The owner's own command for the family, with the daily limit."""
+    command = ('/app/.venv/bin/python', '-m', 'marcel_agent.members', *words, '--daily-budget', DAILY_LIMIT)
+    return compose('run', '--rm', '-T', '--no-deps', 'marcel-test', *command, images=images)
 
 
 def main(argv: Sequence[str] | None = None, *, home: Path | None = None, run: Run = run_command) -> int:

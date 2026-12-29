@@ -716,15 +716,47 @@ $EDITOR ~/.config/marcel-test/env.local      # ANTHROPIC_API_KEY=..., MARCEL_PUB
 ```
 
 If the file is missing, `make deploy-dev` makes it with a made-up key. The test Marcel then starts, but every
-message ends in an error. Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. Then, from the top of the
-repository:
+message ends in an error. Without `MARCEL_PUBLIC_URL`, pairing links only work on the server itself. The file is
+outside the repository and outside the containers, so a deploy keeps both settings. After a change to it, run
+`make deploy-dev`: that starts the test Marcel again with it, also when `next` has nothing new.
+
+Then, from the top of the repository:
 
 | Command | What it does |
 |---|---|
-| `make deploy-dev` | Builds the newest `next` in a clean copy and replaces both containers with it. If the new one does not start, answer and name its commit in its log, it puts the version before back and fails. If `next` is there already, or changed nothing in `src/agent` and `src/kit`, it changes nothing |
+| `make deploy-dev` | Builds the newest `next` in a clean copy and replaces both containers with it. If the new one does not start, answer and name its commit in its log, it puts the version before back and fails. If `next` is there already, or changed nothing in `src/agent` and `src/kit`, it changes nothing, unless `env.local` changed since it started |
 | `make test-marcel-start` | Starts it and waits until both containers are healthy. The first time it also builds them, makes the two folders, adds the three members and prints their pairing links |
 | `make test-marcel-update` | Builds the code of this folder, whatever branch it is on, and replaces both containers with it. Run `git pull` first for the newest main |
 | `make test-marcel-stop` | Stops it and removes its containers. The folders stay, so the next start goes on where it was |
+
+### Reaching it from a phone
+
+The test Marcel listens on the server itself only. Give it an https address of its own, and leave the live
+Marcel's address and tunnel as they are. With a Cloudflare tunnel that serves a domain apart from the live one, that is
+one rule in the tunnel's configuration file, above any rule with a `*`, because the first that fits wins:
+
+```yaml
+ingress:
+  - hostname: marcel-test.example.org
+    service: http://localhost:7421
+```
+
+Check the file with `cloudflared tunnel --config <file> ingress validate` and restart that tunnel. If the domain has no
+DNS record for `*`, add one for this name with `cloudflared tunnel route dns <tunnel> marcel-test.example.org`. Don't put
+a sign-in page of the tunnel in front of it: the app cannot pass one. Then set `MARCEL_PUBLIC_URL` to the address and
+run `make deploy-dev`.
+
+Anyone on the internet can then reach it. As with the live one, only [four addresses](#network-access) answer
+without an app token. The members are made up, but what they ask costs real money, so:
+
+- **A key of its own**, never the live Marcel's, from a workspace of its own with a monthly spending limit in the
+  Anthropic Console. You can then withdraw it without touching the family's Marcel.
+- **$2 a day for each member.** `make deploy-dev` and the two start commands give it to a member who has no
+  daily limit. For another amount: `docker exec marcel-test /app/.venv/bin/python -m marcel_agent.members change ann --daily-budget 5`.
+  Removing the limit does not last: the next of those commands that starts it puts $2 back.
+- **A leaked link or lost phone:** `relink`, below, cuts off every phone of that member.
+
+### Good to know
 
 - Use these commands, not `docker compose` in the top folder: that one is the live Marcel.
 - Its connection is fixed in `compose.yml`: a connection setting in its `env.local` has no effect.

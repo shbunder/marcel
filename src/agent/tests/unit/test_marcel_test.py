@@ -3,6 +3,7 @@
 import re
 import stat
 from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -159,15 +160,16 @@ class Docker:
             return 3
         if 'add' in rest:
             name, _, member_id = rest[rest.index('add') + 1 :][:3]
-            FamilyFile(self.home / '.marcel-test/family.json').add(name=name, member_id=member_id)
+            family = FamilyFile(self.home / '.marcel-test/family.json')
+            family.add(name=name, member_id=member_id, daily_budget_usd=Decimal(rest[-1]))
         return 0
 
 
 ADD = 'run --rm -T --no-deps marcel-test /app/.venv/bin/python -m marcel_agent.members add'
 ADDED = [
-    f'{ADD} Ann De Smet --id ann --role owner',
-    f'{ADD} Pieter Claes --id pieter --role parent',
-    f'{ADD} Noor Claes --id noor --role member',
+    f'{ADD} Ann De Smet --id ann --role owner --daily-budget 2',
+    f'{ADD} Pieter Claes --id pieter --role parent --daily-budget 2',
+    f'{ADD} Noor Claes --id noor --role member --daily-budget 2',
 ]
 UP = 'up -d --wait'
 
@@ -226,6 +228,17 @@ def test_a_later_start_adds_nobody_twice(home: Path) -> None:
 
     assert main(['start'], home=home, run=docker) == 0
     assert docker.asked == [UP]
+
+
+def test_a_member_without_a_daily_limit_gets_one_and_another_limit_stays(home: Path) -> None:
+    main(['start'], home=home, run=Docker(home))
+    family = FamilyFile(home / '.marcel-test/family.json')
+    family.change('ann', no_daily_limit=True)
+    family.change('noor', daily_budget_usd=Decimal(0))
+    docker = Docker(home)
+
+    assert main(['start'], home=home, run=docker) == 0
+    assert docker.asked == [f'{ADD.removesuffix("add")}change ann --daily-budget 2', UP]
 
 
 def test_a_first_start_that_stopped_halfway_is_finished_by_the_next(home: Path) -> None:

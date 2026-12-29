@@ -10,6 +10,7 @@ import stat
 import subprocess
 import threading
 from collections.abc import Generator
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -181,7 +182,8 @@ def dev(home: Path, repo: Repo, docker: StandInDocker, monkeypatch: pytest.Monke
     class Dev(StandInDocker):
         def _inside(self, services, words):
             name, _, member_id = words[words.index('add') + 1 :][:3]
-            FamilyFile(home / '.marcel-test/family.json').add(name=name, member_id=member_id)
+            family = FamilyFile(home / '.marcel-test/family.json')
+            family.add(name=name, member_id=member_id, daily_budget_usd=Decimal(words[-1]))
             return ''
 
     dev = Dev()
@@ -242,6 +244,36 @@ def test_a_commit_that_is_on_dev_already_changes_nothing(
 
     assert 'already, the newest next. Nothing was changed.' in capsys.readouterr().out
     assert not dev.did('build') + dev.did(' up ')
+
+
+def test_changed_settings_are_taken_in_although_the_commit_is_on_dev_already(
+    repo: Repo, dev: StandInDocker, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deploy_dev.main([], docker=dev)
+    before = on_dev(dev)
+    settings = marcel_test.settings_file(home)
+    settings.write_text('ANTHROPIC_API_KEY=its-own\n')
+    # Docker writes the time to the billionth of a second, and in UTC.
+    dev.containers['marcel-test']['Created'] = '2026-12-24T12:00:00.123456789Z'
+    os.utime(settings, (1798113601, 1798113601))  # 2026-12-24T12:00:01Z
+    dev.asked.clear()
+
+    assert deploy_dev.main([], docker=dev) == 0
+
+    assert len(dev.did(' up ')) == 1
+    assert on_dev(dev) == before
+    assert not dev.did('build --build-arg')
+    assert settings.read_text() == 'ANTHROPIC_API_KEY=its-own\n'
+    assert f'{settings} was changed since the test Marcel started, so it is started again.' in capsys.readouterr().out
+
+
+def test_without_a_settings_file_what_runs_already_is_left_alone(repo: Repo, dev: StandInDocker, home: Path) -> None:
+    deploy_dev.main([], docker=dev)
+    marcel_test.settings_file(home).unlink()
+    dev.asked.clear()
+
+    assert deploy_dev.main([], docker=dev) == 0
+    assert not dev.did(' up ')
 
 
 def test_a_ticket_that_changed_no_code_needs_no_new_image(

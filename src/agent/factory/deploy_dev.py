@@ -9,7 +9,8 @@ is replaced. It succeeds only when the new one is healthy, answers, and the firs
 commit. If not, the version before is put back and the command fails.
 
 When the test Marcel already runs that commit, or nothing in src/agent and src/kit changed since the one it
-runs, it says so and changes nothing. The live Marcel is not looked at, let alone touched.
+runs, it says so and changes nothing, unless its private settings changed since it started: then it is started
+again with them. The live Marcel is not looked at, let alone touched.
 """
 
 import argparse
@@ -60,7 +61,7 @@ def deploy(repo: Path, home: Path, docker: Docker) -> None:
     docker_answers(docker)
     commit = newest_on(repo, BRANCH)
     before = _running(docker)
-    if before and _is_enough(repo, docker, before, commit):
+    if before and not _has_new_settings(home, docker) and _is_enough(repo, docker, before, commit):
         return
     short = commit[:8]
     images = {'marcel-test': f'{AGENT}:{short}', 'made-up-family': f'{FAMILY}:{short}'}
@@ -85,6 +86,19 @@ def _running(docker: Docker) -> Pair | None:
     found = {service: inspect(docker, 'container', name) for service, name in CONTAINERS.items()}
     images = {service: container['Image'] for service, container in found.items() if container}
     return images if len(images) == len(CONTAINERS) else None
+
+
+def _has_new_settings(home: Path, docker: Docker) -> bool:
+    """Whether the private settings changed since the test Marcel started: it reads them only then."""
+    settings = marcel_test.settings_file(home)
+    container = inspect(docker, 'container', 'marcel-test')
+    if not container or not settings.exists():
+        return False
+    changed = datetime.fromtimestamp(settings.stat().st_mtime, UTC)
+    if changed <= datetime.fromisoformat(container['Created']):
+        return False
+    say(f'{settings} was changed since the test Marcel started, so it is started again.')
+    return True
 
 
 def _is_enough(repo: Path, docker: Docker, running: Pair, commit: str) -> bool:
@@ -134,7 +148,7 @@ def _prepare(home: Path, docker: Docker, images: Pair) -> None:
         say(f'Made {settings} with a made-up model key: the test Marcel gives no real answers until it has its own.')
     marcel_test.make_folders(home)
     with _naming(images) as file:
-        for command in marcel_test.adding_members(home, file):
+        for command in marcel_test.readying_members(home, file):
             docker(command[1:])
 
 
