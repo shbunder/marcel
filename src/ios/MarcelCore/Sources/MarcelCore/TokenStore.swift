@@ -21,7 +21,7 @@ public struct KeychainError: Error, LocalizedError, Equatable {
 
 /// The app token in the Keychain, readable only on this device once it has been unlocked.
 public struct KeychainTokenStore: TokenStore {
-    public static let defaultService = "com.shbunder.marcel.app-token"
+    public static let defaultService = AppEdition.current.keychainService
     public let service: String
     public let account: String
 

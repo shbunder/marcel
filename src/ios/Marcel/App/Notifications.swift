@@ -25,6 +25,15 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         #endif
     }
 
+    /// Marcel Test gets no notifications (MAR-356): it is built without Apple's push service, so it never asks.
+    private static var receives: Bool {
+        #if MARCEL_TEST
+        false
+        #else
+        true
+        #endif
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -43,7 +52,7 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
 
     /// Asks iOS for permission the first time, then for this phone's address. Every launch: the address can change.
     func ask() async {
-        guard push != nil else { return }
+        guard push != nil, Self.receives else { return }
         let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]))
         guard allowed == true else { return }
         if let standIn, let push {

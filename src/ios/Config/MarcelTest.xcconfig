@@ -1,0 +1,19 @@
+// Marcel Test (MAR-356): the same app from the same code, beside the family's Marcel on one iPhone. Every name here is
+// its own, so it shares nothing with the family's app: not the app, the widget or the share extension, not the App Group,
+// the Keychain or the link the widget opens the app with. The family's names are the project's own (MARCEL_* in
+// Marcel.xcodeproj); this file is given to xcodebuild with -xcconfig, which wins over them.
+// scripts/test_editions.py checks that the two share nothing. See src/ios/README.md, "Marcel Test".
+
+MARCEL_BUNDLE_ID = com.shbunder.marceltest
+MARCEL_APP_GROUP = group.com.shbunder.marceltest
+MARCEL_KEYCHAIN_SERVICE = com.shbunder.marceltest.app-token
+MARCEL_URL_SCHEME = marcel-test
+MARCEL_DISPLAY_NAME = Marcel Test
+MARCEL_SHARE_NAME = Ask Marcel Test
+MARCEL_ICON = TestIcon
+// No notifications in Marcel Test: its entitlements leave Apple's push service out.
+MARCEL_APP_ENTITLEMENTS = Marcel/MarcelTest.entitlements
+// The family's icon stays out of it; what only Marcel Test may show (files with TestOnly in their name) is in it.
+MARCEL_EXCLUDED_FILES = AppIcon*
+// What only Marcel Test may show is also behind `#if MARCEL_TEST`, which the family's app is built without.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) MARCEL_TEST

@@ -732,6 +732,8 @@ repository:
 - The made-up family's mail, calendar and the rest are kept in memory and built around the day the
   service starts. `docker restart marcel-test-family` gives a fresh world around today.
 - It has no nightly backup. Don't make a timer for it.
+- To use it from your iPhone, beside the family's Marcel: `make marcel-test-app` puts the app Marcel Test on it.
+  See [src/ios/README.md, "Marcel Test"](../src/ios/README.md#marcel-test).
 - To begin again with empty conversations, stop it, remove `~/.marcel-test` and start it.
 - Like the live one, it writes as user id 1000, so start it as that user.
 
