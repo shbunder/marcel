@@ -205,6 +205,24 @@ async def test_a_page_that_cannot_be_reached_says_so_and_the_next_one_opens(
     assert re.fullmatch(r'A page of router\.test was not opened: net::ERR_\w+', logged)
 
 
+async def test_after_a_page_that_cannot_be_reached_chromiums_own_page_is_waited_for() -> None:
+    # A page of this test: Chromium itself is at times so quick that nothing shows whether it was waited for (MAR-363).
+    waited: list[tuple[str, float]] = []
+
+    class Unreachable:
+        async def goto(self, address: str, **_: object) -> None:
+            raise Error(f'net::ERR_FAILED at {address}')
+
+        async def wait_for_url(self, url: str, *, timeout: float, **_: object) -> None:
+            waited.append((url, timeout))
+
+    page: Any = Unreachable()
+    with pytest.raises(ToolError, match='This page could not be opened'):
+        await the_browser._go(page, 'http://shop.test/')
+
+    assert waited == [('chrome-error:**', the_browser._ERROR_PAGE_WITHIN)]
+
+
 async def test_a_page_that_never_answers_is_given_up_on(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async with browsing(server, {}) as (site, step):
         await step('open', address='http://shop.test/')
