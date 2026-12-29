@@ -568,6 +568,10 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             told. For reminders ("remind me every Monday at 8 to put the bins out") and checks later
             ("tomorrow morning, see whether my parcel shipped").
 
+            A job that comes back and only watches for something ("tell me when my parcel ships") stays silent
+            each time there is nothing new: no message, and their phone is not told. Say in `instruction` what
+            they want to hear of. A reminder, or a job that asks for something each time, always answers.
+
             A job has your other tools, but it cannot read the phone's calendar or the phone's place, change
             your notes about the person, make or cancel jobs, or ask the person anything. Never promise
             those. When what the person asks for would need one of them, still keep the job for the rest, and

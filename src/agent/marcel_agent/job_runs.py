@@ -24,6 +24,11 @@ A job of the whole family (JOB-6) runs as the owner who added it, in one line wi
 daily limit pays, and what it did goes to their conversation and their phone. When that member is no owner any
 more, the family's first owner takes their place.
 
+A repeating job can ask to hear only of news ("tell me when my parcel ships"). A run of it that finds none ends by
+calling `NOTHING_NEW` instead of answering: no note, no notification, and the job keeps when that was (MAR-373). Code
+decides when it may: never in a job that runs once, nor when a step was refused for want of a yes. A run that failed
+or was stopped at its limit did not call it, so it is told.
+
 Jobs run inside marcel-agent's one process, never beside it: the memory store has one writer.
 """
 
@@ -36,9 +41,16 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pydantic_ai import DeferredToolRequests, DeferredToolResults, RunContext
+from pydantic_ai import DeferredToolRequests, DeferredToolResults, ModelRetry, RunContext, ToolOutput
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.messages import AgentStreamEvent, DataCapabilityPart, ModelMessage, ModelRequest, ModelSource
+from pydantic_ai.messages import (
+    AgentStreamEvent,
+    DataCapabilityPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ModelSource,
+)
 from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 from pydantic_ai_harness.deny_unanswered import DenyUnanswered
@@ -77,6 +89,21 @@ _PROMPT = (
     'anything, and you cannot change your notes about them. What you answer is added to your conversation with '
     'them, and their phone is told. Answer in a few lines, as a message to them.'
 )
+NOTHING_NEW = 'nothing_new'
+"""The tool with which a run of a repeating job ends without telling the member anything (MAR-373)."""
+
+_MAY_BE_QUIET = (
+    f'\n\nThis job comes back by itself. When it only asks to hear of news, of a change or of something that has '
+    f'happened, and you looked and there is none, call {NOTHING_NEW} instead of answering: then they are not '
+    'disturbed. When it is a reminder, when it asks for something each time, or when you could not look, always answer.'
+)
+_QUIET_DESCRIPTION = (
+    'End this run without telling the person anything, because what the job watches for has not happened. '
+    'Call it on its own, as your last step.'
+)
+_QUIET_ALONE = f'Call {NOTHING_NEW} on its own, once your other steps are done.'
+_QUIET_REFUSED = 'A step was refused for want of their yes. Tell them which, and what you found.'
+
 _PRESSING = (NEEDS_YOU, JOB_FAILED, JOB_UNSURE, JOB_DONE)
 """What one notification for several jobs says: the first of these that any of them needs."""
 
@@ -151,6 +178,18 @@ class _Refusal(DenyUnanswered[MemberDeps]):
         return result
 
 
+@dataclass(frozen=True)
+class _Quiet:
+    """What a run did that had nothing new to tell: of which job, and when (MAR-373)."""
+
+    job: Job
+    at: datetime
+
+
+type _Did = tuple[Said, str] | _Quiet
+"""What a run did: its answer and what the phone is to be told, or nothing new."""
+
+
 def job_note_in(message: ModelMessage) -> JobNotePart | None:
     """The job's note a stored message carries, if it is one."""
     return next((part for part in message.parts if isinstance(part, JobNotePart)), None)
@@ -173,8 +212,8 @@ class JobRuns:
     _phone_told: set[str] = field(default_factory=set, init=False)
     """Runs the phone was told of, until the job file says so too: while it cannot be written, they are not
     told again every round (MAR-73)."""
-    _unwritten: dict[tuple[str, str], tuple[Said, str]] = field(default_factory=dict, init=False)
-    """By member and run: what the run answered and what the phone is to be told, until the job file says so.
+    _unwritten: dict[tuple[str, str], _Did] = field(default_factory=dict, init=False)
+    """By member and run: what the run did, until the job file says so.
     While it cannot be written, each round tries again, and the job is not run again (MAR-74)."""
 
     async def run_due(self) -> None:
@@ -268,9 +307,12 @@ class JobRuns:
         if run is not None:
             self._finish(member.id, run, await self._run(member, job))
 
-    def _finish(self, member_id: str, run: str, did: tuple[Said, str]) -> None:
-        text, body = did
+    def _finish(self, member_id: str, run: str, did: _Did) -> None:
         try:
+            if isinstance(did, _Quiet):
+                self.jobs.finish_quietly(member_id, run, did.job, did.at)
+                return
+            text, body = did
             self.jobs.finish(member_id, run, text.en, phone=body, dutch=text.nl if text.nl != text.en else None)
         except Exception:
             self._unwritten[member_id, run] = did
@@ -292,18 +334,30 @@ class JobRuns:
         self.jobs.phone_told(member.id, list(waits))
         self._phone_told.difference_update(waits)
 
-    async def _run(self, member: Member, job: Job) -> tuple[Said, str]:
+    async def _run(self, member: Member, job: Job) -> _Did:
         """What the job answered, in both languages where Marcel adds words of its own, and what the member's phone
-        is told."""
+        is told. Or that it had nothing new to tell, which only a repeating job can say."""
         refusal = _Refusal(message=_REFUSED, question_message=_UNANSWERED)
+
+        def nothing_new(ctx: RunContext[MemberDeps]) -> _Quiet:
+            if refusal.refused:
+                raise ModelRetry(_QUIET_REFUSED)
+            if _steps_in_the_last(ctx.messages) > 1:
+                raise ModelRetry(_QUIET_ALONE)
+            return _Quiet(job, self.jobs.now())
+
+        prompt = _PROMPT.format(instruction=job.instruction, due=_said(job.at), now=_said(self.jobs.now()))
+        repeats = job.repeat != 'once'
         try:
             async with asyncio.timeout(self.max_seconds):
                 result = await self.agent.run(
-                    _PROMPT.format(instruction=job.instruction, due=_said(job.at), now=_said(self.jobs.now())),
+                    f'{prompt}{_MAY_BE_QUIET}' if repeats else prompt,
                     model=self.model,
                     deps=MemberDeps.of(member, unattended=True),
                     # Always an answer: a run nobody watches never ends waiting for the member.
-                    output_type=str,
+                    output_type=[str, ToolOutput(nothing_new, name=NOTHING_NEW, description=_QUIET_DESCRIPTION)]
+                    if repeats
+                    else str,
                     usage_limits=UsageLimits(request_limit=None),
                     # Nobody is there to approve a step that asks first: it is refused, not left waiting (JOB-1).
                     capabilities=[refusal],
@@ -313,6 +367,8 @@ class JobRuns:
         except Exception:
             _log.exception('A job could not be done')
             return _FAILED.format(instruction=job.instruction), JOB_FAILED
+        if isinstance(result.output, _Quiet):
+            return result.output
         if stopped_at(result.new_messages()) is not None:
             # It says how far it came (MAR-226). The steps it did were done, so the phone is not told that nothing was.
             _log.warning('A job was stopped at its limit')
@@ -369,6 +425,12 @@ class JobRuns:
         whole = await self.conversations.of(member_id).load(member_id, scope=member_id)  # pragma: no mutate
         messages = [] if whole is None else whole.messages
         return {note.run for message in messages if (note := job_note_in(message)) is not None}
+
+
+def _steps_in_the_last(messages: list[ModelMessage]) -> int:
+    """How many tools the model called in its last answer."""
+    last = next(message for message in reversed(messages) if isinstance(message, ModelResponse))
+    return len(last.tool_calls)
 
 
 async def owes_an_answer(conversations: MemberConversations, member_id: str) -> bool:

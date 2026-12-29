@@ -5,7 +5,8 @@ member's own folder, members/<id>/jobs.json, so it survives a restart. A job run
 week or every weekday (Monday to Friday, MAR-213), at a time on the clock where the family lives, so it
 keeps its hour when summer time starts or ends. A job missed while the server was down is due once when
 it is back, then keeps its time. The same file keeps what each started job did until it is in the
-member's conversation (JOB-2), and what the member's phone is still to be told of it (MAR-73). Running a
+member's conversation (JOB-2), and what the member's phone is still to be told of it (MAR-73). A repeating
+job that ran and had nothing new to tell leaves only when that was, with the job itself (MAR-373). Running a
 job, and deciding when it is too late to run, is `job_runs.py`'s work; this module keeps the list.
 
 A job can also be the whole family's (JOB-6). Those are in one file at the top of the data folder,
@@ -69,6 +70,8 @@ class Job:
     repeat: Repeat
     by: str = ''
     """The owner who added it, when it is the family's (JOB-6). Empty: a member's own."""
+    quiet: datetime | None = None
+    """When it last ran and had nothing new to tell, on the same clock (MAR-373). None: it never did."""
 
     def said(self, language: Language = ENGLISH) -> str:
         """When it runs, in plain words."""
@@ -77,7 +80,7 @@ class Job:
 
     def listed(self) -> str:
         """The job as list_jobs gives it."""
-        return f'{self.id}{self._for()}: {self.said()}{self._next("next on")}. {self.instruction}'
+        return f'{self.id}{self._for()}: {self.said()}{self._next("next on")}.{self._quiet()} {self.instruction}'
 
     def promised(self) -> str:
         """What the member is told when the job is kept."""
@@ -96,6 +99,11 @@ class Job:
 
     def _for(self) -> str:
         return ', for the family' if self.by else ''
+
+    def _quiet(self) -> str:
+        return (
+            '' if self.quiet is None else f' Last had nothing new on {day(self.quiet, ENGLISH)} at {self.quiet:%H:%M}.'
+        )
 
     def _next(self, lead: str, language: Language = ENGLISH) -> str:
         return '' if self.repeat == 'once' else f', {lead} {day(self.at, language)}'
@@ -204,6 +212,7 @@ class Jobs:
                     at=datetime.strptime(job['at'], _MINUTE),
                     repeat=_REPEATS[job['repeat']],
                     by=job.get('by', ''),
+                    quiet=datetime.strptime(job['quiet'], _MINUTE) if 'quiet' in job else None,
                 )
                 for job in read['jobs']
             ]
@@ -319,6 +328,16 @@ class Jobs:
         self._keep(member_id, jobs, outcomes, waits)
 
     @_one_at_a_time
+    def finish_quietly(self, member_id: str, run: str, job: Job, at: datetime) -> None:
+        """The run had nothing new to tell (MAR-373): nothing is left to be told of it, and the job keeps `at`, when
+        that was. For a job of the family these are two files, and its own is written first: done again after a stop
+        between the two, it changes nothing."""
+        if job.by:
+            self._keep(FAMILY, _quiet_at(self._read(FAMILY)[0], job, at), [], {})
+        jobs, outcomes, phone = self._read(member_id)
+        self._keep(member_id, _quiet_at(jobs, job, at), [told for told in outcomes if told.id != run], phone)
+
+    @_one_at_a_time
     def forget(self, member_id: str, runs: list[str]) -> None:
         """Once in the conversation. What the phone is to be told of them stays until `phone_told`."""
         jobs, outcomes, phone = self._read(member_id)
@@ -342,11 +361,23 @@ class Jobs:
 
 
 def _record(job: Job) -> dict[str, str]:
-    record = {**asdict(job), 'at': f'{job.at:{_MINUTE}}'}
-    if not job.by:
+    record = {
+        'id': job.id,
+        'instruction': job.instruction,
+        'at': f'{job.at:{_MINUTE}}',
+        'repeat': job.repeat,
+    }
+    if job.by:
         # Only a job of the family says who added it.
-        del record['by']
+        record['by'] = job.by
+    if job.quiet is not None:
+        record['quiet'] = f'{job.quiet:{_MINUTE}}'
     return record
+
+
+def _quiet_at(jobs: list[Job], quiet: Job, at: datetime) -> list[Job]:
+    """These jobs, with when this one had nothing new. One that was cancelled meanwhile stays cancelled."""
+    return [replace(job, quiet=at) if job.id == quiet.id else job for job in jobs]
 
 
 def _next_time(job: Job, now: datetime) -> datetime:

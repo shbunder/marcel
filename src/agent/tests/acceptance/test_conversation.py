@@ -3,12 +3,18 @@
 Coding agents may not edit this folder (a hook blocks it). Change it only on the owner's say-so.
 """
 
+from collections.abc import AsyncIterator
+
 import httpx2
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
 from marcel_agent.connections import KitService
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import PushAddress
 from tests.support.app_driver import AppDriver, start_marcel
+
+ANN = {'Authorization': 'Bearer ann-app-token'}
 
 
 def test_a_family_member_gets_an_answer(marcel: AppDriver) -> None:
@@ -178,3 +184,25 @@ def test_the_owner_hears_once_when_a_connections_background_task_keeps_failing_a
         }
         assert 'the bank did not answer' in told['ann']
         assert 'bank_fetch' not in told['ben']
+
+
+def test_a_job_that_watches_for_something_is_silent_until_there_is_news(marcel: AppDriver) -> None:
+    ends: list[str | DeltaToolCalls] = [{0: DeltaToolCall(name='nothing_new', json_args='{}')}, 'It has shipped.']
+
+    async def looks(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        yield ends.pop(0)
+
+    phone = {'address': 'a1' * 32, 'sandbox': True}
+    marcel.client.put('/push', json=phone, headers=ANN)
+    marcel.jobs.add('ann', 'Tell Ann when her parcel ships.', marcel.jobs.now(), 'daily')
+
+    with marcel.agent.override(model=FunctionModel(stream_function=looks)):
+        marcel.run_due_jobs()
+        silent = (list(marcel.pushed), marcel.client.get('/conversation', headers=ANN).json()['messages'])
+        marcel.clock.passes(days=1)
+        marcel.run_due_jobs()
+
+    assert silent == ([], [])
+    assert len(marcel.pushed) == 1
+    [note] = marcel.client.get('/conversation', headers=ANN).json()['messages']
+    assert note['content']['text'] == 'It has shipped.'
