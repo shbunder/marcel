@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.evals.long_talks import Talk, filler, label, planted_dates, talks_on
+from marcel_agent.summaries import SUMMARY_INSTRUCTIONS, SUMMARY_PROMPT, UPDATE_INSTRUCTION
+from tests.evals.long_talks import BOOBY, Talk, filler, label, planted_dates, talks_on
 from tests.evals.summary_stress import false_facts_in_summaries, keeps, main, wrong_years
 
 LAST_OF_THE_YEAR = date(2026, 12, 31)
@@ -34,6 +35,29 @@ def test_a_planted_weekday_is_the_one_the_calendar_gives_that_date(day: date) ->
         for planted in talk.dates:
             for ahead in range(1, 7):
                 assert f'{planted + timedelta(days=ahead):%A} {label(planted)}' not in said
+
+
+def test_what_a_summary_is_asked_names_nothing_from_the_talks() -> None:
+    """The owner's rule: the prompt is general, so a talk that goes well shows more than that the prompt knew it."""
+    asked = '\n'.join([SUMMARY_INSTRUCTIONS, SUMMARY_PROMPT, UPDATE_INSTRUCTION]).lower()
+    talks = talks_on(date(2026, 12, 28))
+    planted = {word for talk in talks for item in talk.items for word in (*item.must, *item.keeps)}
+    planted |= {word for talk in talks for word in (*talk.mail.must, *talk.mail.keeps, *talk.mail.sender.split())}
+    about = [
+        'Ilse',
+        'Lucas',
+        'Nutella',
+        'Vandermeulen',
+        'birthday',
+        'party',
+        'allergic',
+        'dinner',
+        'invoice',
+        'deadline',
+        'files',
+    ]
+    about += ['flight', 'trip', 'boiler', 'hotel', 'booking', 'check-in', 'door', 'card']
+    assert [word for word in sorted({*planted, *about, *BOOBY}) if word.lower() in asked] == []
 
 
 def test_the_promise_of_each_talk_names_its_weekday() -> None:
