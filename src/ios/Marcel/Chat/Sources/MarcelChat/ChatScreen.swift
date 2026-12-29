@@ -35,7 +35,7 @@ public struct ChatScreen: View {
     }
 
     @State private var place: Place?
-    /// How tall the status bar is: the blur band carries on behind it.
+    /// How tall the status bar is: the plain ground behind the avatar carries on behind it.
     @State private var statusBar: CGFloat = 0
     /// Whether the side chats sheet is up, and the side chat open in it, if one is.
     @State private var showsSides = false
@@ -79,8 +79,8 @@ public struct ChatScreen: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord,
                                  needsYou: connections?.needsYou ?? 0) { place = .yourMarcel }
-                    // Under the avatar, over the messages: they blur as they scroll up behind it.
-                    .background(alignment: .top) { BlurBand(statusBar: statusBar) }
+                    // Under the avatar, over the messages: they fade out as they scroll up behind it.
+                    .onPlainGround(statusBar: statusBar)
                     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { avatarEnd = $0 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -167,8 +167,8 @@ public struct ChatScreen: View {
 }
 
 /// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
-/// here. It is the one button: it opens "Your Marcel" (PROFILE-1), and a small mark on it says so (MAR-210). The blur band
-/// behind it is see-through, not a backdrop.
+/// here. It is the one button: it opens "Your Marcel" (PROFILE-1), and a small mark on it says so (MAR-210). It stands on
+/// the screen's plain ground (ADR-025), with no glow and no blur.
 struct ChatAvatarButton: View {
     var name: String
     var avatar: AvatarState
@@ -265,9 +265,5 @@ struct StatusWord: View {
     var body: some View {
         PixelText(text, role: .smallLabel)
             .foregroundStyle(Neutral.quiet(scheme).color)
-            // A plate in the screen's own background, so the word reads over a line of text the blur band does not
-            // soften at its foot (MAR-108). With nothing behind it the plate cannot be seen.
-            .padding(.horizontal, PixelMetrics.steps(1))
-            .background(Neutral.background(scheme).color)
     }
 }
