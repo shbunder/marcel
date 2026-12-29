@@ -97,6 +97,10 @@ def test_a_part_without_a_name_and_parts_within_a_part_are_shown_too() -> None:
     assert of(kind, within + b'--b--\r\n').shown() is None
 
 
+def test_a_single_value_has_no_name() -> None:
+    assert of('application/json', b'12').fields() == [('', '12')]
+
+
 def test_what_is_not_whole_cannot_be_shown() -> None:
     assert Sending('POST', HERE, '', b'a', whole=False).shown() is None
 

@@ -416,7 +416,7 @@ class Gate:
     async def _answered(self, site: _Line, way: _Way, request: h11.Request, body: bytes) -> h11.Response:
         """How a site begins its answer to this."""
         try:
-            await site.says(request, h11.Data(data=body), h11.EndOfMessage())
+            await site.says(request, h11.Data(data=body))
             while isinstance(answer := await site.hears(), h11.InformationalResponse):
                 pass
         except (OSError, h11.RemoteProtocolError):
@@ -509,7 +509,6 @@ async def _refuse(line: _Line, status: int, text: str, why: str = 'refused') -> 
     await line.says(
         h11.Response(status_code=status, headers=[*headers, ('Connection', 'close')]),
         h11.Data(data=body),
-        h11.EndOfMessage(),
     )
 
 

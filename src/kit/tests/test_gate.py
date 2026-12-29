@@ -8,8 +8,10 @@ import dataclasses
 import datetime
 import hashlib
 import io
+import json
 import logging
 import re
+import socket
 import ssl
 import tempfile
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -459,8 +461,20 @@ async def test_what_was_sent_in_pieces_goes_whole_after_a_yes() -> None:
         gate.orders.yes(held)
         await gate.send(pieces)
 
-    assert held.body == b'abcde'
+    assert (held.body, held.kind) == (b'abcde', '')
     assert gate.site.heard[0].endswith(b'Content-Length: 5\r\n\r\nabcde')
+
+
+async def test_a_large_sending_goes_after_a_yes() -> None:
+    large = b'\x01' * 60_000
+    async with standing() as gate:
+        await gate.send(post('http://shop.test/in', large))
+        [held], _ = await gate.orders.held()
+        gate.orders.yes(held)
+        await gate.orders.held()
+        await gate.send(post('http://shop.test/in', large))
+
+    assert gate.site.heard[0].endswith(large)
 
 
 async def test_a_yes_can_be_taken_back_and_a_new_one_begins_unused() -> None:
@@ -548,8 +562,11 @@ async def test_a_gate_that_says_nothing_is_not_waited_for(tmp_path: Path, monkey
         writer.close()
 
     async with await asyncio.start_unix_server(silent, tmp_path / 'a'):
+        begins = asyncio.create_task(Orders.to(str(tmp_path / 'a')))
+        # It gives up by itself: `wait` ends nothing.
+        assert (await asyncio.wait({begins}, timeout=5))[0] == {begins}
         with pytest.raises(TimeoutError):
-            await asyncio.wait_for(Orders.to(str(tmp_path / 'a')), 5)
+            await begins
         await asyncio.wait_for(left.wait(), 5)
 
 
@@ -756,6 +773,25 @@ async def test_the_gate_stands_at_the_address_it_is_given_alone() -> None:
     async with standing() as gate:
         with pytest.raises(ConnectionRefusedError):
             await asyncio.open_connection('127.0.0.2', gate.orders.port)
+
+
+async def test_a_service_that_breaks_off_is_said_in_the_log_and_its_door_closes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with standing() as gate:
+        service = socket.socket(socket.AF_UNIX)
+        await asyncio.to_thread(service.connect, gate.socket)
+        port = json.loads(await asyncio.to_thread(service.recv, 1000))['port']
+        service.sendall(b'{}\n')
+        await asyncio.sleep(0.2)
+        with caplog.at_level(logging.DEBUG, logger='marcel_kit.gate'):
+            # It never read the answer, so for the gate this is no ordinary end.
+            service.close()
+            await asyncio.sleep(0.2)
+        with pytest.raises(ConnectionRefusedError):
+            await asyncio.open_connection('127.0.0.1', port)
+
+    assert [line.message for line in caplog.records] == ['A connection ended early: ConnectionResetError']
 
 
 async def test_the_log_names_hosts_and_kinds_of_endings_and_nothing_that_was_said(

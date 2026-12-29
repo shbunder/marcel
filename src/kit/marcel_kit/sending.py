@@ -108,7 +108,7 @@ class Sending:
         try:
             return list(_flat('', json.loads(text)))
         except (ValueError, RecursionError):
-            return [('', text)] if text else []
+            return [('', text)]
 
     def shown(self) -> str | None:
         """What stands in it, for a person. None when it cannot be shown."""
@@ -122,8 +122,11 @@ class Sending:
 
     def is_for_the_site_of(self, page: str) -> bool:
         """Whether it stays with the site of the page at this address: its host without www, or one under it."""
-        own = (urlsplit(page).hostname or '').removeprefix('www.')
-        return bool(own) and (self.host == own or self.host.endswith(f'.{own}'))
+        host = urlsplit(page).hostname
+        if host is None:
+            return False
+        own = host.removeprefix('www.')
+        return self.host == own or self.host.endswith(f'.{own}')
 
     def may_order(self) -> bool:
         """Whether its address or content names an amount of money or a choice of payment."""

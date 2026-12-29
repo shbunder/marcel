@@ -37,14 +37,13 @@ class Orders:
         """What was held back since this was last asked, and whether the last yes was used. The yes, if any, stays."""
         self._give({})
         held: list[Sending] = []
-        used = False
         # More than one answer is due when an earlier step was broken off before it was read.
-        while self._due:
+        while True:
             answer = _told(await self._reader.readline())
             self._due -= 1
             held += [Sending.heard(sending) for sending in answer['held']]
-            used = answer['used']
-        return held, used
+            if not self._due:
+                return held, answer['used']
 
     def yes(self, sending: Sending) -> None:
         """Let this go, once."""
