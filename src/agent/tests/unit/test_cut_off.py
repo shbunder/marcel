@@ -57,6 +57,14 @@ def loaded(marcel: AppDriver, query: str = '') -> dict[str, Any]:
     return response.json()
 
 
+def older_pages(marcel: AppDriver) -> list[dict[str, Any]]:
+    """Every page before the newest, each as short as a page can be."""
+    pages = [loaded(marcel, '?limit=1')]
+    while (before := pages[-1]['older']) is not None:
+        pages.append(loaded(marcel, f'?limit=1&before={before}'))
+    return pages[1:]
+
+
 def lines(marcel: AppDriver) -> list[str]:
     return [message['content']['text'] for message in loaded(marcel)['messages'] if message['role'] == 'activity']
 
@@ -221,16 +229,18 @@ def test_an_older_page_does_not_count_as_shown(marcel: AppDriver, settings: Sett
         assert told(restarted) == [CUT_OFF]
 
 
-def test_the_phone_is_told_only_after_an_open_app_had_its_time(marcel: AppDriver, settings: Settings) -> None:
+def test_the_phone_is_told_only_after_an_open_app_had_its_time(
+    marcel: AppDriver, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     marcel.say_and_lose_the_connection('ann', 'Book the plumber', marcel_finishes=False)
 
+    # The time is counted on the server's clock from its start, which real time moves on too. Half of it is
+    # left after the first wait: far more than a busy machine takes for the rest of the test (MAR-301).
+    monkeypatch.setattr(app_driver, 'CUT_OFF_SHOWN_WITHIN', 3600)
     with start_marcel(settings) as restarted:
         phone(restarted)
         portal = restarted.client.portal
         assert portal is not None
-        # The time is counted on the server's clock from its start, which real time moves on too. Half of it is
-        # left after the first wait: far more than a busy machine takes for the rest of the test (MAR-301).
-        restarted.server.state.cut_off.shown_within = 3600
         looking = portal.start_task_soon(restarted.server.state.cut_off.look)
         try:
             restarted.say('ben', 'Hello')
@@ -285,6 +295,9 @@ def test_a_yes_that_was_cut_off_is_told_at_once_and_added_once_no_question_is_op
         assert (card['id'], card['answer']) == (question, 'not_known')
 
         restarted.say('ann', 'Never mind')
+        # Also on an older page that ends with the question: nothing there is still being carried out.
+        [older] = [page for page in older_pages(restarted) if page['questions']]
+        assert [(card['id'], card['answer']) for card in older['questions']] == [(question, 'not_known')]
         restarted.look_at_the_cut_offs()
         assert (lines(restarted), stored(restarted), told(restarted)) == ([line], [line], [CUT_OFF])
 

@@ -88,14 +88,14 @@ final class VoiceOverTests: XCTestCase {
     func testTheAvatarIsOneButtonWithTheAssistantsName() {
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil) {})
         XCTAssertEqual(found.map(\.label), ["Juno"])
-        XCTAssertEqual(found.first?.hint, "Opens the menu: your connections, settings and this phone")
+        XCTAssertEqual(found.first?.hint, ChatAvatarButton.hint)
         XCTAssertEqual(found.first?.value, "")
         XCTAssertEqual(found.first?.isButton, true)
         XCTAssertEqual(found.first?.isHeader, true)
     }
 
-    /// A VoiceOver double tap on the avatar opens the sheet.
-    func testADoubleTapOnTheAvatarOpensTheSheet() {
+    /// A VoiceOver double tap on the avatar opens "Your Marcel".
+    func testADoubleTapOnTheAvatarOpensYourMarcel() {
         var opened = 0
         let found = VoiceOverTree.elements(of: ChatAvatarButton(name: "Juno", avatar: .idle, word: nil) { opened += 1 })
         XCTAssertEqual(found.first?.activate(), true)
@@ -151,7 +151,7 @@ final class VoiceOverTests: XCTestCase {
         XCTAssertEqual(create.part, .name)
     }
 
-    /// A member whose saved code the app no longer knows sees the stand-in, and "Look" opens with nothing chosen.
+    /// A member whose saved code the app no longer knows sees the stand-in, and the look opens with nothing chosen.
     func testAnUnknownCodeShowsTheStandInAndNothingChosen() {
         let dragon = Assistant(name: "Juno", avatar: "dragon")
         XCTAssertTrue(dragon.look.isStandIn)
@@ -161,8 +161,9 @@ final class VoiceOverTests: XCTestCase {
         let found = lookStep(model)
         XCTAssertEqual(found.map(\.label), expectedLook())
         XCTAssertTrue(found.filter(\.isSelected).isEmpty, "\(found)")
-        let buttons = VoiceOverTree.elements(of: PartButtons(part: .avatar, model: model, title: "Save") {})
-        XCTAssertEqual(buttons.first { $0.label == "Save" }?.traits.contains(.notEnabled), true, "nothing to save")
+        let buttons = VoiceOverTree.elements(of: PartButtons(model: model, title: "Continue",
+                                                             canSave: model.canSave(.avatar)) {})
+        XCTAssertEqual(buttons.first { $0.label == "Continue" }?.traits.contains(.notEnabled), true, "nothing chosen")
     }
 
     /// MAR-210: when a connection needs the member, the avatar says so, as its orange mark shows it.
@@ -172,7 +173,7 @@ final class VoiceOverTests: XCTestCase {
                                                                     needsYou: count) {})
             XCTAssertEqual(found.map(\.label), ["Juno"])
             XCTAssertEqual(found.first?.value, said)
-            XCTAssertEqual(found.first?.hint, "Opens the menu: your connections, settings and this phone")
+            XCTAssertEqual(found.first?.hint, ChatAvatarButton.hint)
         }
     }
 }

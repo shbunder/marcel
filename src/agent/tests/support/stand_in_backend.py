@@ -75,7 +75,7 @@ from marcel_agent.push import Outcome, PushAddress
 from marcel_agent.summaries import writes_its_own
 from tests.evals.made_up_family import NAME as MADE_UP_FAMILY
 from tests.evals.made_up_family import made_up_family
-from tests.support.app_driver import MAIN_MODEL, ScriptedModel
+from tests.support.app_driver import MAIN_MODEL, SIDE_CHAT_MODEL, ScriptedModel
 from tests.support.own_folder import own_folder
 
 HOST = '127.0.0.1'
@@ -268,10 +268,10 @@ def start(
     settings = Settings(
         data_dir=folder,
         backup_dir=folder / 'backups',
-        # Each model named here, so that none named in the shell is used. Side chats, which the app does not have,
-        # get the model library's own stand-in: it costs nothing, but it uses every tool, so it says nothing useful.
+        # Each model named here, so that none named in the shell is used. Side chats are given the scripted model below,
+        # not this name: the library's stand-in for a model calls every tool, which says nothing useful.
         model=MODEL,
-        side_chat_model='test',
+        side_chat_model=MODEL,
         job_model='test',
         fallback_model='none',
         public_url=address,
@@ -280,10 +280,11 @@ def start(
     services = (
         () if connection is None else (KitService(connection, service=MADE_UP_FAMILY, proofs=Proofs.in_folder(folder)),)
     )
-    backend = assemble(settings, services=services)
+    model = HeldBack(folder)
+    side_chat = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
+    backend = assemble(settings, services=services, side_chat_model=side_chat)
     if backend.push is not None:
         backend.push.sender = Recorded(folder)
-    model = HeldBack(folder)
     backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
 

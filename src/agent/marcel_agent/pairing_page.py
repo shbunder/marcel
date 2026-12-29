@@ -33,7 +33,7 @@ h1 { font-size: 1.5rem; line-height: 1.3; }
 _GET_THE_APP = '<p>{}</p>\n'
 
 
-def page(get_the_app: str = '') -> str:
+def page(get_the_app: str) -> str:
     """The page, with the owner's one line on how to get the app (MARCEL_GET_THE_APP), escaped. Empty: no line."""
     line = _GET_THE_APP.format(html.escape(get_the_app.strip())) if get_the_app.strip() else ''
     return _TEMPLATE.replace('<!--GET_THE_APP-->\n', line)

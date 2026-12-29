@@ -716,6 +716,48 @@ async def test_nobody_waits_longer_than_a_moment(monkeypatch: pytest.MonkeyPatch
         assert (await gate.send(get('http://shop.test/'))).endswith(b'shop.test could not be reached.')
 
 
+class ToSite:
+    """The gate's way to a site, watched: whether it was closed. `breaks`: the site hangs up on what is sent."""
+
+    def __init__(self, answers: asyncio.StreamReader, *, breaks: bool) -> None:
+        self.answers, self.breaks, self.closed = answers, breaks, False
+
+    def write(self, _: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        self.answers.feed_data(b'HTTP/1.1 200 OK\r\n\r\nbye')
+        self.answers.feed_eof()
+        if self.breaks:
+            raise ConnectionResetError
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize(('breaks', 'says'), [(False, b'bye'), (True, b'shop.test could not be reached.')])
+async def test_the_way_to_a_site_is_closed_when_it_said_everything_also_when_it_hung_up(
+    breaks: bool, says: bytes
+) -> None:
+    ways: list[ToSite] = []
+
+    async def dial(*_: object) -> Any:
+        ways.append(ToSite(asyncio.StreamReader(), breaks=breaks))
+        return ways[0].answers, ways[0]
+
+    async with standing(connect=dial) as gate:
+        assert says in await gate.send(get('http://shop.test/'))
+
+    assert [way.closed for way in ways] == [True]
+
+
+async def test_the_gate_stands_at_the_address_it_is_given_alone() -> None:
+    """Not on every network of the computer."""
+    async with standing() as gate:
+        with pytest.raises(ConnectionRefusedError):
+            await asyncio.open_connection('127.0.0.2', gate.orders.port)
+
+
 async def test_the_log_names_hosts_and_kinds_of_endings_and_nothing_that_was_said(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

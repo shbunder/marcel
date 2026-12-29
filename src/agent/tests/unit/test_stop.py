@@ -7,9 +7,22 @@ Marcel wrote so far is kept, marked as stopped, and the model is asked for nothi
 import time
 from collections.abc import AsyncIterator
 
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolReturnPart
+import pytest
+from pydantic_ai import Conversation
+from pydantic_ai.conversation_store import ConversationConflict, InMemoryConversationStore
+from pydantic_ai.exceptions import RunCancelled
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 
+from marcel_agent.at_the_limit import NOT_FINISHED
+from marcel_agent.stopped import keep_what_was_written
 from tests.support.app_driver import AppDriver, events_in, reply_text, turn_body
 
 ANN = {'Authorization': 'Bearer ann-app-token'}
@@ -71,6 +84,7 @@ def test_a_stopped_reply_is_not_announced_on_the_phone(marcel: AppDriver) -> Non
     marcel.say_and_lose_the_connection('ann', 'Plan my week', marcel_finishes=False)
 
     marcel.client.post('/agent/stop', headers=ANN)
+    assert not marcel.server.state.turns.running('ann')
     marcel.wait_for_the_reply('ann')
 
     assert marcel.pushed == []
@@ -118,8 +132,12 @@ def test_the_connection_that_asked_hears_the_reply_end_as_stopped(marcel: AppDri
         while 'TEXT_MESSAGE_CONTENT' not in heard:
             heard += next(pieces)
         assert marcel.client.post('/agent/stop', headers=ANN).status_code == 204
+        still_running = marcel.server.state.turns.running('ann')
+        # One that was not stopped still has to end, or this would wait for it for ever.
+        marcel.let_marcel_finish()
         heard += ''.join(pieces)
 
+    assert not still_running
     assert reply_text(heard) == 'Heard 1. '
     assert events_in(heard)[-1]['outcome'] == {'type': 'cancelled'}
 
@@ -168,3 +186,65 @@ def test_marcel_asks_with_a_card_after_a_stopped_reply(marcel: AppDriver) -> Non
 
     assert reply_text(answered.text) == 'Sent.'
     assert marcel.outbox == ['a']
+
+
+class _WatchedStore(InMemoryConversationStore):
+    """Keeps what each load gave."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.given: list[Conversation | None] = []
+
+    async def load(
+        self, conversation_id: str, *, limit: int | None = None, scope: str | None = None
+    ) -> Conversation | None:
+        self.given.append(await super().load(conversation_id, limit=limit, scope=scope))
+        return self.given[-1]
+
+
+@pytest.mark.anyio
+async def test_what_a_stopped_turn_wrote_is_never_added_to_a_conversation_of_somebody_else() -> None:
+    store = _WatchedStore()
+    bens = Conversation(conversation_id='ann', messages=[ModelRequest.user_text_prompt('Of Ben')])
+    await store.save(bens, scope='ben')
+
+    with pytest.raises(ConversationConflict):
+        await keep_what_was_written(store, 'ann', RunCancelled('stopped'))
+
+    # Not even read.
+    assert store.given == [None]
+
+
+def _stopped_during_a_step() -> RunCancelled:
+    """A turn stopped while its one step ran: the step has no result."""
+    asked = ModelRequest(parts=[UserPromptPart('Look it up')], run_id='r')
+    called = ModelResponse(parts=[ToolCallPart('look_up', {}, tool_call_id='c')], run_id='r')
+    return RunCancelled('stopped', messages=[asked, called], run_id='r')
+
+
+@pytest.mark.anyio
+async def test_a_step_under_way_when_the_member_stops_is_kept_as_it_was() -> None:
+    store = InMemoryConversationStore()
+    stopped = _stopped_during_a_step()
+
+    # The member stopped it: the library closes the step itself, as interrupted, when the conversation goes on.
+    assert await keep_what_was_written(store, 'ann', stopped) == []
+
+    kept = await store.load('ann', scope='ann')
+    assert kept is not None
+    assert kept.messages == stopped.all_messages()
+
+
+@pytest.mark.anyio
+async def test_a_step_under_way_when_the_time_ran_out_is_kept_as_broken_off_in_its_own_run() -> None:
+    store = InMemoryConversationStore()
+    stopped = _stopped_during_a_step()
+
+    [hung] = await keep_what_was_written(store, 'ann', stopped, hung=True)
+
+    kept = await store.load('ann', scope='ann')
+    assert kept is not None
+    *_, broken = kept.messages
+    assert isinstance(broken, ModelRequest)
+    assert (hung.tool_call_id, broken.run_id) == ('c', 'r')
+    assert [part.content for part in broken.parts if isinstance(part, ToolReturnPart)] == [NOT_FINISHED]

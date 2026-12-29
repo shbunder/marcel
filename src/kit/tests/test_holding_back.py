@@ -174,7 +174,11 @@ async def test_a_form_that_is_led_on_to_another_site_after_a_yes_is_held_there(s
     assert after['held'] == ['POST other.test/in: not sent, because one yes is for one sending']
 
 
-async def test_changed_content_is_asked_about_again_and_after_a_second_time_not_any_more(server: str) -> None:
+async def test_changed_content_is_asked_about_again_and_after_a_second_time_not_any_more(
+    server: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Once it came there is nothing more to wait for.
+    monkeypatch.setattr(the_browser, '_SENT_WITHIN', 600)
     pages = {
         '/': """<div role="button" tabindex="0" onclick="window.times = (window.times || 0) + 1;
         fetch('/subscribe', {method: 'POST', body: 'time ' + times})">Keep me posted</div>"""
@@ -539,7 +543,8 @@ COLLECT = '<label><input type="radio" name="pay" value="collection" checked> Pay
         # Where the text of the page does not say it, but a field, a frame or what is sent does.
         ('<input aria-label="Total" value="89 euro">', ''),
         ('<iframe src="/total"></iframe>', ''),
-        ('<p aria-hidden="true">Total: € 89,00</p>', ''),
+        # In the outline of the page these are two things.
+        ('<p>€<a href="#">89</a></p>', ''),
         ('', '<input type="hidden" name="paymentMethod" value="3">'),
     ],
 )

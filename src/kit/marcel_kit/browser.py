@@ -773,6 +773,10 @@ def _same_place(held: Sequence[Sending], question: _Question) -> bool:
     return any(sending.where == question.sending.where for sending in held)
 
 
+ICON = Path(__file__).with_name('browser.png')
+"""The connector's icon."""
+
+
 def browser(browsers: Browsers | None = None, *, for_: str = 'adults') -> Connector:
     """The connector, for `serve`. `for_`: who may have it. `browsers`: left out, as the family's settings say."""
     open_now = browsers or Browsers()
@@ -780,7 +784,7 @@ def browser(browsers: Browsers | None = None, *, for_: str = 'adults') -> Connec
         'browser',
         'A browser for public web pages, without signing in',
         for_=for_,
-        png=Path(__file__).with_name('browser.png'),
+        png=ICON,
         icon='globe',
         helper=Helper(tool='browse', description=WHAT_FOR, how=HOW, ends='browser_close'),
     )

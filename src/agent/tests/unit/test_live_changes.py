@@ -23,7 +23,7 @@ import httpx2
 import pytest
 
 from marcel_agent.live import Live
-from tests.support.app_driver import FAMILY, PATIENCE, AppDriver, family_file, start_marcel
+from tests.support.app_driver import FAMILY, PATIENCE, AppDriver, family_file, nothing_else_moves, start_marcel
 from tests.support.held_port import address_of, hold_a_port
 
 ANN_TOKEN = 'ann-app-token'
@@ -260,12 +260,14 @@ def test_a_stop_signal_closes_the_connections_once_the_running_turns_are_kept() 
 
         with live.closed_at_the_stop_signal(after=after):
             signal.raise_signal(signal.SIGTERM)
-            await asyncio.wait_for(waiting.wait(), WAIT_SECONDS)
+            await nothing_else_moves()
+            assert waiting.is_set(), 'the signal set nothing off'
             assert handled == [signal.SIGTERM]
             assert not live._closing.is_set(), 'closed while a turn was still running'
 
             turns_kept.set()
-            await asyncio.wait_for(live._closing.wait(), WAIT_SECONDS)
+            await nothing_else_moves()
+            assert live._closing.is_set(), 'left open once the turns were kept'
             signal.raise_signal(signal.SIGTERM)
             await asyncio.sleep(0)
         assert handled == [signal.SIGTERM, signal.SIGTERM]
