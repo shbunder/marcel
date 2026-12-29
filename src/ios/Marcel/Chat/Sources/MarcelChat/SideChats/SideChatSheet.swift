@@ -16,9 +16,10 @@ struct SideChatSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: PixelMetrics.steps(2)) {
                 Button(action: back) {
+                    // At the left edge of its tap area, as the bin is at the right edge of its own.
                     Image(systemName: "chevron.backward")
                         .font(.title3.weight(.semibold))
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -34,15 +35,16 @@ struct SideChatSheet: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.title3)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete side chat")
             }
             .foregroundStyle(Neutral.text(scheme).color)
-            .padding(.horizontal, PixelMetrics.steps(2))
-            .padding(.top, PixelMetrics.steps(2))
+            // Inside the sheet's rounded corners, the same at both ends (the owner, question 62).
+            .padding(.horizontal, SheetHeader.inset)
+            .padding(.top, SheetHeader.top)
 
             ConversationView(model: model, typing: $typing, attaches: false, answers: SideAnswers(state: { sides.sendState(of: $0, in: chat) }, send: { row in
                 Task { await sides.sendAnswer(row, from: chat) }

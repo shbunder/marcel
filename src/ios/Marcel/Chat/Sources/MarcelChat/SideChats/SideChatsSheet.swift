@@ -1,4 +1,5 @@
 import MarcelCore
+import PixelKit
 import SwiftUI
 
 /// The side chats, as a sheet over the conversation (ADR-025, ADR-027): the list first, and a side chat opened from it on
@@ -36,4 +37,14 @@ struct SideChatsSheet: View {
             if onTheList { Task { await sides.reload() } }
         }
     }
+}
+
+/// Where the header of the list and of a side chat stands in the sheet: what is at the left and what is at the right
+/// as far from their edge, and as far from the top, so both sit inside the sheet's rounded corners, on one line (the
+/// owner, question 62).
+enum SheetHeader {
+    /// From the left and the right edge of the sheet to the title or button glyph at either end.
+    static let inset: CGFloat = PixelMetrics.steps(10)
+    /// From the top of the sheet to the row the header stands on.
+    static let top: CGFloat = PixelMetrics.steps(8)
 }

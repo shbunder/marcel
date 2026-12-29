@@ -136,10 +136,56 @@ final class SideSheetTests: XCTestCase {
     }
 }
 
+extension SideSheetTests {
+    /// The header of the list and of a side chat: what stands at the left and what stands at the right are as far from
+    /// their edge, inside the sheet's rounded corners, and on one line (the owner, question 62).
+    private func assertHeaderFitsTheCorners(left: String, right: String, file: StaticString = #filePath,
+                                            line: UInt = #line) throws {
+        let elements = VoiceOverTree.elements(in: window)
+        let leading = try XCTUnwrap(elements.first { $0.label == left }, "\(elements)").object.accessibilityFrame
+        let trailing = try XCTUnwrap(elements.first { $0.label == right }, "\(elements)").object.accessibilityFrame
+        let width = window.bounds.width
+        XCTAssertEqual(leading.minX, width - trailing.maxX, accuracy: 0.5, "not as far from both edges", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(leading.minX, SheetHeader.inset - 0.5, "inside the rounded corner", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(leading.minY, SheetHeader.top - 0.5, "under the rounded corner", file: file, line: line)
+        XCTAssertEqual(leading.midY, trailing.midY, accuracy: 0.5, "not on one line", file: file, line: line)
+    }
+
+    private func showSheet(_ open: SideChat? = nil, size: DynamicTypeSize = .large) async {
+        let sides = SideChatsModel(client: NoSideChats()) { _ in
+            ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
+        }
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        window.rootViewController = UIHostingController(
+            rootView: SheetHost(sides: sides, start: open.map { [$0] } ?? []).dynamicTypeSize(size))
+        window.makeKeyAndVisible()
+        await settle()
+    }
+
+    func testTheListsTitleAndCloseStandAlikeInTheCorners() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            await showSheet(size: size)
+            try assertHeaderFitsTheCorners(left: "Side chats", right: "Back to the conversation")
+        }
+    }
+
+    func testASideChatsBackAndBinStandAlikeInTheCorners() async throws {
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            await showSheet(SideChat(id: "a", title: "Plan the week"), size: size)
+            try assertHeaderFitsTheCorners(left: "Back to side chats", right: "Delete side chat")
+        }
+    }
+}
+
 /// The side chats sheet's content with a place of its own, as the sheet holds it.
 private struct SheetHost: View {
     var sides: SideChatsModel
-    @State private var path: [SideChat] = []
+    @State private var path: [SideChat]
+
+    init(sides: SideChatsModel, start: [SideChat] = []) {
+        self.sides = sides
+        _path = State(initialValue: start)
+    }
 
     var body: some View {
         SideChatsSheet(sides: sides, path: $path) {}

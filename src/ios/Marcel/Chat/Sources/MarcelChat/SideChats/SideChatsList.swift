@@ -21,17 +21,20 @@ struct SideChatsList: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button(action: close) {
+                    // The cross at the right edge of its tap area, as far in as the title is on the left.
                     Image(systemName: "xmark")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Neutral.text(scheme).color)
-                        .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget)
+                        .frame(minWidth: PixelMetrics.minTapTarget, minHeight: PixelMetrics.minTapTarget,
+                               alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back to the conversation")
             }
-            .padding(.horizontal, PixelMetrics.steps(3))
-            .padding(.top, PixelMetrics.steps(2))
+            // Inside the sheet's rounded corners, the same at both ends (the owner, question 62).
+            .padding(.horizontal, SheetHeader.inset)
+            .padding(.top, SheetHeader.top)
             Button {
                 Task { if let chat = await sides.start() { open(chat) } }
             } label: {
