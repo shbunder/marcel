@@ -749,9 +749,13 @@ class _Questions:
     services: Sequence[KitService]
     sent_before: SentBefore
 
-    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool, newest: bool) -> list[Card]:
-        """The cards of the questions among these stored messages. On an older page nothing is still open: the member
-        said something after it."""
+    def on_an_older_page(self, member: Member, entries: Sequence[ConversationEntry]) -> list[Card]:
+        """The cards of the questions on a page that is not the newest. Nothing there is still open, or being carried
+        out: the member said something after it."""
+        return [{**card, 'answer': card.get('answer') or 'no'} for card in self.among(member, entries)]
+
+    def among(self, member: Member, entries: Sequence[ConversationEntry], *, running: bool = False) -> list[Card]:
+        """The cards of the questions among these stored messages. `running`: a turn runs now."""
 
         def said_yes(question: str) -> bool:
             try:
@@ -760,14 +764,13 @@ class _Questions:
                 # Shown as open; a yes is refused there all the same.
                 return False
 
-        cards = asked_in(
+        return asked_in(
             [entry.message for entry in entries],
             card_of=lambda call, after_outside: asked_card(self.services, call, after_outside),
             said_yes=said_yes,
             not_known=says_not_known,
             running=running,
         )
-        return cards if newest else [{**card, 'answer': card.get('answer') or 'no'} for card in cards]
 
 
 @dataclass(frozen=True)
@@ -822,7 +825,7 @@ async def _newest_so_far(
     )
     so_far = history.for_the_app(entries, running=running)
     so_far = history.with_waiting_jobs(so_far, waiting, entries)
-    asked = pages.questions.among(member, entries, running=running, newest=True)
+    asked = pages.questions.among(member, entries, running=running)
     # Read again on every load, so the app shows a change made by the owner or on another phone.
     return {
         **so_far,
@@ -840,7 +843,7 @@ async def _earlier_so_far(
     page, older = await conversations_page(
         conversations.of(member.id), member.id, scope=member.id, limit=limit, before=before
     )
-    asked = questions.among(member, page, running=False, newest=False)
+    asked = questions.on_an_older_page(member, page)
     return {**history.for_the_app(page), 'older': older, 'assistant': _assistant(member), 'questions': asked}
 
 

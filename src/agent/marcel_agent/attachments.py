@@ -76,7 +76,7 @@ UNREADABLE = Said(
     'Deze foto of dit bestand kon niet gelezen worden, dus het is niet verstuurd. Probeer het opnieuw.',
 )
 
-_NAME = re.compile(r'[0-9a-f]{32}\.(?:' + '|'.join(KINDS.values()) + ')')
+_NAME = re.compile(r'[0-9a-f]{32}\.(' + '|'.join(KINDS.values()) + ')')
 
 
 class RefusedError(Exception):
@@ -188,12 +188,13 @@ def keep(folder: Path, attachments: Sequence[Attachment]) -> None:
 def kept(folder: Path, name: str) -> tuple[Path, str] | None:
     """The file of the member's inbox with this name and its media type, or None when there is none. Only a name this
     module gives is looked for, so no other file in the folder can be reached by it."""
-    if not _NAME.fullmatch(name):
+    named = _NAME.fullmatch(name)
+    if named is None:
         return None
     path = folder / INBOX / name
     if not path.is_file() or path.is_symlink():
         return None
-    return path, _MEDIA_TYPES[name.rsplit('.', 1)[1]]
+    return path, _MEDIA_TYPES[named.group(1)]
 
 
 def shown_by_address(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -206,9 +207,9 @@ def _by_address(part: dict[str, Any]) -> dict[str, Any]:
     source = part.get('source')
     if not isinstance(source, dict) or source.get('type') != 'data':
         return part
-    ending = KINDS.get(source.get('mimeType', ''))
-    if ending is None:
+    mime_type = source.get('mimeType')
+    if mime_type not in KINDS:
         return part
     data = base64.b64decode(source['value'])
-    address = UrlSource(value=ADDRESS + name_of(data, ending), mime_type=source['mimeType'])
+    address = UrlSource(value=ADDRESS + name_of(data, KINDS[mime_type]), mime_type=mime_type)
     return {**part, 'source': address.model_dump(by_alias=True)}

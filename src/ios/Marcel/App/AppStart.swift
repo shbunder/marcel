@@ -12,7 +12,13 @@ struct AppStart {
     var connections: (PairedBackend) -> any ConnectionsClient
     /// Changes the member's own assistant at the backend this phone is paired with.
     var assistant: (PairedBackend) -> any AssistantClient
+    /// The side chats list for the backend this phone is paired with (ADR-017, ADR-025).
+    var sideChats: (PairedBackend) -> any SideChatsClient = { _ in MemorySideChats() }
+    /// The conversation of one side chat, for the backend this phone is paired with.
+    var sideTransport: (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() }
     var unsent: any UnsentStore
+    /// The unsent messages of each side chat, kept on the phone (ADR-025).
+    var sideUnsent: any SideUnsentStores = MemorySideUnsentStores()
     /// Tells the backend this phone was paired with that it disconnected (MAR-261).
     var disconnecting: (PairedBackend) -> any DisconnectTelling = { BackendDisconnect(address: $0.address) }
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
@@ -44,7 +50,10 @@ struct AppStart {
             },
             connections: { pairing.connections(for: $0) },
             assistant: { pairing.assistant(for: $0) },
+            sideChats: { pairing.sideChats(for: $0) },
+            sideTransport: { backend, id in pairing.transport(for: backend, phone: ThePhone()).sideChat(id) },
             unsent: UserDefaultsUnsentStore(),
+            sideUnsent: UserDefaultsSideUnsentStores(),
             push: { pairing.push(for: $0) })
     }
 
@@ -125,6 +134,7 @@ extension AppStart {
             transport: { _ in CannedTransport(history: history) },
             connections: { _ in DemoConnections() },
             assistant: { _ in DemoAssistant() },
+            sideChats: { _ in MemorySideChats() },
             unsent: MemoryUnsentStore(),
             disconnecting: { _ in NobodyToTell() },
             locks: false,

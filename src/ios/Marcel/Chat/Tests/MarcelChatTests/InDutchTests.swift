@@ -145,6 +145,24 @@ final class InDutchTests: LargeTextTests {
         assertDutch(texts.filter { $0 != "Marcel" && $0 != "Juno" }, "the pages of Your Marcel")
     }
 
+    // MARK: Side chats (SIDE-1b)
+
+    func testTheSideChatsAreDutch() async {
+        let sides = SideChatsModel(client: SideSheetTests.NoSideChats()) { _ in
+            ChatModel(transport: CannedTransport(thinking: .zero, between: .zero), unsent: MemoryUnsentStore())
+        }
+        var texts = ChatSection.allCases.map(\.title)
+        texts += read(SideChatsList(sides: sides, open: { _ in }))
+        for state: SideChatsModel.NoteSend? in [nil, .sending, .sent, .failed("De verbinding brak af.")] {
+            texts += read(SendToConversationLine(state: state) {})
+        }
+        for title in [nil, "Vakantie"] {
+            texts += read(SideNoteRow(text: "Je vlucht gaat om negen uur.", reference: SideChatReference(id: "s1", title: title)) {})
+        }
+        assertDutch(texts, "the side chats")
+        XCTAssertTrue(texts.contains("Zijgesprekken"), "\(texts)")
+    }
+
     // MARK: The connection screens
 
     private func connections(_ list: [Connection]) async -> ConnectionsModel {

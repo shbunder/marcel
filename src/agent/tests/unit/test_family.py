@@ -726,6 +726,7 @@ def test_which_phone_sends_a_token_is_known(tmp_path: Path) -> None:
         [{'token_sha256': 'x'}],
         [{'id': 'one', 'token_sha256': 'x'}],
         [{'id': 1, 'token_sha256': 'x'}],
+        [{'id': '-1', 'token_sha256': 'x'}],
         [{'id': '1', 'token_sha256': 'x', 'paired': 'yesterday'}],
         ['x'],
     ],

@@ -99,22 +99,6 @@
         }
       }
     },
-    "%@ · since %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$@ · since %2$@"
-          }
-        },
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · sinds %@"
-          }
-        }
-      }
-    },
     "%@, yes": {
       "localizations": {
         "nl": {
@@ -281,6 +265,16 @@
         }
       }
     },
+    "Back to side chats": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terug naar zijgesprekken"
+          }
+        }
+      }
+    },
     "Back to the conversation": {
       "localizations": {
         "nl": {
@@ -297,6 +291,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gedrag"
+          }
+        }
+      }
+    },
+    "Brings back %@ as it was": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet %@ terug zoals het was"
+          }
+        }
+      }
+    },
+    "Brings back the side chat as it was": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zet het zijgesprek terug zoals het was"
           }
         }
       }
@@ -421,12 +435,32 @@
         }
       }
     },
+    "Conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gesprek"
+          }
+        }
+      }
+    },
     "Copy": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Kopiëren"
+          }
+        }
+      }
+    },
+    "Delete side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zijgesprek verwijderen"
           }
         }
       }
@@ -520,6 +554,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Vriendelijk, met wat meer woorden."
+          }
+        }
+      }
+    },
+    "From your side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit je zijgesprek"
+          }
+        }
+      }
+    },
+    "From your side chat · %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uit je zijgesprek · %@"
           }
         }
       }
@@ -684,16 +738,6 @@
         }
       }
     },
-    "Look, name and tone": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uiterlijk, naam en toon"
-          }
-        }
-      }
-    },
     "Message %@…": {
       "localizations": {
         "nl": {
@@ -774,6 +818,16 @@
         }
       }
     },
+    "New side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nieuw zijgesprek"
+          }
+        }
+      }
+    },
     "Night and stories": {
       "localizations": {
         "nl": {
@@ -816,6 +870,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nog geen verbindingen. Wie Marcel thuis beheert, voegt ze toe."
+          }
+        }
+      }
+    },
+    "No side chats yet. Start one, and it stays here until you delete it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen zijgesprekken. Begin er een, dan blijft het hier tot je het verwijdert."
           }
         }
       }
@@ -956,6 +1020,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Opent Jouw Marcel: uiterlijk en naam, gedrag, verbindingen en deze telefoon"
+          }
+        }
+      }
+    },
+    "Opens the side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opent het zijgesprek"
           }
         }
       }
@@ -1116,6 +1190,36 @@
         }
       }
     },
+    "Send this to the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stuur dit naar het gesprek"
+          }
+        }
+      }
+    },
+    "Sending…": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezig met versturen…"
+          }
+        }
+      }
+    },
+    "Sent to the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Naar het gesprek gestuurd"
+          }
+        }
+      }
+    },
     "Set up %@": {
       "localizations": {
         "nl": {
@@ -1146,16 +1250,6 @@
         }
       }
     },
-    "Settings": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Instellingen"
-          }
-        }
-      }
-    },
     "Share": {
       "localizations": {
         "nl": {
@@ -1182,6 +1276,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Toont de reden"
+          }
+        }
+      }
+    },
+    "Side chat deleted": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zijgesprek verwijderd"
+          }
+        }
+      }
+    },
+    "Side chats": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zijgesprekken"
           }
         }
       }
@@ -1262,6 +1376,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Begin te praten"
+          }
+        }
+      }
+    },
+    "Starts a new side chat and opens it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Begint een nieuw zijgesprek en opent het"
           }
         }
       }
@@ -1538,6 +1662,16 @@
         }
       }
     },
+    "Undo": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ongedaan maken"
+          }
+        }
+      }
+    },
     "Until you sign in again, %@ cannot use %@. Nothing was lost.": {
       "localizations": {
         "en": {
@@ -1720,16 +1854,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Je geeft dit één keer, voor iedereen. Het blijft veilig bewaard bij de Marcel van je gezin thuis. De AI ziet het nooit."
-          }
-        }
-      }
-    },
-    "You need a new link to connect again": {
-      "localizations": {
-        "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Je hebt een nieuwe link nodig om opnieuw te verbinden"
           }
         }
       }

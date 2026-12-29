@@ -25,7 +25,7 @@ Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
 scripts/strings.py    checks that every text the app shows has Dutch ("Languages")
-scripts/journeys.py   the twenty-one fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/journeys.py   the twenty-three fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -45,7 +45,7 @@ Run them from the repo root.
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The twenty-one fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios journeys` | The twenty-three fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios strings` | Fails for any text the app shows without Dutch (see "Languages") |
 | `make -C src/ios test-dutch` | The tests that read the screens in Dutch, as on a phone set to Dutch |
 | `make -C src/ios check` | `app`, `strings`, `test-scripts`, `test`, then `test-dutch` |
@@ -110,6 +110,17 @@ So the standard command does not replace the workaround yet, because of the Keyc
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
 
 ## The screens
+
+**The bar and side chats (BAR-1, SIDE-1b).** Under the message box, two icons: Conversation, and Side chats. The one
+you are in has a pill behind it. Side chats opens the list of your side chats as a sheet over the conversation, which
+stays as it was underneath; the avatar stays in view above the sheet, and "Back to the conversation" (or a drag down)
+closes it. "New side chat" starts one; a side chat opens in the same sheet, with its own back button to the list and a
+bin. The bin deletes it at once with "Undo" for 5 seconds; only then is the backend asked. "Send this to the
+conversation" under an answer puts it in the conversation once, as "From your side chat · <title>", which opens that side
+chat when tapped, and nothing once it is deleted. Pulling up past the end of the conversation opens the list too, unless
+a reply or older messages are still coming in. A downward drag, or a tap on a message's text, puts the keyboard away, and
+the bar comes back; the bar is gone while the keyboard is up. A link or a button still does what it does. Each side chat
+keeps its own unsent messages on the phone; disconnecting forgets them all.
 
 **Welcome.** The first start shows "Scan the code", "Paste" and "Type the link". The first opens the camera. "Paste" is
 the system's paste button (MAR-209): one tap pairs at once with what is copied, without iOS asking "Allow Paste?" first,
@@ -508,7 +519,7 @@ looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-Av
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: twenty-one fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: twenty-three fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

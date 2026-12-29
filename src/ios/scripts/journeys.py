@@ -1,10 +1,10 @@
-"""The twenty-one fixed journeys: what a member does most with the app, and what hurts most when broken (APP-TEST-1).
+"""The twenty-three fixed journeys: what a member does most with the app, and what hurts most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all twenty-one
+    python3 src/ios/scripts/journeys.py                  all twenty-three
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -580,6 +580,56 @@ class Tester:
         if hands.says(elements, words) is not None:
             raise Failed(f'"{words}" is on screen and should not be.\n{self.on_screen()}')
 
+    def round_in_the_corners(self, title: str, left: Optional[str] = None, right: Optional[str] = None,
+                             timeout: float = 10.0) -> None:
+        """The sheet in front has its buttons round in its top corners, each sharing the corner's centre (as far from
+        the sheet's top as from its side), and its title in the middle (Apple's concentric rule, design/sheets; the
+        owner, question 66). Looked at again until `timeout`: a sheet coming up is still moving."""
+        deadline = time.monotonic() + timeout
+        while True:
+            problems = self._corner_problems(title, left, right)
+            if not problems or time.monotonic() >= deadline:
+                break
+            self.phone.sleep(0.5)
+        if problems:
+            raise Failed("The sheet's top is not as iOS draws it: " + "; ".join(problems) + f"\n{self.on_screen()}")
+
+    def _corner_problems(self, title: str, left: Optional[str], right: Optional[str]) -> list[str]:
+        tree = self.phone.tree()
+        frame = hands.sheet(tree)
+        if frame is None:
+            return ["there is no sheet"]
+        elements = hands.in_front(hands.flatten(tree))
+        problems = []
+        named = {}
+        # The title by its heading: a side chat's name can be what the member said in it too.
+        named[title] = next((e for e in elements if e.kind == "Heading" and e.called(title)), None)
+        for name in (title, left, right):
+            if name is not None:
+                if name != title:
+                    named[name] = hands.by_name(elements, name)
+                if named[name] is None:
+                    problems.append(f'no "{name}" on the sheet')
+        if problems:
+            return problems
+        middle = frame["x"] + frame["width"] / 2
+        heading = named[title]
+        if abs(heading.left + heading.width / 2 - middle) > 1:
+            problems.append(f'"{title}" is not in the middle')
+        for name, side in ((left, "left"), (right, "right")):
+            if name is None:
+                continue
+            button = named[name]
+            if abs(button.width - button.height) > 1:
+                problems.append(f'"{name}" is not round: {button.width:g} by {button.height:g}')
+            from_side = button.left - frame["x"] if side == "left" else frame["x"] + frame["width"] - button.left - button.width
+            from_top = button.top - frame["y"]
+            if abs(from_side - from_top) > 1:
+                problems.append(f'"{name}" is {from_top:g} from the top and {from_side:g} from the {side}')
+            if abs(button.top + button.height / 2 - (heading.top + heading.height / 2)) > 1:
+                problems.append(f'"{name}" is not on the line of "{title}"')
+        return problems
+
     def gone(self, words: str, timeout: float = 10.0) -> None:
         """Waits until the words are no longer on screen."""
         there = self.look_for(lambda elements: None if hands.says(elements, words) else NOTHING, timeout)
@@ -620,6 +670,22 @@ class Tester:
             self.phone.axe("swipe", "--start-x", "201", "--start-y", "300", "--end-x", "201", "--end-y", "700")
         raise Failed(f'"{words}" did not come into sight after scrolling up {tries} times.\n{self.on_screen()}')
 
+    def pull_up_past_the_end(self) -> None:
+        """Pulls the conversation up past its end, with a finger, and lets go (BAR-1): the side chats open, unless
+        something is still arriving. Starts above the keyboard, which may be up after typing."""
+        self.phone.axe("swipe", "--start-x", "201", "--start-y", "430", "--end-x", "201", "--end-y", "100",
+                       "--duration", "0.6")
+
+    def text_size(self, size: str) -> None:
+        """Sets the phone's text size, as Settings does: "large" is iOS's own; "accessibility-extra-extra-extra-large"
+        the largest there is."""
+        self.phone.simctl("ui", self.phone.udid, "content_size", size)
+
+    def drag_down(self) -> None:
+        """Drags the conversation down with a finger, from above the keyboard, as a member does to put it away (BAR-1)."""
+        self.phone.axe("swipe", "--start-x", "201", "--start-y", "300", "--end-x", "201", "--end-y", "600",
+                       "--duration", "0.4")
+
     def on_screen(self) -> str:
         try:
             return "On screen:\n" + hands.describe(*self.phone.screen())
@@ -641,7 +707,8 @@ class Tester:
         """Flicks up, animated by momentum, until the words rest at the same place twice, half a second apart. Gives
         that place: the end of the conversation."""
         for _ in range(tries):
-            self.phone.axe("swipe", "--start-x", "201", "--start-y", "750", "--end-x", "201", "--end-y", "120",
+            # From above the message box and the bar under it (ADR-025), so the flick moves the list.
+            self.phone.axe("swipe", "--start-x", "201", "--start-y", "690", "--end-x", "201", "--end-y", "60",
                            "--duration", "0.12", "--delta", "10")
             self.phone.sleep(FLICK_SETTLES)
             first = self.rest_y(words)
@@ -762,7 +829,7 @@ DUCK = "A yellow duck with an orange bill and a bow"
 GIRAFFE_IN_DUTCH = "Een goudgele giraf met kastanjebruine vlekken en een strik"
 
 
-# --- The twenty-one journeys ----------------------------------------------------------------------------------------
+# --- The twenty-three journeys ----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -906,6 +973,166 @@ def comes_back(t: Tester) -> None:
     t.tap_the_icon()
     t.see("The bins go out tonight.")
     t.see("Not sent yet")
+
+
+def side_chats(t: Tester) -> None:
+    # iOS would ask, at a side chat's first answer, whether Marcel may know where the phone is or read the calendar. This
+    # journey is not about that: the member has said no before. Said before the app starts, as iOS closes it otherwise.
+    t.location_is(allowed=False)
+    t.phone.simctl("privacy", t.phone.udid, "revoke", "calendar", hands.BUNDLE_ID)
+    t.paired()
+    # The bar under the message box: Side chats is the list, and a new side chat opens as a sheet over the conversation.
+    t.tap("Side chats")
+    t.see("No side chats yet")
+    # Its top as iOS draws a sheet's: the close button round in the corner, sharing the corner's centre, and the title
+    # in the middle (design/sheets). A side chat's back and bin the same.
+    t.round_in_the_corners("Side chats", right="Back to the conversation")
+    t.tap("New side chat")
+    t.round_in_the_corners("New side chat", left="Back to side chats", right="Delete side chat")
+    t.send("Side note")
+    # The answer may ask the phone for its location and calendar; iOS asks the member first, and the member says no.
+    for _ in range(3):
+        if t.look_for(lambda elements: hands.by_name(elements, "Don’t Allow"), 5.0) is None:
+            break
+        t.tap("Don’t Allow")
+    t.see("Heard 1. Last: Side note")
+    # Back to the list (the side chat's own back button), where the side chat is listed under the words it was started
+    # with.
+    t.tap("Back to side chats")
+    t.see("Side note")
+    # Back to the conversation (the sheet's own button): it has none of what was said in the side chat.
+    t.tap("Back to the conversation")
+    t.see("Message to Marcel")
+    t.gone("Back to the conversation")  # the sheet has slid away, so what is seen now is the conversation alone
+    t.not_see("Side note")
+    t.not_see("Heard 1. Last: Side note")
+    # The side chat, as it was left: its answer is there.
+    t.tap("Side chats")
+    t.tap("Side note")
+    t.see("Heard 1. Last: Side note")
+    # Pulling up past the end of the conversation opens the same list (BAR-1, ADR-025). Not while a reply is arriving:
+    # the pull does nothing then, and the list opens once the reply is in.
+    t.tap("Back to side chats")
+    t.tap("Back to the conversation")
+    t.backend.hold_answers(after=0)
+    t.send("Think about Saturday")
+    t.see("Marcel, answering")
+    t.pull_up_past_the_end()
+    t.not_see("New side chat")
+    t.see("Marcel, answering")
+    t.backend.let_answers_go()
+    t.see("Heard 1. Last: Think about Saturday")
+    t.pull_up_past_the_end()
+    t.see("New side chat")
+    t.see("Side note")
+    # The conversation stayed under the sheet, where it was: not blank, and not moved by the sheet coming and going.
+    t.tap("Back to the conversation")
+    reply_at_rest = t.see("Heard 1. Last: Think about Saturday").y
+    t.tap("Side chats")
+    t.see("New side chat")
+    t.tap("Back to the conversation")
+    back_at = t.see("Heard 1. Last: Think about Saturday").y
+    if abs(back_at - reply_at_rest) > 2:
+        raise Failed(f"The conversation moved under the side chats: its reply rested at {reply_at_rest}, now {back_at}.")
+    # The bar goes while the keyboard is up (ADR-025). A downward drag puts the keyboard away, also on this short
+    # conversation: the bar comes back, and the conversation has not moved.
+    t.tap("Message to Marcel")
+    t.gone("Side chats")
+    t.drag_down()
+    t.see("Side chats")
+    reply_after = t.see("Heard 1. Last: Think about Saturday").y
+    if abs(reply_after - reply_at_rest) > 2:
+        raise Failed(f"The conversation did not stay put: its reply rested at {reply_at_rest}, now {reply_after}.")
+    # A tap on the plain text of a message puts the keyboard away too (BAR-1), and the conversation does not jump.
+    t.tap("Message to Marcel")
+    t.gone("Side chats")
+    t.tap("Heard 1. Last: Think about Saturday")
+    t.see("Side chats")
+    tapped = t.see("Heard 1. Last: Think about Saturday").y
+    if abs(tapped - reply_after) > 2:
+        raise Failed(f"A tap moved the conversation: its reply rested at {reply_after}, now {tapped}.")
+    # At the largest text size the bar, the list and a side chat still work, and the way back is there.
+    t.text_size("accessibility-extra-extra-extra-large")
+    try:
+        t.tap("Side chats")
+        t.see("New side chat")
+        t.round_in_the_corners("Side chats", right="Back to the conversation")
+        t.tap("Side note")
+        t.see("Heard 1. Last: Side note")
+        t.round_in_the_corners("Side note", left="Back to side chats", right="Delete side chat")
+        t.tap("Back to side chats")
+        t.tap("Back to the conversation")
+        t.see("Heard 1. Last: Think about Saturday")
+    finally:
+        t.text_size("large")
+
+
+def side_chat_delete_and_send(t: Tester) -> None:
+    # The same permissions as the side chats journey: the member said no before the app starts.
+    t.location_is(allowed=False)
+    t.phone.simctl("privacy", t.phone.udid, "revoke", "calendar", hands.BUNDLE_ID)
+    t.paired()
+    t.tap("Side chats")
+    t.tap("New side chat")
+    t.send("Plan note")
+    for _ in range(3):
+        if t.look_for(lambda elements: hands.by_name(elements, "Don’t Allow"), 5.0) is None:
+            break
+        t.tap("Don’t Allow")
+    t.see("Heard 1. Last: Plan note")
+    # An answer goes to the conversation: once, under the side chat's title, also when the home server was out of reach
+    # at the first tap and "Try again" sends it.
+    t.out_of_reach()
+    t.tap("Send this to the conversation")
+    t.see("Try again", timeout=OUT_OF_REACH)
+    t.back_in_reach()
+    t.tap("Try again")
+    t.see("Sent to the conversation")
+    t.tap("Back to side chats")
+    t.tap("Back to the conversation")
+    t.see("From your side chat · Plan note")
+    t.see_once_above("From your side chat · Plan note", "Message to Marcel")
+    # A tap on the note opens its side chat, over the conversation.
+    t.tap("From your side chat · Plan note")
+    t.see("Heard 1. Last: Plan note")
+    t.tap("Back to side chats")
+    t.tap("Back to the conversation")
+    # Deleted with the bin, and "Undo" brings it back whole: the same answer is there when it is opened.
+    t.tap("Side chats")
+    t.tap("Plan note")
+    # "Undo" at once: it is offered for 5 seconds, and each look at the screen can take seconds on a busy Mac. That it
+    # leaves the list at once is seen below, when it is deleted for good (and in SideChatsModelTests).
+    t.tap("Delete side chat")
+    t.tap("Undo")
+    t.gone("No side chats yet")
+    t.tap("Plan note")
+    t.see("Heard 1. Last: Plan note")
+    t.tap("Back to side chats")
+    # A note that arrives while the list shows is read once the list goes: VoiceOver reads it, not only the picture
+    # (SIDE-1b). Here it is a job's note, which comes in from the backend while the app is in the background.
+    t.go_home()
+    assert t.backend is not None
+    t.backend.add_note("The bins go out tonight.")
+    t.tap_the_icon()
+    t.see("Plan note")
+    t.tap("Back to the conversation")
+    t.see("The bins go out tonight.")
+    t.tap("Side chats")
+    # Deleted for good: the undo window ends, and the list lets it go. The restart keeps it gone.
+    t.tap("Plan note")
+    t.tap("Delete side chat")
+    # Gone from the list, which is empty now; the note in the conversation under the sheet keeps its title.
+    t.see("No side chats yet")
+    t.gone("Side chat deleted", timeout=20.0)
+    t.restart()
+    t.tap("Side chats")
+    t.see("No side chats yet")
+    # The note stays in the conversation, and opens nothing now.
+    t.tap("Back to the conversation")
+    t.see("From your side chat · Plan note")
+    t.tap("From your side chat · Plan note")
+    t.not_see("Back to side chats")
+    t.see("Message to Marcel")
 
 
 def out_of_reach(t: Tester) -> None:
@@ -1466,6 +1693,32 @@ JOURNEYS = [
         '"Not sent yet" still in the field', comes_back,
     ),
     Journey(
+        "side-chats", "A side chat is started from the bar, answered, and kept apart from the conversation",
+        "Paired, in the conversation",
+        'Tap Side chats, start a new side chat, say "Side note"; go back to the list, then to the conversation, '
+        'then open the side chat again. Then a message is sent and, while it is answered, the conversation is pulled up '
+        'past its end (the list must not open); once answered, pulled up again (the list opens), and back. The message '
+        'box is tapped, then the conversation is dragged down: the keyboard goes and the bar comes back. Last, the same '
+        'at the largest text size',
+        '"Heard 1. Last: Side note" in the side chat; the list holds it, as a sheet with the avatar above it; the '
+        'conversation does not show it; the list opens by the pull once the answer is in, and the conversation is where '
+        'it was after it; the bar goes with the keyboard and comes back by a drag down, the reply does not move; all of '
+        'it works at the largest text size', side_chats,
+    ),
+    Journey(
+        "side-chat-delete-and-send",
+        "A side chat is deleted with Undo, and an answer from it is sent to the conversation once",
+        "Paired, in the conversation",
+        'Tap Side chats, start a side chat, say "Plan note"; out of reach, tap "Send this to the conversation" under '
+        'the answer, back in reach, "Try again"; open the conversation and tap the note. Then open the side chat, delete it with the bin and tap "Undo", open it again; '
+        'back to the list, a job\'s note comes in from the backend while the list shows, then open the conversation; '
+        'delete the side chat again and wait for the undo window to end; restart the app; open the conversation and tap the note',
+        '"From your side chat · Plan note" once above the message box, "Sent to the conversation"; the note opens the side '
+        'chat; after Undo the side '
+        'chat is back with "Heard 1. Last: Plan note"; after the window and a restart it is not in the list; the note '
+        'is still there and tapping it opens nothing', side_chat_delete_and_send,
+    ),
+    Journey(
         "out-of-reach", "A message the home server never got can be sent again", "Paired, in the conversation",
         'The home server goes out of reach; say "Are you there"; it comes back; tap "Try again"',
         '"That didn\'t work. Your message is kept on this phone…" and "Can\'t reach Marcel at home…", which goes away by itself while '
@@ -1676,7 +1929,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty-one when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty-three when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

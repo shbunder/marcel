@@ -347,8 +347,9 @@ class FamilyFile:
         return member
 
     def _check_what_is_left(self, new_id: str, same_person: bool) -> None:
-        # The folder `files.MEMBERS` names; this module is in the same layer as that one and cannot import it.
-        left = (self._path.parent / 'members' / new_id).exists()
+        # The folder `files.MEMBERS` names; this module is in the same layer as that one and cannot import it. Found by
+        # the names on the disk, so the capitals count on a Mac too.
+        left = any(folder.name == 'members' and (folder / new_id).exists() for folder in self._path.parent.iterdir())
         if left and not same_person:
             raise ValueError(
                 f'the conversation and files of an earlier member with the id {new_id!r} are still on the server; '
@@ -479,7 +480,7 @@ def _phones(record: dict[str, Any]) -> tuple[Phone, ...]:
 def _phone_number(value: object) -> int:
     # Digits only: the owner names a phone by its number in the command, and the next one counts on from it.
     if not isinstance(value, str) or not value.isdigit():
-        raise ValueError('a phone is named by its number')
+        raise ValueError
     return int(value)
 
 

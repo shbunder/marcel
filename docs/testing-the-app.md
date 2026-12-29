@@ -122,9 +122,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The twenty-one fixed journeys
+## The twenty-three fixed journeys
 
-Twenty-one journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Twenty-three journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -162,17 +162,17 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-19 of 21 journeys passed.
+21 of 23 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All twenty-one take about fifteen minutes.
+journey failed. All twenty-three take about twenty minutes.
 
 The last one, `in-dutch`, starts the app as on a phone set to Dutch (`-AppleLanguages (nl)`) and walks from pairing
-to a first answer, "Your Marcel", Look and name, This phone, Connections and a message that could not be sent. On each screen it fails on
-any English text from the app's catalogs, and keeps a picture of it in `src/ios/.build/journeys/in-dutch/` for whoever
-reads the Dutch. iOS's own questions and the keyboard stay in the simulator's language, and the stand-in model answers
-in English: neither is the app's text.
+to a first answer, "Your Marcel", Look and name, This phone, Connections and a message that could not be sent. On each
+screen it fails on any English text from the app's catalogs, and keeps a picture of it in
+`src/ios/.build/journeys/in-dutch/` for whoever reads the Dutch. iOS's own questions and the keyboard stay in the
+simulator's language, and the stand-in model answers in English: neither is the app's text.
 
 - **Its own backend for each journey.** Each one starts a new stand-in backend on a free port, in a new empty folder,
   and stops it afterwards. Its log is next to the pictures, in `src/ios/.build/journeys/`. Nothing touches the
@@ -212,7 +212,7 @@ in English: neither is the app's text.
 | 18 | bounce-past-the-end | In the conversation | Say 14 notes; then, at slow, medium and fast speeds, drag the list 300 points past its end and let go, the last three after a scroll up first; the spring back is recorded each time | Each run rests where it rested before the drag, and its last frame is the list at rest again. Every frame of the spring back is kept under `src/ios/.build/journeys/bounce`, with a sheet of them |
 | 19 | read-out-of-reach | In the conversation | Say "The very first note" and 9 more; the home server goes out of reach; close and open the app, scroll up; the note "The bins go out tonight." reaches the conversation; the home server comes back, goes out of reach; close and open the app | The newest messages with "Can't reach Marcel at home…"; the first note and its answer after scrolling up, still in sight once the home server is back; after opening again the new note, once |
 | 20 | asked-first | In the conversation, with a backend whose connection asks first | Say "Mail Ann about Dinner on Friday"; close and open the app; tap Send twice; close and open the app. Mail Bob while no answer gets back to the app, close and open the app. Mail Cas and tap No. Mail Dee with a subject written to trick the question, tap No | "Needs your yes" with the whole mail, also after opening again; "Sent." and "You said yes." with one mail sent; Bob's mail sent once; "All right, I did not send it." with "You said no."; the tricky subject as one quoted value; two mails sent in all |
-| 21 | in-dutch | The app never installed, on a phone set to Dutch | The link copied, then "Plak", "Create your Marcel" (the golden giraffe), say "Hallo van de tester", open "Your Marcel", Look and name, This phone, Connections, then say "Ben je daar" while the home server is out of reach | Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under `src/ios/.build/journeys/in-dutch` |
+| 23 | in-dutch | The app never installed, on a phone set to Dutch | The link copied, then "Plak", "Create your Marcel" (the golden giraffe), say "Hallo van de tester", open "Your Marcel", Look and name, This phone, Connections, then say "Ben je daar" while the home server is out of reach | Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under `src/ios/.build/journeys/in-dutch` |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.

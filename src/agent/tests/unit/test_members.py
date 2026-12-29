@@ -253,6 +253,17 @@ def test_the_lost_phone_alone_is_cut_off_when_it_is_named(data_dir: Path, capsys
     assert 'phone 1 paired, waiting for one more' in capsys.readouterr().out
 
 
+def test_a_member_whose_only_phone_is_cut_off_by_its_number_has_none_left(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(['add', 'Cas'])
+    assert FamilyFile(data_dir / 'family.json').pair(_link_shown(capsys)) is not None
+
+    main(['relink', 'cas', '--phone', '1'])
+
+    assert capsys.readouterr().out.splitlines()[0] == "Cas's phone 1 is cut off; no phone paired."
+
+
 def test_every_phone_of_the_member_is_cut_off_when_none_is_named(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -285,7 +296,8 @@ def test_a_phone_is_named_only_to_cut_it_off(data_dir: Path, capsys: pytest.Capt
     with pytest.raises(SystemExit):
         main([action, 'cas', '--phone', '1', '--web', 'off'])
 
-    assert '--phone names the one phone relink cuts off; it goes with relink only' in capsys.readouterr().err
+    refusal = ' error: --phone names the one phone relink cuts off; it goes with relink only\n'
+    assert capsys.readouterr().err.endswith(refusal)
 
 
 def test_removing_a_member(data_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
