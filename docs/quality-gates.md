@@ -29,8 +29,8 @@ notice needs a test of its own. The setting is `pytest_add_cli_args_test_selecti
 
 `make check-all` also runs every marcel-agent test a second time as a family on another provider
 (`make -C src/agent other-provider`, about two minutes). It still uses the scripted stand-in model, so
-it costs nothing and needs no key, but it goes through the code only those families use: two copies of
-the conversation, and Marcel's own summaries. Tests about Marcel's default settings ignore the model
+it costs nothing and needs no key, but it goes through what differs by provider, such as the models jobs and
+the fallback use when none is named. Tests about Marcel's default settings ignore the model
 named in the shell, so they pass both ways.
 
 ### One test run at a time
