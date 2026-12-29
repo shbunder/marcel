@@ -9,16 +9,18 @@ It is written in Swift 6 and SwiftUI for iOS 18 or later. To build it you only n
 ## What is here
 
 ```
-Marcel.xcodeproj    the app project: the app `Marcel` and the widget extension `MarcelWidgetExtension` inside it
+Marcel.xcodeproj    the app project: the app `Marcel`, and inside it the widget extension `MarcelWidgetExtension` and the
+                    share extension `MarcelShareExtension`
 Marcel/App/         the app itself: start-up, and which screen shows
 Marcel/WidgetExtension/  the home-screen widget's extension: reads the card, hands it to MarcelWidget
+Marcel/ShareExtension/   "Ask Marcel" in the share sheet: leaves what was shared in the App Group for the app
 Marcel/Widget/      what the home-screen widget draws (package MarcelWidget)
 Marcel/Chat/        the conversation, the connection screens, "Create your Marcel" and Settings (package MarcelChat)
 Marcel/Welcome/     the welcome screen and the Face ID lock (package MarcelWelcome)
 MarcelCore/         what the app knows about its backend (package MarcelCore)
 PixelKit/           the design kit: colours, fonts, components (see PixelKit/README.md)
 AvatarKit/          the avatars, drawn and moved by code (see AvatarKit/README.md)
-Config/             the Info.plist additions: the app's (the icon, the `marcel://` link) and the widget's
+Config/             the Info.plist additions: the app's (the icon, the `marcel://` link), the widget's and the share extension's
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
@@ -144,6 +146,17 @@ it under Shortcut. It opens the app and leaves the words in `AskInbox` (MarcelCh
 soon as it shows, after pairing and Face ID too: it closes whatever sheet or screen was open and puts them in the
 message box, keyboard up, after anything already typed there. Nothing is sent by itself: the member sees what Siri heard
 and taps send.
+
+**"Ask Marcel" in the share sheet (MAR-233).** A share extension, `MarcelShareExtension` (`Marcel/ShareExtension`), for
+words, a web link, and photos or PDFs, from Safari, Photos, Files or any app that shares them. The share
+sheet shows it in its row of apps with the app's icon and name, "Marcel"; its own name is "Ask Marcel". It shows nothing of its
+own: it leaves what was shared in the `ShareTray` (MarcelCore), a folder in the App Group `group.com.shbunder.marcel`,
+one file a share and nothing else, and opens the app with `marcel://share`. The app takes the tray when the conversation
+shows and whenever it comes to the front while it does, so a share made before pairing waits on the phone until then.
+Words and links go in the message box, one a line, after anything already typed; photos (as JPEG) and PDFs wait above
+the field with their cross, as the plus's do, and one the backend would refuse says why there. Nothing is sent by
+itself. When iOS does not let it open the app, it says so: what was shared is in the message box the next time Marcel
+opens. In the simulator: open a page in Safari, Page Menu, Share, Marcel; or a photo in Photos, Share, Marcel.
 
 **The member's avatar is everywhere:** the conversation, the sheet, the lock, and the cover in the app switcher. Its two
 colours are the app's colours. `.memberAvatar(_:)` in `RootView` sets both, once. Until one is picked, and for an avatar this
