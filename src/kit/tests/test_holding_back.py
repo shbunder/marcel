@@ -208,6 +208,39 @@ async def test_what_was_asked_again_goes_after_the_second_yes(server: str) -> No
     assert site.sent == [('/in', 'who=anna&token=x7')]
 
 
+async def test_what_a_form_would_send_is_read_just_as_the_browser_sends_it(server: str) -> None:
+    """Otherwise every ordinary form would be asked about twice."""
+    pages = {
+        '/': """<base href="/deep/"><form action="old" method="get" enctype="multipart/form-data">
+        <textarea name="note">one\ntwo ~*'()!</textarea><input name="who" value="Zoë & Anna + 😀">
+        <select name="days" multiple><option selected>mon<option selected>tue<option>wed</select>
+        <input type="checkbox" name="no"><input type="checkbox" name="yes" checked><input name="off" disabled>
+        <input type="file" name="photo"><input name="left out"><input value="without a name">
+        <button name="go" value="1" formaction="new?a=b#c" formmethod="POST"
+          formenctype="application/x-www-form-urlencoded">Join</button></form>""",
+        '/deep/new': '<title>Welcome</title>',
+    }
+    async with browsing(server, pages) as (site, step):
+        said = await asked(step, what='button "Join"')
+        after = await step('send', **said)
+
+    assert said['address'] == 'http://shop.test/deep/new?a=b'
+    assert said['sends'] == (
+        "note: one\r\ntwo ~*'()!\nwho: Zoë & Anna + 😀\ndays: mon\ndays: tue\nyes: on\nphoto: \nleft out: \ngo: 1"
+    )
+    assert after['title'] == 'Welcome'
+    assert len(site.sent) == 1
+
+
+async def test_a_form_that_only_closes_a_dialog_is_not_asked_about(server: str) -> None:
+    pages = {'/': '<dialog open><form method="dialog"><button>Close</button></form></dialog><p>Under it</p>'}
+    async with browsing(server, pages) as (_, step):
+        shown = await step('open', address='http://shop.test/')
+        after = await step('click', on=ref(shown, 'button "Close"'))
+
+    assert 'Close' not in after['outline'] and 'Under it' in after['outline']
+
+
 async def test_a_form_in_parts_is_shown_as_the_gate_held_it_and_goes_after_one_yes(server: str) -> None:
     pages = {
         '/': """<form action="/in" method="post" enctype="multipart/form-data"><input name="who" value="Zoë">
