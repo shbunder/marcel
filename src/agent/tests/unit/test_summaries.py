@@ -1288,7 +1288,8 @@ async def test_a_conversation_anthropic_summarised_goes_on_from_that_summary_as_
 ) -> None:
     model = StandIn()
     agent = build_agent(CLAUDE, memory_store=InMemoryMemoryStore(), toolsets=[])
-    await _seeded(conversations, _summarised_by_anthropic())
+    history = _summarised_by_anthropic()
+    await _seeded(conversations, history)
 
     for text in ['the new message', 'and one more']:
         await _turn(conversations, agent, model, text, window=1_000_000)
@@ -1302,6 +1303,9 @@ async def test_a_conversation_anthropic_summarised_goes_on_from_that_summary_as_
         assert _texts(sent).index(ANTHROPICS) < _texts(sent).index('answer 7 ') < _texts(sent).index('message 8 ')
         assert _reasoning(sent) == []
     assert 'the new message' in _texts(model.answered[1])
+    # It keeps the time Anthropic wrote it.
+    [taken_up] = [message for message in model.answered[0] if isinstance(message.parts[0], CompactionPart)]
+    assert taken_up.timestamp == history[15].timestamp
     shown = for_the_app(await conversations.of('ann').load_entries('ann', scope='ann') or [])['messages']
     said = [str(message['content']).split(' words')[0] for message in shown if message['role'] == 'user']
     assert said == [f'message {number}' for number in range(10)] + ['the new message', 'and one more']
