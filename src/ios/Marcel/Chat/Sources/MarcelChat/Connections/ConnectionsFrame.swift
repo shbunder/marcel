@@ -128,7 +128,7 @@ struct BackButton: View {
                 .background(ConnectionColors.surface(scheme).color, in: Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Back")
+        .accessibilityLabel(String(localized: "Back", bundle: .module))
     }
 }
 
@@ -296,7 +296,7 @@ struct WhatItDoes: View {
     var body: some View {
         if !tools.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                GroupLabel(text: "What it does")
+                GroupLabel(text: String(localized: "What it does", bundle: .module))
                 RowCard(items: tools.enumerated().map { Item(id: $0.offset, tool: $0.element) }) { item in
                     PairRow(alignment: .firstTextBaseline) {
                         Text(item.tool.summary)

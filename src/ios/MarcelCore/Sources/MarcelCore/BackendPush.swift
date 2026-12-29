@@ -21,6 +21,7 @@ public struct BackendPush: Sendable {
         do { token = try tokens.appToken() } catch { throw Refused.outOfReach }
         guard let token else { throw Refused.signedOut }
         var request = URLRequest(url: address.appending(path: "push"))
+        request.sayLanguage()
         request.httpMethod = "PUT"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

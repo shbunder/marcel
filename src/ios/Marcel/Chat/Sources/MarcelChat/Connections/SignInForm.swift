@@ -55,23 +55,28 @@ public final class SignInForm {
     /// The owner sets up a connection with family fields; only the owner is shown them.
     private var isFamily: Bool { !family.isEmpty }
 
-    public var title: String { isFamily ? "Set up \(connection.name)" : "Sign in to \(connection.name)" }
-    public var subtitle: String { isFamily ? "Once, for the whole family" : connection.description }
+    public var title: String {
+        isFamily ? String(localized: "Set up \(connection.name)", bundle: .module)
+                 : String(localized: "Sign in to \(connection.name)", bundle: .module)
+    }
+    public var subtitle: String { isFamily ? String(localized: "Once, for the whole family", bundle: .module) : connection.description }
 
     public var sections: [Section] {
         guard isFamily, !own.isEmpty else { return [Section(label: nil, fields: fields)] }
-        return [Section(label: "For the whole family", fields: family), Section(label: "Just for you", fields: own)]
+        return [Section(label: String(localized: "For the whole family", bundle: .module), fields: family),
+                Section(label: String(localized: "Just for you", bundle: .module), fields: own)]
     }
 
     public var lock: String {
         isFamily
-            ? "You give this once, for everyone. It is kept locked at your family's Marcel at home. The AI never sees it."
+            ? String(localized: "You give this once, for everyone. It is kept locked at your family's Marcel at home. The AI never sees it.",
+                     bundle: .module)
             : ConnectionPage.lock
     }
 
     public var buttonTitle: String {
-        if phase == .refused { return "Try again" }
-        return isFamily ? "Set up for the family" : "Connect"
+        if phase == .refused { return String(localized: "Try again", bundle: .module) }
+        return isFamily ? String(localized: "Set up for the family", bundle: .module) : String(localized: "Connect", bundle: .module)
     }
 
     public var isSending: Bool { phase == .sending }
@@ -83,7 +88,7 @@ public final class SignInForm {
 
     /// "Where do I get the app password?", for a field with a link.
     public func linkTitle(_ field: Connection.Field) -> String? {
-        field.link == nil ? nil : "Where do I get the \(field.label.lowercased())?"
+        field.link == nil ? nil : String(localized: "Where do I get the \(field.label.lowercased())?", bundle: .module)
     }
 
     /// A secret field after a refusal: emptied, with an amber outline.
@@ -91,8 +96,8 @@ public final class SignInForm {
         phase == .refused && field.secret
     }
 
-    public var switchedOnTitle: String { "\(connection.name) is on" }
-    public var switchedOnLine: String { "\(assistant) can use it from now on." }
+    public var switchedOnTitle: String { String(localized: "\(connection.name) is on", bundle: .module) }
+    public var switchedOnLine: String { String(localized: "\(assistant) can use it from now on.", bundle: .module) }
 
     /// Sends every field shown, and only those. Does nothing while a field is empty or a sign-in is on its way.
     public func send() async {
@@ -107,7 +112,7 @@ public final class SignInForm {
             phase = .switchedOn
         } catch ConnectionsError.refused(let why) {
             for field in fields where field.secret { values[field.name] = "" }
-            warning = Warning(bold: ConnectionPage.wholeSentence(why), text: "Check what you filled in and try again.")
+            warning = Warning(bold: ConnectionPage.wholeSentence(why), text: String(localized: "Check what you filled in and try again.", bundle: .module))
             phase = .refused
         } catch ConnectionsError.signedOut {
             values = [:]

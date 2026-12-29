@@ -28,12 +28,12 @@ struct QRScannerView: UIViewControllerRepresentable {
             guard let camera = AVCaptureDevice.default(for: .video),
                 let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input)
             else {
-                showNote("No camera here. Paste the link instead.")
+                showNote(String(localized: "No camera here. Paste the link instead.", bundle: .module))
                 return
             }
             session.addInput(input)
             let output = AVCaptureMetadataOutput()
-            guard session.canAddOutput(output) else { return showNote("The camera cannot read codes.") }
+            guard session.canAddOutput(output) else { return showNote(String(localized: "The camera cannot read codes.", bundle: .module)) }
             session.addOutput(output)
             output.setMetadataObjectsDelegate(self, queue: .main)
             output.metadataObjectTypes = [.qr]

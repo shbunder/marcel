@@ -1,0 +1,31 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Ask ${applicationName}": {
+      "comment": "What Siri and Spotlight offer for Ask Marcel (MAR-235); each phrase holds the app's name.",
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Ask ${applicationName}",
+              "Message ${applicationName}",
+              "Tell ${applicationName}"
+            ]
+          }
+        },
+        "nl": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Vraag het ${applicationName}",
+              "Stuur ${applicationName} een bericht",
+              "Zeg het tegen ${applicationName}"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

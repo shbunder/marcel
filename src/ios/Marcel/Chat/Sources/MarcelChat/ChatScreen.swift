@@ -199,13 +199,15 @@ struct ChatAvatarButton: View {
     }
 
     /// What VoiceOver says the avatar does.
-    static let hint = "Opens Your Marcel: look and name, behaviour, connections and this phone"
+    static var hint: String {
+        String(localized: "Opens Your Marcel: look and name, behaviour, connections and this phone", bundle: .module)
+    }
 
     static func needsYouSentence(_ count: Int) -> String {
         switch count {
         case ...0: ""
-        case 1: "1 connection needs you"
-        default: "\(count) connections need you"
+        case 1: String(localized: "1 connection needs you", bundle: .module)
+        default: String(localized: "\(count) connections need you", bundle: .module)
         }
     }
 }

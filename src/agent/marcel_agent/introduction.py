@@ -16,6 +16,7 @@ from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.messages import DataCapabilityPart, ModelMessage, ModelRequest, ModelSource
 
 from marcel_agent.conversations import MemberConversations
+from marcel_agent.words import ENGLISH, Language, Said
 
 
 @dataclass(kw_only=True)
@@ -37,19 +38,30 @@ def introduction_in(message: ModelMessage) -> IntroductionPart | None:
     return next((part for part in message.parts if isinstance(part, IntroductionPart)), None)
 
 
-def words(name: str, connected: str | None) -> str:
-    """The two lines, in the assistant's own name. `connected`: the name of a connection that is on, if there is one."""
-    who = (
-        f"Hi, I'm {name}, your own assistant. I remember what you tell me, and I ask before I change anything for you."
-    )
+_WHO = Said(
+    "Hi, I'm {name}, your own assistant. I remember what you tell me, and I ask before I change anything for you.",
+    'Hoi, ik ben {name}, je eigen assistent. Ik onthoud wat je me vertelt, en ik vraag het voor ik iets voor je '
+    'verander.',
+)
+_NOTHING_CONNECTED = Said(
+    'One thing to start with: tap my picture at the top and open Connections, and I can help with whatever '
+    'you connect there.',
+    'Om te beginnen: tik bovenaan op mijn afbeelding en open Verbindingen, dan kan ik helpen met alles wat je daar '
+    'verbindt.',
+)
+_CONNECTED = Said(
+    '{connected} is connected already, so you can ask me about it right away.',
+    '{connected} is al verbonden, dus je kunt me er meteen iets over vragen.',
+)
+
+
+def words(name: str, connected: str | None, language: Language = ENGLISH) -> str:
+    """The two lines, in the assistant's own name, in the member's language (MAR-250). `connected`: the name of a
+    connection that is on, if there is one."""
+    who = _WHO.in_(language).replace('{name}', name)
     if connected is None:
-        offer = (
-            'One thing to start with: tap my picture at the top and open Connections, and I can help with whatever '
-            'you connect there.'
-        )
-    else:
-        offer = f'{connected} is connected already, so you can ask me about it right away.'
-    return f'{who}\n{offer}'
+        return f'{who}\n{_NOTHING_CONNECTED.in_(language)}'
+    return f'{who}\n{_CONNECTED.in_(language).replace("{connected}", connected)}'
 
 
 async def introduce(conversations: MemberConversations, member_id: str, text: str) -> ConversationEntry | None:

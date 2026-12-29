@@ -20,15 +20,15 @@ struct SideChatSheet: View {
                 Task { await sides.sendAnswer(row, from: chat) }
             }))
             .background(Neutral.background(scheme).color.ignoresSafeArea())
-            .navigationTitle(chat.title ?? "New side chat")
+            .navigationTitle(chat.title ?? String(localized: "New side chat", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Back to side chats", systemImage: "chevron.backward", action: back)
+                    Button(String(localized: "Back to side chats", bundle: .module), systemImage: "chevron.backward", action: back)
                 }
                 // The bin deletes it; "Undo" is offered on the list the sheet goes back to (SIDE-1b).
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Delete side chat", systemImage: "trash") {
+                    Button(String(localized: "Delete side chat", bundle: .module), systemImage: "trash") {
                         Task { await sides.delete(chat) }
                         back()
                     }

@@ -87,7 +87,7 @@ public enum AGUIEvent: Equatable, Sendable {
             return approval
         }
         let message = interrupt["message"] as? String ?? ""
-        return Approval(id: id, sentence: [.words(message.isEmpty ? "Marcel wants to do something." : message)])
+        return Approval(id: id, sentence: [.words(message.isEmpty ? String(localized: "Marcel wants to do something.", bundle: .module) : message)])
     }
 
     /// What the member asked, from what the turn was started with: its last message, when that is the member's.
@@ -121,7 +121,9 @@ public struct Reply: Equatable, Sendable {
     }
 
     /// Shown under a stored reply that stopped while it waited for the phone's answer and never got it (MAR-120).
-    public static let waitingForThePhone = "Marcel was waiting for an answer from your phone."
+    public static var waitingForThePhone: String {
+        String(localized: "Marcel was waiting for an answer from your phone.", bundle: .module)
+    }
 
     /// The turn this is, from its first event.
     public private(set) var runId: String?

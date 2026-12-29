@@ -146,6 +146,7 @@ public struct UserDefaultsUnsentStore: UnsentStore, @unchecked Sendable {
     /// Where the bytes of unsent photos and files are kept on the phone.
     public static var defaultFolder: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            // not shown: a folder's name
             .appending(path: "Unsent", directoryHint: .isDirectory)
     }
 

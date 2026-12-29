@@ -74,6 +74,7 @@ from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 from marcel_agent.replaced_notes import ShowWhatWasTakenOut
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 from marcel_agent.web import WEB_TOOLS, UseTheWeb
+from marcel_agent.words import ENGLISH, Language
 
 # Keep this text fixed. When it must change, a stored conversation keeps the text it began with
 # (INSTRUCTIONS_BEFORE, AUDIT-5). It is sent on every turn; changing it per member or per day would
@@ -120,6 +121,8 @@ class MemberDeps:
     name: str = ''
     # A job running on its own (JOB-1), with nobody watching: some tools are then hidden.
     unattended: bool = False
+    # The language the member's phone asked for (MAR-250): the lines the server writes for them are in it.
+    language: Language = ENGLISH
     # Whether a yes to the question about this tool call ever began, however its turn ended (MAR-200). None: no yes
     # can be given here, as in a job.
     yes_began: Callable[[str], bool] | None = None
@@ -129,7 +132,7 @@ class MemberDeps:
     clock: WorkClock = field(default_factory=WorkClock, compare=False)
 
     @classmethod
-    def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
+    def of(cls, member: Member, *, unattended: bool = False, language: Language = ENGLISH) -> 'MemberDeps':
         return cls(
             member_id=member.id,
             role=member.role,
@@ -137,6 +140,7 @@ class MemberDeps:
             assistant=member.assistant,
             name=member.name,
             unattended=unattended,
+            language=language,
             web=member.web,
         )
 
@@ -587,7 +591,7 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             except JobRefusedError as refused:
                 return str(refused)
             undo.append(partial(jobs.cancel, FAMILY if for_the_family else ctx.deps.member_id, job.id))
-            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
+            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added(ctx.deps.language)))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
             """The jobs the person has asked you to do later: each one's id, when it runs, and what it does.
@@ -604,7 +608,8 @@ class KeepJobs(AbstractCapability[MemberDeps]):
                 if (cancelled := jobs.cancel(whose, job_id)) is not None:
                     undo.append(partial(jobs.put_back, whose, cancelled))
                     job = cancelled.job
-                    return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+                    line = job_line(f'{job.id}-cancelled', job.cancelled(ctx.deps.language))
+                    return ToolReturn(f'Cancelled {job_id}.', metadata=line)
             return f'There is no job {job_id}.'
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])

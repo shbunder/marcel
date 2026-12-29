@@ -26,6 +26,7 @@ final class PushAddressTests: XCTestCase {
         XCTAssertEqual(server.requests.count, 1)
         let sent = try XCTUnwrap(server.requests.first)
         XCTAssertEqual(sent.headers["Authorization"], "Bearer the-app-token")
+        XCTAssertEqual(sent.headers["Accept-Language"], "en", "a notification comes in the language of the phone")
         XCTAssertEqual(sent.headers["Content-Type"], "application/json")
         XCTAssertEqual(sent.json?["address"] as? String, "0aff1000")
         XCTAssertEqual(sent.json?["sandbox"] as? Bool, true)

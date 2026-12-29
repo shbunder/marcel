@@ -321,15 +321,24 @@ class AppDriver:
         return self.client.post('/agent', json=body, headers=headers)
 
     def say_and_lose_the_connection(
-        self, member: str, text: str, *, marcel_finishes: bool = True, token: str | None = None
+        self,
+        member: str,
+        text: str,
+        *,
+        marcel_finishes: bool = True,
+        token: str | None = None,
+        language: str | None = None,
     ) -> str:
         """Send a message and hang up as soon as Marcel's first words arrive. Returns those words.
 
         Marcel is kept mid-sentence until the connection is gone, so the cut is always mid-reply.
-        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`.
+        With `marcel_finishes=False` it stays mid-sentence until `let_marcel_finish()`. `language`: the phone's, sent
+        as `Accept-Language`.
         """
         self.model.hold()
         headers = {'Authorization': f'Bearer {token or f"{member}-app-token"}'}
+        if language is not None:
+            headers['Accept-Language'] = language
         arrived = ''
         with self.client.stream('POST', '/agent', json=turn_body(text), headers=headers) as response:
             assert response.status_code == 200, response.read()

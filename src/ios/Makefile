@@ -40,9 +40,13 @@ path_MarcelWelcome := Marcel/Welcome
 path_MarcelWidget  := Marcel/Widget
 # The packages whose tests compare pictures with the PNGs in their `__Snapshots__` folder.
 SNAPSHOT_PACKAGES := PixelKit AvatarKit MarcelWelcome MarcelWidget
+# The packages with a class `InDutchTests`, run in Dutch by `make test-dutch`.
+DUTCH_PACKAGES := MarcelCore MarcelChat MarcelWelcome
 
-.PHONY: check app run run-demo screenshot reset test test-scripts journeys boot start-simulator require-simulator stop \
-  clean $(addprefix test-,$(PACKAGES)) $(addprefix record-,$(SNAPSHOT_PACKAGES))
+.PHONY: check app run run-demo screenshot reset test test-scripts test-dutch strings journeys boot start-simulator \
+  require-simulator stop \
+  clean $(addprefix test-,$(PACKAGES)) $(addprefix dutch-,$(DUTCH_PACKAGES)) \
+  $(addprefix record-,$(SNAPSHOT_PACKAGES))
 
 # Stops the tests and `boot` unless the simulator was chosen: SIM or MARCEL_SIMULATOR, in the shell or on the command
 # line. Without one they would use "Marcel Dev", which may be paired with the live Marcel. It runs before anything
@@ -51,7 +55,7 @@ CHOSEN := $(SIM_GIVEN)$(strip $(MARCEL_SIMULATOR))
 require-simulator:
 	@[ -n '$(CHOSEN)' ] || { echo 'No simulator chosen, so the tests stop here. Choose one: make -C src/ios test SIM=<udid>, or export MARCEL_SIMULATOR="Marcel App Test". "Marcel Dev" is not used for tests. See src/ios/README.md, "The simulator".' >&2; exit 1; }
 
-check: require-simulator app test-scripts test
+check: require-simulator app strings test-scripts test test-dutch
 
 # The app and its packages, for the simulator. SWIFT_ENABLE_EXPLICIT_MODULES=NO: a target build otherwise fails to
 # order the package modules ("unable to resolve module dependency"). COMPILER_INDEX_STORE_ENABLE=NO: with Xcode 27 the
@@ -59,6 +63,11 @@ check: require-simulator app test-scripts test
 app:
 	xcodebuild build -quiet -project Marcel.xcodeproj -target Marcel -sdk iphonesimulator -configuration Debug \
 	  SYMROOT=$(BUILD)/xcode ARCHS=$(ARCH) SWIFT_ENABLE_EXPLICIT_MODULES=NO COMPILER_INDEX_STORE_ENABLE=NO
+
+# Every text the app shows has Dutch (MAR-250): each catalog is complete, and no English is left out of one. Reads what
+# the compiler marked for translation in the last `make app`, so it runs after it. See README.md, "Languages".
+strings:
+	@python3 scripts/strings.py
 
 # Start the simulator and wait until it is ready. Needs a chosen simulator (require-simulator).
 boot: require-simulator start-simulator
@@ -93,13 +102,14 @@ reset:
 stop:
 	-xcrun simctl shutdown $(SIM)
 
-$(RUNNER): Tools/SimTestRunner/main.swift Tools/SimTestRunner/entitlements.plist
+$(RUNNER): Tools/SimTestRunner/main.swift Tools/SimTestRunner/entitlements.plist Tools/SimTestRunner/Info.plist
 	@mkdir -p $(dir $@)
 	SDKROOT=$(SDK) xcrun --sdk iphonesimulator swiftc -target $(TRIPLE) -sdk $(SDK) \
 	  -F $(PLAT)/Library/Frameworks -I $(PLAT)/usr/lib -L $(PLAT)/usr/lib \
 	  -Xlinker -rpath -Xlinker $(PLAT)/Library/Frameworks -Xlinker -rpath -Xlinker $(PLAT)/Library/PrivateFrameworks \
 	  -Xlinker -rpath -Xlinker $(PLAT)/usr/lib \
 	  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker Tools/SimTestRunner/entitlements.plist \
+	  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tools/SimTestRunner/Info.plist \
 	  Tools/SimTestRunner/main.swift -o $@
 	codesign --force -s - $@
 
@@ -118,13 +128,21 @@ $(addprefix test-,$(PACKAGES)): test-%: require-simulator $(RUNNER) boot
 
 test: $(addprefix test-,$(PACKAGES))
 
+# The tests that read the screens in Dutch, run as on a phone set to Dutch (MAR-250). Every other test runs in English,
+# whatever the simulator's language. The class `InDutchTests` of each package that has one; in English they skip.
+test-dutch: $(addprefix dutch-,$(DUTCH_PACKAGES))
+
+$(addprefix dutch-,$(DUTCH_PACKAGES)): dutch-%: require-simulator
+	@echo "== $* in Dutch"
+	@SIMCTL_CHILD_MARCEL_LANGUAGE=nl $(MAKE) --no-print-directory test-$* TESTS=InDutchTests
+
 # The tests of the scripts in scripts/ (hands.py, which taps and reads the app in the simulator, and journeys.py).
 # No simulator needed.
 test-scripts:
 	@echo "== scripts"
-	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile test_simulator
+	@cd scripts && python3 -m unittest --quiet test_hands test_journeys test_makefile test_simulator test_strings
 
-# The twenty-two fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
+# The twenty-three fixed journeys through the app, each against a stand-in backend of its own, in a simulator of its own
 # ("Marcel Journeys" unless MARCEL_SIMULATOR names another). `JOURNEYS="comes-back 5"` runs some. See
 # docs/testing-the-app.md.
 journeys:

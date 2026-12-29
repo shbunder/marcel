@@ -1,0 +1,127 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "CFBundleDisplayName": {
+      "comment": "The app's name, the same in every language.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel"
+          }
+        }
+      },
+      "shouldTranslate": false
+    },
+    "NSCalendarsFullAccessUsageDescription": {
+      "comment": "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel reads your calendar only when a question needs it, such as what you have tomorrow. It reads, never changes, and keeps nothing on the phone."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel leest je agenda alleen als een vraag erom vraagt, zoals wat je morgen hebt. Het leest, verandert nooit iets en bewaart niets op de telefoon."
+          }
+        }
+      }
+    },
+    "NSCameraUsageDescription": {
+      "comment": "Marcel uses the camera to read the pairing code, and to take a photo or scan a document when you add one to a message.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel uses the camera to read the pairing code, and to take a photo or scan a document when you add one to a message."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel gebruikt de camera om de koppelcode te lezen, en om een foto te maken of een document te scannen als je er een aan een bericht toevoegt."
+          }
+        }
+      }
+    },
+    "NSContactsUsageDescription": {
+      "comment": "Marcel looks in your contacts only when you ask about someone, such as to text Anna. It gets only the people with that name, never your whole address book, and changes nothing.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel looks in your contacts only when you ask about someone, such as to text Anna. It gets only the people with that name, never your whole address book, and changes nothing."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel kijkt alleen in je contacten als je naar iemand vraagt, zoals om Anna een bericht te sturen. Het krijgt alleen de mensen met die naam, nooit je hele adresboek, en verandert niets."
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription": {
+      "comment": "Marcel asks for Face ID before it opens, so only you can read your chat.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel asks for Face ID before it opens, so only you can read your chat."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel vraagt om Face ID voor het opent, zodat alleen jij je gesprek kunt lezen."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription": {
+      "comment": "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel asks where your phone is only when a question needs it, such as the weather here. It gets your town and a position to about a kilometre, never your street."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel vraagt alleen waar je telefoon is als een vraag erom vraagt, zoals het weer hier. Het krijgt je gemeente en een plek tot op ongeveer een kilometer, nooit je straat."
+          }
+        }
+      }
+    },
+    "NSRemindersFullAccessUsageDescription": {
+      "comment": "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel reads your reminders only when a question needs it, such as what is still to do this week. It reads, never changes, and keeps nothing on the phone."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcel leest je herinneringen alleen als een vraag erom vraagt, zoals wat er deze week nog moet gebeuren. Het leest, verandert nooit iets en bewaart niets op de telefoon."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

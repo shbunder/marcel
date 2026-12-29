@@ -25,7 +25,7 @@ struct ListLines: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(line.title): \(line.detail)")
+                    .accessibilityLabel(line.title + ": " + line.detail)
                 }
             }
         }
@@ -155,8 +155,8 @@ struct EntryEditorScreen: View {
                     if !large { buttons(editor) }
                 }
                 .confirmationDialog(editor.removeQuestion, isPresented: $asking, titleVisibility: .visible) {
-                    Button("Remove", role: .destructive) { Task { await editor.remove() } }
-                    Button("Keep it", role: .cancel) {}
+                    Button(String(localized: "Remove", bundle: .module), role: .destructive) { Task { await editor.remove() } }
+                    Button(String(localized: "Keep it", bundle: .module), role: .cancel) {}
                 }
                 .onChange(of: editor.phase) { _, phase in if phase == .done { back() } }
             } else {

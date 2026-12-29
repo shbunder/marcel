@@ -163,10 +163,10 @@ public final class ChatModel {
     }
 
     /// What the empty message field says: "Message Juno…".
-    public var placeholder: String { "Message \(assistantName)…" }
+    public var placeholder: String { String(localized: "Message \(assistantName)…", bundle: .module) }
 
     /// What VoiceOver reads for the message field.
-    public var fieldLabel: String { "Message to \(assistantName)" }
+    public var fieldLabel: String { String(localized: "Message to \(assistantName)", bundle: .module) }
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -192,15 +192,16 @@ public final class ChatModel {
     public var statusWord: String? {
         switch status {
         case .here, .outOfReach: nil
-        case .answering: "answering"
-        case .problem: "ran into a problem"
+        case .answering: String(localized: "answering", bundle: .module)
+        case .problem: String(localized: "ran into a problem", bundle: .module)
         }
     }
 
     /// Out of reach, in plain words, so a conversation opened on the phone's copy does not look like all there is
     /// (MAR-208). Every way out of reach tries again by itself. The home server, so not the assistant's name.
     public var outOfReachLine: String? {
-        status == .outOfReach ? "Can't reach Marcel at home. Your messages are safe. Trying again." : nil
+        status == .outOfReach
+            ? String(localized: "Can't reach Marcel at home. Your messages are safe. Trying again.", bundle: .module) : nil
     }
 
     /// The avatar's pose: thinking until something of the reply arrives, working on its laptop while a tool runs,

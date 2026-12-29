@@ -7,27 +7,33 @@ public enum Tone: String, CaseIterable, Identifiable, Sendable {
     case plain, warm, playful
 
     public var id: Self { self }
-    var title: String { rawValue.capitalized }
+    var title: String {
+        switch self {
+        case .plain: String(localized: "Plain", bundle: .module)
+        case .warm: String(localized: "Warm", bundle: .module)
+        case .playful: String(localized: "Playful", bundle: .module)
+        }
+    }
 
     var about: String {
         switch self {
-        case .plain: "Short and to the point."
-        case .warm: "Friendly, with a few more words."
-        case .playful: "Light, with a wink."
+        case .plain: String(localized: "Short and to the point.", bundle: .module)
+        case .warm: String(localized: "Friendly, with a few more words.", bundle: .module)
+        case .playful: String(localized: "Light, with a wink.", bundle: .module)
         }
     }
 
     /// The same answer in each tone.
     var example: String {
         switch self {
-        case .plain: "Rain from three. Take an umbrella."
-        case .warm: "It will rain from three, so maybe take an umbrella for the way home."
-        case .playful: "Rain from three. Your umbrella has been waiting for this."
+        case .plain: String(localized: "Rain from three. Take an umbrella.", bundle: .module)
+        case .warm: String(localized: "It will rain from three, so maybe take an umbrella for the way home.", bundle: .module)
+        case .playful: String(localized: "Rain from three. Your umbrella has been waiting for this.", bundle: .module)
         }
     }
 
     /// What VoiceOver reads for the tone's card.
-    var spoken: String { "\(title). \(about) For example: \(example)" }
+    var spoken: String { String(localized: "\(title). \(about) For example: \(example)", bundle: .module) }
 }
 
 /// What a member makes their own: their assistant's avatar, name and tone (AVATAR-3). Behind "Create your Marcel" and
@@ -40,9 +46,9 @@ public final class YourMarcelModel {
 
         @MainActor func title(_ model: YourMarcelModel) -> String {
             switch self {
-            case .avatar: "Who is your Marcel?"
-            case .name: "What do you call it?"
-            case .tone: "How should \(model.trimmedName) talk?"
+            case .avatar: String(localized: "Who is your Marcel?", bundle: .module)
+            case .name: String(localized: "What do you call it?", bundle: .module)
+            case .tone: String(localized: "How should \(model.trimmedName) talk?", bundle: .module)
             }
         }
     }
@@ -54,8 +60,8 @@ public final class YourMarcelModel {
 
         var title: String {
             switch self {
-            case .lookAndName: "Look and name"
-            case .behaviour: "Behaviour"
+            case .lookAndName: String(localized: "Look and name", bundle: .module)
+            case .behaviour: String(localized: "Behaviour", bundle: .module)
             }
         }
 
@@ -117,8 +123,13 @@ public final class YourMarcelModel {
     // MARK: The avatar
 
     /// The fifteen in their three rows, each with its name (FIRST-2).
-    static let avatarRows: [(name: String, looks: [AvatarLook])] =
-        zip(["Savanna", "Water", "Night and stories"], AvatarLook.readyMade).map { (name: $0, looks: $1) }
+    static var avatarRows: [(name: String, looks: [AvatarLook])] {
+        let names = [
+            String(localized: "Savanna", bundle: .module), String(localized: "Water", bundle: .module),
+            String(localized: "Night and stories", bundle: .module),
+        ]
+        return zip(names, AvatarLook.readyMade).map { (name: $0, looks: $1) }
+    }
 
     /// Chooses one of the fifteen. The screen takes its colours at once.
     public func choose(_ look: AvatarLook) {
@@ -150,7 +161,7 @@ public final class YourMarcelModel {
 
     /// Why this name cannot be saved, when it is too long. Counted as the backend counts.
     var nameLine: String? {
-        trimmedName.unicodeScalars.count > Self.longestName ? "At most \(Self.longestName) letters." : nil
+        trimmedName.unicodeScalars.count > Self.longestName ? String(localized: "At most \(Self.longestName) letters.", bundle: .module) : nil
     }
 
     /// Whether this page can be saved as it is now. Look and name needs a name the backend takes; a member who has
@@ -241,7 +252,7 @@ public final class CreateMarcel {
     private static let parts = YourMarcelModel.Part.allCases
     private var at: Int { Self.parts.firstIndex(of: part)! }
 
-    var stepLabel: String { "Step \(at + 1) of \(Self.parts.count)" }
+    var stepLabel: String { String(localized: "Step \(at + 1) of \(Self.parts.count)", bundle: .module) }
     var canGoBack: Bool { at > 0 }
     /// Offered only when saving did not work, so nothing keeps the member from their conversation.
     var canDoItLater: Bool { model.problem != nil }

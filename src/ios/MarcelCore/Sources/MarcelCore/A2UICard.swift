@@ -116,24 +116,24 @@ public struct A2UICard: Codable, Equatable, Hashable, Sendable {
             guard depth <= Self.deepest, !used.contains(id), let component = components[id] else { return nil }
             used.insert(id)
             switch component.component {
-            case "Text":
+            case "Text": // not shown: an A2UI component's name
                 guard let text = component.text else { return nil }
                 return .text(text, style: Self.style(component.variant))
-            case "Image":
+            case "Image": // not shown: an A2UI component's name
                 guard let address = component.url, address.hasPrefix("https://"), let url = URL(string: address)
                 else { return nil }
                 return .image(url)
-            case "Row", "Column", "List":
+            case "Row", "Column", "List": // not shown: A2UI components' names
                 guard let ids = component.children else { return nil }
                 var parts: [Part] = []
                 for child in ids {
                     guard let part = part(child, depth: depth + 1) else { return nil }
                     parts.append(part)
                 }
-                if component.component == "Row" { return .row(parts) }
-                if component.component == "Column" { return .column(parts) }
+                if component.component == "Row" { return .row(parts) } // not shown: an A2UI component's name
+                if component.component == "Column" { return .column(parts) } // not shown: an A2UI component's name
                 return .list(parts, horizontal: component.direction == "horizontal")
-            case "Button":
+            case "Button": // not shown: an A2UI component's name
                 guard let child = component.child, let event = component.action?.event,
                       case .text(let words, _) = part(child, depth: depth + 1) else { return nil }
                 let fills = event.userMessage.flatMap { $0.isEmpty ? nil : $0 } ?? words

@@ -302,7 +302,7 @@ def test_words_over_the_limit_are_refused_plainly(marcel: AppDriver, where: str,
     response = marcel.client.post(path, json=request, headers={'Authorization': 'Bearer ann-app-token'})
 
     assert response.status_code == 413
-    assert response.json()['detail'] == TOO_LONG
+    assert response.json()['detail'] == TOO_LONG.en
     assert marcel.model.sent == []
 
 

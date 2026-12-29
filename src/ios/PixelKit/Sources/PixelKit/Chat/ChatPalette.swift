@@ -74,15 +74,15 @@ public struct ChatPalette: Equatable, Sendable {
     /// The text pairs the chat draws, each held to 4.5:1 by MarcelChat's `ChatLookTests`.
     public var textPairs: [(name: String, text: PixelColor, on: PixelColor)] {
         var pairs: [(String, PixelColor, PixelColor)] = [
-            ("ink on screen", ink, screen), ("muted on screen", muted, screen), ("ink on card", ink, card),
-            ("muted on card", muted, card), ("ink on needs tint", ink, needsTint),
-            ("muted on needs tint", muted, needsTint), ("your text on your bubble", youInk, you),
-            ("link on screen", link, screen), ("ink in a quote", ink, well), ("muted in a quote", muted, well),
+            ("ink on screen", ink, screen), ("muted on screen", muted, screen), ("ink on card", ink, card),  // not shown: a name in the contrast tests
+            ("muted on card", muted, card), ("ink on needs tint", ink, needsTint),  // not shown: a name in the contrast tests
+            ("muted on needs tint", muted, needsTint), ("your text on your bubble", youInk, you),  // not shown: a name in the contrast tests
+            ("link on screen", link, screen), ("ink in a quote", ink, well), ("muted in a quote", muted, well),  // not shown: a name in the contrast tests
         ]
         for kind in ChatCardKind.allCases {
             let ground = kind == .needsYou ? needsTint : card
-            pairs.append(("\(kind) label", kind.label(in: self), ground))
-            pairs.append(("\(kind) button text", kind.buttonText(in: self), kind.label(in: self)))
+            pairs.append(("\(kind) label", kind.label(in: self), ground))  // not shown: a name in the contrast tests
+            pairs.append(("\(kind) button text", kind.buttonText(in: self), kind.label(in: self)))  // not shown: a name in the contrast tests
         }
         return pairs
     }

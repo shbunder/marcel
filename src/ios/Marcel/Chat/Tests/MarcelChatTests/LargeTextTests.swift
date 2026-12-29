@@ -9,8 +9,9 @@ import XCTest
 
 /// Large text (MAR-99): what does not fit scrolls, and nothing is squeezed or covered. Measured on the real screens in a
 /// window, because the pictures draw a view as tall as it likes and so never show what a short sheet does to it.
+/// `InDutchTests` runs every one of them again in Dutch, which is about a fifth longer (MAR-250).
 @MainActor
-final class LargeTextTests: XCTestCase {
+class LargeTextTests: XCTestCase {
     private var window: UIWindow?
 
     override func tearDown() async throws {

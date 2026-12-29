@@ -8,9 +8,11 @@ import MarcelCore
 struct PhoneContacts: PhoneAnswering {
     func answer(_ question: Reply.Step) async -> PhoneAnswer {
         guard let asked = ContactsQuestion(arguments: question.arguments) else {
+            // not shown: words for the model
             return .wrongQuestion("name is the name, or a part of it, of the person to find, as Anna.")
         }
         guard (try? await CNContactStore().requestAccess(for: .contacts)) == true else {
+            // not shown: words for the model
             return .notAllowed(to: "their contacts")
         }
         // iOS reads the contacts while the caller waits; not on the main thread.

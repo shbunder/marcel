@@ -88,7 +88,7 @@ struct SendToConversationLine: View {
         switch state {
         case nil:
             Button(action: send) {
-                Text("Send this to the conversation")
+                Text("Send this to the conversation", bundle: .module)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(look.buttonText.color)
                     .padding(.horizontal, 16)
@@ -97,11 +97,11 @@ struct SendToConversationLine: View {
             }
             .buttonStyle(.plain)
         case .sending?:
-            Text("Sending…")
+            Text("Sending…", bundle: .module)
                 .font(.footnote)
                 .foregroundStyle(Neutral.quiet(scheme).color)
         case .sent?:
-            Text("Sent to the conversation")
+            Text("Sent to the conversation", bundle: .module)
                 .font(.footnote)
                 .foregroundStyle(Neutral.quiet(scheme).color)
         case .failed(let why)?:
@@ -111,7 +111,7 @@ struct SendToConversationLine: View {
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(action: send) {
-                    Text("Try again")
+                    Text("Try again", bundle: .module)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(look.buttonText.color)
                         .padding(.horizontal, 16)
@@ -134,7 +134,8 @@ struct SideNoteRow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let heading = reference.title.map { "From your side chat · \($0)" } ?? "From your side chat"
+        let heading = reference.title.map { String(localized: "From your side chat · \($0)", bundle: .module) }
+            ?? String(localized: "From your side chat", bundle: .module)
         VStack(alignment: .leading, spacing: 6) {
             Button(action: open) {
                 Text(heading)
@@ -144,7 +145,7 @@ struct SideNoteRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens the side chat")
+            .accessibilityHint(String(localized: "Opens the side chat", bundle: .module))
             Text(text)
                 .font(.body)
                 .foregroundStyle(Neutral.text(scheme).color)
@@ -186,10 +187,14 @@ struct UserBubble: View {
 
     /// What VoiceOver reads: "You said: What does this say?, with Photo and Scan".
     static func said(_ text: String, _ attachments: [Attachment]) -> String {
-        guard !attachments.isEmpty else { return "You said: \(text)" }
+        guard !attachments.isEmpty else { return String(localized: "You said: \(text)", bundle: .module) }
         let titles = attachments.map(\.title)
-        let with = titles.count == 1 ? titles[0] : titles.dropLast().joined(separator: ", ") + " and " + titles.last!
-        return text.isEmpty ? "You sent \(with)" : "You said: \(text), with \(with)"
+        let with = titles.count == 1
+            ? titles[0]
+            : String(localized: "\(titles.dropLast().joined(separator: ", ")) and \(titles.last!)", bundle: .module)
+        return text.isEmpty
+            ? String(localized: "You sent \(with)", bundle: .module)
+            : String(localized: "You said: \(text), with \(with)", bundle: .module)
     }
 }
 
@@ -272,7 +277,7 @@ struct WorkLine: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(open ? "Hides the steps" : "Lists the steps")
+            .accessibilityHint(open ? String(localized: "Hides the steps", bundle: .module) : String(localized: "Lists the steps", bundle: .module))
             if open {
                 ForEach(Array(work.steps.enumerated()), id: \.offset) { _, step in
                     Text(step)
@@ -321,7 +326,7 @@ struct UnsentRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let why = line.whatHappened {
                 Button { showsWhy.toggle() } label: {
-                    Text("What happened")
+                    Text("What happened", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(Neutral.quiet(scheme).color)
                         .underline()
@@ -329,7 +334,7 @@ struct UnsentRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(showsWhy ? "Hides the reason" : "Shows the reason")
+                .accessibilityHint(showsWhy ? String(localized: "Hides the reason", bundle: .module) : String(localized: "Shows the reason", bundle: .module))
                 if showsWhy {
                     Text(why)
                         .font(.footnote)
@@ -340,7 +345,7 @@ struct UnsentRow: View {
             HStack(spacing: 8) {
                 if line.offersTryAgain {
                     Button(action: retry) {
-                        Text("Try again")
+                        Text("Try again", bundle: .module)
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(look.buttonText.color)
                             .padding(.horizontal, 16)
@@ -350,7 +355,7 @@ struct UnsentRow: View {
                     .disabled(!canRetry)
                     .opacity(canRetry ? 1 : 0.45)
                 }
-                Button("Dismiss", action: dismiss)
+                Button(String(localized: "Dismiss", bundle: .module), action: dismiss)
                     .font(.subheadline)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .padding(.horizontal, 12)
@@ -369,7 +374,7 @@ struct LinkActions: ViewModifier {
 
     func body(content: Content) -> some View {
         links.reduce(AnyView(content)) { view, link in
-            AnyView(view.accessibilityAction(named: "Open \(link.title)") { open(link.url) })
+            AnyView(view.accessibilityAction(named: String(localized: "Open \(link.title)", bundle: .module)) { open(link.url) })
         }
     }
 }

@@ -115,7 +115,7 @@ struct ConversationView: View {
             .listStyle(.plain)
             .overlay(alignment: .top) {
                 if model.earlierFailed {
-                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: "Older messages did not load. Try again") }
+                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: String(localized: "Older messages did not load. Try again", bundle: .module)) }
                         .buttonStyle(.plain)
                         .padding(.top, FeedMetrics.avatar)
                 }

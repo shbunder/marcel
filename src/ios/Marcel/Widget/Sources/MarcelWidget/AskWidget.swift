@@ -12,7 +12,9 @@ public enum AskWidget {
     public static let url = URL(string: "marcel://conversation")!
 
     /// The words under the avatar. A phone not paired, or never told a name, asks Marcel.
-    public static func title(_ card: WidgetCard?) -> String { "Ask \(card?.name ?? Assistant.marcel.name)" }
+    public static func title(_ card: WidgetCard?) -> String {
+        String(localized: "Ask \(card?.name ?? Assistant.marcel.name)", bundle: .module)
+    }
 
     /// The avatar to draw: the stand-in until one is picked, and for a code this version does not know.
     public static func look(_ card: WidgetCard?) -> AvatarLook { AvatarLook.forCode(card?.avatar) }
