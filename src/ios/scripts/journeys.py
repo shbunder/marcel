@@ -929,10 +929,9 @@ def side_chat_delete_and_send(t: Tester) -> None:
     # Deleted with the bin, and "Undo" brings it back whole: the same answer is there when it is opened.
     t.tap("Side chats")
     t.tap("Plan note")
+    # "Undo" at once: it is offered for 5 seconds, and each look at the screen can take seconds on a busy Mac. That it
+    # leaves the list at once is seen below, when it is deleted for good (and in SideChatsModelTests).
     t.tap("Delete side chat")
-    # Gone from the list, which is empty now. The note in the conversation under the sheet keeps its title.
-    t.see("No side chats yet")
-    t.see("Side chat deleted")
     t.tap("Undo")
     t.gone("No side chats yet")
     t.tap("Plan note")
@@ -951,6 +950,8 @@ def side_chat_delete_and_send(t: Tester) -> None:
     # Deleted for good: the undo window ends, and the list lets it go. The restart keeps it gone.
     t.tap("Plan note")
     t.tap("Delete side chat")
+    # Gone from the list, which is empty now; the note in the conversation under the sheet keeps its title.
+    t.see("No side chats yet")
     t.gone("Side chat deleted", timeout=20.0)
     t.restart()
     t.tap("Side chats")
