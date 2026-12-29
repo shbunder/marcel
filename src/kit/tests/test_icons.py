@@ -2,12 +2,14 @@
 
 import base64
 import importlib
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from marcel_kit import Connector, DeclarationError, Service, serve
+from marcel_kit.browser import ICON, browser
 from marcel_kit.testing import Mode, connect
 
 pytestmark = pytest.mark.anyio
@@ -107,3 +109,9 @@ def test_a_file_that_is_not_a_png_is_refused_whatever_its_name(tmp_path: Path, c
 
 def test_the_path_may_be_given_as_text() -> None:
     assert Connector('media', 'Films', for_='everyone', png=str(PNG)).png == PNG.read_bytes()
+
+
+def test_the_browsers_icon_is_found_by_its_exact_name() -> None:
+    # A Mac finds a file whatever the capitals of its name; the home server's disk does not.
+    assert ICON.name in os.listdir(ICON.parent)
+    assert browser().png == ICON.read_bytes()

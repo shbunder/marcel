@@ -178,6 +178,9 @@ public final class ChatModel {
     /// Whether "Try again" works now: not while a reply is arriving.
     public var canRetry: Bool { !answering }
 
+    /// A reply is arriving, or older messages are loading: the conversation's own work, which a pull-up waits for (BAR-1).
+    public var isBusy: Bool { answering || loadingEarlier }
+
     /// The question whose answer is on its way (MAR-10): its card's buttons wait, so a second tap sends nothing.
     public private(set) var answeringQuestion: String?
 

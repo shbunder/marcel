@@ -319,6 +319,12 @@ def test_without_a_clock_of_its_own_the_job_list_tells_the_real_time(members: Pa
     assert before <= now <= before + timedelta(minutes=1)
 
 
+def test_the_time_is_told_to_the_minute(members: Path) -> None:
+    jobs = Jobs(members, BRUSSELS, now=lambda: datetime(2026, 12, 21, 7, 30, 59, 999_999, tzinfo=UTC))
+
+    assert jobs.now() == datetime(2026, 12, 21, 8, 30)
+
+
 # What a job did, kept until it is in the member's conversation (JOB-2).
 
 

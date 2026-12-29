@@ -190,6 +190,12 @@ public enum ConversationHistory {
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
+            case "activity" where message.activityType == "side_chat_note":
+                // An answer the member sent from a side chat to this conversation (ADR-017, ADR-025).
+                guard let note = message.sideChat else { continue }
+                endReply()
+                rows.append(ChatMessage(id: message.id, author: .marcel, text: note.text, time: time,
+                                        fromSideChat: SideChatReference(id: note.id, title: note.title)))
             case "activity" where message.activityType == ConnectionOffer.activity:
                 // A connection Marcel offered in this reply, as the backend wrote it (MAR-8).
                 if let offer = message.offer { reply?.offers.append(offer) }
@@ -316,7 +322,18 @@ private struct SoFar: Decodable {
         /// Marcel's words in a reply the member stopped (MAR-259).
         var stopped: Bool
 
+        /// A side chat's answer sent to the conversation: its side chat, title and text.
+        var sideChat: SideChatNote?
+
         struct Note: Decodable { var text: String? }
+
+        struct SideChatNote: Decodable {
+            var id: String
+            var title: String?
+            var text: String
+
+            enum CodingKeys: String, CodingKey { case id = "side_chat_id", title, text }
+        }
 
         /// One part of a member's message: words, or a photo or file (MAR-242).
         struct Part: Decodable {
@@ -352,6 +369,7 @@ private struct SoFar: Decodable {
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
+            sideChat = try? values.decodeIfPresent(SideChatNote.self, forKey: .content)
             offer = try? values.decodeIfPresent(ConnectionOffer.self, forKey: .content)
             card = (try? values.decodeIfPresent(A2UICard.Wire.self, forKey: .content)).flatMap(A2UICard.init(wire:))
             stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false

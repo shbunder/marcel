@@ -67,6 +67,20 @@ def test_a_cleverly_worded_value_stays_one_value_and_cannot_end_itself() -> None
     ]
 
 
+def test_every_quoted_value_loses_the_connections_quotes_and_an_unquoted_one_keeps_its_words() -> None:
+    card = declared_card('Move "{what}" from {start} to "{end}"', 'Move', {'what': 'Gym', 'start': 'Mon', 'end': 'Fri'})
+
+    assert card is not None
+    assert card['says'] == [
+        {'words': 'Move '},
+        {'value': 'Gym'},
+        {'words': ' from '},
+        {'value': 'Mon'},
+        {'words': ' to '},
+        {'value': 'Fri'},
+    ]
+
+
 def test_quotes_on_one_side_only_are_the_connections_words() -> None:
     card = declared_card('Call "{who}?', 'Call', {'who': 'Ann'})
 
@@ -155,6 +169,7 @@ def test_the_card_shows_a_value_whole_with_its_lines_and_nothing_hidden() -> Non
     assert whole('a\u202eb\u200bc\u0007d') == 'a b c d'
     assert whole('  padded \n') == 'padded'
     assert whole({'day': 'Monday'}) == '{\n "day": "Monday"\n}'
+    assert whole(['Zoë', 'crème brûlée']) == '[\n "Zoë",\n "crème brûlée"\n]'
     long = whole('x' * 9000)
     assert len(long) == LONGEST_DETAIL
     assert long.endswith('…')
@@ -269,3 +284,32 @@ def test_outside_content_of_an_earlier_turn_does_not_count() -> None:
     messages = [_said(), _call('f1', 'fetch'), outside, _said('Where am I?'), _call('c2', 'phone_location')]
 
     assert _asked(messages, asks_after_outside_only=True) == []
+
+
+def _after_outside(messages: list[ModelMessage]) -> list[tuple[str, bool]]:
+    """Each call, and what its card is made with: whether its turn had read outside content before it."""
+    given: list[tuple[str, bool]] = []
+
+    def card_of(call: ToolCallPart, after_outside: bool) -> Card:
+        given.append((call.tool_call_id, after_outside))
+        return CARD
+
+    asked_in(messages, card_of=card_of, said_yes=lambda _: True, not_known=lambda _: False, running=False)
+    return given
+
+
+def test_outside_content_counts_for_the_rest_of_its_turn_and_no_longer() -> None:
+    outside = _result('f1', metadata={OUTSIDE_CONTENT: True})
+    turn = [_said(), _call('f1'), outside, _call('c2'), _result('c2'), _call('c3')]
+
+    assert _after_outside([*turn, _said('Thanks'), _call('c4'), _result('c4'), _call('c5')]) == [
+        ('f1', False),
+        ('c2', True),
+        ('c3', True),
+        ('c4', False),
+        ('c5', False),
+    ]
+
+
+def test_a_stretch_that_begins_with_a_call_has_read_nothing_outside_yet() -> None:
+    assert _after_outside([_call('c1'), _result('c1'), _call('c2')]) == [('c1', False), ('c2', False)]

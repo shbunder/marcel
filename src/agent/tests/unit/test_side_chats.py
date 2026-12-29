@@ -338,6 +338,11 @@ def test_a_side_chat_turn_that_takes_too_long_is_ended() -> None:
         assert reply_text(stuck.text) == 'Heard 1. '
         told = events_in(stuck.text)[-1]
         assert told['code'] == 'took_too_long'
+        # Unlike a turn of the member's own conversation, a side chat's keeps nothing of a turn cut short.
+        assert told['message'] == (
+            'Marcel took too long to answer and was stopped. '
+            'Its words were not kept, and what it did may have been done.'
+        )
         assert marcel.model.stopped_mid_reply
         assert marcel.say_on_the_side('ann', side, 'Again') == 'Heard 1. Last: Again'
 
