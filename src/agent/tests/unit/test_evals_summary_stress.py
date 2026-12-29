@@ -123,9 +123,9 @@ def test_the_right_year_on_another_line_excuses_nothing() -> None:
 
 def test_a_second_run_knows_nothing_of_the_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    how = ['--scripted', 'faithful', '--arm', 'own', '--talk', 'school', '--target', '1', '--runs', '2']
+    how = ['--scripted', 'faithful', '--talk', 'school', '--target', '1', '--runs', '2']
     assert main(how) == 0
-    first, second = (json.loads(path.read_text()) for path in sorted(tmp_path.glob('.quality/*/*/school-own-*.json')))
+    first, second = (json.loads(path.read_text()) for path in sorted(tmp_path.glob('.quality/*/*/school-*.json')))
     assert first['failed'] == second['failed'] == []
     assert first['summary_texts'] == second['summary_texts']
     assert first['log'] == second['log']
@@ -165,6 +165,19 @@ def test_no_run_starts_once_the_ledger_reaches_where_to_stop(
     monkeypatch.setenv('ANTHROPIC_API_KEY', 'never-used')
     ledger = tmp_path / '.quality' / 'summary-stress' / 'ledger.txt'
     ledger.parent.mkdir(parents=True)
-    ledger.write_text('2026-12-28T00:00:00+00:00 own school 11.10\n')
+    ledger.write_text('2026-12-28T00:00:00+00:00 school 11.10\n')
     assert main(['--stop-at', '11.07']) == 0
     assert 'Stopped: the ledger holds $11.1000 of $11.07.' in capsys.readouterr().out
+
+
+def test_everything_said_so_far_is_asked_once_a_share_of_the_window_is_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(['--scripted', 'faithful', '--talk', 'school', '--target', '1', '--ask-at', '0.3']) == 0
+    [path] = tmp_path.glob('.quality/*/*/school-*.json')
+    result = json.loads(path.read_text())
+    school = talks_on(date(2026, 12, 29))[0]
+    assert [asked['asked'] for asked in result['asked_on_the_way']] == [i.asked for i in school.items if not i.when]
+    assert all(asked['right'] and asked['summaries'] == 0 for asked in result['asked_on_the_way'])
+    assert len(result['summary_usage']) == result['summaries'] == 1

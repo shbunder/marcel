@@ -30,6 +30,7 @@ from pydantic_ai.messages import CompactionPart, ModelMessage, ModelRequest, Too
 from pydantic_ai_harness.conversation_store import SqliteConversationStore
 
 from marcel_agent.files import MEMBERS, folder_of
+from marcel_agent.summaries import from_anthropics_summary, without_claudes_reasoning
 from marcel_agent.view_changes import ViewChanges
 
 logger = logging.getLogger(__name__)
@@ -107,9 +108,8 @@ MODELS_COPY = '/for-the-model'
 class MemberConversations:
     """Each member's own conversation store. The member is named by the server, never by the app or the model."""
 
-    def __init__(self, members_dir: Path, *, two_copies: bool = False) -> None:
+    def __init__(self, members_dir: Path) -> None:
         self.members_dir = members_dir
-        self._two_copies = two_copies
         self._stores: dict[str, SqliteConversationStore] = {}
         # MAR-161: the number of each change to what the app is shown, in the same database.
         self.changes = ViewChanges(lambda member_id: folder_of(members_dir, member_id) / CONVERSATION)
@@ -125,10 +125,9 @@ class MemberConversations:
 
     def for_the_model(self, member_id: str) -> ConversationStore:
         """The member's store for what continues a conversation of theirs: a turn, a job's outcome, a side
-        chat's note, a side chat's turn. With Marcel's own summaries it keeps two copies (MODEL-1b); without,
-        it is `of`. What only reads, such as the app's history, the search and the export, uses `of`."""
-        store = self.of(member_id)
-        return TwoCopies(store) if self._two_copies else store
+        chat's note, a side chat's turn. It keeps two copies, for Marcel's own summaries (MODEL-1b). What only
+        reads, such as the app's history, the search and the export, uses `of`."""
+        return TwoCopies(self.of(member_id))
 
     def members(self) -> list[str]:
         """The members who have a conversation kept."""
@@ -155,16 +154,16 @@ class TwoCopies(ConversationStore):
         self, conversation_id: str, *, limit: int | None = None, scope: str | None = None
     ) -> Conversation | None:
         """The whole conversation, its messages those of the model's copy, caught up with what was added
-        past it. The whole conversation's when there is no copy, or a copy not of this conversation."""
+        past it. The whole conversation's when there is no copy, or a copy not of this conversation. A summary
+        Anthropic wrote of it before MODEL-1e is taken up as Marcel's own."""
         whole = await super().load(conversation_id, limit=limit, scope=scope)
         if whole is None or limit is not None:
             # A window is of the whole conversation, as the member's own store gives it.
             return whole
         copy = await super().load(conversation_id + MODELS_COPY, scope=_copy_scope(scope))
         caught_up = None if copy is None else _caught_up(copy.messages, whole.messages)
-        if caught_up is None:
-            return whole
-        return replace(whole, messages=caught_up, new_message_index=len(caught_up))
+        messages = from_anthropics_summary(whole.messages if caught_up is None else caught_up)
+        return replace(whole, messages=messages, new_message_index=len(messages))
 
     async def save(
         self, conversation: Conversation | AgentRunResult[Any], *, scope: str | None = None
@@ -272,10 +271,14 @@ def _not_kept_yet(kept: list[ModelMessage], added: Sequence[ModelMessage]) -> li
     (MODEL-1f). Without the cleared copies of messages already kept, which the model library can hand back
     too: a copy holds a result for the same call at the same time as one already kept, since a server may
     use a call's id again. And without the note that results were left out: in the whole conversation,
-    which may be sent whole again, none were."""
+    which may be sent whole again, none were. Nor the copies of answers that Claude's reasoning was left out
+    of (MODEL-1e): each answer is kept once, as it came."""
     answered = {_answer(part) for message in kept for part in message.parts if isinstance(part, ToolReturnPart)}
+    bare = [without for message in (*kept, *added) if (without := without_claudes_reasoning(message)) is not message]
     new: list[ModelMessage] = []
     for message in added:
+        if message in bare:
+            continue
         results = {_answer(part) for part in message.parts if isinstance(part, ToolReturnPart)}
         if results & answered or any(_left_out_note(part) for part in message.parts):
             continue

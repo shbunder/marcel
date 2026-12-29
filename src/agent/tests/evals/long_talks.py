@@ -326,13 +326,13 @@ def _planted_words(talk: Talk) -> list[str]:
     return [*items, *talk.mail.must, *talk.mail.keeps]
 
 
-def filler(talk: Talk) -> Generator[str]:
-    """Endless everyday notes for the talk, the same every run. Each is one message to Marcel."""
+def filler(talk: Talk, length: int = FILLER_WORDS) -> Generator[str]:
+    """Endless everyday notes for the talk, the same every run. Each is one message to Marcel, of `length` words."""
     rng = random.Random(zlib.crc32(talk.name.encode()))
     forbidden = [re.compile(rf'(?<!\w){re.escape(word)}(?!\w)', re.IGNORECASE) for word in _planted_words(talk)]
     while True:
         words, paragraphs = 0, []
-        while words < FILLER_WORDS:
+        while words < length:
             sentence = (
                 f'{rng.choice(_THINGS).capitalize()} {rng.choice(_STATES)}; {rng.choice(_NOTES)}. '
                 f'Reference {rng.randint(100, 999)}.'

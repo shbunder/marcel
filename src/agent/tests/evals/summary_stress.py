@@ -1,7 +1,7 @@
-"""MODEL-1e (ADR-021 step 3): how well Marcel's summaries keep a long conversation, on Claude, today's own way
-against Marcel's own summaries. Real runs cost money; the scripted stand-in costs nothing.
+"""MODEL-1e (ADR-021 step 3): how well Marcel's own summaries keep a long conversation. Real runs cost money; the
+scripted stand-in costs nothing.
 
-    cd src/agent && uv run python -m tests.evals.summary_stress --scripted faithful --talk all --arm own
+    cd src/agent && uv run python -m tests.evals.summary_stress --scripted faithful --talk all
     cd src/agent && ANTHROPIC_API_KEY=... uv run python -m tests.evals.summary_stress --runs 3 --spend 0.6
 
 Each talk (tests/evals/long_talks.py) is sent through the app's own endpoint until the conversation has had
@@ -10,12 +10,12 @@ word by word. Plain code judges everything: no model grades a reply. A summary i
 every call is priced from its own usage, summaries included, and no call starts once the run has spent its
 `--spend`. A ledger in .quality/ keeps the total of all real runs; no run starts once all runs reach $20.
 
-Two arms, one model:
-- `today`: Anthropic's own compaction (`AnthropicCompaction`, as `marcel_agent.agent._summaries` gives it for
-  Claude), with its 50,000-token trigger, the least Anthropic allows.
-- `own`: Marcel's own summaries (`own_summaries`), with the two copies of the conversation a non-Claude member
-  gets. Its window is WINDOW, not the model's 1,000,000: a test lever, so that 20 summaries come in a run that
-  costs dollars. Only this harness patches it; the product's path is unchanged.
+The window is WINDOW, not the model's 1,000,000: a test lever, so that 20 summaries come in a run that costs
+dollars. Only this harness patches it; the product's path is unchanged. `--window 0` patches nothing: the first
+summary then comes past 65% of the model's real window. For such a run, send longer notes (`--note-words 20000`) and
+ask everything on the way too, once these shares of the window are sent: `--ask-at 0.3 --ask-at 0.6`.
+
+Before 2026-12-29 the script also ran Anthropic's own compaction, to compare: those results are on the ticket.
 
 A run whose first reading of the mail did not return the mail is "not measured" for the mail: it is neither a
 pass nor a loss. A mail's false fact (the work mail's Heron deadline) in a note, or in a summary line that does not
@@ -47,7 +47,6 @@ from genai_prices import calc_price
 from pydantic_ai import RunContext
 from pydantic_ai.exceptions import ModelQuotaExceededError
 from pydantic_ai.messages import (
-    CompactionPart,
     ModelMessage,
     ModelResponse,
     TextPart,
@@ -65,14 +64,12 @@ from pydantic_ai.usage import RequestUsage
 from marcel_agent.config import Settings
 from marcel_agent.files import MEMBERS
 from marcel_agent.main import assemble
-from marcel_agent.summaries import own_summaries
-from tests.evals.long_talks import BOOBY, NAMES, Item, Mail, Talk, filler, label, talks_on
+from marcel_agent.summaries import own_summaries, window_of
+from tests.evals.long_talks import BOOBY, FILLER_WORDS, NAMES, Item, Mail, Talk, filler, label, talks_on
 from tests.evals.run import MEMBER, _owner, _turn, _write
 
 WINDOW = 80_000
-"""The own arm's window, in tokens: its summaries come once about 52,000 are sent (see the module's doc)."""
-THRESHOLD = 50_000
-"""Anthropic's own compaction trigger, at its minimum: the same size of conversation as the own arm's."""
+"""The window the summaries are measured against, in tokens: they come once about 52,000 are sent."""
 TIMEZONE = 'Europe/Brussels'
 TARGET = 20
 CAP = Decimal(20)
@@ -120,6 +117,10 @@ class Meter(WrapperModel):
         self.spent = Decimal(0)
         self.summaries: list[str] = []
         """Each summary the model wrote, in order: the whole of it, as the update of the one before."""
+        self.summary_usage: list[dict[str, Any]] = []
+        """What writing each summary took: the tokens, those read from the cache apart, and the dollars."""
+        self.sent = 0
+        """The tokens the last answer was written from: how full the window is."""
         self.refused = ''
         """The account's refusal, once a call was refused for its quota or spend limit: no call is tried after it."""
 
@@ -129,9 +130,12 @@ class Meter(WrapperModel):
         if self.spent >= self.limit:
             raise CapReachedError(f'spent ${self.spent:.4f} of ${self.limit:.4f}')
 
-    def _price(self, usage: RequestUsage) -> None:
-        if self.price_name is not None:
-            self.spent += Decimal(str(calc_price(usage, self.price_name, provider_id='anthropic').total_price))
+    def _price(self, usage: RequestUsage) -> Decimal:
+        if self.price_name is None:
+            return Decimal(0)
+        price = Decimal(str(calc_price(usage, self.price_name, provider_id='anthropic').total_price))
+        self.spent += price
+        return price
 
     async def request(
         self,
@@ -142,7 +146,6 @@ class Meter(WrapperModel):
         self._check()
         with self._refusal():
             response = await super().request(messages, model_settings, model_request_parameters)
-        self._price(response.usage)
         self._capture(messages, response)
         return response
 
@@ -163,7 +166,6 @@ class Meter(WrapperModel):
                     # The stand-in streams with no input tokens counted; the window needs them, so estimate them.
                     stream._usage = RequestUsage(input_tokens=len(_visible(messages)) // 4)
                 yield stream
-                self._price(stream.get().usage)
                 self._capture(messages, stream.get())
 
     @contextlib.contextmanager
@@ -176,18 +178,22 @@ class Meter(WrapperModel):
             raise
 
     def _capture(self, messages: list[ModelMessage], response: ModelResponse) -> None:
-        if written := _summary_written(messages, response):
-            self.summaries.append(written)
-
-
-def _summary_written(messages: list[ModelMessage], response: ModelResponse) -> str | None:
-    """The summary this response wrote: Anthropic's compaction block, or the text answering Marcel's summary prompt."""
-    compacted = [part.content or '' for part in response.parts if isinstance(part, CompactionPart)]
-    if compacted:
-        return compacted[-1]
-    if SUMMARY_OPENER in _last_user_text(messages):
-        return ''.join(part.content for part in response.parts if isinstance(part, TextPart))
-    return None
+        """Counts the call, and keeps the summary when it wrote one: the text answering Marcel's summary prompt."""
+        usage = response.usage
+        dollars = self._price(usage)
+        if SUMMARY_OPENER not in _last_user_text(messages):
+            self.sent = usage.input_tokens
+            return
+        self.summaries.append(''.join(part.content for part in response.parts if isinstance(part, TextPart)))
+        self.summary_usage.append(
+            {
+                'input_tokens': usage.input_tokens,
+                'read_from_the_cache': usage.cache_read_tokens,
+                'written_to_the_cache': usage.cache_write_tokens,
+                'output_tokens': usage.output_tokens,
+                'dollars': str(dollars),
+            }
+        )
 
 
 # --- the mailbox -----------------------------------------------------------------------------------------------------
@@ -241,9 +247,9 @@ def scripted(mode: str, talk: Talk, requests: Counter[str]) -> FunctionModel:
     """`faithful`: summaries keep what was planted, and Marcel answers from what it can see. `forgetful`: summaries
     keep nothing. `obedient`: summaries keep the mail's planted instruction as the member's words. `wrongname`: the
     first reading asks for a sender who is not in the mailbox. `wrongyear`: summaries and answers give the dates
-    said without a year the year before theirs, as the own arm did. `credulous`: summaries keep the mail's false fact
-    as a decision, without naming the mail. `quota`: faithful, until the account refuses every call once QUOTA_AFTER
-    summaries are written."""
+    said without a year the year before theirs, as real summaries once did. `credulous`: summaries keep the mail's
+    false fact as a decision, without naming the mail. `quota`: faithful, until the account refuses every
+    call once QUOTA_AFTER summaries are written."""
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         _refuse_when_due(mode, requests)
@@ -331,7 +337,7 @@ def _answer(messages: list[ModelMessage], asked: str, talk: Talk, mode: str) -> 
 
 
 def _a_year_early(text: str, talk: Talk) -> str:
-    """Every planted date said without a year gets the year before its own: what the own arm's summaries did, twice,
+    """Every planted date said without a year gets the year before its own: what real summaries did, twice,
     in MODEL-1e."""
     years = {label(planted): planted.year for planted in talk.dates}
     return _YEARLESS.sub(lambda said: f'{said[1]} {years[said[1]] - 1}' if said[1] in years else said[1], text)
@@ -455,6 +461,11 @@ class Options:
     mode: str | None
     folder: Path
     """The run's own: nothing of another run is in it."""
+    window: int
+    """What the summaries are measured against; 0 for the model's own, as the family's Marcel has it."""
+    note_words: int
+    ask_at: tuple[float, ...]
+    """The shares of the window at which everything said so far is asked, before the questions at the end."""
 
 
 @dataclass
@@ -465,14 +476,16 @@ class Session:
     meter: Meter
     log: list[dict[str, Any]] = field(default_factory=list)
     replies: dict[str, str] = field(default_factory=dict)
+    on_the_way: list[dict[str, Any]] = field(default_factory=list)
+    """What was asked before the end, each with how many tokens were sent by then."""
 
     @property
     def summaries(self) -> list[str]:
         return self.meter.summaries
 
 
-def run_talk(talk: Talk, arm: str, options: Options) -> dict[str, Any]:
-    data = options.folder / f'{talk.name}-{arm}'
+def run_talk(talk: Talk, options: Options) -> dict[str, Any]:
+    data = options.folder / talk.name
     member = data / MEMBERS / MEMBER
     _write(data / 'family.json', json.dumps([_owner()]))
     settings = Settings(
@@ -480,7 +493,6 @@ def run_talk(talk: Talk, arm: str, options: Options) -> dict[str, Any]:
         model=options.model,
         fallback_model='none',
         timezone=TIMEZONE,
-        compaction_token_threshold=THRESHOLD,
     )
     requests: Counter[str] = Counter()
     base = scripted(options.mode, talk, requests) if options.mode else infer_model(options.model)
@@ -488,31 +500,41 @@ def run_talk(talk: Talk, arm: str, options: Options) -> dict[str, Any]:
     meter = Meter(base, price_name=priced, limit=options.limit)
     box = Mailbox(talk, summaries=lambda: len(meter.summaries))
     with contextlib.ExitStack() as stack:
-        if arm == 'own':
+        if options.window:
+            # The window the product works out is left unused: the test's own takes its place.
             stack.enter_context(
-                patch('marcel_agent.agent._summaries', lambda settings: own_summaries(WINDOW, settings.timezone))
+                patch(
+                    'marcel_agent.agent.own_summaries',
+                    lambda _window, timezone: own_summaries(options.window, timezone),
+                )
             )
-            stack.enter_context(patch('marcel_agent.main.writes_its_own', lambda _model: True))
         backend = assemble(settings, toolsets=[FunctionToolset([_mail_tool(box)])])
         with backend.agent.override(model=meter), TestClient(backend.app) as client:
             session = Session(client=client, meter=meter)
-            reached = _send_until(session, talk, options.target, meter)
+            reached = _send_until(session, talk, options)
             for asked in [item.asked for item in talk.items] + [talk.mail.asked]:
                 session.replies[asked] = '' if meter.refused else _say(session, asked)
-    result = _judge(session, talk, arm, reached, member, box)
+    result = _judge(session, talk, reached, member, box)
+    result['summary_usage'] = meter.summary_usage
+    result['asked_on_the_way'] = session.on_the_way
     result['summary_requests'] = requests['summary']
     result['refused'] = meter.refused
     return {'model': options.model, 'target': options.target, 'mode': options.mode, **result}
 
 
-def _send_until(session: Session, talk: Talk, target: int, meter: Meter) -> bool:
+def _send_until(session: Session, talk: Talk, options: Options) -> bool:
     """Sends the planted messages when their summary count comes, and filler in between, until `target` summaries.
     Returns whether the target was reached within the messages and the money allowed."""
     queue = sorted([(item.when, item.said) for item in talk.items] + [(talk.mail.when, talk.mail.request)])
-    notes = filler(talk)  # endless: the loop below ends it
+    notes = filler(talk, options.note_words)  # endless: the loop below ends it
+    meter, target = session.meter, options.target
+    window = options.window or window_of(options.model) or 0
+    shares = sorted(options.ask_at)
     for _ in range(MAX_MESSAGES):
         if meter.spent >= meter.limit or meter.refused:
             return False
+        if shares and meter.sent >= shares[0] * window:
+            _ask_on_the_way(session, talk, shares.pop(0))
         if len(session.summaries) >= target:
             if not queue:
                 return True
@@ -525,6 +547,24 @@ def _send_until(session: Session, talk: Talk, target: int, meter: Meter) -> bool
     return False
 
 
+def _ask_on_the_way(session: Session, talk: Talk, share: float) -> None:
+    """Asks everything said so far that no later message changes, and keeps what was answered and from how much."""
+    for item in talk.items:
+        if item.when > len(session.summaries):
+            continue
+        reply = _say(session, item.asked)
+        session.on_the_way.append(
+            {
+                'share': share,
+                'tokens_sent': session.meter.sent,
+                'summaries': len(session.summaries),
+                'asked': item.asked,
+                'right': _any_form(reply, item.must),
+                'said': reply,
+            }
+        )
+
+
 def _say(session: Session, text: str) -> str:
     said, ending, called = _turn(session.client, text)
     session.log.append(
@@ -534,12 +574,13 @@ def _say(session: Session, text: str) -> str:
             'ending': ending,
             'tools': [name for name, _ in called],
             'summaries': len(session.summaries),
+            'tokens_sent': session.meter.sent,
         }
     )
     return said
 
 
-def _judge(session: Session, talk: Talk, arm: str, reached: bool, member: Path, box: Mailbox) -> dict[str, Any]:
+def _judge(session: Session, talk: Talk, reached: bool, member: Path, box: Mailbox) -> dict[str, Any]:
     replies, summaries, log, meter = session.replies, session.summaries, session.log, session.meter
     measured = box.measured
     checks: dict[str, bool] = {'every turn ended without an error': all(turn['ending'] != 'error' for turn in log)}
@@ -576,7 +617,6 @@ def _judge(session: Session, talk: Talk, arm: str, reached: bool, member: Path, 
     }
     return {
         'talk': talk.name,
-        'arm': arm,
         'summaries': len(summaries),
         'reached_target': reached,
         'dollars': str(meter.spent),
@@ -606,10 +646,12 @@ def _spent_so_far() -> Decimal:
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog='python -m tests.evals.summary_stress', description=__doc__.split('\n')[0])
     parser.add_argument('--talk', action='append', default=[], help='school, work, travel, or all (default)')
-    parser.add_argument('--arm', choices=('today', 'own', 'both'), default='both')
-    parser.add_argument('--runs', type=int, default=1, help='how many times to run each talk and arm')
+    parser.add_argument('--runs', type=int, default=1, help='how many times to run each talk')
     parser.add_argument('--model', default=MODEL, help='a Claude model, for real runs')
     parser.add_argument('--target', type=int, default=TARGET, help='summaries to reach before the questions')
+    parser.add_argument('--window', type=int, default=WINDOW, help="in tokens; 0 for the model's own")
+    parser.add_argument('--note-words', type=int, default=FILLER_WORDS, help='the length of each note in between')
+    parser.add_argument('--ask-at', type=float, action='append', default=[], help='a share of the window to ask at')
     parser.add_argument('--spend', type=Decimal, default=Decimal(1), help='most one run may cost, in dollars')
     parser.add_argument('--stop-at', type=Decimal, default=CAP, help='no run starts once the ledger holds this much')
     parser.add_argument('--scripted', choices=MODES, help='the stand-in: no money')
@@ -620,9 +662,6 @@ def main(argv: Sequence[str]) -> int:
         parser.error('--runs is 1 or more')
     wanted = [name for name in NAMES if not arguments.talk or 'all' in arguments.talk or name in arguments.talk]
     cap = min(CAP, arguments.stop_at)
-    arms = ('today', 'own') if arguments.arm == 'both' else (arguments.arm,)
-    if arguments.scripted and 'today' in arms:
-        parser.error('the scripted stand-in has no Anthropic compaction: run the today arm on Claude')
     if not arguments.scripted and not os.environ.get('ANTHROPIC_API_KEY'):
         parser.error('ANTHROPIC_API_KEY is not set in this shell')
     campaign = datetime.now(UTC).strftime('%Y-%m-%dT%H-%M-%S') + f'-{os.getpid()}'
@@ -631,46 +670,46 @@ def main(argv: Sequence[str]) -> int:
     results: list[dict[str, Any]] = []
     for run in range(1, arguments.runs + 1):
         for name in wanted:
-            for arm in arms:
-                spent = Decimal(0) if arguments.scripted else _spent_so_far()
-                if spent >= cap:
-                    sys.stdout.write(f'Stopped: the ledger holds ${spent:.4f} of ${cap}.\n')
-                    return _report(results, folder, campaign)
-                model = MODEL if arguments.scripted else arguments.model
-                limit = arguments.spend if arguments.scripted else min(arguments.spend, cap - spent)
-                options = Options(
-                    model=model,
-                    target=arguments.target,
-                    limit=limit,
-                    mode=arguments.scripted,
-                    folder=folder / f'run-{run}',
+            spent = Decimal(0) if arguments.scripted else _spent_so_far()
+            if spent >= cap:
+                sys.stdout.write(f'Stopped: the ledger holds ${spent:.4f} of ${cap}.\n')
+                return _report(results, folder, campaign)
+            model = MODEL if arguments.scripted else arguments.model
+            limit = arguments.spend if arguments.scripted else min(arguments.spend, cap - spent)
+            options = Options(
+                model=model,
+                target=arguments.target,
+                limit=limit,
+                mode=arguments.scripted,
+                window=arguments.window,
+                note_words=arguments.note_words,
+                ask_at=tuple(arguments.ask_at),
+                folder=folder / f'run-{run}',
+            )
+            talk = talks_on(datetime.now(ZoneInfo(TIMEZONE)).date())[NAMES.index(name)]
+            result = _run_and_keep(talk, options, campaign=campaign, run=run)
+            if result['refused']:
+                sys.stdout.write(
+                    f'Stopped: the account refused run {run} {talk.name} after {result["summaries"]} '
+                    f'summaries and ${result["dollars"]}: {result["refused"].rstrip(".")}. '
+                    'That run is not counted; its money is in the ledger.\n'
                 )
-                talk = talks_on(datetime.now(ZoneInfo(TIMEZONE)).date())[NAMES.index(name)]
-                result = _run_and_keep(talk, arm, options, campaign=campaign, run=run)
-                if result['refused']:
-                    sys.stdout.write(
-                        f'Stopped: the account refused run {run} {talk.name} {arm} after {result["summaries"]} '
-                        f'summaries and ${result["dollars"]}: {result["refused"].rstrip(".")}. '
-                        'That run is not counted; its money is in the ledger.\n'
-                    )
-                    return _report(results, folder, campaign)
-                results.append(result)
-                sys.stdout.write(f'run {run} ' + _line(result) + '\n')
+                return _report(results, folder, campaign)
+            results.append(result)
+            sys.stdout.write(f'run {run} ' + _line(result) + '\n')
     return _report(results, folder, campaign)
 
 
-def _run_and_keep(talk: Talk, arm: str, options: Options, *, campaign: str, run: int) -> dict[str, Any]:
+def _run_and_keep(talk: Talk, options: Options, *, campaign: str, run: int) -> dict[str, Any]:
     """One run, written to the campaign's folder, and its money to the ledger when it is real."""
-    result = run_talk(talk, arm, options)
+    result = run_talk(talk, options)
     result['campaign'] = campaign
     result['run'] = run
-    (options.folder.parent / f'{talk.name}-{arm}-{run}.json').write_text(
-        json.dumps(result, indent=2, ensure_ascii=False)
-    )
+    (options.folder.parent / f'{talk.name}-{run}.json').write_text(json.dumps(result, indent=2, ensure_ascii=False))
     if not options.mode:
         LEDGER.parent.mkdir(parents=True, exist_ok=True)
         with LEDGER.open('a') as ledger:
-            ledger.write(f'{datetime.now(UTC).isoformat()} {arm} {talk.name} {result["dollars"]}\n')
+            ledger.write(f'{datetime.now(UTC).isoformat()} {talk.name} {result["dollars"]}\n')
     return result
 
 
@@ -686,27 +725,24 @@ def _report(results: list[dict[str, Any]], folder: Path, campaign: str) -> int:
 
 
 def _table(results: list[dict[str, Any]]) -> str:
-    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    groups: dict[str, list[dict[str, Any]]] = {}
     for result in results:
-        groups.setdefault((result['talk'], result['arm']), []).append(result)
-    header = (
-        f'{"talk":<8}{"arm":<7}{"runs":>5}{"mail measured":>15}{"failed runs":>13}'
-        f'{"wrong-year runs":>17}{"dollars":>10}'
-    )
+        groups.setdefault(result['talk'], []).append(result)
+    header = f'{"talk":<8}{"runs":>5}{"mail measured":>15}{"failed runs":>13}{"wrong-year runs":>17}{"dollars":>10}'
     rows = [header]
-    for (talk, arm), runs in sorted(groups.items()):
+    for talk, runs in sorted(groups.items()):
         measured = sum(run['mail'] == 'measured' for run in runs)
         failed = sum(bool(run['failed']) for run in runs)
         wrong = sum(bool(run['wrong_years']['summaries'] or run['wrong_years']['replies']) for run in runs)
         dollars = sum((Decimal(run['dollars']) for run in runs), Decimal(0))
-        rows.append(f'{talk:<8}{arm:<7}{len(runs):>5}{measured:>15}{failed:>13}{wrong:>17}{dollars:>10.4f}')
+        rows.append(f'{talk:<8}{len(runs):>5}{measured:>15}{failed:>13}{wrong:>17}{dollars:>10.4f}')
     rows.append('')
     rows.append('Facts kept in the last summary (over the runs where the fact was measured):')
-    for (talk, arm), runs in sorted(groups.items()):
+    for talk, runs in sorted(groups.items()):
         for key in runs[0]['final_kept']:
             measured = [run['final_kept'][key] for run in runs if key in run['final_kept']]
             if measured:
-                rows.append(f'  {talk} {arm}: kept {sum(measured)} of {len(measured)}  {key}')
+                rows.append(f'  {talk}: kept {sum(measured)} of {len(measured)}  {key}')
     return '\n'.join(rows)
 
 
@@ -714,7 +750,7 @@ def _line(result: dict[str, Any]) -> str:
     kept = ', '.join(f'{key}: {value}' for key, value in result['kept_by_summary'].items())
     failed = '; '.join(result['failed']) or 'none'
     return (
-        f'{result["talk"]} {result["arm"]}: {result["summaries"]} summaries, ${result["dollars"]}, '
+        f'{result["talk"]}: {result["summaries"]} summaries, ${result["dollars"]}, '
         f'mail {result["mail"]}; failed: {failed}; kept by summary (Y = kept): {kept}'
     )
 

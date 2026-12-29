@@ -72,7 +72,6 @@ from marcel_agent.members import pairing_link
 from marcel_agent.outside import this_turn
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, PushAddress
-from marcel_agent.summaries import writes_its_own
 from tests.evals.made_up_family import NAME as MADE_UP_FAMILY
 from tests.evals.made_up_family import made_up_family
 from tests.support.app_driver import MAIN_MODEL, SIDE_CHAT_MODEL, ScriptedModel
@@ -292,7 +291,7 @@ def start(
 async def add_note(folder: Path, text: str) -> None:
     """Adds a job's note to Tess's conversation, beside the backend that runs on `folder`."""
     [tess] = FamilyFile(folder / 'family.json').members()
-    store = MemberConversations(folder / MEMBERS, two_copies=writes_its_own(MODEL)).for_the_model(tess.id)
+    store = MemberConversations(folder / MEMBERS).for_the_model(tess.id)
     main_one = await store.load(tess.id, scope=tess.id) or Conversation(conversation_id=tess.id)
     note = JobNotePart(content=text, source=ModelSource('job'), instruction='Remind me of things')
     main_one.messages.append(ModelRequest(parts=[note], timestamp=datetime.now(UTC)))

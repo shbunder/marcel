@@ -1,4 +1,4 @@
-"""MODEL-1b: Marcel's own summary while working, on every provider but Claude for now (ADR-021)."""
+"""MODEL-1b, MODEL-1e: Marcel's own summary while working, the same on every provider, Claude too (ADR-021)."""
 
 import asyncio
 import shutil
@@ -24,6 +24,7 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     TextPart,
+    ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
@@ -80,7 +81,7 @@ def anyio_backend() -> str:
 
 @pytest.fixture
 def conversations(tmp_path: Path) -> MemberConversations:
-    return MemberConversations(tmp_path, two_copies=True)
+    return MemberConversations(tmp_path)
 
 
 def _exchanges(count: int, *, sent_last: int, answered: int = 3_000) -> list[ModelMessage]:
@@ -257,17 +258,23 @@ async def test_a_conversation_is_summarised_once_it_passes_65_percent_of_its_mod
     assert len(model.summaries) == summaries
 
 
-def test_claudes_conversations_are_still_summarised_by_anthropic() -> None:
-    claude = build_agent(
-        Settings(model='anthropic:claude-opus-5-5', fallback_model='none'),
-        memory_store=InMemoryMemoryStore(),
-        toolsets=[],
+@pytest.mark.parametrize(
+    'model_name',
+    [
+        'anthropic:claude-opus-5-5',
+        'openai:gpt-5',
+        'openrouter:anthropic/claude-sonnet-4-5',
+        'bedrock:anthropic.claude-sonnet-4-5',
+    ],
+)
+def test_every_providers_conversations_are_kept_short_in_one_and_the_same_way(model_name: str) -> None:
+    agent = build_agent(
+        Settings(model=model_name, fallback_model='none'), memory_store=InMemoryMemoryStore(), toolsets=[]
     )
-    other = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
 
-    summarising = {'AnthropicCompaction', 'TieredCompaction', 'CompactionThreshold'}
-    assert _kinds(claude) & summarising == {'AnthropicCompaction'}
-    assert _kinds(other) & summarising == {'TieredCompaction', 'CompactionThreshold'}
+    kinds = _kinds(agent)
+    assert {'CompactionThreshold', 'KeptShort'} <= kinds
+    assert not {'AnthropicCompaction', 'NativeCompaction'} & kinds
 
 
 def _kinds(agent: MarcelAgent) -> set[str]:
@@ -380,11 +387,13 @@ async def _seeded(conversations: MemberConversations, history: list[ModelMessage
     await conversations.of('ann').save(Conversation(conversation_id='ann', messages=history), scope='ann')
 
 
-async def _turn(conversations: MemberConversations, agent: MarcelAgent, model: StandIn, text: str) -> None:
+async def _turn(
+    conversations: MemberConversations, agent: MarcelAgent, model: StandIn, text: str, window: int = 400_000
+) -> None:
     """One turn of Ann's conversation, loaded and saved the way the app's turns are."""
     store = conversations.for_the_model('ann')
     conversation = await store.load('ann', scope='ann') or Conversation(conversation_id='ann')
-    with agent.override(model=_answering(model)):
+    with agent.override(model=_answering(model, window)):
         result = await agent.run(text, conversation=conversation, deps=ANN)
     await store.save(result, scope='ann')
 
@@ -617,7 +626,7 @@ async def test_a_window_of_the_conversation_is_its_latest_stored_messages(conver
 
 
 async def test_a_conversation_kept_without_an_owner_has_its_copy_too(tmp_path: Path) -> None:
-    store = MemberConversations(tmp_path, two_copies=True).for_the_model('ann')
+    store = MemberConversations(tmp_path).for_the_model('ann')
     model = StandIn()
     agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
     await store.save(Conversation(conversation_id='kept', messages=_exchanges(10, sent_last=270_000)))
@@ -725,13 +734,6 @@ async def test_the_store_s_own_steps_are_handed_on_unchanged(conversations: Memb
     assert [chat.conversation_id for chat in newest] == ['side-2']
     assert titled.title == 'A'
     assert await store.read_record('side-1') is None
-
-
-def test_claudes_conversation_is_kept_as_one_copy(tmp_path: Path) -> None:
-    # One copy unless told otherwise.
-    conversations = MemberConversations(tmp_path)
-
-    assert conversations.for_the_model('ann') is conversations.of('ann')
 
 
 def test_the_apps_turns_continue_from_the_summary_and_the_app_shows_every_message() -> None:
@@ -978,19 +980,6 @@ async def test_the_summary_is_told_the_day_and_the_date_of_each_message() -> Non
     assert 'Sent on' not in _texts(result.conversation.messages)
 
 
-@pytest.mark.parametrize(
-    'model_name', ['openrouter:anthropic/claude-sonnet-4-5', 'bedrock:anthropic.claude-sonnet-4-5']
-)
-def test_claude_reached_through_another_service_gets_marcels_own_summaries(model_name: str) -> None:
-    # Anthropic's own summary works only on Anthropic's own service.
-    agent = build_agent(
-        Settings(model=model_name, fallback_model='none'), memory_store=InMemoryMemoryStore(), toolsets=[]
-    )
-
-    assert 'AnthropicCompaction' not in _kinds(agent)
-    assert 'TieredCompaction' in _kinds(agent)
-
-
 # MODEL-1f: old tool results are left out first; a summary is written only when that is not enough.
 
 
@@ -1191,3 +1180,159 @@ async def test_a_copy_of_an_old_result_after_a_new_one_is_still_left_out(convers
     whole = await _whole(conversations)
     assert (whole.count('page 1 words'), whole.count('page 2 words')) == (1, 1)
     assert '[tool result cleared]' not in whole
+
+
+# MODEL-1e: Claude's stored reasoning is tied to the exact conversation before it, which a summary replaces.
+
+CLAUDE = Settings(model='anthropic:claude-opus-5-5', fallback_model='none')
+
+
+def _reasoned(history: list[ModelMessage], provider: str = 'anthropic') -> list[ModelMessage]:
+    """The history, each answer with the reasoning its provider stored before it."""
+    return [
+        replace(
+            message, parts=[ThinkingPart(f'why {at}', signature=f'sig-{at}', provider_name=provider), *message.parts]
+        )
+        if isinstance(message, ModelResponse)
+        else message
+        for at, message in enumerate(history)
+    ]
+
+
+def _answers(messages: Sequence[ModelMessage]) -> list[ModelResponse]:
+    """The answers in words, without the messages that only call a tool."""
+    return [
+        message
+        for message in messages
+        if isinstance(message, ModelResponse) and any(isinstance(part, TextPart) for part in message.parts)
+    ]
+
+
+def _reasoning(messages: Sequence[ModelMessage]) -> list[str]:
+    return [part.content for message in messages for part in message.parts if isinstance(part, ThinkingPart)]
+
+
+@pytest.mark.parametrize(
+    ('history', 'summaries'),
+    [
+        # A summary, and tool results left out: either changes what stands before the kept answers.
+        (_exchanges(10, sent_last=670_000), 1),
+        (_tool_results(12, sent_last=670_000, words=40_000), 0),
+    ],
+)
+async def test_claudes_reasoning_is_not_sent_again_once_what_stood_before_it_changed(
+    conversations: MemberConversations, history: list[ModelMessage], summaries: int
+) -> None:
+    model = StandIn()
+    agent = build_agent(CLAUDE, memory_store=InMemoryMemoryStore(), toolsets=[])
+    history = _reasoned(history)
+    await _seeded(conversations, history)
+
+    for text in ['the new message', 'and one more']:
+        await _turn(conversations, agent, model, text, window=1_000_000)
+
+    assert len(model.summaries) == summaries
+    assert [_reasoning(sent) for sent in model.answered] == [[], []]
+    assert all(f'answer {len(_answers(history)) - 1} ' in _texts(sent) for sent in model.answered)
+    # The whole conversation keeps each answer once, as it came.
+    kept = await conversations.of('ann').load('ann', scope='ann')
+    assert kept is not None
+    answers = [message for message in kept.messages if isinstance(message, ModelResponse)]
+    assert answers[:-2] == [message for message in history if isinstance(message, ModelResponse)]
+    assert [_texts([answer]) for answer in answers[-2:]] == ['Fine.', 'Fine.']
+
+
+async def test_claudes_reasoning_stays_while_the_conversation_before_it_is_as_it_was(
+    conversations: MemberConversations,
+) -> None:
+    model = StandIn()
+    agent = build_agent(CLAUDE, memory_store=InMemoryMemoryStore(), toolsets=[])
+    await _seeded(conversations, _reasoned(_exchanges(3, sent_last=20_000)))
+
+    await _turn(conversations, agent, model, 'the new message', window=1_000_000)
+
+    [sent] = model.answered
+    assert _reasoning(sent) == ['why 1', 'why 3', 'why 5']
+
+
+async def test_another_providers_reasoning_is_kept_after_a_summary(conversations: MemberConversations) -> None:
+    # OpenAI refuses a tool call without the reasoning it came with.
+    model = StandIn()
+    agent = build_agent(GPT_5, memory_store=InMemoryMemoryStore(), toolsets=[])
+    await _seeded(conversations, _reasoned(_exchanges(10, sent_last=270_000), provider='openai'))
+
+    await _turn(conversations, agent, model, 'the new message')
+
+    assert len(model.summaries) == 1
+    [sent] = model.answered
+    assert _reasoning(sent) == ['why 17', 'why 19']
+
+
+# MODEL-1e: conversations Anthropic summarised before Claude moved to Marcel's own summaries.
+
+ANTHROPICS = 'Ann likes tea. The party is on 21 March 2027.'
+
+
+def _summarised_by_anthropic() -> list[ModelMessage]:
+    """Ten exchanges, the eighth answered after Anthropic summarised what stood before it."""
+    history = _reasoned(_exchanges(10, sent_last=20_000))
+    answer = history[15]
+    assert isinstance(answer, ModelResponse)
+    summary = CompactionPart(content=ANTHROPICS, provider_name='anthropic', encrypted_content='sealed')
+    history[15] = replace(answer, parts=[summary, *answer.parts])
+    return history
+
+
+async def test_a_conversation_anthropic_summarised_goes_on_from_that_summary_as_marcels_own(
+    conversations: MemberConversations,
+) -> None:
+    model = StandIn()
+    agent = build_agent(CLAUDE, memory_store=InMemoryMemoryStore(), toolsets=[])
+    await _seeded(conversations, _summarised_by_anthropic())
+
+    for text in ['the new message', 'and one more']:
+        await _turn(conversations, agent, model, text, window=1_000_000)
+
+    assert model.summaries == []
+    for sent in model.answered:
+        summaries = [part for message in sent for part in message.parts if isinstance(part, CompactionPart)]
+        # A part of Anthropic's in what is sent would keep Anthropic's own summaries switched on.
+        assert [(part.content, part.provider_name) for part in summaries] == [(ANTHROPICS, None)]
+        assert 'message 7 ' not in _texts(sent)
+        assert _texts(sent).index(ANTHROPICS) < _texts(sent).index('answer 7 ') < _texts(sent).index('message 8 ')
+        assert _reasoning(sent) == []
+    assert 'the new message' in _texts(model.answered[1])
+    shown = for_the_app(await conversations.of('ann').load_entries('ann', scope='ann') or [])['messages']
+    said = [str(message['content']).split(' words')[0] for message in shown if message['role'] == 'user']
+    assert said == [f'message {number}' for number in range(10)] + ['the new message', 'and one more']
+
+
+async def test_marcels_next_summary_updates_the_one_anthropic_wrote(conversations: MemberConversations) -> None:
+    model = StandIn()
+    agent = build_agent(CLAUDE, memory_store=InMemoryMemoryStore(), toolsets=[])
+    history = [*_summarised_by_anthropic(), *_exchanges(5, sent_last=670_000)]
+    await _seeded(conversations, history)
+
+    await _turn(conversations, agent, model, 'the new message', window=1_000_000)
+
+    [asked] = model.summaries
+    assert f'<previous-summary>\n{ANTHROPICS}' in _texts(asked)
+    assert 'message 6 ' not in _texts(asked), 'only what came after the last summary is read'
+
+
+async def test_a_summary_anthropic_could_not_write_changes_nothing_that_is_sent(
+    conversations: MemberConversations,
+) -> None:
+    model = StandIn()
+    agent = build_agent(CLAUDE, memory_store=InMemoryMemoryStore(), toolsets=[])
+    history = _exchanges(3, sent_last=20_000)
+    answer = history[3]
+    assert isinstance(answer, ModelResponse)
+    history[3] = replace(answer, parts=[CompactionPart(provider_name='anthropic'), *answer.parts])
+    await _seeded(conversations, history)
+
+    await _turn(conversations, agent, model, 'the new message', window=1_000_000)
+
+    [sent] = model.answered
+    assert not [part for message in sent for part in message.parts if isinstance(part, CompactionPart)]
+    assert all(f'message {number} ' in _texts(sent) for number in range(3))

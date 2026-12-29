@@ -45,7 +45,6 @@ from pydantic_ai.messages import (
     ToolReturnPart,
 )
 from pydantic_ai.models import ModelRequestContext, parse_model_id
-from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.providers import Provider, infer_provider_class
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, ExternalToolset, FunctionToolset
@@ -72,7 +71,7 @@ from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
 from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 from marcel_agent.replaced_notes import ShowWhatWasTakenOut
-from marcel_agent.summaries import own_summaries, window_of, writes_its_own
+from marcel_agent.summaries import dated, own_summaries, window_of
 from marcel_agent.web import WEB_TOOLS, UseTheWeb
 from marcel_agent.words import ENGLISH, Language
 
@@ -842,10 +841,13 @@ class MainConversations:
     main conversation after the signed-in member: one member never finds another's words. Only that
     member's own database is opened (DATA-2). A side chat has its own id, which names no run, so it finds
     nothing.
+
+    Each message has the day it was sent before it (MODEL-1e), by the calendar of `timezone`, where the family lives.
     """
 
-    def __init__(self, conversations: MemberConversations) -> None:
+    def __init__(self, conversations: MemberConversations, timezone: str) -> None:
         self._conversations = conversations
+        self._zone = ZoneInfo(timezone)
 
     async def list_runs(self) -> list[RunRecord]:
         return [RunRecord(run_id=member, conversation_id=member) for member in self._conversations.members()]
@@ -854,7 +856,7 @@ class MainConversations:
         # The member's own database holds no one else's conversation, so the scope here cannot change
         # what is read. Kept as a second lock. DATA-2.
         kept = await self._conversations.of(run_id).load(run_id, scope=run_id)  # pragma: no mutate
-        return [] if kept is None else kept.messages
+        return [] if kept is None else [dated(message, self._zone) for message in kept.messages]
 
 
 @dataclass(frozen=True)
@@ -869,14 +871,6 @@ class Kept:
     jobs: Jobs | None = None
     conversations: MemberConversations | None = None
     spending: BatchSpendStore | None = None
-
-
-def _summaries(settings: Settings) -> list[AbstractCapability[Any]]:
-    """Claude's conversations are summarised by Anthropic until the real-model checks (MODEL-1e); every
-    other provider's by Marcel itself (MODEL-1b)."""
-    if not writes_its_own(settings.model):
-        return [AnthropicCompaction(token_threshold=settings.compaction_token_threshold)]
-    return own_summaries(window_of(settings.model), settings.timezone)
 
 
 def _fallback(settings: Settings) -> ModelFallback[MemberDeps]:
@@ -960,7 +954,7 @@ def build_agent(
         ShowWhatWasTakenOut(),
         limits,
         at_the_limit,
-        *_summaries(settings),
+        *own_summaries(window_of(settings.model), settings.timezone),
         # The member's name and tone for their assistant, and their own name, right after the fixed text.
         AnnounceAssistant(),
         # Before acting on what one source says: is there newer word on it?
@@ -993,7 +987,9 @@ def build_agent(
         capabilities.append(KeepJobs(jobs=kept.jobs))
     if kept.conversations is not None:
         # Exact words the summary of older messages lost, from the member's own conversation only.
-        capabilities.append(ConversationSearch(MainConversations(kept.conversations), scope='conversation'))
+        capabilities.append(
+            ConversationSearch(MainConversations(kept.conversations, settings.timezone), scope='conversation')
+        )
     capabilities.append(AskAfterOutside())
     capabilities.append(WhenNobodyWatches())
     if settings.fallback_model:

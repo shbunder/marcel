@@ -71,8 +71,6 @@ class Settings(BaseSettings):
     push_team_id: str = ''
     # The app, as Apple knows it: its bundle id.
     push_topic: str = 'com.shbunder.marcel'
-    # Older history is summarised once a conversation grows past this many tokens.
-    compaction_token_threshold: int = 150_000
     # Stops one runaway message, whatever the member's daily budget is: the dollars it costs in model calls,
     # where tokens read from the prompt cache cost a tenth of the rest (AUDIT-2).
     max_usd_per_turn: Decimal = Decimal('5')

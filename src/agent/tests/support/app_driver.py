@@ -41,7 +41,6 @@ from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import Outcome, Push, PushAddress, PushAddresses
-from marcel_agent.summaries import writes_its_own
 from marcel_agent.turns import Turn
 
 FAMILY = (
@@ -520,7 +519,7 @@ def start_marcel(
     # The members' folders: their jobs, and each one's own conversation (DATA-2).
     members = members_folder()
     jobs = Jobs(members, settings.timezone, now=clock)
-    conversations = MemberConversations(members, two_copies=writes_its_own(settings.model))
+    conversations = MemberConversations(members)
     spending = InMemorySpendStore()
     agent = build_agent(
         settings,

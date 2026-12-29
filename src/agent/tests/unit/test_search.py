@@ -3,19 +3,29 @@
 Through the app's endpoint. The stand-in model calls the search, then answers with what it found.
 """
 
+import asyncio
 import json
 import warnings
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 
-from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
+from pydantic_ai import Conversation
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, DeltaToolCalls, FunctionModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent.agent import Kept, build_agent
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
-from tests.support.app_driver import AppDriver
+from tests.support.app_driver import AppDriver, start_marcel
 
 SEARCH = 'search_conversation_history'
 
@@ -47,6 +57,27 @@ def test_marcel_finds_the_members_own_earlier_words(marcel: AppDriver) -> None:
 
     assert found.startswith("Found 1 match(es) for 'restaurant Lola' in 4 persisted messages:")
     assert 'The restaurant in March was Chez Lola.' in found
+
+
+async def _said_on(conversations: MemberConversations, moment: datetime) -> None:
+    """Two messages of Ann's stored conversation, as they were sent at `moment`."""
+    said: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart('The restaurant was Chez Lola.')], timestamp=moment),
+        ModelResponse(parts=[TextPart('Noted: Chez Lola.')], timestamp=moment),
+    ]
+    await conversations.of('ann').save(Conversation(conversation_id='ann', messages=said), scope='ann')
+
+
+def test_what_is_found_has_the_day_it_was_said_where_the_family_lives() -> None:
+    settings = Settings(model='anthropic:claude-opus-5-5', fallback_model='none', timezone='Europe/Brussels')
+    with start_marcel(settings) as marcel:
+        # Half past eleven in the evening of the 2nd in UTC is the 3rd in Brussels.
+        asyncio.run(_said_on(marcel.conversations, datetime(2026, 3, 2, 23, 30, tzinfo=UTC)))
+        with marcel.agent.override(model=searching_for('restaurant Lola')):
+            found = marcel.say('ann', 'What was that restaurant again?')
+
+    assert 'Sent on Tuesday 3 March 2026.\nUser: The restaurant was Chez Lola.' in found
+    assert 'Sent on Tuesday 3 March 2026.\nAssistant: Noted: Chez Lola.' in found
 
 
 def test_one_member_never_finds_anothers_words(marcel: AppDriver) -> None:

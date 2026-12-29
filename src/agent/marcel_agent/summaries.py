@@ -1,4 +1,5 @@
-"""MODEL-1b: Marcel's own summary of a long conversation, written while it works (ADR-021).
+"""MODEL-1b: Marcel's own summary of a long conversation, written while it works (ADR-021), the same way for
+every provider, Claude included (MODEL-1e).
 
 Every message stays stored: the app shows them all and the conversation search finds them. Once
 what is sent passes a share of the model's window, the results of old tool calls are left out first
@@ -6,8 +7,6 @@ what is sent passes a share of the model's window, the results of old tool calls
 the conversation's own model. The model is then sent the summary and the messages after it: the next turn continues
 from the copy of the conversation the store keeps for the model (`conversations.TwoCopies`). A new
 summary updates the last one, section by section; it is never a summary of a summary.
-
-Claude stays on Anthropic's own compaction until the real-model checks (MODEL-1e).
 """
 
 from collections.abc import Sequence
@@ -18,10 +17,19 @@ from zoneinfo import ZoneInfo
 
 from genai_prices import data_snapshot
 from pydantic_ai.capabilities import AbstractCapability, CompactionRequest, CompactionResult, CompactionThreshold
-from pydantic_ai.messages import ModelMessage, ModelRequest, SystemPromptPart, TextPart
+from pydantic_ai.messages import (
+    CompactionPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    SystemPromptPart,
+    TextPart,
+    ThinkingPart,
+)
 from pydantic_ai.models import parse_model_id
 from pydantic_ai.tools import RunContext
 from pydantic_ai_harness import ClearToolResults, SummarizingCompaction, TieredCompaction
+from pydantic_ai_harness.compaction._summary import summary_request
 
 from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
 
@@ -39,6 +47,9 @@ EXCHANGES_WITH_THEIR_RESULTS = 4
 
 KEEP_WORD_FOR_WORD = 8_000
 """About this many tokens of the latest messages are kept as they were, after the summary."""
+
+ANTHROPIC = 'anthropic'
+"""The name the model library gives Anthropic's own service on what it stored."""
 
 SUMMARY_INSTRUCTIONS = (
     "You keep Marcel's notes on its one long conversation with a member of the family. "
@@ -107,11 +118,6 @@ when the member took it back, or when newer words replace it: then write the new
 """Added to the library's own words for an update, which ask to remove stale details (MAR-352)."""
 
 
-def writes_its_own(model: str) -> bool:
-    """Whether Marcel summarises this model's conversations itself: every provider's but Anthropic's own."""
-    return not model.startswith('anthropic:')
-
-
 def window_of(model: str) -> int | None:
     """The model's window in tokens, from the price list the model library reads it from too, or None."""
     provider, name = parse_model_id(model)
@@ -127,7 +133,7 @@ def _day(moment: datetime, zone: tzinfo) -> str:
     return f'{local:%A} {local.day} {local:%B %Y}'
 
 
-def _dated(message: ModelMessage, zone: tzinfo) -> ModelMessage:
+def dated(message: ModelMessage, zone: tzinfo) -> ModelMessage:
     """The message with the day it was sent before it, as a part of its own: what was said stays as it was."""
     if message.timestamp is None:
         return message
@@ -164,8 +170,59 @@ class DatedSummaries(SummarizingCompaction[Any]):
             prompt = f'{prompt}\n\nToday is {_day(now, zone)}.'
         # A copy: one agent serves every member, and their days may differ.
         told = replace(self, summary_prompt=prompt)
-        dated = [_dated(message, zone) for message in messages]
-        return await SummarizingCompaction._summarize(told, dated, ctx, **how)
+        told_when = [dated(message, zone) for message in messages]
+        return await SummarizingCompaction._summarize(told, told_when, ctx, **how)
+
+
+def without_claudes_reasoning(message: ModelMessage) -> ModelMessage:
+    """The message without the reasoning Claude stored in it; the very same message when it has none. Other
+    providers' stays: OpenAI refuses a tool call without the reasoning it came with."""
+    if not isinstance(message, ModelResponse):
+        return message
+    parts = [part for part in message.parts if not (isinstance(part, ThinkingPart) and part.provider_name == ANTHROPIC)]
+    return message if len(parts) == len(message.parts) else replace(message, parts=parts)
+
+
+@dataclass
+class KeptShort(TieredCompaction[Any]):
+    """The library's steps, after which Claude's stored reasoning is not sent again (MODEL-1e): it is tied to the
+    exact conversation before it, which these steps change, and Anthropic refuses it anywhere else."""
+
+    async def compact_history(self, ctx: RunContext[Any], request: CompactionRequest) -> CompactionResult | None:
+        result = await super().compact_history(ctx, request)
+        if result is None:
+            return None
+        messages = [without_claudes_reasoning(message) for message in result.messages]
+        # Where the messages kept unchanged start has moved: left out, the library finds it.
+        return replace(result, messages=messages, kept_from=None)
+
+
+def from_anthropics_summary(messages: list[ModelMessage]) -> list[ModelMessage]:
+    """A conversation Anthropic summarised, before Claude moved to Marcel's own summaries (MODEL-1e), as if that
+    summary were Marcel's own: it, and what came after. Sent as Anthropic's, it would keep Anthropic's own
+    summaries switched on. The same list when Anthropic summarised nothing in it."""
+    at = next((at for at in reversed(range(len(messages))) if _anthropics_summary(messages[at]) is not None), None)
+    if at is None:
+        return messages
+    answer = messages[at]
+    after = [without_claudes_reasoning(message) for message in (_without_anthropics(answer), *messages[at + 1 :])]
+    written = _anthropics_summary(answer)
+    if not written:
+        # Anthropic could not write it, and read the whole conversation instead.
+        return [*from_anthropics_summary(messages[:at]), *after]
+    return [summary_request(written, answer.timestamp), *after]
+
+
+def _anthropics_summary(message: ModelMessage) -> str | None:
+    """The summary Anthropic wrote at the start of this answer, empty when it could not, or None without one."""
+    parts = [part for part in message.parts if isinstance(part, CompactionPart) and part.provider_name == ANTHROPIC]
+    return (parts[-1].content or '') if parts else None
+
+
+def _without_anthropics(message: ModelMessage) -> ModelMessage:
+    assert isinstance(message, ModelResponse)
+    parts = [part for part in message.parts if not isinstance(part, CompactionPart)]
+    return replace(message, parts=parts)
 
 
 def last_sent(messages: Sequence[ModelMessage]) -> datetime | None:
@@ -191,7 +248,7 @@ def own_summaries(window: int | None, timezone: str) -> list[AbstractCapability[
     # calling the tool again. The summary is written only when that is not enough: the only one there is.
     return [
         CompactionThreshold(fraction=SHARE_OF_THE_WINDOW, context_window=measured_against),
-        TieredCompaction(
+        KeptShort(
             tiers=[ClearToolResults(keep_turns=EXCHANGES_WITH_THEIR_RESULTS), summarising],
             target_fraction=SHARE_AFTERWARDS,
             context_window=measured_against,

@@ -9,7 +9,6 @@ import pytest
 from pydantic_ai import DeferredToolRequests, RunContext
 from pydantic_ai.capabilities import Capability, ModelFallback
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.anthropic import AnthropicCompaction
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.toolsets import FunctionToolset
@@ -182,16 +181,6 @@ def test_the_daily_budget_starts_over_at_the_familys_midnight() -> None:
 
     assert now.utcoffset() == ZoneInfo('Pacific/Kiritimati').utcoffset(now.replace(tzinfo=None))
     assert family_clock('UTC')().utcoffset() == timedelta(0)
-
-
-def test_old_history_is_summarised_at_the_configured_size() -> None:
-    agent = build_agent(
-        Settings(model='anthropic:claude-opus-5-5', compaction_token_threshold=77_000),
-        memory_store=InMemoryMemoryStore(),
-        toolsets=[],
-    )
-
-    assert _capability(agent, AnthropicCompaction).token_threshold == 77_000
 
 
 def test_the_configured_model_is_used_with_prompt_caching_on() -> None:

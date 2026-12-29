@@ -45,7 +45,6 @@ from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
 from marcel_agent.main import assemble, build_backend, refuse_to_start_without_a_key
 from marcel_agent.proofs import KEY_FILE
-from marcel_agent.summaries import writes_its_own
 from tests.evals.made_up_family import NAME, MadeUpFamily, made_up_family
 from tests.support.app_driver import events_in, reply_text, turn_body
 
@@ -432,7 +431,7 @@ def _turn(
 
 async def _already_said(settings: Settings, history: Sequence[ModelMessage]) -> None:
     """The member's conversation as it stands before the task: kept where Marcel keeps it."""
-    conversations = MemberConversations(settings.data_dir / MEMBERS, two_copies=writes_its_own(settings.model))
+    conversations = MemberConversations(settings.data_dir / MEMBERS)
     said = Conversation(conversation_id=MEMBER, messages=list(history))
     await conversations.of(MEMBER).save(said, scope=MEMBER)
 
