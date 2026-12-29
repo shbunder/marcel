@@ -15,6 +15,8 @@ struct RootView: View {
     private let notifications: Notifications?
     @State private var phone: PhoneModel
     @State private var lock: AppLock
+    /// Face ID and notifications, for "This phone" (PROFILE-1).
+    @State private var settings: PhoneSettings
     @State private var saidFirst = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -24,6 +26,9 @@ struct RootView: View {
         let lock = AppLock()
         if !start.locks { lock.signedIn() }
         _lock = State(initialValue: lock)
+        _settings = State(initialValue: PhoneSettings(faceID: lock.enabled, lock: { lock.enabled = $0 },
+                                                      notifications: { await Notifications.shown() },
+                                                      openNotifications: Notifications.openSettings))
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
                                                 assistant: start.assistant, sideChats: start.sideChats,
@@ -52,7 +57,8 @@ struct RootView: View {
                 CreateMarcelScreen(create: create) { member.created() }
             } else {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
-                           yours: member.yours, showsSheet: start.showsSheet, sides: member.sides,
+                           yours: member.yours, settings: settings, showsYourMarcel: start.showsYourMarcel,
+                           sides: member.sides,
                            disconnect: { Task { await phone.disconnect() } })
                     .task { takeShared() }
                     .task { await begin(member) }

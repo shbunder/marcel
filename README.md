@@ -34,7 +34,7 @@ connection drops or you close the app while it is answering, the answer is there
 After you join, you create your own Marcel in three steps. You shuffle through the nine animals at the
 top of this page, in all kinds of colours, until you find one you like. Then you give it a name and
 choose whether it speaks in a plain, warm or playful tone. The app takes on your avatar's colours, and
-you can change all of it later in Settings.
+you can change all of it later under "Your Marcel", behind the avatar.
 
 ### Reminders and jobs
 

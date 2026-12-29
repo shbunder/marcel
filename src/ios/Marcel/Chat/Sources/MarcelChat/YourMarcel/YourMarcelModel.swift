@@ -31,7 +31,7 @@ public enum Tone: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// What a member makes their own: their assistant's avatar, name and tone (AVATAR-3). Behind "Create your Marcel" and
-/// behind Settings. What is chosen here counts only once it is saved on the backend.
+/// behind "Your Marcel" (PROFILE-1). What is chosen here counts only once it is saved on the backend.
 @MainActor
 @Observable
 public final class YourMarcelModel {
@@ -43,6 +43,26 @@ public final class YourMarcelModel {
             case .avatar: "Who is your Marcel?"
             case .name: "What do you call it?"
             case .tone: "How should \(model.trimmedName) talk?"
+            }
+        }
+    }
+
+    /// A page of "Your Marcel" where some of the three are changed and saved together (ADR-030): look and name on one
+    /// page, the tone under Behaviour.
+    public enum Page: Hashable, Sendable {
+        case lookAndName, behaviour
+
+        var title: String {
+            switch self {
+            case .lookAndName: "Look and name"
+            case .behaviour: "Behaviour"
+            }
+        }
+
+        var parts: [Part] {
+            switch self {
+            case .lookAndName: [.name, .avatar]
+            case .behaviour: [.tone]
             }
         }
     }
@@ -133,17 +153,39 @@ public final class YourMarcelModel {
         trimmedName.unicodeScalars.count > Self.longestName ? "At most \(Self.longestName) letters." : nil
     }
 
+    /// Whether this page can be saved as it is now. Look and name needs a name the backend takes; a member who has
+    /// no avatar yet can still change the name, and keeps no avatar.
+    func canSave(_ page: Page) -> Bool {
+        switch page {
+        case .lookAndName: canSaveName
+        case .behaviour: true
+        }
+    }
+
     /// Saves one part. True when the backend has it, also when it had it already.
     public func save(_ part: Part) async -> Bool {
         guard !saving, canSave(part) else { return false }
+        return await send(change(part))
+    }
+
+    /// Saves what a page changed, in one request. True when the backend has it, also when it had it already.
+    public func save(_ page: Page) async -> Bool {
+        guard !saving, canSave(page) else { return false }
+        let changes = page.parts.filter { $0 != .avatar || hasChosenAvatar }.compactMap(change)
+        return await send(changes.isEmpty ? nil : AssistantChange(name: changes.lazy.compactMap(\.name).first,
+                                                                  tone: changes.lazy.compactMap(\.tone).first,
+                                                                  avatar: changes.lazy.compactMap(\.avatar).first))
+    }
+
+    private func send(_ change: AssistantChange?) async -> Bool {
         problem = nil
-        guard let change = change(part) else { return true }
+        guard let change else { return true }
         saving = true
         defer { saving = false }
         do {
             let now = try await client.change(change)
             assistant = now
-            if part == .name { name = now.name }
+            if change.name != nil { name = now.name }
             saved(now)
             return true
         } catch AssistantError.signedOut {
@@ -182,7 +224,7 @@ extension Assistant {
 }
 
 /// "Create your Marcel", straight after pairing: the avatar, then the name, then the tone. Each step is saved as it is
-/// left, so an app closed halfway loses nothing; the rest can be done in Settings.
+/// left, so an app closed halfway loses nothing; the rest can be done in "Your Marcel".
 @MainActor
 @Observable
 public final class CreateMarcel {
@@ -218,21 +260,4 @@ public final class CreateMarcel {
     func back() { if canGoBack, !model.saving { part = Self.parts[at - 1] } }
 
     func later() { done = true }
-}
-
-/// One row of "Your Marcel" in Settings.
-struct SettingsRow: Identifiable, Equatable {
-    var part: YourMarcelModel.Part
-    var title: String
-    var value: String
-    var id: YourMarcelModel.Part { part }
-
-    static func rows(_ assistant: Assistant) -> [SettingsRow] {
-        let avatar = assistant.look.shortName
-        return [
-            SettingsRow(part: .avatar, title: "Look", value: avatar.prefix(1).uppercased() + avatar.dropFirst()),
-            SettingsRow(part: .name, title: "Name", value: assistant.name),
-            SettingsRow(part: .tone, title: "Tone", value: assistant.knownTone.title),
-        ]
-    }
 }

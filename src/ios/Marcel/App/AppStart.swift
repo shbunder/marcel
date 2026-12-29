@@ -27,8 +27,8 @@ struct AppStart {
     var firstMessage: String?
     /// A pairing link the welcome screen uses by itself, as if it had been pasted.
     var pairingLink: String?
-    /// Opens the sheet behind the avatar at once.
-    var showsSheet = false
+    /// Opens "Your Marcel" at once.
+    var showsYourMarcel = false
     /// Starts with "Create your Marcel", as after pairing.
     var creates = false
     /// Where this phone's push address goes (PUSH-1). Nil where no real backend is: the demo.
@@ -75,8 +75,8 @@ extension AppStart {
     static let pairingLinkArgument = "-MarcelPairingLink"
     /// `-MarcelSay <text>`: send this message once the conversation has loaded.
     static let sayArgument = "-MarcelSay"
-    /// `-MarcelShowSheet`: open the sheet behind the avatar at once.
-    static let sheetArgument = "-MarcelShowSheet"
+    /// `-MarcelShowYourMarcel`: open "Your Marcel", the page behind the avatar, at once.
+    static let yourMarcelArgument = "-MarcelShowYourMarcel"
     /// `-MarcelCreate`: start with "Create your Marcel". For the demo: on a real backend it changes the member's own.
     static let createArgument = "-MarcelCreate"
     /// `-MarcelNoLock`: no Face ID or passcode, for a simulator nobody can type a passcode into.
@@ -95,7 +95,7 @@ extension AppStart {
         var start = arguments.contains(demoArgument) ? demo : normal
         start.pairingLink = value(after: pairingLinkArgument)
         start.firstMessage = value(after: sayArgument) ?? start.firstMessage
-        start.showsSheet = arguments.contains(sheetArgument)
+        start.showsYourMarcel = arguments.contains(yourMarcelArgument)
         start.creates = arguments.contains(createArgument)
         if arguments.contains(noLockArgument) { start.locks = false }
         start.pushAddress = value(after: pushAddressArgument).flatMap(hexBytes)
