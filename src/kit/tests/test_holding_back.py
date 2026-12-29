@@ -366,7 +366,8 @@ async def test_a_form_in_a_new_window_is_asked_about_on_the_page_it_is_on(server
 async def test_a_window_that_opened_for_what_was_held_back_is_closed_again(server: str) -> None:
     pages = {
         '/': """<title>One</title><form action="/in" method="post" target="own"><input name="who" value="anna"></form>
-        <div role="button" tabindex="0" onclick="window.open('/two'); window.open('', 'own');
+        <div role="button" tabindex="0" onclick="window.two = window.two || window.open('/two');
+          window.open('', 'own');
           document.forms[0].submit()">Join</div>""",
         '/two': '<title>Two</title>',
         '/in': '<title>Welcome</title>',
