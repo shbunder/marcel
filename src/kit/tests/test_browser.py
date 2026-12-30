@@ -84,10 +84,10 @@ def test_the_browser_follows_the_kits_rules() -> None:
 def test_the_browser_is_shown_to_the_member_and_handed_to_a_helper() -> None:
     made = browser()
 
-    assert made.description == 'A browser for public web pages, without signing in'
+    assert made.description == 'A browser for web pages, also signed in at a site the member keeps a password for'
     assert (made.name, made.icon) == ('Browser', 'globe')
     assert made.helper is not None
-    assert (made.helper.tool, made.helper.ends) == ('browse', 'browser_close')
+    assert (made.helper.tool, made.helper.ends, made.helper.starts) == ('browse', 'browser_close', 'browser_start')
 
 
 async def test_a_public_page_is_read_and_a_link_followed(server: str) -> None:

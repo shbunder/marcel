@@ -36,7 +36,7 @@ from marcel_kit import screens
 from marcel_kit.answers import checked
 from marcel_kit.caller import Door
 from marcel_kit.clock import Clock
-from marcel_kit.declare import Connector, Declared, Service
+from marcel_kit.declare import Connector, Declared, Helper, Service
 from marcel_kit.kept import Keep
 from marcel_kit.tasks import Background
 
@@ -143,7 +143,7 @@ def description(service: Service, connectors: Sequence[Connector]) -> dict[str, 
                 'for': connector.for_,
                 'main': connector.main,
                 'optIn': connector.opt_in,
-                **({} if connector.helper is None else {'helper': asdict(connector.helper)}),
+                **({} if connector.helper is None else {'helper': _helper(connector.helper)}),
             }
             for connector in connectors
         ],
@@ -163,3 +163,8 @@ def meta(connector: Connector, tool: Declared) -> dict[str, Any]:
     if tool.kind == 'writes':
         added |= {'marcel/asks': tool.asks, 'marcel/button': tool.button, 'marcel/mayStand': tool.may_stand}
     return added
+
+
+def _helper(helper: Helper) -> dict[str, str]:
+    """A helper as clients read it: `starts` only where there is such a step (MAR-359)."""
+    return {name: value for name, value in asdict(helper).items() if value is not None}

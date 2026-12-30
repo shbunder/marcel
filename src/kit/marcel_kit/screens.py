@@ -190,7 +190,8 @@ def shown(connector: Connector, caller: Caller, keep: Keep | None) -> dict[str, 
         'reads': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'reads'],
         'writes': [{'tool': tool.name, 'summary': tool.summary} for tool in connector.tools if tool.kind == 'writes'],
         'signIn': _sign_in(connector, caller),
-        'sites': bool(connector.screens) and caller.role != 'child',
+        # Only on the browser's, for an adult: the sites a member keeps a password for (MAR-359).
+        **({'sites': True} if connector.screens and caller.role != 'child' else {}),
         'lists': [_list(listed, seen) for listed in connector.lists],
     }
 

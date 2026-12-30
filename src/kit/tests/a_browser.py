@@ -30,6 +30,10 @@ NAMES = {
     # Its certificate is another site's.
     'wrong.test': SHOP,
     'api.shop.test': SHOP,
+    # The shop of the tests of signing in (MAR-359), its other names, and a look-alike.
+    'login.shop.test': SHOP,
+    'account.company.test': SHOP,
+    'login-shop.test': SHOP,
     'router.test': '192.168.1.1',
     'us.test': HOME,
 }
@@ -166,9 +170,9 @@ class Web:
 
 
 @contextlib.asynccontextmanager
-async def a_web(pages: Mapping[str, str]) -> AsyncGenerator[Web]:
-    """A web of these pages, over http and https, and a gate to it."""
-    site = Site(pages)
+async def a_web(pages: Mapping[str, str], site: Site | None = None) -> AsyncGenerator[Web]:
+    """A web of these pages, over http and https, and a gate to it. `site`: one of a test's own, in their place."""
+    site = site or Site(pages)
     shows, checks = certificates()
     async with (
         await asyncio.start_server(site.answers, '127.0.0.1', 0) as served,
@@ -188,9 +192,9 @@ async def a_web(pages: Mapping[str, str]) -> AsyncGenerator[Web]:
 
 @contextlib.asynccontextmanager
 async def browsers_on(
-    server: str, pages: Mapping[str, str], *, idle: float = 60
+    server: str, pages: Mapping[str, str], *, idle: float = 60, site: Site | None = None
 ) -> AsyncGenerator[tuple[Site, Browsers]]:
-    async with a_web(pages) as web:
+    async with a_web(pages, site) as web:
         browsers = Browsers(server, web.gate, web.orders, idle=idle)
         try:
             yield web.site, browsers
