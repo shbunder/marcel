@@ -207,6 +207,45 @@ async def test_a_kept_site_is_changed_only_by_adding_it_again_with_its_password(
     assert (status, said['why']) == (422, 'weak-password')
 
 
+async def test_a_site_whose_sign_in_page_still_asks_the_password_when_signed_in_is_not_kept(
+    server: str, tmp_path: Path
+) -> None:
+    async with a_world(server, tmp_path, Shop({'shop.test/signin': FORM_PAGE()})) as world:
+        status, said = await world.add('https://shop.test/signin')
+
+        assert (status, said['why']) == (422, 'cannot-tell')
+        assert (await world.screen('/sites'))[1] == {'sites': []}
+
+
+async def test_a_sign_in_for_another_name_than_the_one_asked_about_is_refused(world: World) -> None:
+    _, looked = await world.screen('/sites/look', {'address': 'https://shop.test/'})
+    status, said = await world.screen(
+        f'/sites/set-ups/{looked["setUp"]}/sign-in', {'name': 'other.test', 'userName': USER, 'password': PASSWORD}
+    )
+
+    assert (status, said['why']) == (422, 'name-changed')
+    assert world.shop.sign_ins() == []
+
+
+async def test_a_set_up_is_another_members_never(world: World) -> None:
+    _, looked = await world.screen('/sites/look', {'address': 'https://shop.test/'})
+    status, said = await world.screen(
+        f'/sites/set-ups/{looked["setUp"]}/sign-in',
+        {'name': 'shop.test', 'userName': USER, 'password': PASSWORD},
+        caller=BEN,
+    )
+
+    assert (status, said['why']) == (422, 'too-late')
+    assert world.shop.sign_ins() == []
+
+
+async def test_a_site_without_a_sign_in_page_is_told_so(server: str, tmp_path: Path) -> None:
+    async with a_world(server, tmp_path, Shop({'shop.test/': '<title>Shop</title><p>Boots</p>'})) as world:
+        status, said = await world.screen('/sites/look', {'address': 'https://shop.test/'})
+
+        assert (status, said['why']) == (422, 'no-sign-in-page')
+
+
 async def test_only_a_secure_address_is_taken(world: World) -> None:
     status, said = await world.screen('/sites/look', {'address': 'http://shop.test/'})
 
