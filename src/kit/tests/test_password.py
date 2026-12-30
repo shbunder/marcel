@@ -55,8 +55,15 @@ def test_a_stand_in_is_new_each_time_and_written_the_same_everywhere() -> None:
 
 @pytest.mark.parametrize(
     ('password', 'weak'),
-    [('short1!', True), ('password123', True), ('Password123', True), ('12345678', True), ('a\nb' * 4, True)]
-    + [(PASSWORD, False), ('correct horse', False)],
+    [
+        ('short1!', True),
+        ('password123', True),
+        ('Password123', True),
+        ('12345678', True),
+        ('a\nb' * 4, True),
+        (PASSWORD, False),
+        ('correct horse', False),
+    ],
 )
 def test_a_short_or_much_used_password_is_not_taken(password: str, weak: bool) -> None:
     assert too_weak(password) is weak

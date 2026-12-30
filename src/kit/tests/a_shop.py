@@ -52,7 +52,8 @@ ONLY_THE_USER = """<title>Sign in</title><form method="post" action="/identify">
 ONLY_THE_PASSWORD = """<title>Your password</title><form method="post" action="/session">
 <label>Password <input type="password" name="pw"></label><button type="submit">Sign in</button></form>"""
 CODE_PAGE = """<title>Your code</title><form method="post" action="/verify">
-<label>Code <input type="text" name="otp" autocomplete="one-time-code"></label><button type="submit">Go on</button></form>"""
+<label>Code <input type="text" name="otp" autocomplete="one-time-code"></label>
+<button type="submit">Go on</button></form>"""
 SIGNED_IN = '<title>Signed in</title><p>You are signed in as {user}.</p><a href="/account">Your account</a>'
 ACCOUNT = (
     '<title>Your account</title><p>Your parcel 3SABC123 arrives on Tuesday.</p>'
@@ -113,13 +114,18 @@ class Shop(Site):
             await writer.drain()
         writer.close()
 
-    def _answered(self, method: str, host: str, target: str, headers: dict[str, str], body: str) -> bytes:
+    def _answered(  # noqa: PLR0911 -- one answer for each kind of request a shop gets
+        self, method: str, host: str, target: str, headers: dict[str, str], body: str
+    ) -> bytes:
         path = urlsplit(target).path
         at = f'{host}{path}'
         if at in self.answer_more:
             status, more, content = self.answer_more[at]()
             return _whole(status, more, content)
-        cookies = dict(part.strip().partition('=')[::2] for part in headers.get('cookie', '').split(';') if part)
+        cookies: dict[str, str] = {}
+        for part in headers.get('cookie', '').split(';'):
+            name, _, value = part.strip().partition('=')
+            cookies[name] = value
         signed_in = cookies.get('sid') in self.sessions
         if method == 'POST' and path in ('/session', '/identify', '/verify'):
             return self._signing_in(path, headers, body, cookies)
@@ -137,7 +143,9 @@ class Shop(Site):
             return _page(page, f'{status} Refused')
         return _page(page)
 
-    def _signing_in(self, path: str, headers: dict[str, str], body: str, cookies: dict[str, str]) -> bytes:
+    def _signing_in(  # noqa: PLR0911 -- one answer for each way a sign-in goes
+        self, path: str, headers: dict[str, str], body: str, cookies: dict[str, str]
+    ) -> bytes:
         fields = _fields(headers.get('content-type', ''), body)
         by_code = headers.get('sec-fetch-mode') != 'navigate'
         if path == '/identify':
