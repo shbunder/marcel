@@ -1,10 +1,10 @@
-"""The twenty-three fixed journeys: what a member does most with the app, and what hurts most when broken (APP-TEST-1).
+"""The twenty-four fixed journeys: what a member does most with the app, and what hurts most when broken (APP-TEST-1).
 
 Each journey starts the app in a simulator of its own, against a stand-in backend of its own (the real marcel-agent
 with the tests' scripted model, src/agent/tests/support/stand_in_backend.py), taps and types through hands.py, and
 checks what must be on screen. A journey that fails leaves a picture of the screen. See docs/testing-the-app.md.
 
-    python3 src/ios/scripts/journeys.py                  all twenty-three
+    python3 src/ios/scripts/journeys.py                  all twenty-four
     python3 src/ios/scripts/journeys.py comes-back       one or more, by name or number
     python3 src/ios/scripts/journeys.py --list           what each one does
 
@@ -829,7 +829,7 @@ DUCK = "A yellow duck with an orange bill and a bow"
 GIRAFFE_IN_DUTCH = "Een goudgele giraf met kastanjebruine vlekken en een strik"
 
 
-# --- The twenty-three journeys ----------------------------------------------------------------------------------------
+# --- The twenty-four journeys ----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -1227,6 +1227,43 @@ def disconnect(t: Tester) -> None:
     t.restart()
     t.see("Type the link")
     t.not_see("Message to")
+
+
+REMEMBERED = "Remembered: Tess likes tea"
+"""What VoiceOver reads on the mark of the note "Remember that Tess likes tea" has the stand-in write (MAR-240)."""
+
+
+def memory(t: Tester) -> None:
+    t.paired()
+    t.send("Remember that Tess likes tea")
+    t.see("Heard 1. Last: Remember that Tess likes tea", timeout=30.0)
+    t.see(REMEMBERED)
+    # Still there after the app was closed: the conversation as the home server gives it again.
+    t.restart()
+    t.see(REMEMBERED)
+    t.tap(REMEMBERED)
+    t.see("In the conversation")
+    t.see("Forget this")
+    # The way back to the place in the conversation it was learned.
+    t.tap("Show in the conversation")
+    t.gone("Forget this")
+    t.see(REMEMBERED)
+    t.open_your_marcel()
+    t.tap("Memory")
+    t.tap("Tess likes tea")
+    t.tap("Forget this")
+    t.see("Forget this note?")
+    t.tap("Forget")
+    t.see("Nothing remembered yet.")
+    t.restart()
+    t.open_your_marcel()
+    t.tap("Memory")
+    t.see("Nothing remembered yet.")
+    t.tap("Back")
+    t.tap("Back")
+    # The mark stays where it was said; the note it opens is gone.
+    t.tap(REMEMBERED)
+    t.see("This note is no longer in your memory.")
 
 
 FIND_OLD = 10
@@ -1845,6 +1882,17 @@ JOURNEYS = [
         "Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under "
         ".build/journeys/in-dutch", in_dutch,
     ),
+    Journey(
+        "memory", "What Marcel remembers: the mark in the conversation, the Memory page, and Forget this (MAR-240)",
+        "Paired, in the conversation",
+        'Say "Remember that Tess likes tea"; close and open the app; tap the "Remembered" mark, then "Show in the '
+        'conversation"; avatar, Memory, the note, "Forget this", "Forget"; close and open the app, Memory again; back '
+        'to the conversation and tap the mark',
+        'The mark under the answer, read as "Remembered: Tess likes tea", also after opening again; the note says it '
+        'was learned "In the conversation"; "Show in the conversation" goes back there; after Forget the page says '
+        '"Nothing remembered yet.", also after opening again; the mark then opens "This note is no longer in your '
+        'memory."', memory,
+    ),
 ]
 
 
@@ -1935,7 +1983,7 @@ def shut_down(phone: hands.Phone) -> None:
 
 def main(argv: list[str], run: Callable[[List[str]], str] = run_or_fail, new_backend=None) -> int:
     parser = argparse.ArgumentParser(prog="journeys.py", description=__doc__.split("\n")[0])
-    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty-three when left out")
+    parser.add_argument("journeys", nargs="*", help="names or numbers; all twenty-four when left out")
     parser.add_argument("--list", action="store_true", help="say what each journey does and stop")
     parser.add_argument("--pictures", default=PICTURES, help=f"where pictures and logs go (default {PICTURES})")
     parser.add_argument("--no-build", action="store_true", help="use the app as it was last built")

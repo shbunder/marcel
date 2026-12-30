@@ -905,8 +905,8 @@ class EnglishOnScreen(unittest.TestCase):
 
 class TheTwentyThree(unittest.TestCase):
     def test_are_twenty_three_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 23)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 23)
+        self.assertEqual(len(journeys.JOURNEYS), 24)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 24)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

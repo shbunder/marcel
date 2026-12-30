@@ -122,9 +122,9 @@ hands stop
 
 A pairing link works once. For another run from a fresh install, start the stand-in backend again for a new link.
 
-## The twenty-three fixed journeys
+## The twenty-four fixed journeys
 
-Twenty-three journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
+Twenty-four journeys through what a member does most, and what would hurt most when broken. A tester runs them after each
 landing that changes the app. One command runs them all, from the repo root:
 
 ```sh
@@ -162,11 +162,11 @@ FAIL   5 out-of-reach         A message the home server never got can be sent ag
       …
       Picture: src/ios/.build/journeys/05-out-of-reach.png
 …
-21 of 23 journeys passed.
+22 of 24 journeys passed.
 ```
 
 A journey that fails says which step, prints what was on screen, and leaves a picture. It exits with 1 when any
-journey failed. All twenty-three take about twenty minutes.
+journey failed. All twenty-four take about twenty minutes.
 
 The last one, `in-dutch`, starts the app as on a phone set to Dutch (`-AppleLanguages (nl)`) and walks from pairing
 to a first answer, "Your Marcel", Look and name, This phone, Connections and a message that could not be sent. On each
@@ -213,6 +213,7 @@ simulator's language, and the stand-in model answers in English: neither is the 
 | 19 | read-out-of-reach | In the conversation | Say "The very first note" and 9 more; the home server goes out of reach; close and open the app, scroll up; the note "The bins go out tonight." reaches the conversation; the home server comes back, goes out of reach; close and open the app | The newest messages with "Can't reach Marcel at home…"; the first note and its answer after scrolling up, still in sight once the home server is back; after opening again the new note, once |
 | 20 | asked-first | In the conversation, with a backend whose connection asks first | Say "Mail Ann about Dinner on Friday"; close and open the app; tap Send twice; close and open the app. Mail Bob while no answer gets back to the app, close and open the app. Mail Cas and tap No. Mail Dee with a subject written to trick the question, tap No | "Needs your yes" with the whole mail, also after opening again; "Sent." and "You said yes." with one mail sent; Bob's mail sent once; "All right, I did not send it." with "You said no."; the tricky subject as one quoted value; two mails sent in all |
 | 23 | in-dutch | The app never installed, on a phone set to Dutch | The link copied, then "Plak", "Create your Marcel" (the golden giraffe), say "Hallo van de tester", open "Your Marcel", Look and name, This phone, Connections, then say "Ben je daar" while the home server is out of reach | Each screen in Dutch, with no English text of the app's catalogs on it; a picture of each under `src/ios/.build/journeys/in-dutch` |
+| 24 | memory | In the conversation | Say "Remember that Tess likes tea"; close and open the app; tap the "Remembered" mark, then "Show in the conversation"; avatar, Memory, the note, "Forget this", "Forget"; close and open the app, Memory again; back to the conversation and tap the mark | The mark under the answer, read as "Remembered: Tess likes tea", also after opening again; the note says it was learned "In the conversation"; "Show in the conversation" goes back there; after Forget "Nothing remembered yet.", also after opening again; the mark then opens "This note is no longer in your memory." |
 
 "In the conversation" means: a fresh install, paired with a new stand-in backend through `-MarcelPairingLink`, through
 "Create your Marcel" as offered. A problem a journey finds in the app becomes a ticket with the steps to repeat it.
