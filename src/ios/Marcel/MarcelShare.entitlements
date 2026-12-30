@@ -5,7 +5,7 @@
 	<!-- Shared with the app, which takes what was shared from it (MAR-233, ShareTray). -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.shbunder.marcel</string>
+		<string>$(MARCEL_APP_GROUP)</string>
 	</array>
 </dict>
 </plist>

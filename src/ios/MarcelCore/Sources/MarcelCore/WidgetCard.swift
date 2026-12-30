@@ -30,7 +30,7 @@ public protocol WidgetShelf: Sendable {
 /// again (in the app, WidgetKit's reload); a store that only reads, as the widget's, passes nothing.
 public struct UserDefaultsWidgetShelf: WidgetShelf, @unchecked Sendable {
     /// The App Group both the app and the widget carry in their entitlements.
-    public static let appGroup = "group.com.shbunder.marcel"
+    public static let appGroup = AppEdition.current.appGroup
     public static let key = "marcel.widgetCard"
     private let defaults: UserDefaults
     private let changed: @Sendable () -> Void

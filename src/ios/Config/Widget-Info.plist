@@ -8,5 +8,10 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
+	<!-- Which Marcel this is (MAR-356): the code reads its names from here (MarcelCore, AppEdition). -->
+	<key>MarcelAppGroup</key>
+	<string>$(MARCEL_APP_GROUP)</string>
+	<key>MarcelURLScheme</key>
+	<string>$(MARCEL_URL_SCHEME)</string>
 </dict>
 </plist>

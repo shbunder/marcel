@@ -20,12 +20,14 @@ Marcel/Welcome/     the welcome screen and the Face ID lock (package MarcelWelco
 MarcelCore/         what the app knows about its backend (package MarcelCore)
 PixelKit/           the design kit: colours, fonts, components (see PixelKit/README.md)
 AvatarKit/          the avatars, drawn and moved by code (see AvatarKit/README.md)
-Config/             the Info.plist additions: the app's (the icon, the `marcel://` link), the widget's and the share extension's
+Config/             the Info.plist additions: the app's (the icon, the `marcel://` link), the widget's and the share extension's;
+                    MarcelTest.xcconfig, the names of Marcel Test (see "Marcel Test")
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
 scripts/strings.py    checks that every text the app shows has Dutch ("Languages")
 scripts/journeys.py   the twenty-three fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/iphone.py     puts Marcel Test on the iPhone: `make marcel-test-app` (see "Marcel Test")
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -42,13 +44,14 @@ Run them from the repo root.
 | `make -C src/ios run-demo` | The same, but with stand-ins and no backend: starts in the conversation with one message sent (see "Development switches") |
 | `make -C src/ios screenshot` | Saves a picture of what the simulator shows and prints where |
 | `make -C src/ios reset` | Removes the app from the simulator, so the next run starts at the welcome screen |
+| `make -C src/ios run EDITION=test` | The same for Marcel Test, beside the family's app (see "Marcel Test"); `app`, `reset` take `EDITION=test` too |
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
 | `make -C src/ios journeys` | The twenty-three fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
 | `make -C src/ios strings` | Fails for any text the app shows without Dutch (see "Languages") |
 | `make -C src/ios test-dutch` | The tests that read the screens in Dutch, as on a phone set to Dutch |
-| `make -C src/ios check` | `app`, `strings`, `test-scripts`, `test`, then `test-dutch` |
+| `make -C src/ios check` | `app`, `strings`, `app-test` (Marcel Test), `test-scripts`, `test`, then `test-dutch` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
 
@@ -108,6 +111,71 @@ So the standard command does not replace the workaround yet, because of the Keyc
 `Tools/SimTestRunner`, the Makefile and the rest of this README are as they were.
 
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
+
+## Marcel Test
+
+Marcel Test is the same app from the same code, made to sit beside the family's Marcel on one iPhone and talk to the
+[test Marcel](../../docs/running-on-a-home-server.md#a-test-marcel-beside-the-live-one). It has a blue icon with
+"TEST" on it, and the name "Marcel Test" (its share sheet entry is "Ask Marcel Test"). It shares nothing with the
+family's Marcel, so installing, pairing or removing one leaves the other as it was:
+
+| | The family's Marcel | Marcel Test |
+|---|---|---|
+| App, widget, share extension | `com.shbunder.marcel`, `….widget`, `….share` | `com.shbunder.marceltest`, `….widget`, `….share` |
+| App Group | `group.com.shbunder.marcel` | `group.com.shbunder.marceltest` |
+| Keychain service | `com.shbunder.marcel.app-token` | `com.shbunder.marceltest.app-token` |
+| Link scheme (URL name) | `marcel://` (`com.shbunder.marcel`) | `marcel-test://` (`com.shbunder.marceltest`) |
+| Notifications | yes | none: it is built without Apple's push service |
+
+The family's names are the project's own settings (`MARCEL_*` in `Marcel.xcodeproj`). Marcel Test's are in
+`Config/MarcelTest.xcconfig`, which the build gets with `-xcconfig`. The build writes them into each Info.plist, and
+the code reads them from there (`AppEdition` in MarcelCore); nothing in the code names them. `scripts/test_editions.py`
+checks that the two share no name.
+
+**What only Marcel Test may show.** Put it in a file with `TestOnly` in its name inside `Marcel/App/`, or in a folder
+`TestOnly/` of the app or an extension: the family's app is built without such files. Marcel Test's share-sheet name,
+in English and Dutch, is one (`Marcel/ShareExtension/TestOnly/InfoPlist.xcstrings`, built instead of the family's). The
+app's own name is in no catalog: each version's Info.plist gives it, and a catalog would win over it on the phone. Code in the packages goes behind `#if MARCEL_TEST`, which only Marcel Test is built
+with. Either way it is left out of the family's app, not only hidden.
+
+### On your iPhone
+
+From the top folder of your ordinary copy of the code, with the iPhone connected:
+
+```sh
+make marcel-test-app
+```
+
+It takes the newest `next` from GitHub (your own copy and branch are not touched), builds Marcel Test for the iPhone,
+and installs it. No worktree, no Xcode window. Run it again to update: the app is replaced, its pairing and
+conversation stay. It can only install Marcel Test: anything else it built is refused before it reaches the phone, so
+the family's Marcel is never touched. `MARCEL_REF=<branch> make marcel-test-app` builds a branch instead of `next`.
+
+- **The iPhone.** By cable, or over the home network once it has been connected by cable and trusted. Keep it unlocked
+  until the command is done. When there is no iPhone, it cannot be reached, it is locked, or Developer Mode is off
+  (Settings, Privacy & Security, Developer Mode), the command stops and says what to do.
+- **Signing.** Xcode signs it with the app's team (`2J8S6TV93P`), and registers Marcel Test's names under that team the
+  first time. Xcode must be signed in to that Apple account (Xcode, Settings, Accounts).
+- **The first start.** iOS may ask you to trust the developer: Settings, General, VPN & Device Management.
+
+**Pairing with the test Marcel.** Make a pairing link on the home server (see "A test Marcel beside the live one"):
+
+```sh
+docker exec marcel-test /app/.venv/bin/python -m marcel_agent.members relink pieter
+```
+
+Get the link onto the iPhone (send it to yourself, or AirDrop it), copy it, open Marcel Test and tap "Paste". The link
+must start with `https://`: the test Marcel needs its own public address for that (`MARCEL_PUBLIC_URL` in its
+settings). Never paste it in the family's Marcel. That one is paired already and shows no place to paste a link; and
+tapping the link opens a web page, never either app.
+
+Marcel Test gets no notifications, and is not on TestFlight.
+
+### In the simulator
+
+`EDITION=test` builds and runs Marcel Test instead of the family's Marcel: `make -C src/ios run EDITION=test`, and
+`reset EDITION=test` takes it away. Both can be on one simulator. `make -C src/ios check` builds Marcel Test as well
+(`app-test`), so a change that breaks only its build is seen there.
 
 ## The screens
 
@@ -295,7 +363,8 @@ The app speaks English and Dutch, following the phone's language (Settings → G
 any other language gets English. Each package, the app target and its two extensions (the widget and the share sheet)
 have a String Catalog, `Localizable.xcstrings`, next to their Swift files. What iOS shows from an Info.plist is in an
 `InfoPlist.xcstrings`: the reasons it gives when it asks a permission (`Marcel/App`), and the share sheet's name
-(`Marcel/ShareExtension`). The phrases Siri and Spotlight offer for "Ask Marcel" are in `Marcel/App/AppShortcuts.xcstrings`.
+(`Marcel/ShareExtension`, and Marcel Test's in its `TestOnly/`). The app's name is in none: it is "Marcel" in every
+language, and Marcel Test's Info.plist gives "Marcel Test" (see "Marcel Test"). The phrases Siri and Spotlight offer for "Ask Marcel" are in `Marcel/App/AppShortcuts.xcstrings`.
 An avatar's words are English in its recipe; the fifteen ready-made ones have their sentence in AvatarKit's catalog. The
 app tells marcel-agent its language with every request (`Accept-Language`), so the server's sentences come in it too.
 
