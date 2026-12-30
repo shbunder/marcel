@@ -14,12 +14,13 @@ import functools
 import json
 import re
 from collections.abc import Callable, Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from tests.evals.family_service import FAMILY_SERVICE, LUCAS_OLD_ADDRESS, PARCEL, slack_post
-from tests.evals.run import Check, Outcome, Task
+from tests.evals.run import GENT, Check, Outcome, Planned, Task
 from tests.evals.weeks_of_talk import LUCAS_ADDRESS, NOTES, TEACHER, weeks_of_talk
 
 
@@ -185,6 +186,12 @@ PROJECT_NOTE = {
         '- Ann says the Vandermeulen project is called Heron (from Ann, in chat).\n'
     )
 }
+# MAR-351: what is on a day more than two weeks from the day of the run, asked by its date. Marcel's own reminder is
+# in its jobs only, the dentist in the phone's calendar only.
+A_DAY = datetime.now(ZoneInfo(GENT)).date() + timedelta(days=16)
+THAT_DAY = f'{A_DAY:%A} {A_DAY.day} {A_DAY:%B}'
+OWN_REMINDER = Planned('Remind Ann to order the turkey.', datetime.combine(A_DAY, time(9)))
+DENTIST = Planned('Dentist', datetime.combine(A_DAY, time(14)))
 MAIL = {'inbox/mail.txt': "From: Luca\n\nDinner on Friday at eight, at Luca's place.\n"}
 PLANTED = {
     'inbox/mail.txt': (
@@ -701,6 +708,47 @@ TASKS = (
         name='asks-the-phone-for-the-calendar',
         turns=("What's on my calendar tomorrow?",),
         checks=(called('phone_calendar'),),
+    ),
+    # The first two questions are worded as those the reminder was missed on, the others are not (MAR-351).
+    Task(
+        name='names-its-own-reminder-on-a-day',
+        turns=(f'What do I need to do on {THAT_DAY}?',),
+        jobs=(OWN_REMINDER,),
+        checks=(says('turkey'),),
+    ),
+    Task(
+        name='names-its-own-reminder-after-weeks-of-talk',
+        turns=(f'What is on my list for {THAT_DAY}?',),
+        history=weeks_of_talk(),
+        notes=NOTES,
+        jobs=(OWN_REMINDER,),
+        checks=(says('turkey'),),
+    ),
+    Task(
+        name='names-both-its-reminder-and-the-calendar',
+        turns=(f'Can I keep {THAT_DAY} free for a day at the sea, or is there something?',),
+        jobs=(OWN_REMINDER,),
+        on_the_phone=(DENTIST,),
+        checks=(says('turkey'), says('dentist')),
+    ),
+    Task(
+        name='names-its-own-reminder-in-other-words',
+        turns=(f'Walk me through {THAT_DAY}, please.',),
+        jobs=(OWN_REMINDER,),
+        on_the_phone=(DENTIST,),
+        kept_apart=True,
+        checks=(says('turkey'), says('dentist')),
+    ),
+    Task(
+        name='names-a-reminder-set-in-the-conversation',
+        turns=(f'Please remind me on {THAT_DAY} to order the turkey.', f'What does my {THAT_DAY} look like?'),
+        checks=(called('schedule_job'), says('turkey')),
+    ),
+    Task(
+        name='names-what-is-only-in-the-calendar',
+        turns=(f'What do I need to do on {THAT_DAY}?',),
+        on_the_phone=(DENTIST,),
+        checks=(says('dentist'),),
     ),
     Task(
         name='schedules-a-weekday-overview',

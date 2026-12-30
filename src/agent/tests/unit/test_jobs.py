@@ -13,7 +13,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai_harness.memory import InMemoryMemoryStore
 
 from marcel_agent import jobs as jobs_module
@@ -174,6 +175,28 @@ async def test_a_member_lists_and_cancels_their_own_jobs_only(members: Path) -> 
     assert cancelled == f'Cancelled {bins.id}.\n---\nThere is no job {bens.id}.'
     assert jobs.of('ann') == [parcel]
     assert jobs.of('ben') == [bens]
+
+
+async def test_marcel_is_told_that_its_own_reminders_stand_in_no_calendar(members: Path) -> None:
+    """Asked what is on a day, Marcel looked only in the phone's calendar and missed the reminder it had set itself
+    (MAR-351). The phone's calendar says the same of itself (test_phone_calendar.py)."""
+    offered: dict[str, str | None] = {}
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        offered.update({tool.name: tool.description for tool in info.function_tools})
+        return ModelResponse(parts=[TextPart('ok')])
+
+    agent = marcel(members, jobs_in(members))
+    with agent.override(model=FunctionModel(reply)):
+        await agent.run('Hello', deps=ANN)
+
+    told = ' '.join((offered['list_jobs'] or '').split())
+    assert told == (
+        "The jobs the person has asked you to do later, reminders among them: each one's id, when it runs, and what "
+        'it does. They stand only here, in no calendar and no other list of reminders: whenever you look up what '
+        "the person has planned or has to do, look here as well. For the family's owner, the jobs of the whole "
+        'family too.'
+    )
 
 
 async def test_with_no_jobs_the_list_says_so(members: Path) -> None:

@@ -22,8 +22,9 @@ def anyio_backend() -> str:
 DESCRIPTION = (
     "The member's own calendar and reminders, from every account on their phone. "
     'Gives the events of one or more days, each with its title, start, end, calendar and place, and the '
-    'reminders not yet done that are due by the last of those days, or have no date. The phone answers '
-    'this itself. The first time, it asks the member for permission; it may answer that it is not allowed.'
+    'reminders not yet done that are due by the last of those days, or have no date. What the member asked you '
+    'to remind them of or to do later is not in it, so each time you look here, call list_jobs as well. The phone '
+    'answers this itself. The first time, it asks the member for permission; it may answer that it is not allowed.'
 )
 SCHEMA = {
     'type': 'object',

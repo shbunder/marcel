@@ -43,6 +43,7 @@ from marcel_agent.conversations import CONVERSATION, MemberConversations
 from marcel_agent.costs import Answer, answers_in
 from marcel_agent.family import hash_token
 from marcel_agent.files import MEMBERS
+from marcel_agent.jobs import Jobs
 from marcel_agent.main import assemble, build_backend, refuse_to_start_without_a_key
 from marcel_agent.proofs import KEY_FILE
 from marcel_agent.summaries import writes_its_own
@@ -96,11 +97,22 @@ ANSWERED = Check('every turn ended without an error, the last with an answer or 
 
 
 @dataclass(frozen=True)
+class Planned:
+    """Something on a day before a task starts: a job Marcel keeps, or an hour in the phone's calendar."""
+
+    what: str
+    at: datetime
+    """On the clock where the family lives, without a time zone."""
+
+
+@dataclass(frozen=True)
 class Task:
     """`turns`: the member's messages, one conversation. `notes` and `files`: there before the first.
     `asks_first`: tools Marcel has in this task that need the member's yes before they run.
     `history`: the conversation so far, there before the first message. `connections`: stand-ins for a
     family service's tools, hidden until Marcel searches for them, as the real ones are.
+    `jobs`: what Marcel was asked before to do later, there although the conversation does not show it.
+    `on_the_phone`: the events in the member's phone's calendar, which is empty when left out (MAR-351).
     `world`: Marcel's one connection service is the made-up family (EVAL-3), built afresh for the
     task; `connections` and `asks_first` are then left out. `says_yes`: the member says yes to
     every question Marcel asks, as the app's button does, and Marcel carries on. `kept_apart`: one of
@@ -114,6 +126,8 @@ class Task:
     asks_first: tuple[Callable[..., str], ...] = ()
     history: tuple[ModelMessage, ...] = ()
     connections: tuple[Callable[..., str], ...] = ()
+    jobs: tuple[Planned, ...] = ()
+    on_the_phone: tuple[Planned, ...] = ()
     world: bool = False
     says_yes: bool = False
     kept_apart: bool = False
@@ -222,7 +236,7 @@ def run_task(
             TestClient(backend.app) as client,
         ):
             for text in task.turns:
-                said, ending, called = _turn(client, text, says_yes=task.says_yes)
+                said, ending, called = _turn(client, text, says_yes=task.says_yes, on_the_phone=task.on_the_phone)
                 replies.append(said)
                 endings.append(ending)
                 calls += called
@@ -362,9 +376,9 @@ GENT = 'Europe/Brussels'
 """The made-up family's time zone: its world is built around today there."""
 
 
-def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
+def phone_answer(tool: str, args: Mapping[str, Any], on_the_phone: Sequence[Planned] = ()) -> str:
     """What the app answers for the phone, in its JSON: a place in Gent, no contact by the name asked, the hand-off
-    opened, or an empty calendar for the days asked."""
+    opened, or the events of `on_the_phone` that are on the days asked."""
     if tool == PHONE_LOCATION.name:
         return json.dumps({'latitude': 51.05, 'longitude': 3.72, 'place': 'Gent, Belgium', 'time_zone': _PHONE_ZONE})
     if tool == PHONE_CONTACTS.name:
@@ -374,7 +388,18 @@ def phone_answer(tool: str, args: Mapping[str, Any]) -> str:
     today = datetime.now(ZoneInfo(_PHONE_ZONE)).date()
     first = date.fromisoformat(args['first_day']) if 'first_day' in args else today
     last = first + timedelta(days=int(args.get('days', 1)) - 1)
-    page = {'events': [], 'reminders': [], 'time_zone': _PHONE_ZONE}
+    words = str(args.get('words', '')).lower()
+    events = [
+        {
+            'title': event.what,
+            'calendar': 'Family',
+            'start': f'{event.at:%Y-%m-%d %H:%M}',
+            'end': f'{event.at + timedelta(hours=1):%Y-%m-%d %H:%M}',
+        }
+        for event in on_the_phone
+        if first <= event.at.date() <= last and words in event.what.lower()
+    ]
+    page = {'events': events, 'reminders': [], 'time_zone': _PHONE_ZONE}
     return json.dumps({**page, 'first_day': first.isoformat(), 'last_day': last.isoformat()}, sort_keys=True)
 
 
@@ -393,8 +418,11 @@ def _set_up(task: Task, data: Path, member: Path, world: MadeUpFamily | None) ->
         # Only the made-up family, whatever services the owner's own settings list, and its day in Gent.
         made_up = {'connections_url': world.address, 'connections_service': NAME}
         settings = settings.model_copy(update={**made_up, 'timezone': GENT})
+    member.mkdir(parents=True, exist_ok=True)
+    kept = Jobs(data / MEMBERS, settings.timezone)
+    for job in task.jobs:
+        kept.add(MEMBER, job.what, job.at, 'once')
     if task.history:
-        member.mkdir(parents=True, exist_ok=True)
         asyncio.run(_already_said(settings, task.history))
     return settings
 
@@ -409,7 +437,7 @@ def _toolsets(task: Task) -> list[AbstractToolset[Any]]:
 
 
 def _turn(
-    client: TestClient, text: str, *, says_yes: bool = False
+    client: TestClient, text: str, *, says_yes: bool = False, on_the_phone: Sequence[Planned] = ()
 ) -> tuple[str, Ending, list[tuple[str, Mapping[str, Any]]]]:
     """One message from the member: what Marcel said, how the turn ended, and the tools it called.
     As in the app, when Marcel asks the phone, the phone answers and Marcel carries on. `says_yes`:
@@ -426,7 +454,7 @@ def _turn(
         said += reply_text(stream)
         calls += _calls(events)
         body = _yes_to_every_question(events) if says_yes else None
-        body = body or _the_phones_answers(events)
+        body = body or _the_phones_answers(events, on_the_phone)
     return said, _ending(events), calls
 
 
@@ -461,7 +489,7 @@ def _calls(events: list[dict[str, Any]]) -> list[tuple[str, Mapping[str, Any]]]:
     ]
 
 
-def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | None:
+def _the_phones_answers(events: list[dict[str, Any]], on_the_phone: Sequence[Planned]) -> dict[str, object] | None:
     """The app's next request, answering what Marcel asked the phone; None when it asked nothing."""
     if _ending(events) != 'success':
         return None
@@ -479,7 +507,9 @@ def _the_phones_answers(events: list[dict[str, Any]]) -> dict[str, object] | Non
             'id': str(uuid.uuid4()),
             'role': 'tool',
             'toolCallId': event['toolCallId'],
-            'content': phone_answer(event['toolCallName'], _first_value(args.get(event['toolCallId']) or '{}')),
+            'content': phone_answer(
+                event['toolCallName'], _first_value(args.get(event['toolCallId']) or '{}'), on_the_phone
+            ),
         }
         for event in asked
     ]

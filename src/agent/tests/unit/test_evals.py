@@ -2,9 +2,10 @@
 
 import json
 from collections.abc import AsyncIterator, Iterator
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -17,6 +18,7 @@ from tests.evals.run import (
     ANSWERED,
     Check,
     Outcome,
+    Planned,
     Result,
     Task,
     _calls,
@@ -387,6 +389,38 @@ def weather_forecast(place: str) -> str:
         place: The town.
     """
     return f'Dry in {place} after ten.'
+
+
+def test_a_task_can_start_with_a_job_marcel_keeps_and_an_event_in_the_phones_calendar(tmp_path: Path) -> None:
+    """MAR-351: the job is told by list_jobs, the event by the phone, and only on a day that was asked for."""
+    day = datetime.now(ZoneInfo('Europe/Brussels')).date() + timedelta(days=16)
+    nine = datetime.combine(day, time(9))
+    heard: list[Any] = []
+    steps = iter(
+        [('list_jobs', '{}')]
+        + [('phone_calendar', json.dumps({'first_day': f'{day - timedelta(days=before)}'})) for before in (0, 1)]
+        + [('phone_calendar', json.dumps({'first_day': f'{day}', 'words': words})) for words in ('DENT', 'yoga')]
+    )
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str | DeltaToolCalls]:
+        heard.extend(part.content for part in messages[-1].parts if isinstance(part, ToolReturnPart))
+        step = next(steps, None)
+        yield {0: DeltaToolCall(name=step[0], json_args=step[1])} if step else 'Done.'
+
+    task = Task(
+        name='both',
+        turns=('What is on?',),
+        checks=(),
+        jobs=(Planned('Order the turkey.', nine),),
+        on_the_phone=(Planned('Dentist', nine),),
+    )
+
+    run_task(task, tmp_path, model=FunctionModel(stream_function=reply, model_name=PRICED))
+
+    assert len(heard) == 5
+    assert heard[0].endswith('at 09:00. Order the turkey.')
+    dentist = {'title': 'Dentist', 'calendar': 'Family', 'start': f'{day} 09:00', 'end': f'{day} 10:00'}
+    assert [page['events'] for page in heard[1:]] == [[dentist], [], [dentist], []]
 
 
 def test_connection_tools_are_found_by_search_as_the_real_ones_are(tmp_path: Path) -> None:

@@ -413,8 +413,9 @@ PHONE_CALENDAR = ToolDefinition(
     description=(
         "The member's own calendar and reminders, from every account on their phone. "
         'Gives the events of one or more days, each with its title, start, end, calendar and place, and the '
-        'reminders not yet done that are due by the last of those days, or have no date. The phone answers '
-        'this itself. The first time, it asks the member for permission; it may answer that it is not allowed.'
+        'reminders not yet done that are due by the last of those days, or have no date. What the member asked you '
+        'to remind them of or to do later is not in it, so each time you look here, call list_jobs as well. The phone '
+        'answers this itself. The first time, it asks the member for permission; it may answer that it is not allowed.'
     ),
     parameters_json_schema={
         'type': 'object',
@@ -594,7 +595,9 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added(ctx.deps.language)))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
-            """The jobs the person has asked you to do later: each one's id, when it runs, and what it does.
+            """The jobs the person has asked you to do later, reminders among them: each one's id, when it runs,
+            and what it does. They stand only here, in no calendar and no other list of reminders: whenever you
+            look up what the person has planned or has to do, look here as well.
             For the family's owner, the jobs of the whole family too."""
             return '\n'.join(job.listed() for whose in lists(ctx) for job in jobs.of(whose)) or 'There are no jobs.'
 
