@@ -39,6 +39,12 @@ ORDER = """<title>Shop</title><h1>Boots</h1><p>89 euro</p><a href="/sizes">Sizes
 BOOKING = ORDER.replace('Shop', 'Library').replace('Boots', 'A talk').replace('<p>89 euro</p>', '')
 """The same form on a page that shows no amount and no way to pay."""
 
+BROKEN_OFF = 20.0
+"""Seconds one step may take where a test waits for a shorter limit to pass. Far above that one, or on a busy computer
+the step is broken off first (MAR-387)."""
+LONGER = 60
+"""Seconds of whatever else would end the wait. Above `BROKEN_OFF`, so that a shorter limit that is lost is noticed."""
+
 Step = Callable[..., Awaitable[dict[str, Any]]]
 
 
@@ -206,23 +212,24 @@ async def test_a_page_that_cannot_be_reached_says_so_and_the_next_one_opens(
 
 
 async def test_a_page_that_never_answers_is_given_up_on(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(the_browser, '_ACTS_WITHIN', LONGER * 1000)
     async with browsing(server, {}) as (site, step):
         await step('open', address='http://shop.test/')
-        site.slow['/never'] = 60
+        site.slow['/never'] = LONGER
         monkeypatch.setattr(the_browser, '_OPENS_WITHIN', 500)
         monkeypatch.setattr(the_browser, '_ERROR_PAGE_WITHIN', 500)
-        # Less than Playwright's own patience.
-        monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+        monkeypatch.setattr(the_browser, 'STEP_WITHIN', BROKEN_OFF)
         with pytest.raises(ToolError, match='This page could not be opened'):
             await step('open', address='http://shop.test/never')
 
 
 async def test_a_page_that_never_ends_loading_is_read_as_it_is(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(the_browser, '_ACTS_WITHIN', LONGER * 1000)
     monkeypatch.setattr(the_browser, '_LOADS_WITHIN', 500)
     async with browsing(server, {'/': ORDER, '/slow': '<p>Read this</p><img src="/never">'}) as (site, step):
         await step('open', address='http://shop.test/')
-        site.slow['/never'] = 60
-        monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+        site.slow['/never'] = LONGER
+        monkeypatch.setattr(the_browser, 'STEP_WITHIN', BROKEN_OFF)
         shown = await step('open', address='http://shop.test/slow')
 
     assert 'Read this' in shown['outline']
@@ -242,7 +249,7 @@ async def test_what_the_browser_itself_says_is_given_in_one_line(server: str, mo
     pages = {'/': '<button>Under</button><div style="position: fixed; inset: 0">Over</div>'}
     async with browsing(server, pages) as (_, step):
         shown = await step('open', address='http://shop.test/')
-        monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+        monkeypatch.setattr(the_browser, 'STEP_WITHIN', BROKEN_OFF)
         with pytest.raises(ToolError) as said:
             await step('click', on=ref(shown, 'button "Under"'))
 
@@ -752,12 +759,12 @@ async def test_when_the_service_stops_every_browser_is_closed_and_the_library_wi
 
 async def test_a_browser_that_does_not_answer_is_given_up_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(the_browser, '_OPENS_WITHIN', 300)
-    monkeypatch.setattr(the_browser, 'STEP_WITHIN', 5)
+    monkeypatch.setattr(the_browser, 'STEP_WITHIN', BROKEN_OFF)
 
     async def silent(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         # Until who asked is gone, or the test has failed.
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(reader.read(), 10)
+            await asyncio.wait_for(reader.read(), LONGER)
         writer.close()
 
     async with await asyncio.start_server(silent, '127.0.0.1', 0) as listening:
