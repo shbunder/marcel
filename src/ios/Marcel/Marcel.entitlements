@@ -8,7 +8,7 @@
 	     with the share extension, which leaves what was shared in it (MAR-233). -->
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.shbunder.marcel</string>
+		<string>$(MARCEL_APP_GROUP)</string>
 	</array>
 </dict>
 </plist>
