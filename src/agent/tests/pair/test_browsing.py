@@ -128,7 +128,9 @@ def test_a_form_is_sent_only_after_the_members_yes_to_exactly_what_it_holds(marc
         details = {detail['name']: detail['value'] for detail in card['details']}
         reply = reply_text(_says_yes(marcel, 'ben', question['id']))
 
-    assert (details['site'], details['sends']) == ('shop.test', 'Name: Ben\nButton: Order')
+    assert (details['site'], details['address']) == ('shop.test', 'http://shop.test/order')
+    assert details['sends'] == 'name: Ben'
+    assert 'This may be an order' in str(card['says'])
     assert card['button'] == 'Send'
     assert reply == 'Thanks\n\nAddresses:\n- http://shop.test/order'
 

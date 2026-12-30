@@ -20,6 +20,19 @@ public struct ConnectionOffer: Codable, Equatable, Hashable, Sendable, Identifia
         self.name = name
     }
 
+    private enum CodingKeys: CodingKey { case connection, name }
+
+    /// From the history or the phone's copy. Either part missing or empty fails, as from the stream (`init?(json:)`).
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let connection = try values.decode(String.self, forKey: .connection)
+        let name = try values.decode(String.self, forKey: .name)
+        guard !connection.isEmpty, !name.isEmpty else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "empty"))
+        }
+        self.init(connection: connection, name: name)
+    }
+
     /// From the activity's content. Nil when either part is missing or empty.
     init?(json: [String: Any]) {
         guard let connection = json["connection"] as? String, !connection.isEmpty,

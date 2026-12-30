@@ -121,9 +121,19 @@ pages, not the pages. It works with any provider's model.
 - **It does not sign in**, and never fills in a password. Every task begins with an empty browser, and nothing of it
   is kept.
 - **It cannot reach your home.** Addresses on the home network, and your home's own public address, are refused.
-- **A form is sent only after a yes.** The card shows the site and what the form holds, read from the page by code.
-  A page can also send something without a form, on any click. Marcel is told to ask first there too, but code cannot
-  always tell, so nothing stops it.
+- **Nothing is sent without a yes.** Everything the browser says passes one gate on your server, which holds back
+  whatever is more than reading a page. When a click sends something, the card shows the site, the address and the
+  content, read by code. A yes lets just that through, once. If the page then sends something else, Marcel asks again,
+  and after a second time the member does it on their phone.
+- **What a page sends by itself, or to another site, is refused** without a question. So a part of some pages can stay
+  empty.
+- **It does not order or pay.** Where a page shows an amount of money or a way to pay, sending is refused and nobody is
+  asked: the member does it on their phone. This also stops harmless things on such pages, such as a newsletter in a
+  shop. Code does not recognise every order, so each question says "This may be an order".
+- **What a yes does not cover:** a plain link or address, which only asks for a page. A badly built site can do
+  something on one, and an address can carry the words of the goal.
+- **The gate reads all that the browser sends**, also on secure pages, because it could hold nothing back otherwise. It
+  writes down no content, no cookies, and of an address only the name of the site.
 - **The limit of one task** is $5 or 20 minutes, whichever comes first. Then Marcel says how far it is and asks
   whether to go on. A yes gives the same again. While it waits for an answer, the page stays open for half an hour.
 - **Cost.** Every step counts in the member's daily limit, which is checked before each step.
@@ -764,6 +774,8 @@ without an app token. The members are made up, but what they ask costs real mone
 - The made-up family's mail, calendar and the rest are kept in memory and built around the day the
   service starts. `docker restart marcel-test-family` gives a fresh world around today.
 - It has no nightly backup. Don't make a timer for it.
+- To use it from your iPhone, beside the family's Marcel: `make marcel-test-app` puts the app Marcel Test on it.
+  See [src/ios/README.md, "Marcel Test"](../src/ios/README.md#marcel-test).
 - To begin again with empty conversations, stop it, remove `~/.marcel-test` and start it.
 - Like the live one, it writes as user id 1000, so start it as that user.
 

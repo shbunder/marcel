@@ -57,6 +57,18 @@ async def main():
 asyncio.run(main())
 """
 
+HAS_A_DOOR = """
+import asyncio
+from marcel_kit.orders import Orders
+
+async def main():
+    orders = await Orders.to('/gate/orders')
+    print(orders.port, flush=True)
+    await asyncio.sleep(600)
+
+asyncio.run(main())
+"""
+
 Run = Callable[..., str]
 
 
@@ -93,7 +105,9 @@ def running(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
     try:
         compose('up', '-d', '--build')
         for _ in range(30):
-            if 'gate reached' in compose('exec', '-T', 'browser', 'python3', '-c', REACHES, 'gate', '3128'):
+            if 'gives orders' in compose(
+                'exec', '-T', 'gate', 'sh', '-c', '[ -S /gate/orders ] && echo gives orders || :'
+            ):
                 break
             time.sleep(1)
         yield compose
@@ -118,11 +132,29 @@ def test_the_browser_itself_reaches_only_the_service_and_the_gate(running: Run) 
     away = [part for address in (*home, *beside) for part in (address, '22')]
     away += [part for address in (*routers, '1.1.1.1', 'example.com', out) for part in (address, '443')]
 
-    said = running('exec', '-T', 'browser', 'python3', '-c', REACHES, 'gate', '3128', *away).splitlines()
+    named = f'{PROJECT}-door'
+    door = ('run', '--rm', '-d', '--no-deps', '--name', named, 'family-kit', '/app/.venv/bin/python', '-c', HAS_A_DOOR)
+    running(*door)
+    try:
+        port = ''
+        while not port:
+            time.sleep(0.5)
+            port = subprocess.run(['docker', 'logs', named], capture_output=True, text=True, check=True).stdout.strip()
+        said = running('exec', '-T', 'browser', 'python3', '-c', REACHES, 'gate', port, *away).splitlines()
+    finally:
+        subprocess.run(['docker', 'rm', '-f', named], capture_output=True, check=True)
 
     assert said[0] == 'gate reached'
     assert len(said) == 1 + len(away) // 2
     assert [line for line in said[1:] if not line.endswith('not reached')] == []
+
+
+def test_the_browser_cannot_say_yes_to_the_gate(running: Run) -> None:
+    """The gate takes its orders over a socket that the browser's container does not have."""
+    seen = 'ls -A /gate 2>/dev/null || echo nothing there'
+
+    assert running('exec', '-T', 'browser', 'sh', '-c', seen).split() == ['nothing', 'there']
+    assert running('exec', '-T', 'gate', 'sh', '-c', seen).split() == ['orders']
 
 
 def test_the_service_reads_the_web_through_the_browser_and_nothing_at_home(running: Run) -> None:

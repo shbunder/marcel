@@ -12,7 +12,13 @@ struct AppStart {
     var connections: (PairedBackend) -> any ConnectionsClient
     /// Changes the member's own assistant at the backend this phone is paired with.
     var assistant: (PairedBackend) -> any AssistantClient
+    /// The side chats list for the backend this phone is paired with (ADR-017, ADR-025).
+    var sideChats: (PairedBackend) -> any SideChatsClient = { _ in MemorySideChats() }
+    /// The conversation of one side chat, for the backend this phone is paired with.
+    var sideTransport: (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() }
     var unsent: any UnsentStore
+    /// The unsent messages of each side chat, kept on the phone (ADR-025).
+    var sideUnsent: any SideUnsentStores = MemorySideUnsentStores()
     /// Tells the backend this phone was paired with that it disconnected (MAR-261).
     var disconnecting: (PairedBackend) -> any DisconnectTelling = { BackendDisconnect(address: $0.address) }
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
@@ -21,8 +27,8 @@ struct AppStart {
     var firstMessage: String?
     /// A pairing link the welcome screen uses by itself, as if it had been pasted.
     var pairingLink: String?
-    /// Opens the sheet behind the avatar at once.
-    var showsSheet = false
+    /// Opens "Your Marcel" at once.
+    var showsYourMarcel = false
     /// Starts with "Create your Marcel", as after pairing.
     var creates = false
     /// Where this phone's push address goes (PUSH-1). Nil where no real backend is: the demo.
@@ -44,7 +50,10 @@ struct AppStart {
             },
             connections: { pairing.connections(for: $0) },
             assistant: { pairing.assistant(for: $0) },
+            sideChats: { pairing.sideChats(for: $0) },
+            sideTransport: { backend, id in pairing.transport(for: backend, phone: ThePhone()).sideChat(id) },
             unsent: UserDefaultsUnsentStore(),
+            sideUnsent: UserDefaultsSideUnsentStores(),
             push: { pairing.push(for: $0) })
     }
 
@@ -60,21 +69,21 @@ struct AppStart {
 #if DEBUG
 extension AppStart {
     /// `make run-demo` passes this: stand-ins only, nothing stored, no backend needed.
-    static let demoArgument = "-MarcelDemo"
+    static let demoArgument = "-MarcelDemo" // not shown: a launch argument
     /// `-MarcelPairingLink <link>`: pair with this link at the welcome screen, as if it had been pasted. Real pairing,
     /// real Keychain: for pointing the app at a backend on the laptop.
-    static let pairingLinkArgument = "-MarcelPairingLink"
+    static let pairingLinkArgument = "-MarcelPairingLink" // not shown: a launch argument
     /// `-MarcelSay <text>`: send this message once the conversation has loaded.
-    static let sayArgument = "-MarcelSay"
-    /// `-MarcelShowSheet`: open the sheet behind the avatar at once.
-    static let sheetArgument = "-MarcelShowSheet"
+    static let sayArgument = "-MarcelSay" // not shown: a launch argument
+    /// `-MarcelShowYourMarcel`: open "Your Marcel", the page behind the avatar, at once.
+    static let yourMarcelArgument = "-MarcelShowYourMarcel" // not shown: a launch argument
     /// `-MarcelCreate`: start with "Create your Marcel". For the demo: on a real backend it changes the member's own.
-    static let createArgument = "-MarcelCreate"
+    static let createArgument = "-MarcelCreate" // not shown: a launch argument
     /// `-MarcelNoLock`: no Face ID or passcode, for a simulator nobody can type a passcode into.
-    static let noLockArgument = "-MarcelNoLock"
+    static let noLockArgument = "-MarcelNoLock" // not shown: a launch argument
     /// `-MarcelPushAddress <hex>`: give the backend this push address once notifications are allowed, instead of
     /// Apple's, which a simulator does not get. To try a member's several phones against the stand-in backend (MAR-306).
-    static let pushAddressArgument = "-MarcelPushAddress"
+    static let pushAddressArgument = "-MarcelPushAddress" // not shown: a launch argument
 
     /// Read from the launch arguments only, never from a stored setting, and compiled out of release builds: a normal
     /// launch cannot turn any of this on.
@@ -86,7 +95,7 @@ extension AppStart {
         var start = arguments.contains(demoArgument) ? demo : normal
         start.pairingLink = value(after: pairingLinkArgument)
         start.firstMessage = value(after: sayArgument) ?? start.firstMessage
-        start.showsSheet = arguments.contains(sheetArgument)
+        start.showsYourMarcel = arguments.contains(yourMarcelArgument)
         start.creates = arguments.contains(createArgument)
         if arguments.contains(noLockArgument) { start.locks = false }
         start.pushAddress = value(after: pushAddressArgument).flatMap(hexBytes)
@@ -112,8 +121,11 @@ extension AppStart {
         let backend = PairedBackend(address: URL(string: "https://demo.invalid")!,
                                     pairedAt: Date(timeIntervalSinceNow: -86_400 * 3))
         let asked = Date(timeIntervalSinceNow: -600)
+        // not shown: the demo, a debug build's switch (make run-demo), here and below
         let history = [
+            // not shown: the demo
             ChatMessage(id: "demo-1", author: .member, text: "What is the weather like in Ghent?", time: asked),
+            // not shown: the demo
             ChatMessage(id: "demo-2", author: .marcel, text: "Sunny and 12 degrees in Ghent this afternoon.",
                         time: asked, work: Work(steps: ["weather"], started: asked, finished: asked + 6)),
         ]
@@ -122,10 +134,11 @@ extension AppStart {
             transport: { _ in CannedTransport(history: history) },
             connections: { _ in DemoConnections() },
             assistant: { _ in DemoAssistant() },
+            sideChats: { _ in MemorySideChats() },
             unsent: MemoryUnsentStore(),
             disconnecting: { _ in NobodyToTell() },
             locks: false,
-            firstMessage: "What can you do?")
+            firstMessage: "What can you do?") // not shown: the demo
     }
 }
 
@@ -138,6 +151,7 @@ private struct NobodyToTell: DisconnectTelling {
 /// with any values; nothing is sent or kept.
 private actor DemoConnections: ConnectionsClient {
     private var list: [Connection] = {
+        // not shown: the demo's connections
         let answer = #"""
             {"connections": [
               {"id": "media", "name": "Media", "description": "Films and series: look one up, ask for one",
@@ -185,12 +199,14 @@ private actor DemoConnections: ConnectionsClient {
     func change(_ id: String, list listID: String, _ change: EntryChange) async throws -> Connection {
         guard let at = list.firstIndex(where: { $0.id == id }),
               let l = list[at].lists.firstIndex(where: { $0.id == listID }) else {
+            // not shown: the demo's stand-in service, in a debug build only
             throw ConnectionsError.error("No such list.")
         }
         var entries = list[at].lists[l].entries
         switch change {
         case .add(let name, let value):
             guard !entries.contains(where: { $0.name == name }) else {
+                // not shown: the demo's stand-in service, in a debug build only
                 throw ConnectionsError.error("\(list[at].lists[l].label) already has an entry named '\(name)'")
             }
             entries.append(.init(id: UUID().uuidString.prefix(12).lowercased(), name: name, value: value))
@@ -205,6 +221,7 @@ private actor DemoConnections: ConnectionsClient {
     }
 
     private func change(_ id: String, to state: Connection.State) throws -> Connection {
+        // not shown: the demo
         guard let at = list.firstIndex(where: { $0.id == id }) else { throw ConnectionsError.error("No such connection.") }
         list[at].state = state
         return list[at]

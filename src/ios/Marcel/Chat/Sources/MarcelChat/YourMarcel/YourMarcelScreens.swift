@@ -62,15 +62,15 @@ struct CreateStepContent: View {
                 ScreenHeader(title: create.part.title(create.model), subtitle: line, back: nil)
             }
             PartContent(part: create.part, model: create.model,
-                        nameHint: "You can change the name later in Settings.")
+                        nameHint: String(localized: "You can change it later: tap your Marcel.", bundle: .module))
         }
     }
 
     private var line: String {
         switch create.part {
-        case .avatar: "Tap the one that feels right."
-        case .name: "Most people keep Marcel. Any name works."
-        case .tone: "You can change this any time."
+        case .avatar: String(localized: "Tap the one that feels right.", bundle: .module)
+        case .name: String(localized: "Most people keep Marcel. Any name works.", bundle: .module)
+        case .tone: String(localized: "You can change this any time.", bundle: .module)
         }
     }
 }
@@ -80,135 +80,259 @@ struct CreateStepButtons: View {
 
     var body: some View {
         let later: () -> Void = { create.later() }
-        PartButtons(part: create.part, model: create.model, title: title, later: create.canDoItLater ? later : nil) {
+        PartButtons(model: create.model, title: title, canSave: create.model.canSave(create.part),
+                    later: create.canDoItLater ? later : nil) {
             Task { await create.next() }
         }
     }
 
     private var title: String {
         switch create.part {
-        case .avatar, .name: "Continue"
-        case .tone: "Start talking"
+        case .avatar, .name: String(localized: "Continue", bundle: .module)
+        case .tone: String(localized: "Start talking", bundle: .module)
         }
     }
 }
 
-// MARK: Settings
+// MARK: Your Marcel
 
-/// Settings, a full screen opened from the sheet behind the avatar: your Marcel's avatar, name and tone, each behind a
-/// row, and how to put your Marcel on the Home Screen.
-public struct SettingsScreen: View {
+/// One row of "Your Marcel": a title, and on the same line what it is now. A row whose page does not exist yet is not
+/// there: Memory comes with MAR-240, Family with MAR-286 (ADR-030).
+struct YourMarcelRow: Identifiable, Equatable {
+    enum ID: Hashable { case lookAndName, behaviour, connections, thisPhone }
+
+    var id: ID
+    var title: String
+    var value: String
+    /// The value says Marcel needs the member: in orange, the one thing orange means.
+    var needsYou = false
+
+    /// `needsYou` is how many connections need signing in again; nil when this member has no connections to show.
+    static func rows(_ assistant: Assistant, needsYou: Int?) -> [YourMarcelRow] {
+        let animal = assistant.look.isStandIn ? "" : assistant.look.shortName
+        var rows = [
+            YourMarcelRow(id: .lookAndName, title: String(localized: "Look and name", bundle: .module),
+                          value: animal.prefix(1).uppercased() + animal.dropFirst()),
+            YourMarcelRow(id: .behaviour, title: String(localized: "Behaviour", bundle: .module), value: assistant.knownTone.title),
+        ]
+        if let needsYou {
+            rows.append(YourMarcelRow(id: .connections, title: String(localized: "Connections", bundle: .module), value: needsYouWords(needsYou),
+                                      needsYou: needsYou > 0))
+        }
+        rows.append(YourMarcelRow(id: .thisPhone, title: String(localized: "This phone", bundle: .module), value: ""))
+        return rows
+    }
+
+    private static func needsYouWords(_ count: Int) -> String {
+        switch count {
+        case ...0: ""
+        case 1: String(localized: "1 needs you", bundle: .module)
+        default: String(localized: "\(count) need you", bundle: .module)
+        }
+    }
+}
+
+/// Where "Your Marcel" leads. The connection screens are pages of the same stack, so Back from Connections comes back
+/// here (MAR-217).
+enum YourMarcelPlace: Hashable {
+    case page(YourMarcelModel.Page)
+    case connections
+    case connection(ConnectionRoute)
+    case thisPhone
+    case widget
+}
+
+/// "Your Marcel" (PROFILE-1, ADR-030): a full page behind the avatar, with the animal and its name, then one card of
+/// rows of one line. It is the only place where the name, the look and the tone change.
+public struct YourMarcelScreen: View {
     @Bindable var model: YourMarcelModel
+    var connections: ConnectionsModel?
+    var phone: PairedBackend?
+    var settings: PhoneSettings
+    var disconnect: () -> Void
     /// Back to the conversation.
     var close: () -> Void
 
-    @State private var path: [YourMarcelModel.Part] = []
-    @State private var showsHowTo = false
+    @State private var path: [YourMarcelPlace]
     @Environment(\.colorScheme) private var scheme
 
-    public init(model: YourMarcelModel, close: @escaping () -> Void) {
+    public init(model: YourMarcelModel, connections: ConnectionsModel?, phone: PairedBackend?,
+                settings: PhoneSettings, disconnect: @escaping () -> Void, close: @escaping () -> Void) {
+        self.init(model: model, connections: connections, phone: phone, settings: settings, path: [],
+                  disconnect: disconnect, close: close)
+    }
+
+    /// Starts further in than the page, for the tests.
+    init(model: YourMarcelModel, connections: ConnectionsModel?, phone: PairedBackend?, settings: PhoneSettings,
+         path: [YourMarcelPlace], disconnect: @escaping () -> Void, close: @escaping () -> Void) {
         self.model = model
+        self.connections = connections
+        self.phone = phone
+        self.settings = settings
+        self.disconnect = disconnect
         self.close = close
+        _path = State(initialValue: path)
     }
 
     public var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                SettingsContent(assistant: model.assistant, back: close, open: { part in
-                    model.startOver()
-                    path.append(part)
-                }, howTo: { showsHowTo = true })
+                YourMarcelContent(assistant: model.assistant, needsYou: connections.map(\.needsYou), back: close) { row in
+                    path.append(Self.place(of: row))
+                }
                 .padding(ConnectionMetrics.inset)
             }
             .background(Neutral.background(scheme).color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: YourMarcelModel.Part.self) { part in
-                SettingsPartScreen(part: part, model: model) { path = [] }
-            }
-            .navigationDestination(isPresented: $showsHowTo) {
-                WidgetHowToScreen(assistant: model.assistant) { showsHowTo = false }
-            }
+            .task { await connections?.load() }
+            .navigationDestination(for: YourMarcelPlace.self, destination: destination)
         }
         .memberAvatar(model.assistant.look)
         .onDisappear { model.startOver() }
     }
+
+    static func place(of row: YourMarcelRow.ID) -> YourMarcelPlace {
+        switch row {
+        case .lookAndName: .page(.lookAndName)
+        case .behaviour: .page(.behaviour)
+        case .connections: .connections
+        case .thisPhone: .thisPhone
+        }
+    }
+
+    @ViewBuilder private func destination(_ place: YourMarcelPlace) -> some View {
+        let back = { if !path.isEmpty { path.removeLast() } }
+        switch place {
+        case .page(let page):
+            ChoicePageScreen(page: page, model: model, back: back)
+                // What was chosen and left unsaved last time is gone when a page opens.
+                .onAppear { model.startOver() }
+        case .connections:
+            if let connections {
+                ScrollView {
+                    ConnectionsListContent(model: connections, back: back) { path.append(.connection($0)) }
+                        .padding(ConnectionMetrics.inset)
+                }
+                .refreshable { await connections.load() }
+                .task { await connections.load() }
+                .screenFrame(scheme)
+            }
+        case .connection(let route):
+            if let connections {
+                ConnectionDestination(model: connections, route: route, open: { path.append(.connection($0)) },
+                                      back: back, close: close)
+            }
+        case .thisPhone:
+            ThisPhoneScreen(settings: settings, phone: phone, back: back, widget: { path.append(.widget) }) {
+                close()
+                disconnect()
+            }
+        case .widget:
+            WidgetHowToScreen(assistant: model.assistant, back: back)
+        }
+    }
 }
 
-struct SettingsContent: View {
+/// What "Your Marcel" draws, without the scroll view around it (the snapshot tests draw this).
+struct YourMarcelContent: View {
     var assistant: Assistant
+    var needsYou: Int?
     var back: () -> Void
-    var open: (YourMarcelModel.Part) -> Void
-    /// Opens how to add the Home Screen widget.
-    var howTo: () -> Void = {}
+    var open: (YourMarcelRow.ID) -> Void
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            ScreenHeader(title: "Settings", back: back)
-            VStack(alignment: .leading, spacing: 8) {
-                GroupLabel(text: "Your Marcel")
-                RowCard(items: SettingsRow.rows(assistant)) { row in
-                    SettingsRowView(row: row, avatar: assistant.look) { open(row.part) }
-                }
+            BackButton(action: back)
+            VStack(spacing: 12) {
+                AvatarStillView(look: assistant.look, box: ConnectionMetrics.avatar)
+                    .accessibilityHidden(true)
+                Text(assistant.name)
+                    .font(.largeTitle.weight(.bold))
+                    .foregroundStyle(Neutral.text(scheme).color)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                GroupLabel(text: "On this phone")
-                RowCard(items: [WidgetHowTo.row(assistant)]) { row in
-                    SheetRowView(row: row, tap: howTo)
-                }
+            .frame(maxWidth: .infinity)
+            RowCard(items: YourMarcelRow.rows(assistant, needsYou: needsYou)) { row in
+                ValueRow(title: row.title, value: row.value, needsYou: row.needsYou) { open(row.id) }
             }
         }
     }
 }
 
-struct SettingsRowView: View {
-    var row: SettingsRow
-    var avatar: AvatarLook
-    var open: () -> Void
+/// A row of one line: the title, what it is now in grey (or in orange when Marcel needs the member), and a chevron when
+/// it opens something. With large text the value goes under the title.
+struct ValueRow: View {
+    var title: String
+    var value: String
+    var needsYou = false
+    /// Nil: the row only shows, and its value can be selected.
+    var action: (() -> Void)?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
 
-    private var title: some View { Text(row.title).foregroundStyle(Neutral.text(scheme).color) }
-    private var value: some View { Text(row.value).foregroundStyle(Neutral.quiet(scheme).color) }
-    @ViewBuilder private var picture: some View {
-        if row.part == .avatar { AvatarStillView(look: avatar, box: 42) }
+    var body: some View {
+        if let action {
+            Button(action: action) { content(chevron: true) }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+        } else {
+            content(chevron: false).accessibilityElement(children: .combine)
+        }
     }
 
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                if textSize.isAccessibilitySize {
-                    // Large text: the value goes under the title.
-                    VStack(alignment: .leading, spacing: 4) {
-                        title
-                        value
-                    }
-                    Spacer(minLength: 0)
-                    picture
-                } else {
-                    title
-                    Spacer(minLength: 0)
-                    picture
-                    value.multilineTextAlignment(.trailing)
+    private var titleText: some View { Text(title).foregroundStyle(Neutral.text(scheme).color) }
+
+    @ViewBuilder private var valueText: some View {
+        if !value.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if needsYou {
+                    // On the first line's baseline, also when large text wraps the words.
+                    Rectangle().fill(ConnectionColors.needsYou.color).frame(width: 8, height: 8)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+                        .accessibilityHidden(true)
                 }
+                Text(value)
+                    .foregroundStyle((needsYou ? ConnectionColors.warningText(scheme) : Neutral.quiet(scheme)).color)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func content(chevron: Bool) -> some View {
+        HStack(spacing: 12) {
+            if textSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    titleText
+                    valueText
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            } else {
+                titleText
+                Spacer(minLength: 0)
+                valueText.multilineTextAlignment(.trailing)
+            }
+            if chevron {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .frame(minHeight: PixelMetrics.minTapTarget + 8)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(minHeight: PixelMetrics.minTapTarget + 8)
+        .contentShape(Rectangle())
     }
 }
 
-/// One of the three, changed from Settings. "Back" leaves it as it was.
-struct SettingsPartScreen: View {
-    var part: YourMarcelModel.Part
+/// Look and name, or Behaviour: what is chosen, and Save. "Back" leaves it as it was.
+struct ChoicePageScreen: View {
+    var page: YourMarcelModel.Page
     var model: YourMarcelModel
     var back: () -> Void
     @Environment(\.colorScheme) private var scheme
@@ -217,17 +341,13 @@ struct SettingsPartScreen: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    // "Back" waits for a save: the page closes by itself when it is done.
-                    ScreenHeader(title: part.title(model), back: back).disabled(model.saving)
-                    PartContent(part: part, model: model)
-                }
-                .padding(ConnectionMetrics.inset)
+                ChoicePageContent(page: page, model: model, back: back)
+                    .padding(ConnectionMetrics.inset)
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
-                PartButtons(part: part, model: model, title: "Save") {
-                    Task { if await model.save(part) { back() } }
+                PartButtons(model: model, title: String(localized: "Save", bundle: .module), canSave: model.canSave(page)) {
+                    Task { if await model.save(page) { back() } }
                 }
                 .padding(ConnectionMetrics.inset)
                 .background(Neutral.background(scheme).color)
@@ -249,6 +369,31 @@ struct SettingsPartScreen: View {
     }
 }
 
+/// What a choice page draws above its buttons (the snapshot tests draw this). Look and name: the name on top, then the
+/// same chooser as at first start. Behaviour: today the tone.
+struct ChoicePageContent: View {
+    var page: YourMarcelModel.Page
+    @Bindable var model: YourMarcelModel
+    var back: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // "Back" waits for a save: the page closes by itself when it is done.
+            ScreenHeader(title: page.title, back: back).disabled(model.saving)
+            Group {
+                switch page {
+                case .lookAndName:
+                    NameChoice(model: model, showsAvatar: false)
+                    AvatarChoice(model: model)
+                case .behaviour:
+                    ToneChoice(tone: $model.tone)
+                }
+            }
+            .disabled(model.saving)
+        }
+    }
+}
+
 // MARK: The three choices
 
 struct PartContent: View {
@@ -261,7 +406,7 @@ struct PartContent: View {
         Group {
             switch part {
             case .avatar: AvatarChoice(model: model)
-            case .name: NameChoice(model: model, hint: nameHint)
+            case .name: NameChoice(model: model, hint: nameHint, showsAvatar: true)
             case .tone: ToneChoice(tone: $model.tone)
             }
         }
@@ -271,9 +416,9 @@ struct PartContent: View {
 
 /// The buttons under a choice, with what went wrong above them.
 struct PartButtons: View {
-    var part: YourMarcelModel.Part
     var model: YourMarcelModel
     var title: String
+    var canSave: Bool
     var later: (() -> Void)?
     var save: () -> Void
     @Environment(\.reportNameLayout) private var report
@@ -281,9 +426,9 @@ struct PartButtons: View {
     var body: some View {
         VStack(spacing: 10) {
             if let problem = model.problem { WarningBox(text: problem) }
-            WideButton(title: title, isMain: true, isEnabled: model.canSave(part), isBusy: model.saving,
+            WideButton(title: title, isMain: true, isEnabled: canSave, isBusy: model.saving,
                        action: save)
-            if let later { WideButton(title: "Do this later", isMain: false, action: later) }
+            if let later { WideButton(title: String(localized: "Do this later", bundle: .module), isMain: false, action: later) }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("buttons", $0) }
     }
@@ -343,6 +488,8 @@ struct NameChoice: View {
 
     @Bindable var model: YourMarcelModel
     var hint: String?
+    /// The chosen animal above the field. Not on Look and name, where the chooser under it shows it.
+    var showsAvatar = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.fieldsDrawnStill) private var still
     @Environment(\.reportNameLayout) private var report
@@ -351,13 +498,15 @@ struct NameChoice: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            AvatarStillView(look: model.avatar, box: ConnectionMetrics.avatar)
-                .accessibilityHidden(true)
+            if showsAvatar {
+                AvatarStillView(look: model.avatar, box: ConnectionMetrics.avatar)
+                    .accessibilityHidden(true)
+            }
             Group {
                 if still {
                     Text(model.name)
                 } else {
-                    TextField("Name", text: $model.name)
+                    TextField(String(localized: "Name", bundle: .module), text: $model.name)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
@@ -371,7 +520,7 @@ struct NameChoice: View {
             .frame(maxWidth: .infinity, minHeight: 60)
             .background(ConnectionColors.surface(scheme).color,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .accessibilityLabel("Name of your Marcel")
+            .accessibilityLabel(String(localized: "Name of your Marcel", bundle: .module))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { report?("field", $0) }
             if let line = model.nameLine ?? hint {
                 Text(line)

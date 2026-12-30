@@ -60,9 +60,6 @@ public struct AvatarLook: Hashable, Sendable {
     /// The colours of this look; the stand-in's are the icon's.
     var palette: AvatarPalette { recipe?.light ?? .standIn }
 
-    /// The animal's name, for a person (`giraffe`); empty for the stand-in.
-    public var shortName: String { code }
-
     /// The stand-in is not one of the animals, so it is the only look without a name.
     public static func == (lhs: AvatarLook, rhs: AvatarLook) -> Bool { lhs.code == rhs.code && lhs.isStandIn == rhs.isStandIn }
 

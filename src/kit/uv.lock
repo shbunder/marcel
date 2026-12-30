@@ -578,7 +578,9 @@ name = "marcel-kit"
 version = "0.6.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastmcp" },
+    { name = "h11" },
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "starlette" },
@@ -606,7 +608,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastmcp", specifier = ">=4.2.9" },
+    { name = "h11", specifier = ">=0.16.0" },
     { name = "playwright", marker = "extra == 'browser'", specifier = "==1.66.1" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },

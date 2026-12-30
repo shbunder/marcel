@@ -18,7 +18,8 @@ struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PixelText(approval.isOpen ? "Needs your yes" : "Asked", role: .smallLabel)
+            PixelText(approval.isOpen ? String(localized: "Needs your yes", bundle: .module) : String(localized: "Asked", bundle: .module),
+                      role: .smallLabel)
                 .foregroundStyle(Neutral.quiet(scheme).color)
                 .accessibilityHidden(true)
             sentence
@@ -79,7 +80,7 @@ struct ApprovalCard: View {
 
     private var yes: some View {
         Button { answer(true) } label: {
-            Text(verbatim: approval.button ?? String(localized: "Yes"))
+            Text(verbatim: approval.button ?? String(localized: "Yes", bundle: .module))
                 .font(.body.weight(.bold))
                 .foregroundStyle(look.buttonText.color)
                 .padding(.horizontal, 22)
@@ -87,13 +88,14 @@ struct ApprovalCard: View {
                 .background(look.button.color, in: Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(approval.button.map { "\($0), yes" } ?? "Yes")
-        .accessibilityHint("\(assistant) does it")
+        .accessibilityLabel(approval.button.map { String(localized: "\($0), yes", bundle: .module) }
+            ?? String(localized: "Yes", bundle: .module))
+        .accessibilityHint(String(localized: "\(assistant) does it", bundle: .module))
     }
 
     private var no: some View {
         Button { answer(false) } label: {
-            Text("No")
+            Text("No", bundle: .module)
                 .font(.body)
                 .foregroundStyle(Neutral.text(scheme).color)
                 .padding(.horizontal, 22)
@@ -101,7 +103,7 @@ struct ApprovalCard: View {
                 .overlay(Capsule().strokeBorder(Neutral.quiet(scheme).color, lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .accessibilityHint("\(assistant) does not do it")
+        .accessibilityHint(String(localized: "\(assistant) does not do it", bundle: .module))
     }
 }
 
@@ -123,7 +125,7 @@ private struct DetailRow: View {
                 .textSelection(.enabled)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(detail.label): \(detail.value)")
+        .accessibilityLabel(detail.label + ": " + detail.value)
     }
 }
 
@@ -156,9 +158,10 @@ private struct AnsweredLine: View {
 
     private var sentence: String {
         switch answer {
-        case .yes: String(localized: "You said yes.")
-        case .no: String(localized: "You said no.")
-        case .notKnown: String(localized: "You said yes, but it is not known whether it was done. It will not be done again.")
+        case .yes: String(localized: "You said yes.", bundle: .module)
+        case .no: String(localized: "You said no.", bundle: .module)
+        case .notKnown:
+            String(localized: "You said yes, but it is not known whether it was done. It will not be done again.", bundle: .module)
         }
     }
 }

@@ -190,9 +190,18 @@ public enum ConversationHistory {
             case "activity" where message.activityType == "job_change":
                 // A job this reply added or cancelled, in the backend's words (JOB-3).
                 if let line = message.note?.text { reply?.jobLines.append(line) }
+            case "activity" where message.activityType == "side_chat_note":
+                // An answer the member sent from a side chat to this conversation (ADR-017, ADR-025).
+                guard let note = message.sideChat else { continue }
+                endReply()
+                rows.append(ChatMessage(id: message.id, author: .marcel, text: note.text, time: time,
+                                        fromSideChat: SideChatReference(id: note.id, title: note.title)))
             case "activity" where message.activityType == ConnectionOffer.activity:
                 // A connection Marcel offered in this reply, as the backend wrote it (MAR-8).
                 if let offer = message.offer { reply?.offers.append(offer) }
+            case "activity" where message.activityType == A2UICard.activity:
+                // A card Marcel showed in this reply, as the backend checked it (MAR-227).
+                if let card = message.card { reply?.cards.append(card) }
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -232,6 +241,8 @@ private struct ReplySoFar {
     var jobLines: [String] = []
     /// The connections Marcel offered in this reply (MAR-8).
     var offers: [ConnectionOffer] = []
+    /// The cards Marcel showed in this reply (MAR-227).
+    var cards: [A2UICard] = []
     /// What Marcel asked the member's yes for in this reply (MAR-10).
     var approvals: [Approval] = []
     /// The member stopped this reply (MAR-259).
@@ -275,7 +286,8 @@ private struct ReplySoFar {
         }
         let work = steps.isEmpty ? nil : Work(steps: steps, started: self.asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
-                           jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers)
+                           jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers,
+                           cards: cards)
     }
 }
 
@@ -305,10 +317,23 @@ private struct SoFar: Decodable {
         var note: Note?
         /// An activity's content when it is a connection Marcel offered (MAR-8).
         var offer: ConnectionOffer?
+        /// An activity's content when it is a card Marcel showed (MAR-227).
+        var card: A2UICard?
         /// Marcel's words in a reply the member stopped (MAR-259).
         var stopped: Bool
 
+        /// A side chat's answer sent to the conversation: its side chat, title and text.
+        var sideChat: SideChatNote?
+
         struct Note: Decodable { var text: String? }
+
+        struct SideChatNote: Decodable {
+            var id: String
+            var title: String?
+            var text: String
+
+            enum CodingKeys: String, CodingKey { case id = "side_chat_id", title, text }
+        }
 
         /// One part of a member's message: words, or a photo or file (MAR-242).
         struct Part: Decodable {
@@ -344,7 +369,9 @@ private struct SoFar: Decodable {
             toolCallId = try values.decodeIfPresent(String.self, forKey: .toolCallId)
             activityType = try values.decodeIfPresent(String.self, forKey: .activityType)
             note = try? values.decodeIfPresent(Note.self, forKey: .content)
+            sideChat = try? values.decodeIfPresent(SideChatNote.self, forKey: .content)
             offer = try? values.decodeIfPresent(ConnectionOffer.self, forKey: .content)
+            card = (try? values.decodeIfPresent(A2UICard.Wire.self, forKey: .content)).flatMap(A2UICard.init(wire:))
             stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
             if content == nil, let parts = try? values.decodeIfPresent([Part].self, forKey: .content) {
                 let messageId = id

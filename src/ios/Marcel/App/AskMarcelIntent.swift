@@ -5,12 +5,13 @@ import MarcelChat
 /// given, opens the app, and leaves the words in `AskInbox`; the conversation puts them in the message box. It sends
 /// nothing: the member sees what Siri heard and taps send. Behind Face ID and pairing like everything else.
 struct AskMarcelIntent: AppIntent {
-    static let title: LocalizedStringResource = "Ask Marcel"
+    static let title = LocalizedStringResource("Ask Marcel")
     static let description = IntentDescription(
-        "Opens your conversation with what you said in the message box, ready to send.")
+        LocalizedStringResource("Opens your conversation with what you said in the message box, ready to send."))
     static let openAppWhenRun = true
 
-    @Parameter(title: "Question", requestValueDialog: "What do you want to ask?")
+    @Parameter(title: LocalizedStringResource("Question"),
+               requestValueDialog: IntentDialog(LocalizedStringResource("What do you want to ask?")))
     var question: String
 
     init() {}
@@ -31,6 +32,6 @@ struct MarcelShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: AskMarcelIntent(),
                     phrases: ["Ask \(.applicationName)", "Message \(.applicationName)", "Tell \(.applicationName)"],
-                    shortTitle: "Ask Marcel", systemImageName: "bubble.left.fill")
+                    shortTitle: LocalizedStringResource("Ask Marcel"), systemImageName: "bubble.left.fill")
     }
 }

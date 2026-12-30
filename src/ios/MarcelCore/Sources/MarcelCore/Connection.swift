@@ -223,6 +223,7 @@ extension Connection {
     public static func one(from data: Data) throws -> Connection {
         struct Answer: Decodable { var connection: Lenient }
         guard let connection = try JSONDecoder().decode(Answer.self, from: data).connection.connection else {
+            // not shown: for the log
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "a connection without an id"))
         }
         return connection
@@ -265,7 +266,7 @@ extension Connection {
         objects(c, .lists).compactMap { l in
             guard let id = l.text(.id) else { return nil }
             let v = try? l.nestedContainer(keyedBy: Key.self, forKey: .value)
-            let value = EntryList.Value(label: v?.text(.label) ?? "Value", help: v?.text(.help) ?? "",
+            let value = EntryList.Value(label: v?.text(.label) ?? String(localized: "Value", bundle: .module), help: v?.text(.help) ?? "",
                                         example: v?.text(.example), link: v.flatMap(httpsLink),
                                         secret: v.map(isSecret) ?? false)
             let entries = objects(l, .entries).compactMap { e in

@@ -73,6 +73,7 @@ final class BackendTransportTests: XCTestCase {
         XCTAssertEqual(request.path, "/agent")
         XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
+        XCTAssertEqual(request.headers["Accept-Language"], "en", "the app says which language the member reads")
         let body = try XCTUnwrap(request.json)
         XCTAssertEqual(body["threadId"] as? String, "from-the-app")
         XCTAssertEqual((body["tools"] as? [Any])?.count, 0)
@@ -93,6 +94,7 @@ final class BackendTransportTests: XCTestCase {
         let request = try XCTUnwrap(server.requests.first)
         XCTAssertEqual("\(request.method) \(request.path)", "POST /agent/seen")
         XCTAssertEqual(request.headers["Authorization"], "Bearer the-app-token")
+        XCTAssertEqual(request.headers["Accept-Language"], "en")
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
         XCTAssertEqual(request.json?["runId"] as? String, "run-7")
     }

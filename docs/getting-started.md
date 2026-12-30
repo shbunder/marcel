@@ -130,7 +130,7 @@ If `make check` passes, your setup works. The checks never call a real model, so
      each change an `add` with its messages or a `remove` with the ids of its messages. When the
      copy does not fit (a restore from an older backup), `fits` is `false`, and the copy is filled again.
    - A paired phone can change its own member's assistant, name, tone or avatar, with
-     `PATCH /assistant`. The app does this from "Create your Marcel" and from Settings.
+     `PATCH /assistant`. The app does this from "Create your Marcel" and from "Your Marcel".
 
      ```sh
      curl -s -X PATCH http://127.0.0.1:7420/assistant \

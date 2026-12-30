@@ -64,14 +64,17 @@ from pydantic_ai_harness.step_persistence import RunRecord
 from pydantic_ai_harness.tool_output_limits import GREP_TOOL_NAME, READ_TOOL_NAME, ToolOutputLimits
 
 from marcel_agent.at_the_limit import GO_ON, GO_ON_WITH_TASK, StopAtTheLimit, WorkClock
+from marcel_agent.cards import SHOW, ShowCards
 from marcel_agent.config import Settings
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import Assistant, Member, Role, Tone
 from marcel_agent.files import MEMBERS, MemberFiles, MemberLongResults
 from marcel_agent.jobs import FAMILY, JobRefusedError, Jobs, job_line
 from marcel_agent.outside import OUTSIDE_CONTENT, read_outside_this_turn
+from marcel_agent.replaced_notes import ShowWhatWasTakenOut
 from marcel_agent.summaries import own_summaries, window_of, writes_its_own
 from marcel_agent.web import WEB_TOOLS, UseTheWeb
+from marcel_agent.words import ENGLISH, Language
 
 # Keep this text fixed. When it must change, a stored conversation keeps the text it began with
 # (INSTRUCTIONS_BEFORE, AUDIT-5). It is sent on every turn; changing it per member or per day would
@@ -118,6 +121,8 @@ class MemberDeps:
     name: str = ''
     # A job running on its own (JOB-1), with nobody watching: some tools are then hidden.
     unattended: bool = False
+    # The language the member's phone asked for (MAR-250): the lines the server writes for them are in it.
+    language: Language = ENGLISH
     # Whether a yes to the question about this tool call ever began, however its turn ended (MAR-200). None: no yes
     # can be given here, as in a job.
     yes_began: Callable[[str], bool] | None = None
@@ -127,7 +132,7 @@ class MemberDeps:
     clock: WorkClock = field(default_factory=WorkClock, compare=False)
 
     @classmethod
-    def of(cls, member: Member, *, unattended: bool = False) -> 'MemberDeps':
+    def of(cls, member: Member, *, unattended: bool = False, language: Language = ENGLISH) -> 'MemberDeps':
         return cls(
             member_id=member.id,
             role=member.role,
@@ -135,6 +140,7 @@ class MemberDeps:
             assistant=member.assistant,
             name=member.name,
             unattended=unattended,
+            language=language,
             web=member.web,
         )
 
@@ -585,7 +591,7 @@ class KeepJobs(AbstractCapability[MemberDeps]):
             except JobRefusedError as refused:
                 return str(refused)
             undo.append(partial(jobs.cancel, FAMILY if for_the_family else ctx.deps.member_id, job.id))
-            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added()))
+            return ToolReturn(job.promised(), metadata=job_line(f'{job.id}-added', job.added(ctx.deps.language)))
 
         def list_jobs(ctx: RunContext[MemberDeps]) -> str:
             """The jobs the person has asked you to do later: each one's id, when it runs, and what it does.
@@ -602,7 +608,8 @@ class KeepJobs(AbstractCapability[MemberDeps]):
                 if (cancelled := jobs.cancel(whose, job_id)) is not None:
                     undo.append(partial(jobs.put_back, whose, cancelled))
                     job = cancelled.job
-                    return ToolReturn(f'Cancelled {job_id}.', metadata=job_line(f'{job.id}-cancelled', job.cancelled()))
+                    line = job_line(f'{job.id}-cancelled', job.cancelled(ctx.deps.language))
+                    return ToolReturn(f'Cancelled {job_id}.', metadata=line)
             return f'There is no job {job_id}.'
 
         return FunctionToolset([schedule_job, list_jobs, cancel_job])
@@ -613,11 +620,12 @@ OFFER_CONNECTION = 'offer_connection'
 It comes with the family's connection service (connections.py), not with Marcel itself."""
 
 HIDDEN_WHEN_UNATTENDED = frozenset(
-    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', GO_ON, *(tool.name for tool in PHONE_TOOLS)}
+    {'write_memory', 'delete_memory', 'schedule_job', 'cancel_job', GO_ON, SHOW, *(tool.name for tool in PHONE_TOOLS)}
 )
 """Tools a job running on its own does not have (JOB-1). Nobody watches it, so it cannot be asked first (SAFE-1):
 it keeps no notes, so text it reads cannot plant one; it starts or stops no jobs; it does not ask to go on at its
-limit (MAR-226); and it cannot wait for the phone, which nobody is holding. Nor is it offered OFFER_CONNECTION
+limit (MAR-226); it cannot wait for the phone, which nobody is holding; and it shows no card, which nobody would see
+(MAR-227). Nor is it offered OFFER_CONNECTION
 and GO_ON_WITH_TASK, which hide themselves (connections.py, helper_tasks.py)."""
 
 
@@ -790,6 +798,8 @@ MARCELS_OWN_TOOLS = frozenset(
         'load_capability',
         # Whether to go on at a message's limit (MAR-226).
         GO_ON,
+        # A card in the conversation (MAR-227).
+        SHOW,
     }
 )
 """The names of the tools Marcel has of its own. A connection service's tool by one of these names is
@@ -946,6 +956,8 @@ def build_agent(
     capabilities: list[AbstractCapability[MemberDeps]] = [
         # Kept as <namespace>/memory/: with a file store, the `memory` folder in each member's own folder.
         Memory(memory_store, namespace=member_id, agent_name=MEMORY),
+        # A fact written over with another is shown to Marcel, who can write it back (MAR-350).
+        ShowWhatWasTakenOut(),
         limits,
         at_the_limit,
         *_summaries(settings),
@@ -974,6 +986,8 @@ def build_agent(
         LogUsage(),
         # A tool call that was cut off may already have done what it was for (MAR-200).
         SaysWhenAnActionMayBeDone(),
+        # A card under Marcel's words, in A2UI (MAR-227).
+        ShowCards(),
     ]
     if kept.jobs is not None:
         capabilities.append(KeepJobs(jobs=kept.jobs))

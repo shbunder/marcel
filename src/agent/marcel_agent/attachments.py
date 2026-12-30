@@ -22,6 +22,7 @@ from ag_ui.core import DataSource, DocumentPart, ImagePart, RunAgentInput, TextP
 from pydantic import ValidationError
 
 from marcel_agent.files import write_whole
+from marcel_agent.words import Said
 
 INBOX = 'inbox'
 
@@ -53,23 +54,39 @@ MOST_FILES = 5
 LARGEST_ALL = MOST_FILES * LARGEST_FILE
 """The most bytes the photos and files of one message bring, before they are written as text in the request."""
 
-TOO_LARGE = 'This file is larger than 5 MB, so Marcel cannot take it. Send a smaller one.'
-TOO_MANY = 'A message can carry at most 5 photos or files. Send the rest in another one.'
-UNKNOWN_KIND = (
-    'Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent.'
+TOO_LARGE = Said(
+    'This file is larger than 5 MB, so Marcel cannot take it. Send a smaller one.',
+    'Dit bestand is groter dan 5 MB, dus Marcel kan het niet aannemen. Stuur een kleiner bestand.',
 )
-TOO_LONG = 'This message is longer than Marcel can read at once, about 4 MB of text. Send it in shorter parts.'
-UNREADABLE = 'This photo or file could not be read, so it was not sent. Try it again.'
+TOO_MANY = Said(
+    'A message can carry at most 5 photos or files. Send the rest in another one.',
+    "Een bericht kan hoogstens 5 foto's of bestanden meenemen. Stuur de rest in een volgend bericht.",
+)
+UNKNOWN_KIND = Said(
+    'Marcel takes photos (JPEG, PNG, GIF or WebP) and PDF files. This one is another kind, so it was not sent.',
+    "Marcel neemt foto's (JPEG, PNG, GIF of WebP) en pdf-bestanden aan. Dit is een andere soort, dus het is niet "
+    'verstuurd.',
+)
+TOO_LONG = Said(
+    'This message is longer than Marcel can read at once, about 4 MB of text. Send it in shorter parts.',
+    'Dit bericht is langer dan Marcel in één keer kan lezen, ongeveer 4 MB tekst. Stuur het in kortere delen.',
+)
+UNREADABLE = Said(
+    'This photo or file could not be read, so it was not sent. Try it again.',
+    'Deze foto of dit bestand kon niet gelezen worden, dus het is niet verstuurd. Probeer het opnieuw.',
+)
 
-_NAME = re.compile(r'[0-9a-f]{32}\.(?:' + '|'.join(KINDS.values()) + ')')
+_NAME = re.compile(r'[0-9a-f]{32}\.(' + '|'.join(KINDS.values()) + ')')
 
 
 class RefusedError(Exception):
-    """A photo or file Marcel does not take. `status` is the HTTP status, the message what the member is told."""
+    """A photo or file Marcel does not take. `status` is the HTTP status, `said` what the member is told, in both
+    languages (MAR-250); the error's own text is the English."""
 
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
+    def __init__(self, status: int, said: Said) -> None:
+        super().__init__(said.en)
         self.status = status
+        self.said = said
 
 
 @dataclass(frozen=True)
@@ -171,12 +188,13 @@ def keep(folder: Path, attachments: Sequence[Attachment]) -> None:
 def kept(folder: Path, name: str) -> tuple[Path, str] | None:
     """The file of the member's inbox with this name and its media type, or None when there is none. Only a name this
     module gives is looked for, so no other file in the folder can be reached by it."""
-    if not _NAME.fullmatch(name):
+    named = _NAME.fullmatch(name)
+    if named is None:
         return None
     path = folder / INBOX / name
     if not path.is_file() or path.is_symlink():
         return None
-    return path, _MEDIA_TYPES[name.rsplit('.', 1)[1]]
+    return path, _MEDIA_TYPES[named.group(1)]
 
 
 def shown_by_address(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -189,9 +207,9 @@ def _by_address(part: dict[str, Any]) -> dict[str, Any]:
     source = part.get('source')
     if not isinstance(source, dict) or source.get('type') != 'data':
         return part
-    ending = KINDS.get(source.get('mimeType', ''))
-    if ending is None:
+    mime_type = source.get('mimeType')
+    if mime_type not in KINDS:
         return part
     data = base64.b64decode(source['value'])
-    address = UrlSource(value=ADDRESS + name_of(data, ending), mime_type=source['mimeType'])
+    address = UrlSource(value=ADDRESS + name_of(data, KINDS[mime_type]), mime_type=mime_type)
     return {**part, 'source': address.model_dump(by_alias=True)}

@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The app icon: loose PNGs in Marcel/App/AppIcon/, named the way iOS looks them up. Not an asset catalog yet,
+	<!-- The app icon: loose PNGs in Marcel/App/AppIcon/, named the way iOS looks them up: AppIcon… for the family's
+	     Marcel, TestIcon… for Marcel Test (MARCEL_ICON). Not an asset catalog yet,
 	     so the home screen gets one icon: no dark or tinted variant. -->
 	<key>CFBundleIcons</key>
 	<dict>
@@ -10,24 +11,32 @@
 		<dict>
 			<key>CFBundleIconFiles</key>
 			<array>
-				<string>AppIcon20x20</string>
-				<string>AppIcon29x29</string>
-				<string>AppIcon40x40</string>
-				<string>AppIcon60x60</string>
+				<string>$(MARCEL_ICON)20x20</string>
+				<string>$(MARCEL_ICON)29x29</string>
+				<string>$(MARCEL_ICON)40x40</string>
+				<string>$(MARCEL_ICON)60x60</string>
 			</array>
 		</dict>
 	</dict>
-	<!-- marcel://conversation: the home-screen widget opens the app at the conversation (APP-WIDGET). -->
+	<!-- marcel://conversation: the home-screen widget opens the app at the conversation (APP-WIDGET). Marcel Test's
+	     is marcel-test:// (MARCEL_URL_SCHEME), so a link meant for one never opens the other. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.shbunder.marcel</string>
+			<string>$(MARCEL_BUNDLE_ID)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>marcel</string>
+				<string>$(MARCEL_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>
+	<!-- Which Marcel this is (MAR-356): the code reads its names from here (MarcelCore, AppEdition). -->
+	<key>MarcelAppGroup</key>
+	<string>$(MARCEL_APP_GROUP)</string>
+	<key>MarcelKeychainService</key>
+	<string>$(MARCEL_KEYCHAIN_SERVICE)</string>
+	<key>MarcelURLScheme</key>
+	<string>$(MARCEL_URL_SCHEME)</string>
 </dict>
 </plist>

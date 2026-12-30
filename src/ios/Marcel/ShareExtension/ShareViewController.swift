@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// everything else, since only the app shows it.
 final class ShareViewController: UIViewController {
     /// Said when the app could not be opened from here: what was shared waits in the tray all the same.
-    private static let waits = "It is in your message box the next time you open Marcel."
+    private static var waits: String { String(localized: "It is in your message box the next time you open Marcel.") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -81,8 +81,8 @@ final class ShareViewController: UIViewController {
     }
 
     private func tell(_ words: String) {
-        let alert = UIAlertController(title: "Shared with Marcel", message: words, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in self?.finish() })
+        let alert = UIAlertController(title: String(localized: "Shared with Marcel"), message: words, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default) { [weak self] _ in self?.finish() })
         present(alert, animated: true)
     }
 

@@ -3,10 +3,15 @@ import PixelKit
 import SwiftUI
 
 /// One message in the feed: yours in a bubble on the right, Marcel's as plain text on the left, with a card under it
-/// for each thing it asks the member's yes for (MAR-10), and for each connection it offered (MAR-8).
+/// for each thing it asks the member's yes for (MAR-10), for each connection it offered (MAR-8), and for each card it
+/// showed (MAR-227).
 struct FeedRow: View {
     var message: ChatMessage
     var look: MemberLook
+    /// In a side chat: what its answers can do (SIDE-1b). Nil in the main conversation.
+    var answers: SideAnswers?
+    /// In the main conversation: tapping a note from a side chat opens that side chat.
+    var openNote: ((SideChatReference) -> Void)?
     /// Gives the bytes of a photo of the member's message: its own, or fetched from the backend (MAR-242).
     var bytes: (Attachment) async -> Data? = { $0.data }
     var assistant = Assistant.marcel.name
@@ -19,31 +24,134 @@ struct FeedRow: View {
     var connections: ConnectionsModel?
     /// Opens the app's own sign-in for an offered connection.
     var connect: (ConnectionRoute) -> Void = { _ in }
+    /// Puts the words of a card's button in the message field (MAR-227). Nothing is sent.
+    var fill: (String) -> Void = { _ in }
 
     var body: some View {
         switch message.author {
         case .member: UserBubble(text: message.text, look: look, attachments: message.attachments, bytes: bytes)
         case .marcel:
-            VStack(alignment: .leading, spacing: 12) {
-                if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
-                    MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
-                                stopped: message.stopped, isArriving: message.isArriving)
-                }
-                ForEach(message.approvals) { approval in
-                    ApprovalCard(approval: approval, look: look, assistant: assistant,
-                                 isSending: answering == approval.id || !canAnswer,
-                                 answer: { yes in answer(approval.id, yes) })
-                }
-                ForEach(message.offers) { offer in
-                    let card = OfferCard(offer, connection: connections?.connection(offer.connection),
-                                         assistant: assistant)
-                    ConnectionOfferCard(card: card, look: look,
-                                        connect: connections == nil ? nil : card.route.map { route in { connect(route) } })
-                        // Whether it is on already, and the sign-in "Connect" opens, come from the member's list.
-                        .task { if let connections, connections.phase != .loaded { await connections.load() } }
-                }
+            if let reference = message.fromSideChat {
+                SideNoteRow(text: message.text, reference: reference) { openNote?(reference) }
+            } else {
+                reply
             }
         }
+    }
+
+    private var reply: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
+                MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
+                            stopped: message.stopped, isArriving: message.isArriving)
+            }
+            ForEach(message.approvals) { approval in
+                ApprovalCard(approval: approval, look: look, assistant: assistant,
+                             isSending: answering == approval.id || !canAnswer,
+                             answer: { yes in answer(approval.id, yes) })
+            }
+            // By place: one connection offered twice in one reply is two cards, each with an id of its own.
+            ForEach(Array(message.offers.enumerated()), id: \.offset) { _, offer in
+                let card = OfferCard(offer, connection: connections?.connection(offer.connection),
+                                     assistant: assistant)
+                ConnectionOfferCard(card: card, look: look,
+                                    connect: connections == nil ? nil : card.route.map { route in { connect(route) } })
+                    // Whether it is on already, and the sign-in "Connect" opens, come from the member's list.
+                    .task { if let connections, connections.phase != .loaded { await connections.load() } }
+            }
+            ForEach(Array(message.cards.enumerated()), id: \.offset) { _, card in
+                ShownCard(card: card, look: look, fill: fill)
+            }
+            if let answers, !message.isArriving, !message.text.isEmpty {
+                SendToConversationLine(state: answers.state(message)) { answers.send(message) }
+            }
+        }
+    }
+}
+
+/// What a side chat's answers can do (SIDE-1b): where each one stands in sending it to the conversation, and sending it.
+struct SideAnswers {
+    var state: (ChatMessage) -> SideChatsModel.NoteSend?
+    var send: (ChatMessage) -> Void
+}
+
+/// "Send this to the conversation" under an answer of a side chat, and how that goes: being sent, sent, or failed with
+/// the reason and "Try again" (SIDE-1b).
+struct SendToConversationLine: View {
+    var state: SideChatsModel.NoteSend?
+    var send: () -> Void
+
+    @Environment(\.memberLook) private var look
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        switch state {
+        case nil:
+            Button(action: send) {
+                Text("Send this to the conversation", bundle: .module)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(look.buttonText.color)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: PixelMetrics.minTapTarget)
+                    .background(look.button.color, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        case .sending?:
+            Text("Sending…", bundle: .module)
+                .font(.footnote)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+        case .sent?:
+            Text("Sent to the conversation", bundle: .module)
+                .font(.footnote)
+                .foregroundStyle(Neutral.quiet(scheme).color)
+        case .failed(let why)?:
+            VStack(alignment: .leading, spacing: 8) {
+                Text(why)
+                    .font(.footnote)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: send) {
+                    Text("Try again", bundle: .module)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(look.buttonText.color)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: PixelMetrics.minTapTarget)
+                        .background(look.button.color, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// An answer a side chat sent to this conversation: "From your side chat · <title>" over the text, small and grey on top.
+/// Tapping it opens the side chat (SIDE-1b).
+struct SideNoteRow: View {
+    var text: String
+    var reference: SideChatReference
+    var open: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let heading = reference.title.map { String(localized: "From your side chat · \($0)", bundle: .module) }
+            ?? String(localized: "From your side chat", bundle: .module)
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: open) {
+                Text(heading)
+                    .font(.footnote)
+                    .foregroundStyle(Neutral.quiet(scheme).color)
+                    .frame(minHeight: PixelMetrics.minTapTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(String(localized: "Opens the side chat", bundle: .module))
+            Text(text)
+                .font(.body)
+                .foregroundStyle(Neutral.text(scheme).color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -79,10 +187,14 @@ struct UserBubble: View {
 
     /// What VoiceOver reads: "You said: What does this say?, with Photo and Scan".
     static func said(_ text: String, _ attachments: [Attachment]) -> String {
-        guard !attachments.isEmpty else { return "You said: \(text)" }
+        guard !attachments.isEmpty else { return String(localized: "You said: \(text)", bundle: .module) }
         let titles = attachments.map(\.title)
-        let with = titles.count == 1 ? titles[0] : titles.dropLast().joined(separator: ", ") + " and " + titles.last!
-        return text.isEmpty ? "You sent \(with)" : "You said: \(text), with \(with)"
+        let with = titles.count == 1
+            ? titles[0]
+            : String(localized: "\(titles.dropLast().joined(separator: ", ")) and \(titles.last!)", bundle: .module)
+        return text.isEmpty
+            ? String(localized: "You sent \(with)", bundle: .module)
+            : String(localized: "You said: \(text), with \(with)", bundle: .module)
     }
 }
 
@@ -165,7 +277,7 @@ struct WorkLine: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(open ? "Hides the steps" : "Lists the steps")
+            .accessibilityHint(open ? String(localized: "Hides the steps", bundle: .module) : String(localized: "Lists the steps", bundle: .module))
             if open {
                 ForEach(Array(work.steps.enumerated()), id: \.offset) { _, step in
                     Text(step)
@@ -214,7 +326,7 @@ struct UnsentRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let why = line.whatHappened {
                 Button { showsWhy.toggle() } label: {
-                    Text("What happened")
+                    Text("What happened", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(Neutral.quiet(scheme).color)
                         .underline()
@@ -222,7 +334,7 @@ struct UnsentRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint(showsWhy ? "Hides the reason" : "Shows the reason")
+                .accessibilityHint(showsWhy ? String(localized: "Hides the reason", bundle: .module) : String(localized: "Shows the reason", bundle: .module))
                 if showsWhy {
                     Text(why)
                         .font(.footnote)
@@ -233,7 +345,7 @@ struct UnsentRow: View {
             HStack(spacing: 8) {
                 if line.offersTryAgain {
                     Button(action: retry) {
-                        Text("Try again")
+                        Text("Try again", bundle: .module)
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(look.buttonText.color)
                             .padding(.horizontal, 16)
@@ -243,7 +355,7 @@ struct UnsentRow: View {
                     .disabled(!canRetry)
                     .opacity(canRetry ? 1 : 0.45)
                 }
-                Button("Dismiss", action: dismiss)
+                Button(String(localized: "Dismiss", bundle: .module), action: dismiss)
                     .font(.subheadline)
                     .foregroundStyle(Neutral.quiet(scheme).color)
                     .padding(.horizontal, 12)
@@ -262,7 +374,7 @@ struct LinkActions: ViewModifier {
 
     func body(content: Content) -> some View {
         links.reduce(AnyView(content)) { view, link in
-            AnyView(view.accessibilityAction(named: "Open \(link.title)") { open(link.url) })
+            AnyView(view.accessibilityAction(named: String(localized: "Open \(link.title)", bundle: .module)) { open(link.url) })
         }
     }
 }

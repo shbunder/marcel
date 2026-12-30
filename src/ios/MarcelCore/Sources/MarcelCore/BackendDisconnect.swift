@@ -29,6 +29,7 @@ public struct BackendDisconnect: DisconnectTelling {
 
     public func disconnect(token: String) async -> Bool {
         var request = URLRequest(url: address.appending(path: "phone"))
+        request.sayLanguage()
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         guard let (_, response) = try? await session.data(for: request) else { return false }

@@ -5,6 +5,7 @@ and the backend is a stand-in too. The gate is tested with real sockets on this 
 from __future__ import annotations
 
 import io
+import json
 import os
 import shutil
 import signal
@@ -128,9 +129,9 @@ class Tapping(Steps):
         tester.see_animal("tiger")
 
     def test_the_avatar_is_the_button_with_the_name_not_the_app_around_it(self):
-        chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Disconnect this phone"))
+        chat = screen(node("Group", "Marcel"), button("Marcel, out of reach", y=110), text("Look and name"))
         phone, tester = self.phone_and_tester(chat)
-        tester.open_sheet()
+        tester.open_your_marcel()
         self.assertEqual(taps(phone), [["-x", "201", "-y", "110"]])
 
 
@@ -200,6 +201,24 @@ class Seeing(Steps):
             _, tester = self.phone_and_tester(screen(*shown))
             with self.assertRaises(journeys.Failed) as failed:
                 tester.see_once_above("Think", "Heard 2.")
+            self.assertIn(why, str(failed.exception))
+
+    def test_buttons_in_the_sheets_corners_share_their_centre_and_the_title_stands_in_the_middle(self):
+        def sheet(back, title, close):
+            return screen(node("Group", "dismiss popup"), node("Group", frame=(8, 150, 386, 716), children=[
+                node("Button", "Back", frame=back), node("Heading", title[0], frame=title[1]),
+                node("Button", "Close", frame=close)]))
+        right = sheet((27, 169, 35, 35), ("Side chats", (161, 176, 80, 20)), (340, 169, 35, 35))
+        _, tester = self.phone_and_tester(right)
+        tester.round_in_the_corners("Side chats", left="Back", right="Close")
+        for wrong, why in (
+            (sheet((27, 169, 35, 35), ("Side chats", (40, 176, 80, 20)), (340, 169, 35, 35)), "not in the middle"),
+            (sheet((27, 180, 35, 35), ("Side chats", (161, 176, 80, 20)), (340, 169, 35, 35)), '"Back" is 30 from'),
+            (sheet((27, 169, 35, 35), ("Side chats", (161, 176, 80, 20)), (344, 169, 35, 44)), '"Close" is not round'),
+        ):
+            _, tester = self.phone_and_tester(wrong)
+            with self.assertRaises(journeys.Failed) as failed:
+                tester.round_in_the_corners("Side chats", left="Back", right="Close", timeout=0)
             self.assertIn(why, str(failed.exception))
 
     def test_scrolls_up_until_the_words_are_below_the_avatar(self):
@@ -843,10 +862,51 @@ class AnIosServiceThatIsStuck(Steps):
         self.assertEqual(self.did, [])
 
 
-class TheTwenty(unittest.TestCase):
-    def test_are_twenty_with_different_names_and_each_says_what_it_checks(self):
-        self.assertEqual(len(journeys.JOURNEYS), 20)
-        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 20)
+class EnglishOnScreen(unittest.TestCase):
+    """The Dutch journey's look for English: a text of the app's catalogs, in English, on screen (MAR-250)."""
+
+    def setUp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        os.makedirs(os.path.join(folder, "Kit"))
+        os.makedirs(os.path.join(folder, ".build", "copy"))
+        entries = {
+            "Try again": {"localizations": {"nl": {"stringUnit": {"value": "Opnieuw proberen"}}}},
+            "Message to %@": {"localizations": {"nl": {"stringUnit": {"value": "Bericht aan %@"}}}},
+            "Step %1$lld of %2$lld": {"localizations": {"nl": {"stringUnit": {"value": "Stap %1$lld van %2$lld"}}}},
+            "Marcel": {"localizations": {"nl": {"stringUnit": {"value": "Marcel"}}}},
+            "‹": {"shouldTranslate": False},
+        }
+        for where in ("Kit", os.path.join(".build", "copy")):
+            with open(os.path.join(folder, where, "Localizable.xcstrings"), "w") as file:
+                json.dump({"strings": entries}, file)
+        self.english = journeys.english_texts(folder)
+
+    def element(self, label, kind="Button", value=""):
+        return hands.Element(kind, label, value, 0, 0, 0.0, 0.0)
+
+    def test_only_texts_whose_dutch_differs_and_not_twice_from_a_build_copy(self):
+        self.assertEqual(len(self.english), 3)
+
+    def test_an_english_label_or_a_part_of_one_is_found(self):
+        found = journeys.english_on([
+            self.element("Try again"), self.element("Juno, Message to Juno"), self.element("Step 2 of 3"),
+            self.element("Opnieuw proberen"), self.element("Marcel"),
+        ], self.english)
+        self.assertEqual(found, ["Try again", "Juno, Message to Juno", "Step 2 of 3"])
+
+    def test_values_count_too_but_the_keyboard_and_the_stand_in_reply_do_not(self):
+        found = journeys.english_on([
+            self.element("Field", kind="TextField", value="Try again"), self.element("Try again", kind="Key"),
+            self.element("You said: Try again"), self.element("Heard 1. Last: Try again"),
+        ], self.english)
+        self.assertEqual(found, ["Try again"])
+
+
+class TheTwentyThree(unittest.TestCase):
+    def test_are_twenty_three_with_different_names_and_each_says_what_it_checks(self):
+        self.assertEqual(len(journeys.JOURNEYS), 23)
+        self.assertEqual(len({journey.name for journey in journeys.JOURNEYS}), 23)
         for journey in journeys.JOURNEYS:
             self.assertTrue(journey.starts and journey.does and journey.must_see, journey.name)
 

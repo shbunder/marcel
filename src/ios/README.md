@@ -2,7 +2,7 @@
 
 The app builds, runs in the iOS simulator and talks to a real marcel-agent: it pairs with a pairing link,
 loads the conversation so far, and shows Marcel's replies as they are written. It has the welcome screen, "Create your
-Marcel", the conversation, and the connection screens and Settings behind the avatar.
+Marcel", the conversation, and "Your Marcel" behind the avatar, with the connection screens.
 
 It is written in Swift 6 and SwiftUI for iOS 18 or later. To build it you only need a Mac with Xcode.
 
@@ -15,16 +15,19 @@ Marcel/App/         the app itself: start-up, and which screen shows
 Marcel/WidgetExtension/  the home-screen widget's extension: reads the card, hands it to MarcelWidget
 Marcel/ShareExtension/   "Ask Marcel" in the share sheet: leaves what was shared in the App Group for the app
 Marcel/Widget/      what the home-screen widget draws (package MarcelWidget)
-Marcel/Chat/        the conversation, the connection screens, "Create your Marcel" and Settings (package MarcelChat)
+Marcel/Chat/        the conversation, the connection screens, "Create your Marcel" and "Your Marcel" (package MarcelChat)
 Marcel/Welcome/     the welcome screen and the Face ID lock (package MarcelWelcome)
 MarcelCore/         what the app knows about its backend (package MarcelCore)
 PixelKit/           the design kit: colours, fonts, components (see PixelKit/README.md)
 AvatarKit/          the avatars, drawn and moved by code (see AvatarKit/README.md)
-Config/             the Info.plist additions: the app's (the icon, the `marcel://` link), the widget's and the share extension's
+Config/             the Info.plist additions: the app's (the icon, the `marcel://` link), the widget's and the share extension's;
+                    MarcelTest.xcconfig, the names of Marcel Test (see "Marcel Test")
 Tools/SimTestRunner/  a small program that runs the tests inside the simulator
 scripts/simulator.py  finds the simulator to use, or makes it
 scripts/hands.py      taps, types and reads the screen in the simulator (docs/testing-the-app.md)
-scripts/journeys.py   the twenty fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/strings.py    checks that every text the app shows has Dutch ("Languages")
+scripts/journeys.py   the twenty-three fixed journeys through the app, on top of hands.py (docs/testing-the-app.md)
+scripts/iphone.py     puts Marcel Test on the iPhone: `make marcel-test-app` (see "Marcel Test")
 ```
 
 Each folder with a `Package.swift` is a Swift package with its own tests. The app target has no tests of its
@@ -41,11 +44,14 @@ Run them from the repo root.
 | `make -C src/ios run-demo` | The same, but with stand-ins and no backend: starts in the conversation with one message sent (see "Development switches") |
 | `make -C src/ios screenshot` | Saves a picture of what the simulator shows and prints where |
 | `make -C src/ios reset` | Removes the app from the simulator, so the next run starts at the welcome screen |
+| `make -C src/ios run EDITION=test` | The same for Marcel Test, beside the family's app (see "Marcel Test"); `app`, `reset` take `EDITION=test` too |
 | `make -C src/ios test` | Builds and runs the tests of every package, inside the simulator |
 | `make -C src/ios test-MarcelCore` | One package's tests. Also `test-PixelKit`, `test-AvatarKit`, `test-MarcelChat`, `test-MarcelWelcome`, `test-MarcelWidget` |
 | `make -C src/ios test-scripts` | The tests of `scripts/hands.py` and `scripts/journeys.py`, no simulator needed |
-| `make -C src/ios journeys` | The twenty fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
-| `make -C src/ios check` | `app`, `test-scripts`, then `test` |
+| `make -C src/ios journeys` | The twenty-three fixed journeys through the app, against stand-in backends (docs/testing-the-app.md) |
+| `make -C src/ios strings` | Fails for any text the app shows without Dutch (see "Languages") |
+| `make -C src/ios test-dutch` | The tests that read the screens in Dutch, as on a phone set to Dutch |
+| `make -C src/ios check` | `app`, `strings`, `app-test` (Marcel Test), `test-scripts`, `test`, then `test-dutch` |
 | `make -C src/ios stop` | Shuts the simulator down |
 | `make -C src/ios clean` | Deletes everything that was built |
 
@@ -106,7 +112,83 @@ So the standard command does not replace the workaround yet, because of the Keyc
 
 Opening `Marcel.xcodeproj` in Xcode and pressing Run has not been tried in this repository.
 
+## Marcel Test
+
+Marcel Test is the same app from the same code, made to sit beside the family's Marcel on one iPhone and talk to the
+[test Marcel](../../docs/running-on-a-home-server.md#a-test-marcel-beside-the-live-one). It has a blue icon with
+"TEST" on it, and the name "Marcel Test" (its share sheet entry is "Ask Marcel Test"). It shares nothing with the
+family's Marcel, so installing, pairing or removing one leaves the other as it was:
+
+| | The family's Marcel | Marcel Test |
+|---|---|---|
+| App, widget, share extension | `com.shbunder.marcel`, `….widget`, `….share` | `com.shbunder.marceltest`, `….widget`, `….share` |
+| App Group | `group.com.shbunder.marcel` | `group.com.shbunder.marceltest` |
+| Keychain service | `com.shbunder.marcel.app-token` | `com.shbunder.marceltest.app-token` |
+| Link scheme (URL name) | `marcel://` (`com.shbunder.marcel`) | `marcel-test://` (`com.shbunder.marceltest`) |
+| Notifications | yes | none: it is built without Apple's push service |
+
+The family's names are the project's own settings (`MARCEL_*` in `Marcel.xcodeproj`). Marcel Test's are in
+`Config/MarcelTest.xcconfig`, which the build gets with `-xcconfig`. The build writes them into each Info.plist, and
+the code reads them from there (`AppEdition` in MarcelCore); nothing in the code names them. `scripts/test_editions.py`
+checks that the two share no name.
+
+**What only Marcel Test may show.** Put it in a file with `TestOnly` in its name inside `Marcel/App/`, or in a folder
+`TestOnly/` of the app or an extension: the family's app is built without such files. Marcel Test's share-sheet name,
+in English and Dutch, is one (`Marcel/ShareExtension/TestOnly/InfoPlist.xcstrings`, built instead of the family's). The
+app's own name is in no catalog: each version's Info.plist gives it, and a catalog would win over it on the phone. Code in the packages goes behind `#if MARCEL_TEST`, which only Marcel Test is built
+with. Either way it is left out of the family's app, not only hidden.
+
+### On your iPhone
+
+From the top folder of your ordinary copy of the code, with the iPhone connected:
+
+```sh
+make marcel-test-app
+```
+
+It takes the newest `next` from GitHub (your own copy and branch are not touched), builds Marcel Test for the iPhone,
+and installs it. No worktree, no Xcode window. Run it again to update: the app is replaced, its pairing and
+conversation stay. It can only install Marcel Test: anything else it built is refused before it reaches the phone, so
+the family's Marcel is never touched. `MARCEL_REF=<branch> make marcel-test-app` builds a branch instead of `next`.
+
+- **The iPhone.** By cable, or over the home network once it has been connected by cable and trusted. Keep it unlocked
+  until the command is done. When there is no iPhone, it cannot be reached, it is locked, or Developer Mode is off
+  (Settings, Privacy & Security, Developer Mode), the command stops and says what to do.
+- **Signing.** Xcode signs it with the app's team (`2J8S6TV93P`), and registers Marcel Test's names under that team the
+  first time. Xcode must be signed in to that Apple account (Xcode, Settings, Accounts).
+- **The first start.** iOS may ask you to trust the developer: Settings, General, VPN & Device Management.
+
+**Pairing with the test Marcel.** Make a pairing link on the home server (see "A test Marcel beside the live one"):
+
+```sh
+docker exec marcel-test /app/.venv/bin/python -m marcel_agent.members relink pieter
+```
+
+Get the link onto the iPhone (send it to yourself, or AirDrop it), copy it, open Marcel Test and tap "Paste". The link
+must start with `https://`: the test Marcel needs its own public address for that (`MARCEL_PUBLIC_URL` in its
+settings). Never paste it in the family's Marcel. That one is paired already and shows no place to paste a link; and
+tapping the link opens a web page, never either app.
+
+Marcel Test gets no notifications, and is not on TestFlight.
+
+### In the simulator
+
+`EDITION=test` builds and runs Marcel Test instead of the family's Marcel: `make -C src/ios run EDITION=test`, and
+`reset EDITION=test` takes it away. Both can be on one simulator. `make -C src/ios check` builds Marcel Test as well
+(`app-test`), so a change that breaks only its build is seen there.
+
 ## The screens
+
+**The bar and side chats (BAR-1, SIDE-1b).** Under the message box, two icons: Conversation, and Side chats. The one
+you are in has a pill behind it. Side chats opens the list of your side chats as a sheet over the conversation, which
+stays as it was underneath; the avatar stays in view above the sheet, and "Back to the conversation" (or a drag down)
+closes it. "New side chat" starts one; a side chat opens in the same sheet, with its own back button to the list and a
+bin. The bin deletes it at once with "Undo" for 5 seconds; only then is the backend asked. "Send this to the
+conversation" under an answer puts it in the conversation once, as "From your side chat · <title>", which opens that side
+chat when tapped, and nothing once it is deleted. Pulling up past the end of the conversation opens the list too, unless
+a reply or older messages are still coming in. A downward drag, or a tap on a message's text, puts the keyboard away, and
+the bar comes back; the bar is gone while the keyboard is up. A link or a button still does what it does. Each side chat
+keeps its own unsent messages on the phone; disconnecting forgets them all.
 
 **Welcome.** The first start shows "Scan the code", "Paste" and "Type the link". The first opens the camera. "Paste" is
 the system's paste button (MAR-209): one tap pairs at once with what is copied, without iOS asking "Allow Paste?" first,
@@ -131,17 +213,31 @@ closed halfway loses nothing. After the last step the app asks the backend for t
 conversation opens all the same. When a step cannot be saved, the reason shows and "Do this later" goes on to the
 conversation. A second phone, or a backend that does not name the assistant, goes straight to the conversation.
 
-**Settings.** A row in the sheet behind the avatar. It lists your Marcel's look, name and tone; each opens the same
-choice as above, with "Back" to leave it as it was. "Look" opens the three rows with the member's own animal chosen;
-a member whose saved code this version does not know sees the stand-in, and nothing is chosen until they tap one. Notifications and Face ID (in the wireframe) are not there yet.
+**Your Marcel (PROFILE-1, ADR-030).** Tapping the avatar opens "Your Marcel" as a full page: Back top left, the
+member's animal and its name, then one card of rows of one line, each with what it is now in grey: "Look and name"
+(the animal), "Behaviour" (the tone), "Connections" ("1 needs you" in amber with a small orange square when a sign-in
+stopped; no row for a member without connections) and "This phone". A row whose page does not exist yet is not
+shown: Memory comes with MAR-240, Family with MAR-286. It is the only place where the name, the look and the tone
+change; there is no Settings screen and no sheet any more.
+
+- **Look and name**: the name field on top, then the same fifteen in three rows as at first start, with the member's
+  own animal chosen, and "Save", which saves both in one `PATCH /assistant`. A member whose saved code this version
+  does not know sees the stand-in, nothing chosen; they can still change the name alone. "Back" leaves it as it was.
+- **Behaviour**: today the three tones, and "Save".
+- **Connections**: the connection screens (below), as pages of the same stack: "Back" from Connections returns to
+  "Your Marcel", and "Back" there to the conversation.
+- **This phone**: "Notifications" with what iOS says ("On", "Off", "Not asked yet"), which opens iOS's own settings
+  for Marcel's notifications, read again when the app comes back; a "Face ID" switch (the lock below, on by default,
+  kept on the phone); "Home Screen widget" (below); "Home server" with the backend's address; and "Disconnect this
+  phone", which asks first. Quiet hours come with the backend that keeps them.
 
 **The home-screen widget (APP-WIDGET).** One small widget, "Ask your Marcel" in the gallery: the member's avatar on the
 soft tint of its main colour (the bubble's), and "Ask Juno" under it. Tapping it opens `marcel://conversation`: the app
 closes whatever sheet or screen was open and shows the conversation. The app keeps a card for it in the App Group
 `group.com.shbunder.marcel` (`WidgetCard` in MarcelCore: the assistant's name and avatar code, nothing else) and
 writes it when it pairs, when the name or the avatar changes (here or on another phone), and when it disconnects, then
-tells WidgetKit to draw again. A phone that is not paired shows the stand-in and "Ask Marcel". Settings has a row "Home
-Screen widget", under "On this phone", that opens a short screen with the widget and the three steps to add it. Adding
+tells WidgetKit to draw again. A phone that is not paired shows the stand-in and "Ask Marcel". "This phone" has a row
+"Home Screen widget" that opens a short screen with the widget and the three steps to add it. Adding
 it is up to the person: iOS lets no app do that.
 
 **"Ask Marcel" for Siri, Shortcuts and the Action button (MAR-235).** An App Intent, `AskMarcelIntent` in
@@ -163,7 +259,7 @@ the field with their cross, as the plus's do, and one the backend would refuse s
 itself. When iOS does not let it open the app, it says so: what was shared is in the message box the next time Marcel
 opens. In the simulator: open a page in Safari, Page Menu, Share, Marcel; or a photo in Photos, Share, Marcel.
 
-**The member's avatar is everywhere:** the conversation, the sheet, the lock, and the cover in the app switcher. Its two
+**The member's avatar is everywhere:** the conversation, "Your Marcel", the lock, and the cover in the app switcher. Its two
 colours are the app's colours. `.memberAvatar(_:)` in `RootView` sets both, once. Until one is picked, and for an avatar this
 version cannot read, it is the stand-in: two square eyes on gold.
 
@@ -172,27 +268,23 @@ soft tint of your Marcel's main colour; the send
 button and "Try again" take its second colour. Marcel's
 replies as plain text on the left, appearing word by word. When Marcel used a tool, one small grey line at the
 foot of the reply says so: "Working · 5 s · 1 step" while it lasts, "Worked 6 s · 1 step" after; tap it to see the
-steps. A small grey status under the avatar appears only for "answering", "out of reach" and "ran into a problem". It stands on a plate in the screen's background colour, so it reads over a line of text (MAR-108). "Today", "Yesterday" or the date stands small and grey above the first message of each
-day. Both are in the pixel font (Silkscreen), in capitals; VoiceOver reads them as normal words. Older messages scroll
-up behind the avatar and go blurry there: a band over the top 112 points (counted from below the status bar, and on
-behind it) blurs what is behind it and fades out over its last 48 points. The avatar and its word stay sharp. The band
-is the system's blur with its tint taken out (`BlurBand.swift`), so with nothing behind it the screen looks plain. While a reply is arriving you can type the next message but not send it.
+steps. A small grey status under the avatar appears only for "answering", "out of reach" and "ran into a problem". "Today", "Yesterday" or the date stands small and grey above the first message of each
+day. Both are in the pixel font (Silkscreen), in capitals; VoiceOver reads them as normal words. The avatar and its word stand on plain ground, the screen's own background colour, with no blur and no glow
+(ADR-025, APP-4c): older messages scroll up behind it and fade out just under the avatar, over the 28 points of room
+above the first message (`PlainGround.swift`), so the word reads over a full line of text without a plate of its own. While a reply is arriving you can type the next message but not send it.
 
 The member's assistant has the name they gave it (ADR-018): "Message Juno…" in the empty field, "Juno" for
 VoiceOver on the avatar, "Juno is out of reach" when a message was not answered. Until the backend says otherwise
 it is Marcel. "Marcel" stays the name of the app and of the family's home server: the welcome and lock screens,
 "the person who runs Marcel at home", "Marcel's server".
 
-A small mark of three pixel dots on the avatar's lower right says it opens a menu (MAR-210); it turns orange when a
-connection needs the member, and VoiceOver then says "1 connection needs you". VoiceOver's hint on the avatar: "Opens
-the menu: your connections, settings and this phone". The connections are loaded when the conversation opens, so the
-mark is right before the menu is opened.
+A small mark of three pixel dots on the avatar's lower right says it opens "Your Marcel" (MAR-210); it turns orange
+when a connection needs the member, and VoiceOver then says "1 connection needs you". VoiceOver's hint on the avatar:
+"Opens Your Marcel: look and name, behaviour, connections and this phone". The connections are loaded when the
+conversation opens, so the mark is right before the page is opened.
 
-Tapping the avatar opens a sheet, only as tall as what is in it: at the top the avatar and the assistant's name with
-a close button, then one card with four rows, each with a small sign and a grey second line. "Connections" (see
-below), "Settings", "This phone" (the backend's address, and since when it is paired) and "Disconnect this phone" ("You need a
-new link to connect again"). The rows that open something have a chevron. Disconnecting asks first, then forgets the
-token and the address and goes back to the welcome screen. Then it tells the backend (`BackendDisconnect`,
+"Disconnect this phone", on "This phone", asks first, then forgets the token and the address and goes back to the
+welcome screen. Then it tells the backend (`BackendDisconnect`,
 `DELETE /phone`, MAR-261), with the token it had, so the backend lets that token in no longer and sends nothing more to
 the phone's push address. With the backend out of reach (it waits 10 s at most) the phone is disconnected all the same,
 and the welcome screen says that Marcel's server could not be told. The app
@@ -231,8 +323,8 @@ phone's answer is posted. While the app is open nothing is shown, and opening it
 reached at Apple's test address, one from TestFlight or the App Store at the main one. `Notifications` does the iOS
 side; the entitlement is in `Marcel/Marcel.entitlements`.
 
-**Connections.** The top row of the sheet: a link sign, "Connections", and under it "Your sign-ins", or "1 needs
-signing in again" when a sign-in stopped. Tapping it closes the sheet and opens Connections as a full screen. The app
+**Connections.** A row of "Your Marcel", with "1 needs you" when a sign-in stopped. A card in the conversation that
+offers a connection opens the same screens at its sign-in, as a full screen of their own. The app
 has no code for any one connection: every screen is drawn from the backend's `GET /connections` answer, so a
 connection added on the home server shows up without an app update. The screens follow Kairos's design page `design/experience`,
 "Building the connection screens (KIT-4b)", word for word:
@@ -264,6 +356,49 @@ for a stopped connection (the design's "Not now" list).
 
 After pairing, the app asks for Face ID or the phone's passcode when it opens, and again after five minutes
 away. A phone without a passcode is never locked.
+
+## Languages
+
+The app speaks English and Dutch, following the phone's language (Settings → General → Language & Region). A phone in
+any other language gets English. Each package, the app target and its two extensions (the widget and the share sheet)
+have a String Catalog, `Localizable.xcstrings`, next to their Swift files. What iOS shows from an Info.plist is in an
+`InfoPlist.xcstrings`: the reasons it gives when it asks a permission (`Marcel/App`), and the share sheet's name
+(`Marcel/ShareExtension`, and Marcel Test's in its `TestOnly/`). The app's name is in none: it is "Marcel" in every
+language, and Marcel Test's Info.plist gives "Marcel Test" (see "Marcel Test"). The phrases Siri and Spotlight offer for "Ask Marcel" are in `Marcel/App/AppShortcuts.xcstrings`.
+An avatar's words are English in its recipe; the fifteen ready-made ones have their sentence in AvatarKit's catalog. The
+app tells marcel-agent its language with every request (`Accept-Language`), so the server's sentences come in it too.
+
+How a text gets its Dutch:
+
+- The English in the code is the key, unchanged. A Dutch entry is added for it in the catalog.
+- In a package, every text names its bundle, or iOS looks in the app's catalog and shows the English:
+  `String(localized: "Try again", bundle: .module)` for a `String`, `Text("Try again", bundle: .module)` for a `Text`.
+  Where SwiftUI takes a text without a bundle (`Button("…")`, `.accessibilityLabel("…")`, `Label`, `TextField`), give
+  it `String(localized: …, bundle: .module)`. The texts of the app target and its extensions need no bundle.
+- A value inside a text is an interpolation: `String(localized: "Message \(name)…", bundle: .module)` has the key
+  `Message %@…`. A number that changes the words (1 step, 2 steps) is a plural in the catalog.
+- Dates and numbers are formatted with the phone's locale (`.formatted()`), never a fixed one, except what goes to
+  the server.
+- Text that is not shown to the member (a log line, a header, words for the model) has `// not shown: <why>` on its
+  line, or on the line above a literal over several lines.
+
+`make -C src/ios strings`, part of `make check`, fails for any text without Dutch: an entry in a catalog without it, a
+text the compiler marked for translation that is not in its catalog or names no bundle, and English in the code that
+is not marked at all. It reads what the last `make app` wrote, so build first. After changing texts:
+
+```
+make -C src/ios app
+python3 src/ios/scripts/strings.py --sync     # adds the new keys to the catalogs and lists what lacks Dutch
+python3 src/ios/scripts/strings.py --fill src/ios/MarcelCore/Sources/MarcelCore/Localizable.xcstrings dutch.json
+```
+
+where `dutch.json` is `{"English key": "Dutch"}`; a plural is `{"one": "…", "other": "…"}`, and `null` marks a text that
+is the same in every language. Opening a catalog in Xcode works as well.
+
+The Dutch is plain and informal (`je`), as the English is, and reads well in Flanders as in the Netherlands. It runs
+about a fifth longer than the English: `make -C src/ios test-dutch`, part of `make check`, runs each package's
+`InDutchTests` as on a phone set to Dutch, among them the large-text checks. Every other test runs in English whatever
+the simulator's language (`Tools/SimTestRunner` sets it; `MARCEL_LANGUAGE=nl` changes it).
 
 ## How the app talks to the backend
 
@@ -404,6 +539,11 @@ answer goes to a cache on disk, and the backend answers `GET /conversation` with
   for a connection without a form), so the card never asks for a password. Whether it is on comes from the member's
   connections (`GET /connections`, loaded when the card shows): after a sign-in that worked, the card says "Mail is
   on" and has no button.
+- **A card Marcel shows** (MAR-227) stands under what Marcel said (`ShownCard.swift`), in the connection card's quiet
+  look, never with the coloured edge and filled button of a card that asks for a yes. `A2UICard.swift` reads the
+  activity `a2ui_card` (A2UI 1.0: text, image, row, column, list, button) from the stream and from the conversation.
+  A card it cannot read in full is shown as its words. A button only puts its words in the message field
+  (`ChatModel.fill`): it never sends. Its texts for VoiceOver are in `ShownCard.Words`.
 
 ## Development switches
 
@@ -415,7 +555,7 @@ the code that reads them is left out of release builds (`Marcel/App/AppStart.swi
 | `-MarcelDemo` | Stand-ins, no backend: already paired, not locked, a short conversation, one message sent by itself. Nothing is stored. `make run-demo` passes it |
 | `-MarcelPairingLink <link>` | Pairs with this link at the welcome screen, as if it had been pasted. Real pairing |
 | `-MarcelSay <text>` | Sends this message once the conversation has loaded |
-| `-MarcelShowSheet` | Opens the sheet behind the avatar at once |
+| `-MarcelShowYourMarcel` | Opens "Your Marcel", the page behind the avatar, at once |
 | `-MarcelCreate` | Starts with "Create your Marcel". Meant with `-MarcelDemo`: on a real backend it changes the member's own |
 | `-MarcelNoLock` | No Face ID or passcode, for a simulator nobody can type into |
 | `-MarcelPushAddress <hex>` | Gives the backend this push address once notifications are allowed, instead of Apple's, which a simulator does not get. With the stand-in backend, which writes down each notification in its folder, it shows which of a member's phones would be told (MAR-306) |
@@ -434,7 +574,7 @@ accepted only for a backend on the same machine.
 | PixelKit | 53 | Every component's look, contrast, fonts, Markdown, accessibility, the member's colours |
 | AvatarKit | 43 | The fifteen ready-made animals as pictures (light and dark, standing and hopping), the rules every avatar keeps, reading a recipe (broken ones give the stand-in), an avatar in words, the live avatar on a screen, animation timing and states |
 | MarcelCore | 338 | The pairing link, pairing against a pretend backend, where the token goes, reading recorded event streams, the conversation so far and its older pages (`before`), the phone's own copy of it (filling, what changed, a restore, another pairing, a damaged file, the file protection), reconnecting, unsent messages, the assistant's name and avatar and changing them, reading the connections answer (the kit's example service, unknown states and kinds, missing parts, a connection's lists as the kit answers them) and the connection requests, adding, renaming and removing a list's entries included, the live stream of changes (numbers read, a refused token, out of reach) |
-| MarcelChat | 436 | Opening on the phone's copy, what another phone said showing by itself (and the reader staying in place), the live stream closed in the background and opened again after a drop, out of reach in plain words, iOS's question about notifications only after the first answer and never in the way, sending, where the conversation stands as it grows (follows new words at the bottom, stays put further up), scrolling long and many answers, plain or with headings, lists and tables, without freezing (a screen that stands still for 20 s ends the run), scrolling up to the very first message page by page, the reader staying in place, a failed page tried again, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; a connection's lists (KIT-12c): the entries with their links, adding, a refused link, renaming, removing, and their look; the sheet's rows, the blur band's size and fade, and the look of the sheet, the day line and the status word, the sheet and a connection's page at every text size; the member's own long message whole, inside the margins and its end in view at every text size on the smallest iPhone, also when the size changes while the conversation is open; "Create your Marcel" and Settings: shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them; a reply as VoiceOver reads it (each table row once, a heading only the heading, each link an action of its own sentence); Copy and Share on a message and an answer: the text they take, their VoiceOver actions, none while an answer is arriving |
+| MarcelChat | 494 | Opening on the phone's copy, what another phone said showing by itself (and the reader staying in place), the live stream closed in the background and opened again after a drop, out of reach in plain words, iOS's question about notifications only after the first answer and never in the way, sending, where the conversation stands as it grows (follows new words at the bottom, stays put further up), scrolling long and many answers, plain or with headings, lists and tables, without freezing (a screen that stands still for 20 s ends the run), scrolling up to the very first message page by page, the reader staying in place, a failed page tried again, coming back from the background, the reply growing, tool steps, one reply at a time, reconnecting, reloading, loading again by itself after a load that failed, a failed message kept and tried again, signed out, day lines, the failure line, the assistant's name; the connection list's groups and rows, each connection's screen, the form, signing in through the real screens, refusals, out of reach, switching off, no sign-in value left behind, and the look of the list and the form; a connection's lists (KIT-12c): the entries with their links, adding, a refused link, renaming, removing, and their look; the rows of "Your Marcel" and "This phone", the Face ID switch, look and name saved together, the fade under the avatar and the avatar's word on plain ground over a full line of text, and the look of "Your Marcel", Look and name, Behaviour and This phone, the day line and the status word, every row of "Your Marcel" and a connection's page at every text size; the member's own long message whole, inside the margins and its end in view at every text size on the smallest iPhone, also when the size changes while the conversation is open; "Create your Marcel" and "Your Marcel": shuffling, keeping, saving each step, out of reach, a slow connection, and their look; pairing, disconnecting, and a change reaching every screen (`PhoneModel`); what VoiceOver reads for the tones and the avatar, and a VoiceOver double tap on them; a reply as VoiceOver reads it (each table row once, a heading only the heading, each link an action of its own sentence); Copy and Share on a message and an answer: the text they take, their VoiceOver actions, none while an answer is arriving |
 | MarcelWelcome | 29 | The lock, the member's avatar on it, the welcome steps (choose, camera, paste at once, type, back, a refused link, copied text that is no link never shown), what VoiceOver reads for the link field, the "No camera here" note at every text size, every button and field of each step reached and tapped at every text size on the smallest iPhone (also with the keyboard up), and the look of each welcome step and the lock screen |
 | MarcelWidget | 10 | The home-screen widget: the assistant's name and avatar, a phone without a card, a rename and a new look, the bubble colour behind it and words that read well on it, a tap that opens the conversation, a long name in its box, and its look light and dark |
 
@@ -448,11 +588,11 @@ the iOS version it was made with, so make a new one for the tests:
 
 After a deliberate change to how something
 looks, record new pictures with `make -C src/ios record-PixelKit` (or `record-AvatarKit`,
-`record-MarcelWelcome`), look at them, and commit them. MarcelChat's pictures (the connection list and form, the sheet, the day line and status word) have no
+`record-MarcelWelcome`), look at them, and commit them. MarcelChat's pictures (the connection list and form, "Your Marcel" and its pages, the day line and status word) have no
 `record-` command yet: use `SIMCTL_CHILD_MARCELCHAT_RECORD=1 make -C src/ios test-MarcelChat`, then run the tests again.
 
 There is no picture test of the whole conversation screen yet (the blur cannot be drawn outside a real screen).
-Tapping through the app is not part of `make check`: twenty fixed journeys do it on a simulator with `make journeys`,
+Tapping through the app is not part of `make check`: twenty-three fixed journeys do it on a simulator with `make journeys`,
 and a session can tap through it by hand from the terminal. See
 [Using the app from the command line](../../docs/testing-the-app.md).
 

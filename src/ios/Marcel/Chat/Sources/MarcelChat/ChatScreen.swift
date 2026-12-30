@@ -6,314 +6,169 @@ import SwiftUI
 
 /// The conversation (ADR-015): the avatar centred at the top as the one button, the messages, and the composer.
 /// A plain background, no lines, one accent colour (the member's). Older messages run up under the avatar.
+///
+/// Under the composer, the bar holds the places (ADR-025, ADR-027): the conversation, and the side chats. The side
+/// chats, and a side chat opened from them, come as a sheet over the conversation, which stays as it is underneath; the
+/// avatar stays visible above the sheet. Pulling up past the end of the messages opens the same sheet.
 public struct ChatScreen: View {
     @Bindable var model: ChatModel
-    /// This phone's pairing, for the sheet behind the avatar.
+    /// This phone's pairing, for "This phone" behind the avatar.
     var phone: PairedBackend?
-    /// The member's connections, for the "Connections" row of the sheet and the screens behind it. Nil: no row.
+    /// The member's connections, for the "Connections" row of "Your Marcel" and the screens behind it. Nil: no row.
     var connections: ConnectionsModel?
-    /// The member's own assistant, for Settings behind the avatar.
+    /// The member's own assistant, for "Your Marcel" behind the avatar.
     var yours: YourMarcelModel
+    /// Notifications and Face ID on this phone, for "This phone".
+    var settings: PhoneSettings
     /// Where "Ask Marcel" (Siri, Shortcuts, the Action button) leaves what was said, for the message box (MAR-235).
     var inbox: AskInbox
+    /// The member's side chats. Nil: no bar, and no side chats (previews).
+    var sides: SideChatsModel?
     var disconnect: () -> Void
 
-    /// The full screens behind the sheet, and the sign-in a connection card opens (MAR-8).
+    /// The full screens over the conversation: "Your Marcel" behind the avatar (PROFILE-1), and the sign-in a
+    /// connection card opens (MAR-8).
     private enum Place: Hashable, Identifiable {
-        case connections, settings
+        case yourMarcel
         case connect(ConnectionRoute)
         var id: Self { self }
     }
 
-    @State private var showsSheet: Bool
     @State private var place: Place?
-    /// What was tapped in the sheet: the sheet closes first, then this opens.
-    @State private var opens: Place?
-    /// How tall the status bar is: the blur band carries on behind it.
+    /// How tall the status bar is: the plain ground behind the avatar carries on behind it.
     @State private var statusBar: CGFloat = 0
-    /// Whether new words are scrolled to: not while the member reads further up.
-    @State private var following = Following()
-    @State private var hold = FeedHold()
-    /// The room above a conversation shorter than the screen.
-    @State private var emptySpace: CGFloat = 0
-    /// Where the list was before older messages came in above it, so the reader can stay in place (MAR-107).
-    @State private var grown: Growth?
-    @State private var earlierAnchor: Growth?
-    /// The picker the plus asked for (MAR-242).
-    @State private var picking: AttachmentSource?
+    /// Whether the side chats sheet is up, and the side chat open in it, if one is.
+    @State private var showsSides = false
+    @State private var sidePath: [SideChat] = []
+    /// Where the avatar ends on the screen, and where the screen ends: the side chats sheet stands under the avatar.
+    @State private var avatarEnd: CGFloat = 0
+    @State private var screenHeight: CGFloat = 0
     @FocusState private var typing: Bool
     @Environment(\.memberAvatar) private var avatar
-    @Environment(\.memberLook) private var look
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    /// The bottom of the feed, to scroll to as a reply grows.
-    private static let end = "chat.end"
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
-                yours: YourMarcelModel, inbox: AskInbox = .shared, showsSheet: Bool = false,
+                yours: YourMarcelModel, settings: PhoneSettings = .standIn(), inbox: AskInbox = .shared,
+                showsYourMarcel: Bool = false, sides: SideChatsModel? = nil,
                 disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
         self.connections = connections
         self.yours = yours
+        self.settings = settings
         self.inbox = inbox
+        self.sides = sides
         self.disconnect = disconnect
-        _showsSheet = State(initialValue: showsSheet)
+        _place = State(initialValue: showsYourMarcel ? .yourMarcel : nil)
     }
 
     public var body: some View {
-        feed
-            .safeAreaInset(edge: .top, spacing: 0) {
-                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord,
-                                 needsYou: connections?.needsYou ?? 0) { showsSheet = true }
-                    // Under the avatar, over the messages: they blur as they scroll up behind it.
-                    .background(alignment: .top) { BlurBand(statusBar: statusBar) }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    // Above the composer, not in the list: a row that comes and goes is not asked of the list (MAR-115).
-                    if let line = model.outOfReachLine { OutOfReachLine(text: line) }
-                    composer
-                }
-            }
-            .background(Neutral.background(scheme).color.ignoresSafeArea())
-            .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
-            // So the avatar's mark turns orange when a connection needs the member, before the menu is opened (MAR-210).
-            .task { await connections?.load() }
-            .sheet(isPresented: $showsSheet, onDismiss: {
-                place = opens
-                opens = nil
-            }) {
-                PhoneSheet(name: model.assistantName, phone: phone, connections: connections, openConnections: {
-                    opens = .connections
-                    showsSheet = false
-                }, openSettings: {
-                    opens = .settings
-                    showsSheet = false
-                }, close: { showsSheet = false }) {
-                    showsSheet = false
-                    disconnect()
-                }
-                .memberAvatar(avatar)
-                .onOpenURL(perform: openedFromWidget)
-            }
-            .fullScreenCover(item: $place) { open in
-                Group {
-                    switch open {
-                    case .connections:
-                        if let connections {
-                            ConnectionsScreen(model: connections) { place = nil }.memberAvatar(avatar)
-                        }
-                    case .settings:
-                        SettingsScreen(model: yours) { place = nil }
-                    case .connect(let route):
-                        // The same screens as Connections, opened at the offered connection's sign-in.
-                        if let connections {
-                            ConnectionsScreen(model: connections, path: [route]) { place = nil }.memberAvatar(avatar)
-                        }
-                    }
-                }
-                .onOpenURL(perform: openedFromWidget)
-            }
+        screen
+            .sheet(isPresented: $showsSides, onDismiss: { sidePath = [] }) { sidesSheet }
+            .fullScreenCover(item: $place) { open in fullScreen(open) }
             .onOpenURL(perform: openedFromWidget)
             .onChange(of: inbox.arrivals, initial: true) { askedMarcel() }
+    }
+
+    /// The conversation with the avatar above it and the bar under it.
+    private var screen: some View {
+        let pullUp: (() -> Void)? = sides == nil ? nil : { openSides() }
+        let note: ((SideChatReference) -> Void)? = sides == nil ? nil : { openNote($0) }
+        return ConversationView(model: model, typing: $typing, connections: connections,
+                                connect: { place = .connect($0) }, onPullUp: pullUp, openNote: note)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ChatAvatarButton(name: model.assistantName, avatar: model.avatar, word: model.statusWord,
+                                 needsYou: connections?.needsYou ?? 0) { place = .yourMarcel }
+                    // Under the avatar, over the messages: they fade out as they scroll up behind it.
+                    .onPlainGround(statusBar: statusBar)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY }) { avatarEnd = $0 }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // Gone while the keyboard is up: the keyboard has the room (ADR-025).
+                if sides != nil, !typing {
+                    SectionBar(section: section)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: typing)
+            .background(Neutral.background(scheme).color.ignoresSafeArea())
+            .onGeometryChange(for: CGFloat.self, of: { $0.safeAreaInsets.top }) { statusBar = $0 }
+            // Where the screen ends, under the home indicator (and under a keyboard): the sheet stands up from there.
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).maxY + $0.safeAreaInsets.bottom }) {
+                screenHeight = $0
+            }
+            // So the avatar's mark turns orange when a connection needs the member, before the menu is opened (MAR-210).
+            .task { await connections?.load() }
+    }
+
+    @ViewBuilder private var sidesSheet: some View {
+        if let sides {
+            SideChatsSheet(sides: sides, path: $sidePath) { showsSides = false }
+                .presentationDetents([.height(sidesHeight)])
+                .presentationDragIndicator(.visible)
+                .memberAvatar(avatar)
+                .onOpenURL(perform: openedFromWidget)
+        }
+    }
+
+    private func fullScreen(_ open: Place) -> some View {
+        Group {
+            switch open {
+            case .yourMarcel:
+                YourMarcelScreen(model: yours, connections: connections, phone: phone, settings: settings,
+                                 disconnect: disconnect) { place = nil }
+            case .connect(let route):
+                // The same screens as Connections, opened at the offered connection's sign-in.
+                if let connections {
+                    ConnectionsScreen(model: connections, path: [route]) { place = nil }.memberAvatar(avatar)
+                }
+            }
+        }
+        .onOpenURL(perform: openedFromWidget)
+    }
+
+    /// The place the bar shows: the side chats while their sheet is up. Choosing one opens or closes the sheet.
+    private var section: Binding<ChatSection> {
+        Binding(get: { showsSides ? .sides : .conversation }, set: { now in
+            if now == .sides { openSides() } else { showsSides = false }
+        })
+    }
+
+    private var sidesHeight: CGFloat { SideChatsSheet.height(screen: screenHeight, avatarEnd: avatarEnd) }
+
+    private func openSides() {
+        typing = false
+        showsSides = true
+    }
+
+    /// A note from a side chat opens that side chat, over the list, only while the backend still has it (SIDE-1b).
+    private func openNote(_ reference: SideChatReference) {
+        Task {
+            guard let chat = await sides?.sideChat(withId: reference.id) else { return }
+            sidePath = [chat]
+            openSides()
+        }
     }
 
     /// "Ask Marcel" opened the app (Siri, or the share sheet): the conversation comes to the front with what was said or
     /// shared in the message box, the keyboard up so it can be changed before it is sent.
     private func askedMarcel() {
         guard inbox.deliver(to: model) else { return }
-        (showsSheet, place, opens) = (false, nil, nil)
+        (place, showsSides) = (nil, false)
         typing = true
     }
 
     /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
-    /// the link to the screen in front, so the sheet and the full screens listen too.
+    /// the link to the screen in front, so the sheets and the full screens listen too.
     private func openedFromWidget(_ url: URL) {
         guard url == AskWidget.url else { return }
-        (showsSheet, place, opens) = (false, nil, nil)
+        (place, showsSides) = (nil, false)
     }
-
-    /// Never disabled for typing. While a reply arrives, Stop stands in place of Send (MAR-259). The plus adds a photo or
-    /// file, which waits above the field with a cross until it is sent (MAR-242).
-    private var composer: some View {
-        ChatComposerField(text: $model.draft, placeholder: model.placeholder, fieldLabel: model.fieldLabel,
-                          focused: $typing, sendEnabled: model.canSend, look: look,
-                          stop: model.canStop ? { model.stop() } : nil,
-                          plus: AnyView(PlusMenu(look: look) { picking = $0 }),
-                          hasAttachments: !model.attachments.isEmpty) {
-            if model.send() != nil { following.sent() }
-        } accessory: {
-            AttachmentTray(attachments: model.attachments, problem: model.attachmentProblem) { model.remove($0) }
-        }
-        .modifier(AttachmentPickers(source: $picking, model: model))
-    }
-
-    /// A `List`, not a `LazyVStack` in a `ScrollView`: with VoiceOver or another accessibility tool on, SwiftUI never
-    /// stopped laying out a `LazyVStack` whose rows differ in height and in number of paragraphs (MAR-115).
-    private var feed: some View {
-        ScrollViewReader { proxy in
-            List {
-                Group {
-                    // Scrolled to the top, the messages before the newest page are asked for (MAR-107). Always here, so
-                    // the list keeps the same rows while they load: a row that comes and goes is not asked of the list.
-                    Color.clear.frame(height: 1)
-                        .onAppear {
-                            guard model.olderCursor != nil else { return }
-                            Task { await model.showEarlier() }
-                        }
-                    ForEach(Feed.items(model.messages)) { item in
-                        switch item {
-                        case .day(let text, _): DayLineView(text: text)
-                        case .message(let message):
-                            FeedRow(message: message, look: look, bytes: { await model.bytes(of: $0) },
-                                    assistant: model.assistantName,
-                                    answering: model.answeringQuestion, canAnswer: model.canAnswer,
-                                    answer: { question, yes in
-                                        if model.answer(question, yes: yes) != nil { following.sent() }
-                                    }, connections: connections, connect: { place = .connect($0) })
-                        }
-                    }
-                    ForEach(model.unsent) { message in
-                        UnsentRow(message: message, look: look, canRetry: model.canRetry,
-                                  retry: { if model.tryAgain(message.id) != nil { following.sent() } },
-                                  dismiss: { model.dismiss(message.id) })
-                    }
-                }
-                .feedRow(EdgeInsets(top: 0, leading: FeedMetrics.inset, bottom: FeedMetrics.spacing,
-                                    trailing: FeedMetrics.inset))
-                Color.clear.frame(height: 1).id(Self.end).feedRow(EdgeInsets())
-            }
-            .listStyle(.plain)
-            .overlay(alignment: .top) {
-                if model.earlierFailed {
-                    Button { Task { await model.showEarlier() } } label: { StatusWord(text: "Older messages did not load. Try again") }
-                        .buttonStyle(.plain)
-                        .padding(.top, FeedMetrics.avatar)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 0)
-            .contentMargins(.bottom, FeedMetrics.inset, for: .scrollContent)
-            // A short conversation stands at the bottom, above the composer.
-            .contentMargins(.top, FeedMetrics.inset + emptySpace, for: .scrollContent)
-            .defaultScrollAnchor(.bottom)
-            .background { FeedProbe(hold: hold) }
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: Following.Place.self, of: { Following.Place($0) }) { old, new in
-                // The word under the avatar came or went: iOS moves the conversation with it. Put it back.
-                if abs(new.covered - old.covered) >= 1 {
-                    // Never past the end: a conversation that became shorter (a dismissed message) keeps its end in view.
-                    if !following.isFollowingNow { hold.stay(at: min(old.top, new.top + new.below - FeedMetrics.inset)) }
-                } else {
-                    following.moved(from: old, to: new)
-                }
-                // A row turned out taller or shorter than the list thought, or the word came: still at the end. Shorter
-                // leaves iOS 27 past the end, with nothing to bring it back (MAR-211).
-                if !new.isTheEnd || new.isPastTheEnd, emptySpace == 0, following.isFollowingNow {
-                    hold.stay(at: new.top + new.below - FeedMetrics.inset)
-                }
-            }
-            .onScrollGeometryChange(for: Room.self, of: { Room($0) }) { _, room in
-                emptySpace = room.emptySpace(now: emptySpace)
-            }
-            .onScrollGeometryChange(for: Growth.self, of: { Growth($0) }) { _, new in
-                // Older messages came in above the reader: where it was, now lower by what they add. The list works out
-                // how tall the rows above are in steps, so this follows every step until the member scrolls. Not inside
-                // this layout pass: the list is still adding the rows, and moving it there can fail.
-                if let anchor = earlierAnchor, new.height > anchor.height {
-                    let top = anchor.top + new.height - anchor.height
-                    Task { @MainActor in hold.stay(at: top) }
-                }
-                grown = new
-            }
-            // Where the list stood just before the rows came in: the last place it was seen, before this change.
-            .onChange(of: model.earlierArrivals) { _, _ in earlierAnchor = grown }
-            .onChange(of: model.earlierFailed) { _, failed in if failed { earlierAnchor = nil } }
-            .onScrollPhaseChange { _, phase in
-                // The member moves the list: where they are is theirs now.
-                if Following.isByTheMember(phase) { earlierAnchor = nil }
-                if following.scrolling(Following.isByTheMember(phase)) { goToTheEnd(proxy) }
-            }
-            // A new message, or a reply that grew: keep the newest words in view for a member at the bottom. No
-            // animation: the words arriving are the motion. A load that brings nothing new moves nothing.
-            .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
-            .onChange(of: model.unsent.count) { showNews(proxy) }
-            .onChange(of: emptySpace > 0) { showNews(proxy) }
-            // A member at the end stays there as every row takes its new height (MAR-180).
-            .onChange(of: textSize) {
-                following.textSizeChanged()
-                showNews(proxy)
-            }
-        }
-    }
-
-    /// A short conversation is all on screen, and a `List` would push it up past its end.
-    private func goToTheEnd(_ proxy: ScrollViewProxy) {
-        if emptySpace == 0 { proxy.scrollTo(Self.end, anchor: .bottom) }
-    }
-
-    private func showNews(_ proxy: ScrollViewProxy) {
-        if following.shouldShowNews() { goToTheEnd(proxy) }
-    }
-}
-
-/// Where a list is, and how tall its content is (MAR-107).
-struct Growth: Equatable {
-    var top: CGFloat
-    var height: CGFloat
-
-    init(_ geometry: ScrollGeometry) {
-        top = geometry.contentOffset.y
-        height = geometry.contentSize.height
-    }
-}
-
-/// How much room there is for the conversation, and how much of it is left.
-struct Room: Equatable {
-    var shown: CGFloat
-    var left: CGFloat
-
-    init(shown: CGFloat, left: CGFloat) {
-        self.shown = shown
-        self.left = left
-    }
-
-    init(_ geometry: ScrollGeometry) {
-        // Without what the avatar and the composer cover.
-        let shown = geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-        self.init(shown: shown, left: shown - geometry.contentSize.height)
-    }
-
-    /// The empty space that puts a short conversation at the bottom. Each change lays the list out again, which asks this
-    /// again, so it has to come to rest:
-    /// - what is left counts the empty space of now as conversation, so it is added to;
-    /// - less than a point is nothing: rounding alone kept it changing for ever;
-    /// - never more than the screen, should an iOS version not count it.
-    func emptySpace(now: CGFloat) -> CGFloat {
-        abs(left) < 1 ? now : min(max(0, now + left), shown)
-    }
-}
-
-private extension View {
-    /// A row with nothing of the look of a list: no lines, no background, only the room around it.
-    func feedRow(_ room: EdgeInsets) -> some View {
-        listRowInsets(room).listRowSeparator(.hidden).listRowBackground(Color.clear)
-    }
-}
-
-enum FeedMetrics {
-    static let spacing: CGFloat = PixelMetrics.steps(6)
-    static let inset: CGFloat = PixelMetrics.steps(7)
-    /// The avatar's box at the top. The 42-pixel avatar zooms by whole numbers, so a 96 pt box draws it 84 pt wide
-    /// (ADR-015: about 84 points).
-    static let avatar: CGFloat = 96
 }
 
 /// The avatar, centred, with no backdrop and no line under it, and a small word under it only when Marcel is not simply
-/// here. It is the one button: it opens the menu (the sheet), and a small mark on it says so (MAR-210). The blur band
-/// behind it is see-through, not a backdrop.
+/// here. It is the one button: it opens "Your Marcel" (PROFILE-1), and a small mark on it says so (MAR-210). It stands on
+/// the screen's plain ground (ADR-025), with no glow and no blur.
 struct ChatAvatarButton: View {
     var name: String
     var avatar: AvatarState
@@ -339,15 +194,20 @@ struct ChatAvatarButton: View {
         // status word inside the button, as buttons of their own.
         .accessibilityRepresentation { Button(word.map { "\(name), \($0)" } ?? name, action: open) }
         .accessibilityValue(Self.needsYouSentence(needsYou))
-        .accessibilityHint("Opens the menu: your connections, settings and this phone")
+        .accessibilityHint(Self.hint)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// What VoiceOver says the avatar does.
+    static var hint: String {
+        String(localized: "Opens Your Marcel: look and name, behaviour, connections and this phone", bundle: .module)
     }
 
     static func needsYouSentence(_ count: Int) -> String {
         switch count {
         case ...0: ""
-        case 1: "1 connection needs you"
-        default: "\(count) connections need you"
+        case 1: String(localized: "1 connection needs you", bundle: .module)
+        default: String(localized: "\(count) connections need you", bundle: .module)
         }
     }
 }
@@ -407,9 +267,5 @@ struct StatusWord: View {
     var body: some View {
         PixelText(text, role: .smallLabel)
             .foregroundStyle(Neutral.quiet(scheme).color)
-            // A plate in the screen's own background, so the word reads over a line of text the blur band does not
-            // soften at its foot (MAR-108). With nothing behind it the plate cannot be seen.
-            .padding(.horizontal, PixelMetrics.steps(1))
-            .background(Neutral.background(scheme).color)
     }
 }

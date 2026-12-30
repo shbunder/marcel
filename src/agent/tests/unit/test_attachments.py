@@ -3,6 +3,7 @@ by GET /conversation, readable by them alone, and refused plainly when it is too
 take."""
 
 import base64
+import json
 import uuid
 from datetime import date
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
 
 from marcel_agent.api import LARGEST_BODY
-from marcel_agent.attachments import LARGEST_ALL, LARGEST_FILE, LARGEST_WORDS, MOST_FILES, TOO_LONG
+from marcel_agent.attachments import LARGEST_ALL, LARGEST_FILE, LARGEST_WORDS, MOST_FILES, TOO_LONG, taken_from
 from marcel_agent.backup import back_up
 from tests.support.app_driver import AppDriver, reply_text
 
@@ -129,6 +130,13 @@ def test_a_change_since_brings_them_too(marcel: AppDriver) -> None:
     assert said['content'][1]['source']['type'] == 'url'
 
 
+def test_the_inbox_is_closed_to_everyone_but_the_service_user(marcel: AppDriver) -> None:
+    send(marcel, text('The fridge'), photo())
+
+    [kept] = inbox(marcel)
+    assert kept.parent.stat().st_mode & 0o777 == 0o700
+
+
 def test_the_same_photo_twice_is_kept_once(marcel: AppDriver) -> None:
     send(marcel, text('Once'), photo())
     send(marcel, text('Twice'), photo())
@@ -165,6 +173,22 @@ def test_an_oversized_file_is_refused_plainly(marcel: AppDriver) -> None:
     assert inbox(marcel) == []
 
 
+def test_a_file_of_exactly_5_mb_is_taken() -> None:
+    largest = b'%PDF-1.7\n' + b'x' * (LARGEST_FILE - 9)
+
+    [taken] = taken_from(json.dumps(body(text('Just fits'), pdf(largest))).encode())
+
+    assert taken.data == largest
+
+
+def test_both_kinds_of_gif_are_taken() -> None:
+    gifs = [b'GIF87a' + b'an older one', b'GIF89a' + b'a moving one']
+
+    taken = taken_from(json.dumps(body(*(photo(gif, 'image/gif') for gif in gifs))).encode())
+
+    assert [attachment.data for attachment in taken] == gifs
+
+
 def test_too_many_files_in_one_message_are_refused_plainly(marcel: AppDriver) -> None:
     many = [photo(PHOTO + bytes([number])) for number in range(MOST_FILES + 1)]
 
@@ -184,6 +208,10 @@ def test_too_many_files_in_one_message_are_refused_plainly(marcel: AppDriver) ->
         photo(PNG, 'image/jpeg'),
         media('audio', b'ID3' + b'a song', 'audio/mpeg'),
         {'type': 'image', 'source': {'type': 'url', 'value': 'http://192.168.1.1/admin.png'}},
+        # By its address, of a kind Marcel takes: the server would fetch it.
+        {'type': 'image', 'source': {'type': 'url', 'value': 'http://192.168.1.1/a.jpg', 'mimeType': 'image/jpeg'}},
+        # A sound file, which begins as a WebP does.
+        photo(b'RIFF\x10\x00\x00\x00WAVE' + b'a sound', 'image/webp'),
     ],
 )
 def test_an_unknown_kind_is_refused_plainly(marcel: AppDriver, part: dict[str, Any]) -> None:
@@ -197,8 +225,16 @@ def test_an_unknown_kind_is_refused_plainly(marcel: AppDriver, part: dict[str, A
     assert inbox(marcel) == []
 
 
-def test_a_file_that_cannot_be_read_is_refused_plainly(marcel: AppDriver) -> None:
-    broken = {'type': 'image', 'source': {'type': 'data', 'value': 'not base64!', 'mimeType': 'image/jpeg'}}
+@pytest.mark.parametrize(
+    'value',
+    [
+        'not base64!',
+        # A photo whose bytes came with a sign in them that base64 has not: it is not passed over.
+        base64.b64encode(PHOTO).decode()[:8] + '*' + base64.b64encode(PHOTO).decode()[8:],
+    ],
+)
+def test_a_file_that_cannot_be_read_is_refused_plainly(marcel: AppDriver, value: str) -> None:
+    broken = {'type': 'image', 'source': {'type': 'data', 'value': value, 'mimeType': 'image/jpeg'}}
 
     response = send(marcel, text('Broken'), broken)
 
@@ -266,7 +302,7 @@ def test_words_over_the_limit_are_refused_plainly(marcel: AppDriver, where: str,
     response = marcel.client.post(path, json=request, headers={'Authorization': 'Bearer ann-app-token'})
 
     assert response.status_code == 413
-    assert response.json()['detail'] == TOO_LONG
+    assert response.json()['detail'] == TOO_LONG.en
     assert marcel.model.sent == []
 
 

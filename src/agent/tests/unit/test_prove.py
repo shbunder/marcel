@@ -3,6 +3,7 @@ for the planting, which takes minutes and runs mutmut."""
 
 import itertools
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,14 @@ from tests.unit.test_land import (
 )
 
 ONE = 'src/agent/marcel_agent/one.py'
+
+
+@pytest.fixture(autouse=True)
+def _without_the_callers_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A commit hook in a linked worktree runs these tests with GIT_INDEX_FILE set to that worktree's index, and the
+    git in the throwaway repositories would use it (MAR-250). As test_land.py does, none of git's own is kept."""
+    for name in [name for name in os.environ if name.startswith('GIT_')]:
+        monkeypatch.delenv(name)
 
 
 class Planter:

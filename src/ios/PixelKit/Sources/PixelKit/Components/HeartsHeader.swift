@@ -27,8 +27,8 @@ public struct HeartsHeader<Avatar: View>: View {
     public var needsYouText: String? {
         switch needsYou {
         case 0: nil
-        case 1: "1 needs you"
-        default: "\(needsYou) need you"
+        case 1: String(localized: "1 needs you", bundle: .module)
+        default: String(localized: "\(needsYou) need you", bundle: .module)
         }
     }
 
@@ -37,8 +37,8 @@ public struct HeartsHeader<Avatar: View>: View {
         if let subtitle { parts.append(subtitle) }
         switch needsYou {
         case 0: break
-        case 1: parts.append("1 thing needs you")
-        default: parts.append("\(needsYou) things need you")
+        case 1: parts.append(String(localized: "1 thing needs you", bundle: .module))
+        default: parts.append(String(localized: "\(needsYou) things need you", bundle: .module))
         }
         return parts.joined(separator: ". ")
     }

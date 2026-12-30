@@ -15,13 +15,16 @@ public protocol TokenStore: TokenSource {
 public struct KeychainError: Error, LocalizedError, Equatable {
     public let status: OSStatus
     public var errorDescription: String? {
-        "The phone's Keychain refused to keep the sign-in (error \(status)). Restart the app and pair again."
+        // The status as plain digits: a number would be written "-34.018" in Dutch.
+        String(localized: """
+            The phone's Keychain refused to keep the sign-in (error \(String(status))). Restart the app and pair again.
+            """, bundle: .module)
     }
 }
 
 /// The app token in the Keychain, readable only on this device once it has been unlocked.
 public struct KeychainTokenStore: TokenStore {
-    public static let defaultService = "com.shbunder.marcel.app-token"
+    public static let defaultService = AppEdition.current.keychainService
     public let service: String
     public let account: String
 
