@@ -10,6 +10,8 @@ struct AppStart {
     var transport: (PairedBackend) -> any ChatTransport
     /// The connection screens' requests for the backend this phone is paired with.
     var connections: (PairedBackend) -> any ConnectionsClient
+    /// The kept sites' requests for the backend this phone is paired with (MAR-359). None in the demo.
+    var sites: (PairedBackend) -> (any SitesClient)? = { _ in nil }
     /// Changes the member's own assistant at the backend this phone is paired with.
     var assistant: (PairedBackend) -> any AssistantClient
     /// The side chats list for the backend this phone is paired with (ADR-017, ADR-025).
@@ -49,6 +51,7 @@ struct AppStart {
                 KeepingTransport(pairing.transport(for: $0, phone: ThePhone()), copy: ConversationCopyFile(paired: $0))
             },
             connections: { pairing.connections(for: $0) },
+            sites: { pairing.sites(for: $0) },
             assistant: { pairing.assistant(for: $0) },
             sideChats: { pairing.sideChats(for: $0) },
             sideTransport: { backend, id in pairing.transport(for: backend, phone: ThePhone()).sideChat(id) },

@@ -57,13 +57,15 @@ struct ConnectionDestination: View {
         switch route {
         case .connection(let id):
             ConnectionDetailScreen(model: model, id: id, back: back, openForm: { open(.form(id)) },
-                                   openList: { open(.list(id, $0)) })
+                                   openList: { open(.list(id, $0)) }, addSite: { open(.addSite(id)) })
         case .form(let id):
             SignInFormScreen(model: model, id: id, back: back, close: close)
         case .list(let id, let list):
             EntryListScreen(model: model, id: id, list: list, back: back, open: { open(.entry(id, list, $0)) })
         case .entry(let id, let list, let entry):
             EntryEditorScreen(model: model, id: id, list: list, entry: entry, back: back)
+        case .addSite:
+            SiteSetUpScreen(model: model, back: back)
         }
     }
 }
@@ -75,6 +77,8 @@ enum ConnectionRoute: Hashable {
     case list(String, String)
     /// One entry of it, or a new one when the entry is nil.
     case entry(String, String, String?)
+    /// Adding a site to the connection that keeps them (MAR-359).
+    case addSite(String)
 }
 
 extension View {
@@ -174,6 +178,7 @@ struct ConnectionDetailScreen: View {
     var back: () -> Void
     var openForm: () -> Void
     var openList: (String) -> Void = { _ in }
+    var addSite: () -> Void = {}
 
     @State private var asking = false
     @Environment(\.colorScheme) private var scheme
@@ -188,6 +193,11 @@ struct ConnectionDetailScreen: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if large { backRow }
                         ConnectionDetailContent(page: page, openList: openList).padding(ConnectionMetrics.inset)
+                        if let sites = model.sitesShown(id) {
+                            SitesSection(model: sites, add: addSite)
+                                .padding(.horizontal, ConnectionMetrics.inset)
+                                .padding(.bottom, ConnectionMetrics.inset)
+                        }
                         // Large buttons would cover most of the page, so they come after the text instead.
                         if large { buttons(page) }
                     }

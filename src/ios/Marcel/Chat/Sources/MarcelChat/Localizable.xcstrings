@@ -17,6 +17,42 @@
         }
       }
     },
+    "%@ asks for a code.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vraagt een code."
+          }
+        }
+      }
+    },
+    "%@ asks for a code: the one it sent you by mail or text message, or the one in your app.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vraagt een code: die ze je per mail of sms stuurde, of die in je app."
+          }
+        }
+      }
+    },
+    "%@ can sign in at %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ can sign in at %2$@"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kan inloggen bij %@"
+          }
+        }
+      }
+    },
     "%@ can use it from now on.": {
       "localizations": {
         "nl": {
@@ -47,6 +83,22 @@
         }
       }
     },
+    "%@ forgets the password and the session. You stay signed in at %@ until you sign out there, with its own \"sign out everywhere\".": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ forgets the password and the session. You stay signed in at %2$@ until you sign out there, with its own \"sign out everywhere\"."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vergeet het wachtwoord en de sessie. Je blijft ingelogd bij %@ tot je daar uitlogt, met haar eigen \"overal uitloggen\"."
+          }
+        }
+      }
+    },
     "%@ is not set up for your family yet. The owner does that once, for everyone. After that you can switch it on here.": {
       "localizations": {
         "nl": {
@@ -63,6 +115,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ staat aan"
+          }
+        }
+      }
+    },
+    "%@ signs in there by itself with your user name and password, and only looks: it sends nothing and buys nothing.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ logt daar zelf in met je gebruikersnaam en wachtwoord, en kijkt alleen: het verstuurt niets en koopt niets."
           }
         }
       }
@@ -95,6 +157,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ stopt met %@, en je inloggegevens worden gewist bij de Marcel van je gezin."
+          }
+        }
+      }
+    },
+    "%@ was not kept": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is niet bewaard"
           }
         }
       }
@@ -165,6 +237,26 @@
         }
       }
     },
+    "A code from %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een code van %@"
+          }
+        }
+      }
+    },
+    "A mailbox, or an account that opens other accounts, gives %@ access to more than this one site.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een mailbox, of een account dat andere accounts opent, geeft %@ toegang tot meer dan deze ene site."
+          }
+        }
+      }
+    },
     "Add": {
       "localizations": {
         "nl": {
@@ -195,12 +287,62 @@
         }
       }
     },
+    "Add a site": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een site toevoegen"
+          }
+        }
+      }
+    },
+    "Address of the sign-in page": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adres van de inlogpagina"
+          }
+        }
+      }
+    },
+    "Address of the site": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adres van de site"
+          }
+        }
+      }
+    },
+    "Are you signed in here?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ben je hier ingelogd?"
+          }
+        }
+      }
+    },
     "Ask %@ without opening the app first.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Vraag het %@ zonder eerst de app te openen."
+          }
+        }
+      }
+    },
+    "Ask, for example, \"Where is my parcel?\"": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraag bijvoorbeeld: \"Waar is mijn pakje?\""
           }
         }
       }
@@ -375,6 +517,16 @@
         }
       }
     },
+    "Code": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        }
+      }
+    },
     "Connect": {
       "localizations": {
         "nl": {
@@ -515,6 +667,16 @@
         }
       }
     },
+    "Done": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klaar"
+          }
+        }
+      }
+    },
     "Face ID": {
       "shouldTranslate": false
     },
@@ -544,6 +706,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Voor het hele gezin"
+          }
+        }
+      }
+    },
+    "Forget": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergeten"
+          }
+        }
+      }
+    },
+    "Forget %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vergeten"
+          }
+        }
+      }
+    },
+    "Forget %@?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vergeten?"
           }
         }
       }
@@ -584,6 +776,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ingevuld"
+          }
+        }
+      }
+    },
+    "Good to know": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goed om te weten"
           }
         }
       }
@@ -658,12 +860,32 @@
         }
       }
     },
+    "Is that right?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klopt dat?"
+          }
+        }
+      }
+    },
     "It will rain from three, so maybe take an umbrella for the way home.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Vanaf drie uur gaat het regenen, dus neem misschien een paraplu mee voor de terugweg."
+          }
+        }
+      }
+    },
+    "Its password and session were forgotten at home.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het wachtwoord en de sessie zijn thuis vergeten."
           }
         }
       }
@@ -724,6 +946,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Toont de stappen"
+          }
+        }
+      }
+    },
+    "Look": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekijken"
           }
         }
       }
@@ -874,6 +1106,26 @@
         }
       }
     },
+    "No new password for now.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voorlopig geen nieuw wachtwoord."
+          }
+        }
+      }
+    },
+    "No new password until %@.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geen nieuw wachtwoord tot %@."
+          }
+        }
+      }
+    },
     "No side chats yet. Start one, and it stays here until you delete it.": {
       "localizations": {
         "nl": {
@@ -890,6 +1142,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Geen inloggen nodig"
+          }
+        }
+      }
+    },
+    "No sites yet. Add one where you keep a user name and password, such as a shop's.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog geen sites. Voeg er een toe waar je een gebruikersnaam en wachtwoord hebt, zoals die van een winkel."
           }
         }
       }
@@ -1014,6 +1276,16 @@
         }
       }
     },
+    "Opening the site at home. This can take a moment.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De site wordt thuis geopend. Dat kan even duren."
+          }
+        }
+      }
+    },
     "Opens Your Marcel: look and name, behaviour, connections and this phone": {
       "localizations": {
         "nl": {
@@ -1040,6 +1312,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Opent het inloggen in de app"
+          }
+        }
+      }
+    },
+    "Password": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wachtwoord"
           }
         }
       }
@@ -1206,6 +1488,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zoek naar Marcel, kies ‘Vraag je Marcel’ en tik op ‘Voeg widget toe’."
+          }
+        }
+      }
+    },
+    "Send": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versturen"
           }
         }
       }
@@ -1386,6 +1678,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Inloggen bij %@ komt in een latere versie."
+          }
+        }
+      }
+    },
+    "Sites %@ signs in to": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sites waar %@ inlogt"
+          }
+        }
+      }
+    },
+    "Sites Marcel signs in to": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sites waar Marcel inlogt"
           }
         }
       }
@@ -1592,12 +1904,72 @@
         }
       }
     },
+    "The page after signing in": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De pagina na het inloggen"
+          }
+        }
+      }
+    },
+    "The password did not work. Type it again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het wachtwoord werkte niet. Typ het opnieuw."
+          }
+        }
+      }
+    },
+    "The sign-in page": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De inlogpagina"
+          }
+        }
+      }
+    },
+    "The site may mail you about a new sign-in.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De site kan je mailen over een nieuwe keer inloggen."
+          }
+        }
+      }
+    },
     "There is nothing for you to fill in.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Je hoeft niets in te vullen."
+          }
+        }
+      }
+    },
+    "This is the page %@ sees after signing in. Say yes only if it shows you signed in.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit is de pagina die %@ ziet na het inloggen. Zeg alleen ja als je er ingelogd bent."
+          }
+        }
+      }
+    },
+    "This name has letters outside the plain alphabet. It may imitate the name of another site.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze naam heeft letters buiten het gewone alfabet. Ze kan de naam van een andere site nabootsen."
           }
         }
       }
@@ -1708,6 +2080,26 @@
         }
       }
     },
+    "Use a password you use nowhere else.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gebruik een wachtwoord dat je nergens anders gebruikt."
+          }
+        }
+      }
+    },
+    "User name": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gebruikersnaam"
+          }
+        }
+      }
+    },
     "Warm": {
       "localizations": {
         "nl": {
@@ -1724,6 +2116,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Water"
+          }
+        }
+      }
+    },
+    "What %@ sees on the pages once signed in goes to the maker of its AI, as a message does.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wat %@ na het inloggen op de pagina's ziet, gaat naar de maker van zijn AI, zoals een bericht."
           }
         }
       }
@@ -1784,6 +2186,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wie is jouw Marcel?"
+          }
+        }
+      }
+    },
+    "Whoever runs your family's Marcel at home can technically read kept passwords.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie de Marcel van je gezin thuis beheert, kan bewaarde wachtwoorden technisch lezen."
           }
         }
       }
@@ -1960,6 +2372,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "Je logt in in de app zelf. %@ ziet je wachtwoord nooit."
+          }
+        }
+      }
+    },
+    "Your password goes straight to your family's Marcel at home and is kept locked there. The AI never sees it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je wachtwoord gaat rechtstreeks naar de Marcel van je gezin thuis en blijft daar veilig bewaard. De AI ziet het nooit."
+          }
+        }
+      }
+    },
+    "Your password stands on a page of %@. If the site shows it, change it there, then type it again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je wachtwoord staat op een pagina van %@. Als de site het toont, verander het daar en typ het dan opnieuw."
+          }
+        }
+      }
+    },
+    "Your password will also be used at": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je wachtwoord wordt ook gebruikt bij"
+          }
+        }
+      }
+    },
+    "Your password will be used only at": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je wachtwoord wordt alleen gebruikt bij"
+          }
+        }
+      }
+    },
+    "Your sign-in at": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen bij"
+          }
+        }
+      }
+    },
+    "Your sign-in at %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen bij %@"
           }
         }
       }

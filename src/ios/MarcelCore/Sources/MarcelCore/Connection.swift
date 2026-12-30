@@ -24,10 +24,12 @@ public struct Connection: Equatable, Sendable, Identifiable {
     public var signIn: SignIn
     /// The member's own lists, such as the calendars they subscribe to by link (KIT-12). Empty for most connections.
     public var lists: [EntryList]
+    /// Whether the member keeps their sites under this connection: the browser's (MAR-359). False when not said.
+    public var sites: Bool
 
     public init(id: String, name: String, description: String = "", audience: String = "", icon: String? = nil,
                 state: State, stopped: Stop? = nil, reads: [Tool] = [], writes: [Tool] = [], signIn: SignIn,
-                lists: [EntryList] = []) {
+                lists: [EntryList] = [], sites: Bool = false) {
         self.id = id
         self.name = name
         self.description = description
@@ -39,6 +41,7 @@ public struct Connection: Equatable, Sendable, Identifiable {
         self.writes = writes
         self.signIn = signIn
         self.lists = lists
+        self.sites = sites
     }
 
     public enum State: Hashable, Sendable {
@@ -240,7 +243,7 @@ extension Connection {
 
     private enum Key: String, CodingKey {
         case id, name, description, icon, state, stopped, reads, writes, signIn, kind, fields, at, reason, tool,
-             summary, label, help, example, link, secret, per, lists, value, entries
+             summary, label, help, example, link, secret, per, lists, value, entries, sites
         case audience = "for"
     }
 
@@ -258,7 +261,8 @@ extension Connection {
             reads: Self.tools(c, .reads),
             writes: Self.tools(c, .writes),
             signIn: Self.signIn(c),
-            lists: Self.lists(c))
+            lists: Self.lists(c),
+            sites: ((try? c.decodeIfPresent(Bool.self, forKey: .sites)) ?? nil) ?? false)
     }
 
     /// The lists, each one that has an id; an entry without an id is left out.

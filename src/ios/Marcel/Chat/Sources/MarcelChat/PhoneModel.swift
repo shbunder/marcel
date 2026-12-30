@@ -19,6 +19,7 @@ public final class PhoneModel {
     @ObservationIgnored private let sideUnsent: any SideUnsentStores
     @ObservationIgnored private let transport: (PairedBackend) -> any ChatTransport
     @ObservationIgnored private let connections: (PairedBackend) -> any ConnectionsClient
+    @ObservationIgnored private let sites: (PairedBackend) -> (any SitesClient)?
     @ObservationIgnored private let assistant: (PairedBackend) -> any AssistantClient
     @ObservationIgnored private let sideChats: (PairedBackend) -> any SideChatsClient
     @ObservationIgnored private let sideTransport: (PairedBackend, String) -> any ChatTransport
@@ -31,6 +32,7 @@ public final class PhoneModel {
     public init(pairing: Pairing, unsent: any UnsentStore, creates: Bool = false,
                 transport: @escaping (PairedBackend) -> any ChatTransport,
                 connections: @escaping (PairedBackend) -> any ConnectionsClient,
+                sites: @escaping (PairedBackend) -> (any SitesClient)? = { _ in nil },
                 assistant: @escaping (PairedBackend) -> any AssistantClient,
                 sideChats: @escaping (PairedBackend) -> any SideChatsClient = { _ in MemorySideChats() },
                 sideTransport: @escaping (PairedBackend, String) -> any ChatTransport = { _, _ in CannedTransport() },
@@ -43,6 +45,7 @@ public final class PhoneModel {
         self.sideUnsent = sideUnsent
         self.transport = transport
         self.connections = connections
+        self.sites = sites
         self.assistant = assistant
         self.sideChats = sideChats
         self.sideTransport = sideTransport
@@ -134,7 +137,7 @@ public final class PhoneModel {
         }
         // The note shows in the conversation once it has loaded again (SIDE-1b).
         sides.answerSent = { [weak chat] in Task { await chat?.reload() } }
-        return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend)),
+        return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend), sites: sites(backend)),
                            assistant: assistant(backend), sides: sides, creates: creates)
     }
 }

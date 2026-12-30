@@ -32,12 +32,16 @@ public final class ConnectionsModel {
 
     @ObservationIgnored let client: any ConnectionsClient
     @ObservationIgnored let calendar: Calendar
+    /// The member's kept sites (MAR-359), shown on the page of a connection that says `sites`. Nil without a client.
+    public let sites: SitesModel?
 
-    public init(client: any ConnectionsClient, assistantName: String = Assistant.marcel.name,
-                calendar: Calendar = .current) {
+    public init(client: any ConnectionsClient, sites: (any SitesClient)? = nil,
+                assistantName: String = Assistant.marcel.name, calendar: Calendar = .current) {
         self.client = client
         self.assistantName = assistantName
         self.calendar = calendar
+        self.sites = sites.map { SitesModel(client: $0, calendar: calendar) }
+        self.sites?.connections = self
     }
 
     public var title: String { String(localized: "Connections", bundle: .module) }
@@ -144,6 +148,13 @@ public final class ConnectionsModel {
 
     public func page(_ id: String) -> ConnectionPage? {
         connection(id).map { ConnectionPage($0, assistant: assistantName, calendar: calendar) }
+    }
+
+    /// The kept sites, on the page of a connection that says `sites` and is open to the member.
+    public func sitesShown(_ id: String) -> SitesModel? {
+        guard let connection = connection(id), connection.sites, connection.isUnderstood,
+              ![.ownerOnly, .notForChildren, .waitingForOwner].contains(connection.state) else { return nil }
+        return sites
     }
 
     public func switchOffSheet(_ id: String) -> SwitchOffSheet? {

@@ -31,6 +31,7 @@ struct RootView: View {
                                                       openNotifications: Notifications.openSettings))
         _phone = State(initialValue: PhoneModel(pairing: start.pairing, unsent: start.unsent, creates: start.creates,
                                                 transport: start.transport, connections: start.connections,
+                                                sites: start.sites,
                                                 assistant: start.assistant, sideChats: start.sideChats,
                                                 sideTransport: start.sideTransport, sideUnsent: start.sideUnsent,
                                                 disconnecting: start.disconnecting))

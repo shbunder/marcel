@@ -107,6 +107,16 @@
         }
       }
     },
+    "A password for a site is typed in the app only.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Een wachtwoord voor een site typ je alleen in de app."
+          }
+        }
+      }
+    },
     "Marcel could not be reached. Check that this phone is online, then try again.": {
       "localizations": {
         "nl": {
@@ -167,6 +177,36 @@
         }
       }
     },
+    "No sign-in page was found there. Type the address of the sign-in page itself.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daar is geen inlogpagina gevonden. Typ het adres van de inlogpagina zelf."
+          }
+        }
+      }
+    },
+    "Only addresses that begin with https can be added.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je kunt alleen adressen toevoegen die met https beginnen."
+          }
+        }
+      }
+    },
+    "Only the adults of the family can add sites.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen de volwassenen van het gezin kunnen sites toevoegen."
+          }
+        }
+      }
+    },
     "PDF document": {
       "localizations": {
         "nl": {
@@ -183,6 +223,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Foto"
+          }
+        }
+      }
+    },
+    "Signing in did not go as expected. Try again later.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inloggen ging niet zoals verwacht. Probeer het later opnieuw."
+          }
+        }
+      }
+    },
+    "That code did not work. Type the newest one.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die code werkte niet. Typ de nieuwste."
           }
         }
       }
@@ -207,12 +267,42 @@
         }
       }
     },
+    "The password was refused twice. No new password is taken for an hour: try signing in on your phone first.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Het wachtwoord is twee keer geweigerd. Een uur lang wordt geen nieuw wachtwoord aangenomen: probeer eerst zelf in te loggen op je telefoon."
+          }
+        }
+      }
+    },
     "The phone's Keychain refused to keep the sign-in (error %@). Restart the app and pair again.": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "De sleutelhanger van de telefoon wilde de aanmelding niet bewaren (fout %@). Start de app opnieuw en koppel nog eens."
+          }
+        }
+      }
+    },
+    "The site did not open. Check the address and try again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De site ging niet open. Controleer het adres en probeer het opnieuw."
+          }
+        }
+      }
+    },
+    "The site now asks for your password at another name. Add it again to see which.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De site vraagt je wachtwoord nu bij een andere naam. Voeg haar opnieuw toe om te zien welke."
           }
         }
       }
@@ -267,6 +357,16 @@
         }
       }
     },
+    "This password is too short or used too often. Change it at the site first, to one you use nowhere else.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit wachtwoord is te kort of wordt te vaak gebruikt. Verander het eerst bij de site, in een dat je nergens anders gebruikt."
+          }
+        }
+      }
+    },
     "This phone could not read its sign-in just now. It tries again by itself.": {
       "localizations": {
         "nl": {
@@ -283,6 +383,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "Deze telefoon is niet meer met Marcel verbonden. Vraag een nieuwe link om hem opnieuw te verbinden."
+          }
+        }
+      }
+    },
+    "This site asks to prove you are not a robot, so it cannot be signed in to for you.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze site vraagt te bewijzen dat je geen robot bent, dus kan er niet voor je worden ingelogd."
+          }
+        }
+      }
+    },
+    "This site changes the password on its page before sending it, so it cannot be signed in to for you.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze site verandert het wachtwoord op haar pagina voor ze het verstuurt, dus kan er niet voor je worden ingelogd."
+          }
+        }
+      }
+    },
+    "This site does not let the browser at home in.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze site laat de browser thuis niet binnen."
+          }
+        }
+      }
+    },
+    "This site is no longer kept.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze site wordt niet meer bewaard."
+          }
+        }
+      }
+    },
+    "This site signs in with a passkey only, and a passkey cannot be handed on.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze site logt alleen in met een toegangssleutel, en die kan niet worden doorgegeven."
+          }
+        }
+      }
+    },
+    "This took too long and was closed. Start again.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dit duurde te lang en is gesloten. Begin opnieuw."
           }
         }
       }
@@ -365,6 +525,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "De Marcel van je gezin thuis is onbereikbaar. Probeer het zo meteen opnieuw."
+          }
+        }
+      }
+    },
+    "Your family's Marcel is reached without https here, so no password is sent to it.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De Marcel van je gezin wordt hier zonder https bereikt, dus er gaat geen wachtwoord naartoe."
           }
         }
       }

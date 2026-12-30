@@ -280,4 +280,47 @@ final class InDutchTests: LargeTextTests {
             assertDutch(texts, "switching \(id) off")
         }
     }
+
+    /// "Sites Marcel signs in to" and every step of adding a site (MAR-359).
+    func testTheSitesScreensAreDutch() async throws {
+        let client = HandConnections()
+        client.listIs([SampleSite.browser])
+        let hand = HandSites()
+        hand.listIs(SampleSite.all)
+        let model = ConnectionsModel(client: client, sites: hand, assistantName: "Juno")
+        await model.load()
+        let sites = try XCTUnwrap(model.sites)
+        await sites.load()
+        var texts = [sites.title, sites.emptySentence, sites.addTitle]
+        texts += sites.rows.compactMap(\.state) + sites.rows.flatMap { [sites.forgetQuestion($0), sites.forgetNote($0)] }
+        texts += read(SitesSection(model: sites, add: {}, loads: false))
+
+        let setUp = sites.setUp()
+        texts += [setUp.title, setUp.addressIntro, setUp.addressLabel, setUp.lookTitle, setUp.lookingLine]
+        texts += read(SiteSetUpContent(setUp: setUp)) + read(SiteSetUpButtons(setUp: setUp) {})
+        setUp.address = "shop.test"
+        await setUp.look()
+        texts += [setUp.question(first: true), setUp.question(first: false), setUp.isThatRight, setUp.foreignWarning,
+                  setUp.goodToKnow, setUp.yes, setUp.no] + setUp.whatSigningInGives
+        texts += read(SiteSetUpButtons(setUp: setUp) {})
+        hand.stepsAnswer(.success(.code), .success(.signedIn(picture: SamplePicture.signedIn)))
+        await setUp.yesToName()
+        texts += [setUp.userNameLabel, setUp.passwordLabel, setUp.lock, setUp.signInTitle]
+        setUp.userName = "anna"
+        setUp.password = "made-up-pw"
+        await setUp.signIn()
+        texts += [setUp.title, setUp.codeLine, setUp.codeLabel, setUp.sendTitle]
+        setUp.code = "123456"
+        await setUp.sendCode()
+        texts += [setUp.signedInQuestion, setUp.signedInHelp]
+        await setUp.signedIn(true)
+        texts += [setUp.finishedTitle, setUp.finishedLine, setUp.doneTitle]
+        for why in ["not-https", "no-sign-in-page", "weak-password", "wait", "adults-only"] {
+            texts += [SitesError.words(why) ?? why]
+        }
+        // The sites' names and user names are the member's own.
+        let own = texts.filter { !$0.hasSuffix(".test") && !$0.hasPrefix("anna") && $0 != "A-20391" }
+        assertDutch(own, "the sites screens")
+        XCTAssertEqual(sites.title, "Sites waar Juno inlogt")
+    }
 }
