@@ -860,9 +860,12 @@ def test_the_question_at_a_messages_limit_comes_in_dutch_live_and_after_a_load()
     assert [card['says'] for card in in_english] == [[{'words': 'This is taking more than usual. Shall I go on?'}]]
 
 
-def _job_notes(marcel: AppDriver, language: dict[str, str]) -> list[str]:
-    messages = marcel.client.get('/conversation', headers={**ANN, **language}).json()['messages']
+def _notes_in(messages: list[dict[str, Any]]) -> list[str]:
     return [message['content']['text'] for message in messages if message.get('activityType') == 'job_note']
+
+
+def _job_notes(marcel: AppDriver, language: dict[str, str]) -> list[str]:
+    return _notes_in(marcel.client.get('/conversation', headers={**ANN, **language}).json()['messages'])
 
 
 def _notes_the_model_reads(marcel: AppDriver) -> list[str]:
@@ -913,6 +916,81 @@ def test_a_job_that_failed_is_noted_in_dutch_also_while_it_waits_for_the_convers
     assert waiting == [f'Deze taak kon deze keer niet gedaan worden: {BINS}']
     assert _job_notes(marcel, DUTCH) == [f'Deze taak kon deze keer niet gedaan worden: {BINS}']
     assert _job_notes(marcel, ENGLISH) == [f'This job could not be done this time: {BINS}']
+
+
+def test_a_job_stopped_at_its_limit_names_the_job_in_dutch() -> None:
+    with working(Work(), Settings(max_usd_per_job=TINY)) as marcel:
+        marcel.jobs.add('ann', BINS, datetime(2026, 12, 13, 9, 0), 'once')
+        marcel.run_due_jobs()
+        [dutch], [english] = _job_notes(marcel, DUTCH), _job_notes(marcel, ENGLISH)
+        read = _notes_the_model_reads(marcel)
+
+    how_far, _, job = english.partition(' The job was: ')
+    assert how_far.startswith('I stopped before I was done')
+    assert job == BINS
+    assert dutch == f'{how_far} De taak was: {BINS}'
+    assert read == [english]
+
+
+MISSED = {
+    'nl': f'Deze taak is gemist: hij stond op zondag 13 december om 09:00. {BINS}',
+    'en': f'This job was missed: it was due on Sunday 13 December at 09:00. {BINS}',
+}
+
+
+def _a_job_is_missed(marcel: AppDriver) -> None:
+    marcel.jobs.add('ann', BINS, datetime(2026, 12, 13, 9, 0), 'once')
+    marcel.clock.passes(hours=3, minutes=1)
+    marcel.run_due_jobs()
+
+
+@pytest.mark.parametrize(('language', 'note'), [(DUTCH, MISSED['nl']), (ENGLISH, MISSED['en'])])
+def test_a_job_note_on_an_older_page_is_in_the_language_of_the_load(
+    marcel: AppDriver, language: dict[str, str], note: str
+) -> None:
+    _a_job_is_missed(marcel)
+    marcel.say('ann', 'Hello')
+
+    newest = marcel.client.get('/conversation?limit=2', headers={**ANN, **language}).json()
+    older = marcel.client.get(f'/conversation?before={newest["older"]}', headers={**ANN, **language}).json()
+
+    assert _notes_in(newest['messages']) == []
+    assert _notes_in(older['messages']) == [note]
+
+
+@pytest.mark.parametrize(
+    ('language', 'says', 'button'),
+    [(DUTCH, 'Dit in je geheugen bewaren?', 'Bewaar het'), (ENGLISH, 'Keep this in your memory?', 'Keep it')],
+)
+def test_a_card_on_an_older_page_is_in_the_language_of_the_load(
+    marcel: AppDriver, language: dict[str, str], says: str, button: str
+) -> None:
+    _after_a_page_marcel_asks_to_keep_a_note(marcel)
+    marcel.say('ann', 'Never mind')
+
+    newest = marcel.client.get('/conversation?limit=1', headers={**ANN, **language}).json()
+    older = marcel.client.get(f'/conversation?before={newest["older"]}', headers={**ANN, **language}).json()
+    [card] = older['questions']
+
+    assert newest['questions'] == []
+    # The member said something after it, so it is no longer open.
+    assert (card['says'], card['button'], card['answer']) == ([{'words': says}], button, 'no')
+
+
+@pytest.mark.parametrize(('language', 'note'), [(DUTCH, MISSED['nl']), (ENGLISH, MISSED['en'])])
+def test_a_job_note_among_the_changes_is_in_the_language_of_the_load(
+    marcel: AppDriver, language: dict[str, str], note: str
+) -> None:
+    marcel.say('ann', 'Hello')
+    latest = marcel.client.get('/conversation', headers=ANN).json()['latest']
+    _a_job_is_missed(marcel)
+
+    since = marcel.client.get(
+        f'/conversation?after={latest["number"]}&after_entry={latest["entry"]}', headers={**ANN, **language}
+    ).json()
+
+    assert since['fits'] is True
+    assert [text for change in since['changes'] for text in _notes_in(change['messages'])] == [note]
 
 
 def test_what_a_job_answered_itself_is_shown_as_it_was_written(marcel: AppDriver) -> None:
