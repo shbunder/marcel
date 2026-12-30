@@ -515,6 +515,9 @@
         }
       }
     },
+    "Dynamic Island": {
+      "shouldTranslate": false
+    },
     "Face ID": {
       "shouldTranslate": false
     },

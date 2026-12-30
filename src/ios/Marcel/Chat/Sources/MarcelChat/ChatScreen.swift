@@ -161,8 +161,24 @@ public struct ChatScreen: View {
     /// The home-screen widget opens the conversation itself, whatever was open on top of it (APP-WIDGET). SwiftUI gives
     /// the link to the screen in front, so the sheets and the full screens listen too.
     private func openedFromWidget(_ url: URL) {
-        guard url == AskWidget.url else { return }
+        guard let opens = ChatLink(url) else { return }
         (place, showsSides) = (nil, false)
+        // From the Dynamic Island while nothing goes on (MAR-372): ready to type.
+        if opens == .ask { typing = true }
+    }
+}
+
+/// Where a link from the home-screen widget or the Dynamic Island opens the conversation (APP-WIDGET, MAR-372): as it is,
+/// or with the keyboard up. A link to another place, or to the other Marcel, is not one of these.
+enum ChatLink: Equatable {
+    case conversation, ask
+
+    init?(_ url: URL, edition: AppEdition = .current) {
+        switch url {
+        case edition.link("conversation"): self = .conversation
+        case edition.link(MarcelIsland.askLinkHost): self = .ask
+        default: return nil
+        }
     }
 }
 

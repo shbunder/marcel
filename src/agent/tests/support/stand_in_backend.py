@@ -24,7 +24,8 @@ What the phone answers is added to the file `phone-said` in its folder, one line
 
 It has no key from Apple, so it sends no notification. Each one it would send is added to the file `pushed` in its
 folder instead, one line of JSON each: the phone's push address, its title and its text (MAR-306). To see it arrive on
-a simulator, hand it to `xcrun simctl push`.
+a simulator, hand it to `xcrun simctl push`. What the Dynamic Island would be told (MAR-372) goes to the file `island`
+the same way: the token, the push's `aps` and whether it is urgent.
 
 "Work on it" starts a long piece of work: twenty steps of three seconds each. With --seconds-per-message 10 it reaches
 that limit after its third step, keeps what it did and asks with a card whether to go on (MAR-226); a yes gives it ten
@@ -91,6 +92,8 @@ ASKS_THE_PHONE = {'my calendar': 'phone_calendar', 'where I am': 'phone_location
 """Words in a message that make the model ask the phone something before it answers, and what it then asks."""
 
 PUSHED = 'pushed'
+ISLAND = 'island'
+"""What the Dynamic Island would be told (MAR-372), one line of JSON a push."""
 """The file each notification the backend would send through Apple is added to, one line of JSON each."""
 
 MAIL = re.compile(r'^Mail (\w+) about (.+)$', re.DOTALL)
@@ -253,6 +256,13 @@ class Recorded:
             pushed.write('\n')
         return Outcome.SENT
 
+    async def send_island(self, token: str, *, sandbox: bool, aps: dict[str, object], urgent: bool) -> Outcome:
+        """What the Dynamic Island would be told (MAR-372), in the file `island` beside `pushed`."""
+        with (self._file.parent / ISLAND).open('a') as told:
+            told.write(json.dumps({'token': token, 'sandbox': sandbox, 'aps': aps, 'urgent': urgent}))
+            told.write('\n')
+        return Outcome.SENT
+
 
 def start(
     folder: Path, *, port: int, connection: str | None = None, seconds_per_message: float = 900
@@ -285,6 +295,8 @@ def start(
     backend = assemble(settings, services=services, side_chat_model=side_chat)
     if backend.push is not None:
         backend.push.sender = Recorded(folder)
+    if backend.island is not None:
+        backend.island.sender = Recorded(folder)
     backend.agent.model = FunctionModel(model.answer, stream_function=model.ask_or_reply, model_name=MAIN_MODEL)
     return backend.app, pairing_link(address, code)
 

@@ -212,6 +212,14 @@ public final class ChatModel {
         return current.hasContent ? .talking : .thinking
     }
 
+    /// Marcel in the Dynamic Island and on the lock screen while the app is open (MAR-372): working while a reply
+    /// arrives, "!" while a card waits for the member's answer, free otherwise.
+    public var island: MarcelIsland.ContentState {
+        let waits = messages.last?.approvals.contains(where: \.isOpen) ?? false
+        return MarcelIsland.ContentState(name: assistant.name, avatar: assistant.avatar,
+                                         doing: .seen(answering: answering, waitsForAnAnswer: waits))
+    }
+
     // MARK: Sending
 
     /// Sends what is in the field. The task it returns ends when the turn is over. Returns nil, and does nothing,

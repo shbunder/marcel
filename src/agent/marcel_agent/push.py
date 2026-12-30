@@ -189,26 +189,37 @@ class ApplePush:
         return self._signed[1]
 
     async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
+        payload = {'aps': {'alert': {'title': title, 'body': body}, 'sound': 'default'}}
+        return await self._post(to.address, sandbox=to.sandbox, kind='alert', topic=self._topic, payload=payload)
+
+    async def send_island(self, token: str, *, sandbox: bool, aps: dict[str, object], urgent: bool) -> Outcome:
+        """A Live Activity push (MAR-372): to the activity's own token, under the app's topic for Live Activities.
+        `urgent`: delivered at once, which Apple counts against a budget; otherwise when it suits the phone."""
+        return await self._post(
+            token,
+            sandbox=sandbox,
+            kind='liveactivity',
+            topic=f'{self._topic}.push-type.liveactivity',
+            payload={'aps': aps},
+            priority='10' if urgent else '5',
+        )
+
+    async def _post(
+        self, address: str, *, sandbox: bool, kind: str, topic: str, payload: object, priority: str | None = None
+    ) -> Outcome:
         # Read without regard to letter case, so no test can tell 'API.PUSH.APPLE.COM' from it (PUSH-1).
-        host = 'api.sandbox.push.apple.com' if to.sandbox else 'api.push.apple.com'  # pragma: no mutate
+        host = 'api.sandbox.push.apple.com' if sandbox else 'api.push.apple.com'  # pragma: no mutate
+        headers = {'authorization': f'bearer {self._signature()}', 'apns-topic': topic, 'apns-push-type': kind}
+        if priority is not None:
+            headers['apns-priority'] = priority
         try:
-            answer = await self.client.post(
-                f'https://{host}/3/device/{to.address}',
-                headers={
-                    'authorization': f'bearer {self._signature()}',
-                    'apns-topic': self._topic,
-                    'apns-push-type': 'alert',
-                },
-                json={'aps': {'alert': {'title': title, 'body': body}, 'sound': 'default'}},
-            )
+            answer = await self.client.post(f'https://{host}/3/device/{address}', headers=headers, json=payload)
         except httpx2.HTTPError as error:
             _log.warning("Apple's push service could not be reached: %s", error)
             return Outcome.FAILED
         if answer.status_code == 200:
             # Never the address: it says which phone is whose.
-            _log.info(
-                "Apple took a notification for Apple's test service" if to.sandbox else 'Apple took a notification'
-            )
+            _log.info("Apple took a notification for Apple's test service" if sandbox else 'Apple took a notification')
             return Outcome.SENT
         if _gone(answer):
             return Outcome.GONE

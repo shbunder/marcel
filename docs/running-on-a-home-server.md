@@ -264,6 +264,7 @@ Contents:
 | `spending.sqlite` | What each member spent today, against their daily limit, so a restart does not reset it. A count is dropped when its day is over |
 | `memory.sqlite.copied` | Each member's notes as they were kept before 2026-12-15, in `memory.sqlite`. At the first start after the update its notes are copied into each member's `memory/` folder and the file is renamed, so the copy is done once and a note forgotten later does not come back. Not used after that, and not in the nightly backup (it takes `*.sqlite`). It also still holds notes members later asked Marcel to forget: delete it once you have checked the members' `memory/` folders |
 | `push.json` | Where Apple reaches each member's phone, for notifications, with the phone it came from |
+| `island.json` | Where Apple reaches Marcel in the Dynamic Island and on the lock screen of each phone, with the phone it came from |
 | `backups-told.json` | Which nightly backups the owner was last told had stopped working (see [Backups](#backups)), so a restart does not tell them again |
 | `tasks-told.json` | Which background tasks of the connection services the owner was last told keep failing, which services have stopped answering and since when, and what still waits to be told, so a restart neither repeats nor loses it |
 | `connections-kept.json` | The groups and tools the connection service offered when marcel-agent last read them. Used only when marcel-agent starts while the service is out of reach, so that Marcel can still say in words that a tool is not answering. Holds no sign-in and nothing a member said. Written again each time the service is read; may be removed |
@@ -817,6 +818,11 @@ Notifications need a paid Apple developer membership and a key that you create o
 
 If the key or one of the ids is missing, Marcel works normally but sends no notifications. The key is in
 the data folder, so the nightly backup includes it.
+
+The same key keeps Marcel in the Dynamic Island and on the lock screen up to date while the app is closed
+(MAR-372): working, a question waiting, and free again once it is answered on any phone. Each phone gives its
+tokens for that when the app opens, and marcel-agent stores them in `island.json`. Without the key, the island
+still shows, but only changes while the app is open.
 
 ## What is not there yet
 

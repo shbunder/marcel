@@ -36,6 +36,8 @@ struct AppStart {
     /// A push address given instead of the one Apple gives, for a simulator, which gets none from Apple. Set only by a
     /// development switch.
     var pushAddress: Data?
+    /// Where this phone's Live Activity tokens go (MAR-372). Nil where no real backend is: the demo, which shows no island.
+    var island: ((PairedBackend) -> BackendIsland)?
 
     /// A normal launch: pairing and the conversation go to the real backend.
     static var normal: AppStart {
@@ -54,7 +56,8 @@ struct AppStart {
             sideTransport: { backend, id in pairing.transport(for: backend, phone: ThePhone()).sideChat(id) },
             unsent: UserDefaultsUnsentStore(),
             sideUnsent: UserDefaultsSideUnsentStores(),
-            push: { pairing.push(for: $0) })
+            push: { pairing.push(for: $0) },
+            island: { pairing.island(for: $0) })
     }
 
     static var current: AppStart {

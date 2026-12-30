@@ -192,6 +192,12 @@ extension Pairing {
         -> BackendPush {
         BackendPush(address: backend.address, tokens: tokens(for: backend), session: session)
     }
+
+    /// Where this phone's Live Activity tokens go (MAR-372), for Marcel in the Dynamic Island while the app is closed.
+    public func island(for backend: PairedBackend, session: URLSession = URLSession(configuration: .ephemeral))
+        -> BackendIsland {
+        BackendIsland(address: backend.address, tokens: tokens(for: backend), session: session)
+    }
 }
 
 /// The app token of one pairing, for as long as that pairing lasts.

@@ -37,6 +37,7 @@ from marcel_agent.config import Settings
 from marcel_agent.connections import KitService
 from marcel_agent.conversations import MemberConversations
 from marcel_agent.family import FamilyFile, Member, Phone, hash_token
+from marcel_agent.island import Island, IslandTokens
 from marcel_agent.jobs import Jobs
 from marcel_agent.members import pairing_link
 from marcel_agent.proofs import Proofs
@@ -140,17 +141,44 @@ More than a test ever takes, so how slow the machine is between a reply's end an
 everything the test says about the reply has been said by then."""
 
 
+ISLAND_MOMENT = 300
+"""Seconds of the server's own clock a turn runs before the island shows Marcel working (MAR-372). More than a reply
+takes on the slowest machine, so how slow it is decides nothing; less than a turn's time limit, so a test that moves
+the clock past it with `let_the_server_wait` does not end the turn as well."""
+
+
 class StandInApple:
     """Apple's push service: keeps what it was asked to show, and answers that addresses it was told of are gone.
     For the sender's own behaviour, see `AppleOverHttp`."""
 
     def __init__(self) -> None:
         self.sent: list[tuple[PushAddress, str, str]] = []
+        # What the Dynamic Island was told (MAR-372): the token and the push's `aps`, in order, and which were urgent.
+        self.island: list[tuple[str, dict[str, Any]]] = []
+        self.urgent: list[bool] = []
         self.gone: set[str] = set()
 
     async def send(self, to: PushAddress, *, title: str, body: str) -> Outcome:
         self.sent.append((to, title, body))
         return Outcome.GONE if to.address in self.gone else Outcome.SENT
+
+    async def send_island(self, token: str, *, sandbox: bool, aps: dict[str, Any], urgent: bool) -> Outcome:
+        self.island.append((token, aps))
+        self.urgent.append(urgent)
+        return Outcome.GONE if token in self.gone else Outcome.SENT
+
+
+class SecondsClock:
+    """Seconds since 1970, as the island goes by them (MAR-372). A test can let time pass."""
+
+    def __init__(self) -> None:
+        self.now = 1_798_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def passes(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class Clock:
@@ -197,6 +225,9 @@ class AppDriver:
     apple: 'StandInApple'
     # The app as create_app made it, before the test's own wrapping.
     server: FastAPI
+    # Marcel in the Dynamic Island (MAR-372), and the clock its eight hours go by.
+    island: Island
+    island_clock: SecondsClock
     # The members' jobs (JOB-1), on the test's clock.
     jobs: Jobs
     patience: Patience
@@ -539,6 +570,10 @@ def start_marcel(
     side_chat_model = FunctionModel(model.answer, stream_function=model.reply, model_name=SIDE_CHAT_MODEL)
     job_model = FunctionModel(model.answer, stream_function=model.reply, model_name=JOB_MODEL)
     apple = StandInApple()
+    island_clock = SecondsClock()
+    island = Island(
+        IslandTokens(Path(tempfile.mkdtemp()) / 'island.json'), apple, clock=island_clock, moment=ISLAND_MOMENT
+    )
     app = create_app(
         answering=Answering(
             agent,
@@ -555,6 +590,7 @@ def start_marcel(
             cut_off_shown_within=CUT_OFF_SHOWN_WITHIN,
             # A test looks itself, with `look_at_the_cut_offs`.
             look_at_cut_offs_every=None,
+            island=island,
         ),
         family=family,
         proofs=proofs,
@@ -579,6 +615,8 @@ def start_marcel(
             proofs=proofs,
             apple=apple,
             server=app,
+            island=island,
+            island_clock=island_clock,
             jobs=jobs,
             patience=patience,
             seen_within=seen_within,

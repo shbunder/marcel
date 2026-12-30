@@ -44,6 +44,7 @@ from marcel_agent.errors import PlainAdapter, TookTooLongError, questions_answer
 from marcel_agent.family import FamilyFile, Member, hash_token
 from marcel_agent.files import folder_of
 from marcel_agent.introduction import introduce, words
+from marcel_agent.island import Doing, Island, Tokens, doing_after
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.live import Live
@@ -54,7 +55,7 @@ from marcel_agent.sent_before import CannotKeepError, SentBefore
 from marcel_agent.side_chats import LONGEST_NOTE, SideChats, WaitingForAnAnswerError
 from marcel_agent.stopped import keep_what_was_written
 from marcel_agent.task_watch import LOOK_EVERY, TaskWatch
-from marcel_agent.turns import SEEN_WITHIN, Turns, Unheard, cannot_be_stopped
+from marcel_agent.turns import SEEN_WITHIN, Turn, Turns, Unheard, cannot_be_stopped
 from marcel_agent.view_changes import Change
 from marcel_agent.words import Language, Said, language_of
 
@@ -157,6 +158,9 @@ class Answering:
     # told, and how often what could not be told is tried again; None: not on its own (BE-7).
     cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
     look_at_cut_offs_every: float | None = field(default=CUT_OFFS_EVERY, kw_only=True)
+    # Says in the Dynamic Island and on the lock screen what Marcel does (MAR-372). None: no island, and a phone's
+    # tokens are refused.
+    island: Island | None = field(default=None, kw_only=True)
 
 
 def create_app(
@@ -242,7 +246,9 @@ def create_app(
     app.state.cut_off = cut_off
     app.include_router(_conversation(answering, family, conversations, main_turns, cut_off, services))
     app.include_router(_stopping(family, main_turns))
-    app.include_router(_this_phone(family, cut_off.push.addresses))
+    app.include_router(_this_phone(family, cut_off.push.addresses, answering.island))
+    if answering.island is not None:
+        app.include_router(_island(family, answering.island))
     app.include_router(_changes_stream(family, live))
     side = _SideChatDoor(family, conversations, cut_off)
     app.include_router(_side_chats(conversations, side))
@@ -595,10 +601,12 @@ class _Conversation:
         when_unheard: Unheard | None = None,
         stop: Callable[[], None] = cannot_be_stopped,
         phone: str | None = None,
+        started: Callable[[Turn], None] | None = None,
     ) -> Response:
         """Start the turn that `response` would stream, and listen to it. One that was had before is not started
         again (MAR-110): of the latest turn the reply there already is is given, any other is refused. `stop` ends
-        it early (MAR-259). `phone`: the token hash of the phone that asks, which has seen the turn before it."""
+        it early (MAR-259). `phone`: the token hash of the phone that asks, which has seen the turn before it.
+        `started` is given the turn once it started, and only then."""
         # The adapter has read the request and found it a valid run, so this reads it again as one.
         run = RunAgentInput.model_validate(await request.json())
         new = _new_messages(run)
@@ -642,6 +650,8 @@ class _Conversation:
         )
         turn.ids |= {*new_ids, *asked}
         turn.stopping = stop
+        if started is not None:
+            started(turn)
         response.body_iterator = turn.follow()
         return response
 
@@ -909,6 +919,23 @@ async def _announce(
     await push.answered(member, body=GO_ON if waits else ANSWERED, not_to=shown_on)
 
 
+def _on_the_island(
+    island: Island | None, conversations: MemberConversations, member: Member
+) -> Callable[[Turn], None] | None:
+    """What shows a turn of the member's conversation on their island: working, then what it waits for (MAR-372)."""
+    if island is None:
+        return None
+    return lambda turn: island.follow(member, turn, lambda: _doing_after(conversations, member))
+
+
+async def _doing_after(conversations: MemberConversations, member: Member) -> Doing:
+    """What Marcel does once the member's turn ended: waits for their answer, or is free (MAR-372)."""
+    # The member's main conversation is stored under their id and their scope only. Kept as a second lock. JOB-1.
+    main = await conversations.of(member.id).load(member.id, scope=member.id)  # pragma: no mutate
+    waiting = None if main is None else main.deferred_tool_requests
+    return doing_after(None if waiting is None else [*waiting.approvals, *waiting.calls])
+
+
 def _phone(credentials: HTTPAuthorizationCredentials | None) -> str:
     """Which phone asks: the hash of its app token, as the family file and the push addresses know it (MAR-306).
     Only after `_member_for` let the request in."""
@@ -973,6 +1000,8 @@ def _conversation(
             ),
             stop=stopping.cancel,
             phone=_phone(credentials),
+            # In the Dynamic Island and on the lock screen: working, then whether it waits for the member (MAR-372).
+            started=_on_the_island(answering.island, conversations, member),
         )
 
     @door.post('/agent/seen', status_code=204)
@@ -1036,7 +1065,7 @@ def _conversation(
     return door
 
 
-def _this_phone(family: FamilyFile, addresses: PushAddresses) -> APIRouter:
+def _this_phone(family: FamilyFile, addresses: PushAddresses, island: Island | None) -> APIRouter:
     door = APIRouter()
 
     @door.delete('/phone', status_code=204)
@@ -1046,7 +1075,46 @@ def _this_phone(family: FamilyFile, addresses: PushAddresses) -> APIRouter:
         _member_for(family, credentials)
         phone = _phone(credentials)
         addresses.forget_phone(phone)
+        if island is not None:
+            island.tokens.forget_phone(phone)
         family.disconnect(phone)
+        return Response(status_code=204)
+
+    return door
+
+
+_APPLES_TOKEN = Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{32,400}$')]
+"""A token Apple gave the phone, as hex."""
+
+
+class _IslandTokensGiven(BaseModel):
+    # Changes the Live Activity running now; given each time the app starts one, which starts Apple's hours again.
+    update: _APPLES_TOKEN | None = None
+    # Starts a new one, after Apple's hours.
+    start: _APPLES_TOKEN | None = None
+    # True for an app built from Xcode, which Apple reaches at its test address.
+    sandbox: bool
+
+
+def _island(family: FamilyFile, island: Island) -> APIRouter:
+    door = APIRouter()
+
+    @door.put('/island', status_code=204)
+    async def give_island_tokens(
+        given: _IslandTokensGiven, credentials: _Credentials, language: _InTheirLanguage
+    ) -> Response:
+        """Where Apple reaches this phone's Live Activity, in the Dynamic Island and on the lock screen (MAR-372).
+        A token left out stays as it was."""
+        member = _member_for(family, credentials)
+        given_now = Tokens(given.update, given.start, given.sandbox, since=island.clock(), language=language)
+        island.tokens.keep(member.id, _phone(credentials), given_now)
+        return Response(status_code=204)
+
+    @door.delete('/island', status_code=204)
+    async def no_island(credentials: _Credentials) -> Response:
+        """The switch on "This phone" went off: this phone's island is told nothing more (MAR-372)."""
+        _member_for(family, credentials)
+        island.tokens.forget_phone(_phone(credentials))
         return Response(status_code=204)
 
     return door

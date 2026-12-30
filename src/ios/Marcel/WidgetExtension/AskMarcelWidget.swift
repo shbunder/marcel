@@ -11,6 +11,8 @@ import WidgetKit
 struct MarcelWidgets: WidgetBundle {
     var body: some Widget {
         AskMarcelWidget()
+        // In the Dynamic Island and on the lock screen (MAR-372).
+        MarcelIslandWidget()
     }
 }
 

@@ -31,6 +31,9 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Marcel in the Dynamic Island and on the lock screen (MAR-372): Apple's Live Activity. -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<!-- Which Marcel this is (MAR-356): the code reads its names from here (MarcelCore, AppEdition). -->
 	<key>MarcelAppGroup</key>
 	<string>$(MARCEL_APP_GROUP)</string>

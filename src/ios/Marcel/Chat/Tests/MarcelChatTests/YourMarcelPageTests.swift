@@ -129,10 +129,22 @@ final class YourMarcelPageTests: XCTestCase {
 
     // MARK: This phone
 
-    func testThisPhoneHasNotificationsFaceIDTheWidgetAndTheHomeServer() {
+    func testThisPhoneHasNotificationsFaceIDTheDynamicIslandTheWidgetAndTheHomeServer() {
         let rows = ThisPhoneRow.rows(notifications: .on, phone: phone)
-        XCTAssertEqual(rows.map(\.title), ["Notifications", "Face ID", "Home Screen widget", "Home server"])
-        XCTAssertEqual(rows.map(\.value), ["On", "", "", "marcel.example"])
+        XCTAssertEqual(rows.map(\.title),
+                       ["Notifications", "Face ID", "Dynamic Island", "Home Screen widget", "Home server"])
+        XCTAssertEqual(rows.map(\.value), ["On", "", "", "", "marcel.example"])
+    }
+
+    func testTheDynamicIslandSwitchIsOnUntilTurnedOffAndSaysEachChangeOnce() {
+        var switched: [Bool] = []
+        let settings = PhoneSettings(faceID: true, lock: { _ in }, notifications: { .on }, openNotifications: {},
+                                     switchIsland: { switched.append($0) })
+        XCTAssertTrue(settings.island)
+        settings.island = false
+        settings.island = false
+        settings.island = true
+        XCTAssertEqual(switched, [false, true])
     }
 
     func testNotificationsSayWhatIOSSays() {

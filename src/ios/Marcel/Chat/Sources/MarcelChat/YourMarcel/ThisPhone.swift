@@ -27,16 +27,24 @@ public final class PhoneSettings {
     public var faceID: Bool {
         didSet { if faceID != oldValue { lock(faceID) } }
     }
+    /// Marcel in the Dynamic Island and on the lock screen (MAR-372). On until the member turns it off.
+    public var island: Bool {
+        didSet { if island != oldValue { switchIsland(island) } }
+    }
 
     @ObservationIgnored private let read: () async -> Notifications
     @ObservationIgnored private let lock: (Bool) -> Void
+    @ObservationIgnored private let switchIsland: (Bool) -> Void
     /// iOS's own settings for Marcel's notifications: only iOS can turn them on or off.
     @ObservationIgnored let openNotifications: () -> Void
 
     public init(faceID: Bool, lock: @escaping (Bool) -> Void, notifications: @escaping () async -> Notifications,
-                openNotifications: @escaping () -> Void) {
+                openNotifications: @escaping () -> Void, island: Bool = true,
+                switchIsland: @escaping (Bool) -> Void = { _ in }) {
         self.faceID = faceID
         self.lock = lock
+        self.island = island
+        self.switchIsland = switchIsland
         read = notifications
         self.openNotifications = openNotifications
     }
@@ -52,18 +60,19 @@ public final class PhoneSettings {
 
 /// One row of "This phone".
 struct ThisPhoneRow: Identifiable, Equatable {
-    enum ID: Equatable { case notifications, faceID, widget, homeServer, disconnect }
+    enum ID: Equatable { case notifications, faceID, island, widget, homeServer, disconnect }
 
     var id: ID
     var title: String
     var value: String
 
-    /// Notifications, Face ID, the Home Screen widget and the home server this phone talks to, in one card. Quiet
+    /// Notifications, Face ID, Marcel in the Dynamic Island (MAR-372), the Home Screen widget and the home server this phone talks to, in one card. Quiet
     /// hours come with the backend that keeps them; until then there is no row (PROFILE-1).
     static func rows(notifications: PhoneSettings.Notifications?, phone: PairedBackend?) -> [ThisPhoneRow] {
         [
             ThisPhoneRow(id: .notifications, title: String(localized: "Notifications", bundle: .module), value: notifications?.word ?? ""),
             ThisPhoneRow(id: .faceID, title: String(localized: "Face ID", bundle: .module), value: ""),
+            ThisPhoneRow(id: .island, title: String(localized: "Dynamic Island", bundle: .module), value: ""),
             ThisPhoneRow(id: .widget, title: String(localized: "Home Screen widget", bundle: .module), value: ""),
             ThisPhoneRow(id: .homeServer, title: String(localized: "Home server", bundle: .module),
                          value: phone.map { address($0.address) } ?? String(localized: "Not connected", bundle: .module)),
@@ -121,6 +130,7 @@ struct ThisPhoneContent: View {
                 switch row.id {
                 case .notifications: ValueRow(title: row.title, value: row.value, action: settings.openNotifications)
                 case .faceID: FaceIDRow(title: row.title, isOn: $settings.faceID)
+                case .island: FaceIDRow(title: row.title, isOn: $settings.island)
                 case .widget: ValueRow(title: row.title, value: row.value, action: widget)
                 case .homeServer, .disconnect: ValueRow(title: row.title, value: row.value, action: nil)
                 }
@@ -146,7 +156,7 @@ struct ThisPhoneContent: View {
     }
 }
 
-/// Face ID on or off, in the member's button colour.
+/// A switch row in the member's button colour: Face ID, and Marcel in the Dynamic Island.
 private struct FaceIDRow: View {
     var title: String
     @Binding var isOn: Bool

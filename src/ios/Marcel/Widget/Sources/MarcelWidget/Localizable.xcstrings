@@ -1,12 +1,112 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ asks you something": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vraagt je iets"
+          }
+        }
+      }
+    },
+    "%@ is here for you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ staat voor je klaar"
+          }
+        }
+      }
+    },
+    "%@ is working on it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is ermee bezig"
+          }
+        }
+      }
+    },
+    "%@ needs you": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ heeft je nodig"
+          }
+        }
+      }
+    },
     "Ask %@": {
       "localizations": {
         "nl": {
           "stringUnit": {
             "state": "translated",
             "value": "Vraag het %@"
+          }
+        }
+      }
+    },
+    "From any app, one tap away.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vanuit elke app met één tik bereikbaar."
+          }
+        }
+      }
+    },
+    "Look at it": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekijken"
+          }
+        }
+      }
+    },
+    "Open": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Openen"
+          }
+        }
+      }
+    },
+    "Open it to see what and answer.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open het om te zien wat, en antwoord."
+          }
+        }
+      }
+    },
+    "Working": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bezig"
+          }
+        }
+      }
+    },
+    "You can close Marcel; this keeps up.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Je kunt Marcel sluiten; dit blijft bij."
           }
         }
       }

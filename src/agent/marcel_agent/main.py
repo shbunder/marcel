@@ -26,6 +26,7 @@ from marcel_agent.conversations import MemberConversations, split_shared_convers
 from marcel_agent.family import FamilyFile
 from marcel_agent.files import MEMBERS, clear_staged, memory_store, write_whole
 from marcel_agent.helper_tasks import HelpWithTasks
+from marcel_agent.island import Island, IslandTokens
 from marcel_agent.jobs import Jobs
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import ApplePush, Push, PushAddresses
@@ -41,6 +42,7 @@ class Backend:
     agent: MarcelAgent
     services: tuple[KitService, ...] = ()
     push: Push | None = None
+    island: Island | None = None
 
 
 def build() -> FastAPI:
@@ -224,7 +226,10 @@ def assemble(
         ],
         kept=Kept(jobs=jobs, conversations=conversations, spending=spending),
     )
-    push = Push(PushAddresses(data / 'push.json'), apple_push(settings))
+    apple = apple_push(settings)
+    push = Push(PushAddresses(data / 'push.json'), apple)
+    # Marcel in the Dynamic Island and on the lock screen (MAR-372), through the same key.
+    island = Island(IslandTokens(data / ISLAND_TOKENS), apple)
     backups = BackupWatch(
         backups=settings.backup_dir,
         told=data / BACKUPS_TOLD,
@@ -242,6 +247,7 @@ def assemble(
             backups=backups,
             tasks_told=data / TASKS_TOLD,
             get_the_app=settings.get_the_app,
+            island=island,
         ),
         family=family,
         proofs=proofs,
@@ -249,12 +255,15 @@ def assemble(
         services=services,
         push=push,
     )
-    return Backend(app=app, agent=agent, services=tuple(services), push=push)
+    return Backend(app=app, agent=agent, services=tuple(services), push=push, island=island)
 
 
 CONNECTIONS_KEPT = 'connections-kept.json'
 """The connection service's groups and tools as last read, for a start while it is out of reach (MAR-171)."""
 
+
+ISLAND_TOKENS = 'island.json'
+"""Where each phone's Live Activity is reached (MAR-372)."""
 
 BACKUPS_TOLD = 'backups-told.json'
 """Which backups the owner was last told had stopped (OPS-8), so a restart does not tell them again."""
