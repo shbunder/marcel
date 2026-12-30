@@ -120,7 +120,7 @@ enum Snapshot {
             }
             return
         }
-        guard let data = try? Data(contentsOf: reference), let expected = decode(data) else {
+        guard let expected = readReference(at: reference) else {
             XCTFail("\(fileName): the reference image could not be read", file: file, line: line)
             return
         }
@@ -145,7 +145,14 @@ enum Snapshot {
             return Difference(differs: true, message: "the size changed from \(expected.width)×\(expected.height) "
                 + "to \(actual.width)×\(actual.height) pixels")
         }
-        let a = rgba(expected), b = rgba(actual)
+        // A picture that could not be unpacked draws nothing; counted as it is, every pixel would have changed
+        // (MAR-380). Draw it once more, and otherwise say which picture could not be read.
+        guard let a = pixels(expected) ?? pixels(expected) else {
+            return Difference(differs: true, message: "the reference image could not be read")
+        }
+        guard let b = pixels(actual) ?? pixels(actual) else {
+            return Difference(differs: true, message: "this run's image could not be read")
+        }
         var changed = 0
         var index = 0
         while index < a.count {
@@ -173,6 +180,32 @@ enum Snapshot {
         return bytes
     }
 
+    /// The picture's pixels, or nil when nothing could be drawn: the bitmap could not be made, or it stayed empty.
+    /// Every snapshot is drawn on a background, so an empty bitmap means the picture could not be unpacked (a PNG
+    /// is only unpacked when it is drawn, and that can fail on a machine short of memory).
+    static func pixels(_ image: CGImage) -> [UInt8]? {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        guard drawn, bytes.contains(where: { $0 != 0 }) else { return nil }
+        return bytes
+    }
+
+    /// The reference at `url`, unpacked and drawable, read a second time when the first read fails (MAR-380); nil
+    /// when it cannot be read either time.
+    static func readReference(at url: URL) -> CGImage? {
+        for _ in 0..<2 {
+            if let data = try? Data(contentsOf: url), let image = decode(data), pixels(image) != nil { return image }
+        }
+        return nil
+    }
+
     static func png(_ image: CGImage) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
@@ -182,8 +215,12 @@ enum Snapshot {
         return data as Data
     }
 
+    /// The PNG in `data`, unpacked now rather than when it is first drawn; nil when the file is damaged or cut short.
     static func decode(_ data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
     }
 }
