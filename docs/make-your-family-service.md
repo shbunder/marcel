@@ -373,7 +373,8 @@ It takes about 2 GB of disk for its image, and 300 MB of memory for each task (a
 
 It is made of three parts. Your service has the steps, such as opening a page and clicking. Chromium runs in a
 container of its own, `browser`, which only your service can reach. Its only way out is the third, `gate`, which opens
-public web addresses and refuses every address at home. The template's `compose.yml` has both containers; they start
+public web addresses, refuses every address at home, and holds back everything that is sent until the member said yes
+to it. The template's `compose.yml` has both containers; they start
 only when you ask for them.
 
 1. In `pyproject.toml`, ask for the kit with its browser, `"marcel-kit[browser]"`, and run `uv lock`.
@@ -388,7 +389,8 @@ only when you ask for them.
    It is for the adults of the family. `browser(for_='everyone')` is for everyone.
 3. If your service does not come from the newest template, copy the services `browser` and `gate`, the networks
    `to-browser`, `to-gate` and `way-out`, and the folder `browser/` from it. Add `to-browser` to the networks of
-   `family-kit`. In the `Dockerfile`, add `libatomic1` to the packages: the browser's library needs it.
+   `family-kit`. In the `Dockerfile`, add `libatomic1` to the packages: the browser's library needs it. Copy the volume
+   `gate-orders` too, and give it to `family-kit` and to `gate` at `/gate`, as in the template.
 4. Start it with the profile, now and at every update:
 
    ```sh
@@ -398,6 +400,14 @@ only when you ask for them.
 The gate also refuses your home's own public address, because your router answers there. It asks for that address at
 `https://checkip.amazonaws.com`, every ten minutes while pages are opened, and opens nothing until it knows it. If your
 address never changes, write it in `settings.env` as `MARCEL_KIT_HOME`, and it asks nobody.
+
+To hold something back the gate has to see it, so it opens the encrypted traffic of this browser, and checks each site's
+certificate itself. It does so with a key that it makes when it starts and never writes down, and that only this browser
+trusts. No other device in your home uses the gate. It writes down no content, no cookies, and of an address only the
+name of the site.
+
+Your service tells the gate what a member said yes to over a socket in the volume `gate-orders`. Never give that volume
+to the container `browser`: whoever has it can say yes.
 
 Docker 28 or newer is needed, for networks the server itself has no address on.
 
@@ -596,6 +606,31 @@ Only if you add the browser: follow the steps of [A browser for web pages](#a-br
 networks `to-browser`, `to-gate` and `way-out` from the template's `compose.yml`, add `to-browser` to `family-kit`'s
 networks, add `libatomic1` to the `Dockerfile`'s packages, add the three settings above to `settings.env`, and start
 with `docker compose --profile browser up -d --build`.
+
+## Moving up from kit-0.6.0
+
+This is not in a numbered version yet. It is only for a family with the browser; without it, nothing changes.
+
+What is new:
+
+- Nothing leaves the browser without a yes. The gate holds back everything a page sends, with a form or by its own
+  code, and asks through your service. See [A browser for web pages](#a-browser-for-web-pages).
+- The browser does not order: where a page shows an amount or a way to pay, sending is refused without a question.
+- `browser_send` has one more argument, `address`, and takes only what a refused click said. Every answer of a step
+  that acts or shows a page has `held`: what the page tried to send, and why it was not sent.
+- The gate has no fixed port any more: it opens one for each task. In `MARCEL_KIT_GATE` only the host counts.
+- A new setting, `MARCEL_KIT_GATE_ORDERS` (default `/gate/orders`): the socket over which the service tells the gate
+  what a member said yes to.
+- The kit names `cryptography` and `h11` as its own dependencies. Both were already installed with it.
+
+What to do, all together, or no page opens:
+
+1. In `compose.yml`, take over from the template: the volume `gate-orders`, its line `gate-orders:/gate` at `family-kit`
+   and at `gate`, and `tmpfs: [/tmp]` at `gate`.
+2. Take over `browser/Dockerfile`: its last line now ends with `--unsafe`, with which your service can tell Chromium to
+   trust the gate's key. Only your service reaches that server.
+3. In `settings.env`, set `MARCEL_KIT_GATE=http://gate` and add `MARCEL_KIT_GATE_ORDERS=/gate/orders`.
+4. Start it with `docker compose --profile browser up -d --build`.
 
 ## What is not built yet
 

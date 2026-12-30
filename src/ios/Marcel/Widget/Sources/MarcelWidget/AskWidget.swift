@@ -8,8 +8,9 @@ import SwiftUI
 /// Tapping it opens the app at the conversation (`url`). It draws what the card says, so a rename or a new avatar in
 /// the app shows on the home screen as soon as the app has written the card.
 public enum AskWidget {
-    /// What the widget opens: the app, at the conversation. The app registers the `marcel` scheme.
-    public static let url = URL(string: "marcel://conversation")!
+    /// What the widget opens: its own app, at the conversation. The app registers the scheme: `marcel`, or Marcel
+    /// Test's `marcel-test` (MAR-356), so the widget of one never opens the other.
+    public static let url = AppEdition.current.link("conversation")
 
     /// The words under the avatar. A phone not paired, or never told a name, asks Marcel.
     public static func title(_ card: WidgetCard?) -> String {

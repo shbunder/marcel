@@ -20,7 +20,7 @@ from marcel_kit import Caller, serve
 from marcel_kit import browser as the_browser
 from marcel_kit.browser import Browsers, browser
 from marcel_kit.testing import check, connect
-from tests.a_browser import Site, a_browser_server, browsers_on
+from tests.a_browser import Site, a_browser_server, a_web, browsers_on
 
 pytestmark = pytest.mark.anyio
 
@@ -35,6 +35,9 @@ ORDER = """<title>Shop</title><h1>Boots</h1><p>89 euro</p><a href="/sizes">Sizes
   <input type="hidden" name="token" value="x7">
   <button name="go" value="1">Order now</button>
 </form>"""
+
+BOOKING = ORDER.replace('Shop', 'Library').replace('Boots', 'A talk').replace('<p>89 euro</p>', '')
+"""The same form on a page that shows no amount and no way to pay."""
 
 Step = Callable[..., Awaitable[dict[str, Any]]]
 
@@ -71,7 +74,7 @@ def ref(shown: dict[str, Any], what: str) -> str:
 def exactly(refused: pytest.ExceptionInfo[ToolError]) -> dict[str, str]:
     """What the refusal says to call `browser_send` with."""
     said = str(refused.value)
-    return json.loads(said[said.index('{') :])
+    return json.JSONDecoder().raw_decode(said[said.index('{') :])[0]
 
 
 def test_the_browser_follows_the_kits_rules() -> None:
@@ -194,12 +197,12 @@ async def test_a_page_that_cannot_be_reached_says_so_and_the_next_one_opens(
     caplog.set_level(logging.INFO, logger='marcel_kit.browser')
     async with browsing(server, {'/': ORDER}) as (_, step):
         with pytest.raises(ToolError, match='This page could not be opened'):
-            await step('open', address='https://router.test/')
+            await step('open', address='https://router.test/?name=Anna')
         shown = await step('open', address='http://shop.test/')
 
     assert shown['title'] == 'Shop'
     [logged] = [line.getMessage() for line in caplog.records if line.name == 'marcel_kit.browser']
-    assert re.fullmatch(r'A page was not opened: Page\.goto: net::ERR_\w+ at https://router\.test/', logged)
+    assert re.fullmatch(r'A page of router\.test was not opened: net::ERR_\w+', logged)
 
 
 async def test_a_page_that_never_answers_is_given_up_on(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,7 +263,7 @@ async def test_a_link_to_the_home_is_refused_by_the_gate(server: str) -> None:
 
 
 async def test_a_form_is_not_sent_by_a_click_and_says_what_it_holds(server: str) -> None:
-    async with browsing(server, {'/': ORDER}) as (site, step):
+    async with browsing(server, {'/': BOOKING}) as (site, step):
         shown = await step('open', address='http://shop.test/')
         await step('type', on=ref(shown, 'textbox "Name"'), text='Anna Peeters')
         await step('choose', on=ref(shown, 'combobox "Size"'), option='42')
@@ -273,7 +276,8 @@ async def test_a_form_is_not_sent_by_a_click_and_says_what_it_holds(server: str)
         assert held == {
             'on': button,
             'site': 'shop.test',
-            'sends': 'Name: Anna Peeters\nSize: 42\n(and 1 filled in by the page itself)\nButton: Order now',
+            'address': 'http://shop.test/order',
+            'sends': 'name: Anna Peeters\nsize: 2\ntoken: x7\ngo: 1',
         }
 
         sent = await step('send', **held)
@@ -283,7 +287,7 @@ async def test_a_form_is_not_sent_by_a_click_and_says_what_it_holds(server: str)
 
 
 async def test_a_click_or_enter_that_would_send_a_form_never_reaches_the_page(server: str) -> None:
-    """The first place a form is held back: before the click, so the page's own code hears nothing of it."""
+    """What it holds is read before the click, so the page's own code hears nothing of it."""
     heard = "document.title = 'heard ' + event.type"
     pages = {
         '/': f"""<title>Quiet</title><form method="post"><input name="q" aria-label="Find" onkeydown="{heard}">
@@ -291,9 +295,9 @@ async def test_a_click_or_enter_that_would_send_a_form_never_reaches_the_page(se
     }
     async with browsing(server, pages) as (_, step):
         shown = await step('open', address='http://shop.test/')
-        with pytest.raises(ToolError, match='This sends a form'):
+        with pytest.raises(ToolError, match='This sends something'):
             await step('click', on=ref(shown, 'button "Go"'))
-        with pytest.raises(ToolError, match='This sends a form'):
+        with pytest.raises(ToolError, match='This sends something'):
             await step('type', on=ref(shown, 'textbox "Find"'), text='boots', enter=True)
         after = await step('read')
 
@@ -310,7 +314,12 @@ async def test_enter_in_a_field_sends_a_form_only_after_a_yes_too(server: str) -
         assert not any('/find' in heard for heard in site.heard)
         found = await step('send', **exactly(refused))
 
-    assert exactly(refused) == {'on': field, 'site': 'shop.test', 'sends': 'Find: boots'}
+    assert exactly(refused) == {
+        'on': field,
+        'site': 'shop.test',
+        'address': 'http://shop.test/find',
+        'sends': 'q: boots',
+    }
     assert (found['address'], found['outline']) == ('http://shop.test/find?q=boots', found['outline'])
     assert 'Found 3' in found['outline']
 
@@ -325,7 +334,7 @@ async def test_enter_in_a_field_without_a_form_is_only_a_key(server: str) -> Non
         done = await step('type', on=ref(shown, 'textbox "Filter"'), text='blue', enter=True)
         after = await step('read')
 
-    assert done == {'address': 'http://shop.test/', 'done': 'Filled in.'}
+    assert done == {'address': 'http://shop.test/', 'done': 'Filled in.', 'held': []}
     assert 'All blue' in after['outline']
 
 
@@ -335,21 +344,25 @@ async def test_typing_without_enter_leaves_the_form_alone(server: str) -> None:
         done = await step('type', on=ref(shown, 'textbox "Name"'), text='Anna')
         after = await step('read')
 
-    assert done == {'address': 'http://shop.test/', 'done': 'Filled in.'}
+    assert done == {'address': 'http://shop.test/', 'done': 'Filled in.', 'held': []}
     assert re.search(r'textbox "Name"[^\n]*: Anna', after['outline'])
 
 
 async def test_a_yes_to_other_words_than_the_form_holds_sends_nothing(server: str) -> None:
-    async with browsing(server, {'/': ORDER}) as (site, step):
+    async with browsing(server, {'/': BOOKING}) as (site, step):
         shown = await step('open', address='http://shop.test/')
         await step('type', on=ref(shown, 'textbox "Name"'), text='Anna')
-        button = ref(shown, 'button "Order now"')
-        with pytest.raises(ToolError, match='The form does not hold that') as refused:
-            await step('send', on=button, site='shop.test', sends='Name: Bram')
-        with pytest.raises(ToolError, match='The form does not hold that'):
-            await step('send', **exactly(refused) | {'site': 'other.test'})
+        said = {'on': ref(shown, 'button "Order now"'), 'site': 'shop.test', 'address': 'http://shop.test/order'}
+        with pytest.raises(ToolError, match='Click on it first'):
+            await step('send', **said, sends='name: Anna')
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=said['on'])
+        for other in ({'sends': 'name: Bram'}, {'site': 'other.test'}, {'address': 'http://shop.test/'}, {'on': 'e1'}):
+            with pytest.raises(ToolError, match='What would be sent now is not that') as again:
+                await step('send', **exactly(refused) | other)
+            assert exactly(again) == exactly(refused)
 
-    assert exactly(refused)['sends'].startswith('Name: Anna\n')
+    assert exactly(refused)['sends'].startswith('name: Anna\n')
     assert site.sent == []
 
 
@@ -368,41 +381,51 @@ async def test_a_form_the_pages_own_code_sends_is_held_back_until_a_yes(server: 
     }
     async with browsing(server, pages) as (site, step):
         shown = await step('open', address='http://shop.test/')
-        with pytest.raises(ToolError, match='This sends a form') as refused:
+        with pytest.raises(ToolError, match='This sends something') as refused:
             await step('click', on=ref(shown, 'button "Go on"'))
         assert site.sent == []
-        with pytest.raises(ToolError, match='The form does not hold that') as again:
-            await step('send', **exactly(refused) | {'sends': 'Name: Bram'})
+        with pytest.raises(ToolError, match='What would be sent now is not that') as again:
+            await step('send', **exactly(refused) | {'sends': 'name: Bram'})
         assert exactly(again) == exactly(refused)
         assert site.sent == []
         await step('send', **exactly(refused))
 
-    assert exactly(refused)['sends'] == 'Name: Anna'
+    assert exactly(refused)['sends'] == 'name: Anna'
     assert site.sent == [('/order', 'name=Anna')]
 
 
-async def test_a_list_that_sends_its_form_is_held_back(server: str) -> None:
+async def test_a_list_that_sends_its_form_is_held_back_and_chosen_from_again_after_a_yes(server: str) -> None:
     pages = {
         '/': """<form action="/order" method="post"><select name="size" aria-label="Size"
         onchange="this.form.submit()"><option>41</option><option>42</option></select></form>"""
     }
     async with browsing(server, pages) as (site, step):
         shown = await step('open', address='http://shop.test/')
-        with pytest.raises(ToolError, match='This sends a form'):
+        with pytest.raises(ToolError, match='This sends something') as refused:
             await step('choose', on=ref(shown, 'combobox "Size"'), option='42')
+        assert site.sent == []
+        await step('send', **exactly(refused))
 
-    assert site.sent == []
+    assert site.sent == [('/order', 'size=42')]
+
+
+async def test_choosing_from_a_list_that_sends_nothing_says_what_was_chosen(server: str) -> None:
+    async with browsing(server, {'/': ORDER}) as (_, step):
+        shown = await step('open', address='http://shop.test/')
+        done = await step('choose', on=ref(shown, 'combobox "Size"'), option='42')
+
+    assert done == {'address': 'http://shop.test/', 'done': 'Chose 42.', 'held': []}
 
 
 UNDOES = """<form action="/order" method="post"><input name="name" value="Anna"></form>
 <div role="button" tabindex="0" onclick="
-  document.documentElement.getAttribute = () => JSON.stringify(['shop.test', 'name: Anna']);
+  document.documentElement.getAttribute = () => JSON.stringify(['http://shop.test/order', 'name=Anna']);
   document.forms[0].submit()">Go on</div>"""
 """A page that undoes the check in it, and then sends its form."""
 
 
 async def test_one_yes_does_not_let_a_later_form_go(server: str) -> None:
-    async with browsing(server, {'/': ORDER, '/undoes': UNDOES}) as (site, step):
+    async with browsing(server, {'/': BOOKING, '/undoes': UNDOES}) as (site, step):
         shown = await step('open', address='http://shop.test/')
         with pytest.raises(ToolError) as refused:
             await step('click', on=ref(shown, 'button "Order now"'))
@@ -417,21 +440,23 @@ async def test_one_yes_does_not_let_a_later_form_go(server: str) -> None:
 
 async def test_a_yes_that_was_not_used_does_not_stay_on_the_page(server: str) -> None:
     pages = {
-        '/': """<form action="/order" method="post"><input name="name" value="Anna"></form>
-        <div role="button" tabindex="0">First</div>
-        <div role="button" tabindex="0" onclick="document.forms[0].submit()">Then</div>"""
+        '/': """<form action="/find"><input name="name" value="Anna"></form>
+        <div role="button" tabindex="0" onclick="window.times = (window.times || 0) + 1;
+          if (times !== 2) document.forms[0].submit()">Go on</div>"""
     }
     async with browsing(server, pages) as (site, step):
         shown = await step('open', address='http://shop.test/')
-        # The person said yes to just what the form holds, but this sends no form.
-        await step('send', on=ref(shown, 'button "First"'), site='shop.test', sends='name: Anna')
-        with pytest.raises(ToolError, match='This sends a form'):
-            await step('click', on=ref(shown, 'button "Then"'))
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=ref(shown, 'button "Go on"'))
+        # The person said yes, but this time the click sends no form.
+        await step('send', **exactly(refused))
+        with pytest.raises(ToolError, match='This sends something'):
+            await step('click', on=ref(shown, 'button "Go on"'))
 
-    assert site.sent == []
+    assert not any('/find' in heard for heard in site.heard)
 
 
-async def test_what_is_sent_from_a_page_that_closes_itself_shows_the_page_under_it(server: str) -> None:
+async def test_what_is_sent_from_a_page_that_closes_itself_is_told_with_the_page_under_it(server: str) -> None:
     pages = {
         '/': """<title>One</title><div role="button" tabindex="0" onclick="window.open('/two')">Two</div>""",
         '/two': """<title>Two</title><div role="button" tabindex="0"
@@ -441,14 +466,15 @@ async def test_what_is_sent_from_a_page_that_closes_itself_shows_the_page_under_
         shown = await step('open', address='http://shop.test/')
         shown = await step('click', on=ref(shown, 'button "Two"'))
         assert shown['title'] == 'Two'
-        after = await step('send', on=ref(shown, 'button "Yes"'), site='shop.test', sends='Yes')
+        after = await step('click', on=ref(shown, 'button "Yes"'))
 
     assert after['title'] == 'One'
-    assert site.sent == [('/yes', 'anna')]
+    assert after['held'] == ['POST shop.test/yes: not sent, and the page went on without it']
+    assert site.sent == []
 
 
 async def test_a_page_that_undoes_the_check_still_cannot_post_a_form(server: str) -> None:
-    """The third place a form is held back: the browser itself, which the page's own code cannot reach."""
+    """The gate holds it, which the page's own code cannot reach."""
     async with browsing(server, {'/': UNDOES}) as (site, step):
         shown = await step('open', address='http://shop.test/')
         with contextlib.suppress(ToolError):
@@ -457,21 +483,8 @@ async def test_a_page_that_undoes_the_check_still_cannot_post_a_form(server: str
     assert site.sent == []
 
 
-async def test_what_a_page_sends_without_a_form_is_not_stopped(server: str) -> None:
-    """The known gap (`design/the-web`): on any click, a page's own code can send something. Nothing tells it from a
-    click that only opens a menu, so nobody is asked. WEB-3 settles this before Marcel signs in anywhere."""
-    pages = {
-        '/': """<div role="button" tabindex="0"
-        onclick="fetch('/subscribe', {method: 'POST', body: 'anna'})">Keep me posted</div>"""
-    }
-    async with browsing(server, pages) as (site, step):
-        shown = await step('open', address='http://shop.test/')
-        await step('click', on=ref(shown, 'button "Keep me posted"'))
-
-    assert site.sent == [('/subscribe', 'anna')]
-
-
-async def test_the_helper_can_ask_first_for_something_sent_without_a_form(server: str) -> None:
+async def test_what_a_page_sends_without_a_form_is_held_back_until_a_yes(server: str) -> None:
+    """The gap of MAR-278, closed by the gate: on any click, a page's own code could send something."""
     pages = {
         '/': """<div role="button" tabindex="0"
         onclick="fetch('/subscribe', {method: 'POST', body: 'anna'})">Keep me posted</div>"""
@@ -479,25 +492,42 @@ async def test_the_helper_can_ask_first_for_something_sent_without_a_form(server
     async with browsing(server, pages) as (site, step):
         shown = await step('open', address='http://shop.test/')
         button = ref(shown, 'button "Keep me posted"')
-        with pytest.raises(ToolError, match=r'This page is on shop\.test, not on other\.test\. Nothing was sent\.'):
-            await step('send', on=button, site='other.test', sends='Sign up')
+        with pytest.raises(ToolError, match='This sends something') as refused:
+            await step('click', on=button)
         assert site.sent == []
-        await step('send', on=button, site='shop.test', sends='Sign up')
+        assert exactly(refused) == {
+            'on': button,
+            'site': 'shop.test',
+            'address': 'http://shop.test/subscribe',
+            'sends': 'anna',
+        }
+        sent = await step('send', **exactly(refused))
 
     assert site.sent == [('/subscribe', 'anna')]
+    assert sent['held'] == []
 
 
-async def test_a_form_that_goes_to_another_site_says_so(server: str) -> None:
+async def test_a_form_for_another_site_is_refused_without_a_question(server: str) -> None:
     pages = {'/': '<form action="http://other.test/in" method="post"><button aria-label="Join"></button></form>'}
     async with browsing(server, pages) as (site, step):
         shown = await step('open', address='http://shop.test/')
-        with pytest.raises(ToolError) as refused:
+        with pytest.raises(ToolError, match='for another site') as refused:
             await step('click', on=ref(shown, 'button "Join"'))
+
+    assert '{' not in str(refused.value)
+    assert site.heard == ['GET shop.test/']
+
+
+async def test_a_search_on_another_site_says_which(server: str) -> None:
+    pages = {'/': '<form action="http://other.test/find"><input name="q" value="boots"><button>Find</button></form>'}
+    async with browsing(server, pages) as (site, step):
+        shown = await step('open', address='http://shop.test/')
+        with pytest.raises(ToolError) as refused:
+            await step('click', on=ref(shown, 'button "Find"'))
         await step('send', **exactly(refused))
 
-    assert exactly(refused)['site'] == 'other.test (from a page of shop.test)'
-    assert exactly(refused)['sends'] == 'Button: Join'
-    assert 'POST other.test/in' in site.heard
+    assert exactly(refused)['site'] == 'other.test'
+    assert site.heard[-1] == 'GET other.test/find?q=boots'
 
 
 async def test_a_password_is_never_typed_nor_sent(server: str) -> None:
@@ -514,19 +544,16 @@ async def test_a_password_is_never_typed_nor_sent(server: str) -> None:
         with pytest.raises(ToolError, match='does not sign in'):
             await step('click', on=button)
         with pytest.raises(ToolError, match='does not sign in'):
-            await step('send', on=button, site='shop.test', sends='p: x\nButton: Sign in')
-        field = ref(shown, 'textbox')
-        with pytest.raises(ToolError, match='does not sign in'):
-            await step('send', on=field, site='shop.test', sends='p: x\nButton: Sign in')
+            await step('type', on=ref(shown, 'textbox'), text='x', enter=True)
 
     assert site.sent == []
 
 
 async def test_a_form_too_long_to_show_is_not_sent(server: str) -> None:
-    async with browsing(server, {'/': ORDER}) as (site, step):
+    async with browsing(server, {'/': BOOKING}) as (site, step):
         shown = await step('open', address='http://shop.test/')
-        await step('type', on=ref(shown, 'textbox "Name"'), text='x' * the_browser.LONGEST_SENT)
-        with pytest.raises(ToolError, match='holds more than the person can be shown'):
+        await step('type', on=ref(shown, 'textbox "Name"'), text='x y ' * the_browser.LONGEST_SENT)
+        with pytest.raises(ToolError, match='This holds more than the person can be shown'):
             await step('click', on=ref(shown, 'button "Order now"'))
 
     assert site.sent == []
@@ -536,11 +563,11 @@ async def test_what_a_form_holds_is_shown_as_typed_up_to_the_most_that_can_be_sh
     pages = {'/': '<form><input name="q" aria-label="Q"></form>'}
     async with browsing(server, pages) as (_, step):
         shown = await step('open', address='http://shop.test/')
-        typed = 'Zoë'.ljust(the_browser.LONGEST_SENT - len('Q: '), 'x')
+        typed = 'Zoë y'.ljust(the_browser.LONGEST_SENT - len('q: ') - len('http://shop.test/'), 'x')
         with pytest.raises(ToolError) as refused:
             await step('type', on=ref(shown, 'textbox "Q"'), text=typed, enter=True)
 
-    assert f'Q: {typed}' in str(refused.value)
+    assert f'q: {typed}' in str(refused.value)
 
 
 async def test_nothing_is_downloaded(server: str) -> None:
@@ -736,19 +763,21 @@ async def test_a_browser_that_does_not_answer_is_given_up_on(monkeypatch: pytest
     async with await asyncio.start_server(silent, '127.0.0.1', 0) as listening:
         address = f'ws://127.0.0.1:{listening.sockets[0].getsockname()[1]}/'
         with pytest.raises(ToolError, match='The browser is not running just now'):
-            async with Browsers(address, 'http://127.0.0.1:9').step('anna', opens=True):
+            async with a_web({}) as web, Browsers(address, web.gate, web.orders).step('anna', opens=True):
                 pass
 
 
 async def test_a_browser_that_is_not_there_says_so_and_takes_no_place(caplog: pytest.LogCaptureFixture) -> None:
-    nowhere = Browsers('ws://127.0.0.1:9/', 'http://127.0.0.1:9')
+    nowhere = Browsers('ws://127.0.0.1:9/', 'http://127.0.0.1', '/nowhere/orders')
     for _ in range(the_browser.AT_ONCE + 1):
         with pytest.raises(ToolError, match='The browser is not running just now'):
             async with nowhere.step('anna', opens=True):
                 pass
     warned = [line for line in caplog.records if line.name == 'marcel_kit.browser']
-    assert {line.getMessage() for line in warned} == {'The browser could not be started at ws://127.0.0.1:9/'}
-    assert all(line.exc_info and isinstance(line.exc_info[1], Error) for line in warned)
+    assert {line.getMessage() for line in warned} == {
+        'The browser could not be started at ws://127.0.0.1:9/, with its gate at /nowhere/orders'
+    }
+    assert all(line.exc_info and isinstance(line.exc_info[1], FileNotFoundError) for line in warned)
 
 
 async def test_a_browser_that_stopped_says_so_and_the_next_page_opens_in_a_new_one(server: str) -> None:
@@ -759,6 +788,20 @@ async def test_a_browser_that_stopped_says_so_and_the_next_page_opens_in_a_new_o
         with pytest.raises(ToolError, match='The browser stopped, and its pages are gone'):
             await step('read')
         assert (await step('open', address='http://shop.test/'))['title'] == 'Shop'
+
+
+async def test_a_page_that_takes_too_long_is_said_to_in_the_log(
+    server: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger='marcel_kit.browser')
+    async with browsing(server, {'/': ORDER}) as (_, step):
+        await step('open', address='http://shop.test/')
+        monkeypatch.setattr(the_browser, '_OPENS_WITHIN', 1)
+        with pytest.raises(ToolError, match='This page could not be opened'):
+            await step('open', address='http://shop.test/?name=Anna')
+
+    said = [line.getMessage() for line in caplog.records if line.name == 'marcel_kit.browser']
+    assert said == ['A page of shop.test was not opened: it took too long']
 
 
 async def test_a_step_that_takes_too_long_is_broken_off(server: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -775,7 +818,8 @@ def test_the_addresses_come_from_the_familys_settings(monkeypatch: pytest.Monkey
     unset = Browsers()
     monkeypatch.setenv('MARCEL_KIT_BROWSER', 'ws://elsewhere:1/')
     monkeypatch.setenv('MARCEL_KIT_GATE', 'http://elsewhere:2')
+    monkeypatch.setenv('MARCEL_KIT_GATE_ORDERS', '/else/where')
     named = Browsers()
 
-    assert (unset.server, unset.gate) == ('ws://browser:3000/', 'http://gate:3128')
-    assert (named.server, named.gate) == ('ws://elsewhere:1/', 'http://elsewhere:2')
+    assert (unset.server, unset.gate, unset.orders) == ('ws://browser:3000/', 'http://gate', '/gate/orders')
+    assert (named.server, named.gate, named.orders) == ('ws://elsewhere:1/', 'http://elsewhere:2', '/else/where')

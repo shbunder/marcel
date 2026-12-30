@@ -24,6 +24,8 @@ services:
     volumes:
       # Each member's sign-ins, encrypted with the family's key. Back this up.
       - family-kit-data:/data
+      # Where the service tells the browser's gate what someone said yes to. Empty without a browser.
+      - gate-orders:/gate
     networks:
       - marcel
       - to-browser
@@ -53,7 +55,8 @@ services:
       - to-browser
       - to-gate
 
-  # The browser's only way out. It opens public web addresses, and refuses every one at home.
+  # The browser's only way out. It opens public web addresses, and refuses every one at home. It also opens the
+  # encrypted traffic, and holds back everything that is sent until someone said yes to it. It writes none of it down.
   gate:
     profiles: ["browser"]
     build: .
@@ -62,6 +65,11 @@ services:
     # Not .env.local: the gate needs no secret, so it gets none.
     env_file: settings.env
     read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      # Never give this one to the browser: whoever has it can say yes.
+      - gate-orders:/gate
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks:
@@ -87,3 +95,9 @@ networks:
 volumes:
   family-kit-data:
     name: family-kit-data
+  # In memory only, and for the service's own user.
+  gate-orders:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=1000,gid=1000,mode=0700"
