@@ -64,6 +64,18 @@ class Phone:
                 raise AssertionError(f'no change above {after} was told in {WAIT_SECONDS} seconds: {self.events}')
             self._read(timeout=remaining)
 
+    def hear_comments(self, count: int) -> None:
+        """Reads what the phone is sent until `count` more comments came. Fails at once if an event comes instead, or if
+        the connection ends."""
+        enough = self.kept_alive + count
+        events = len(self.events)
+        deadline = time.monotonic() + WAIT_SECONDS
+        while self.kept_alive < enough:
+            if (remaining := deadline - time.monotonic()) <= 0:
+                raise AssertionError(f'{self.kept_alive} of {enough} comments came in {WAIT_SECONDS} seconds')
+            self._read(timeout=remaining)
+            assert len(self.events) == events, f'told of something while it should be quiet: {self.events}'
+
     def _read(self, *, timeout: float) -> None:
         try:
             line = self._lines.get(timeout=timeout)
@@ -77,6 +89,8 @@ class Phone:
             self.events.append({'event': self._name, **json.loads(line.removeprefix('data: '))})
         elif line.startswith(':'):
             self.kept_alive += 1
+        else:
+            assert not line, f'sent a line that is no event and no comment: {line!r}'
 
 
 @contextmanager
@@ -97,14 +111,6 @@ def open_phone(marcel: AppDriver, headers: dict[str, str]) -> Generator[Phone]:
 
         threading.Thread(target=read, daemon=True).start()
         yield phone
-
-
-def _silence(phone: Phone, seconds: float) -> None:
-    """Reads what the phone is sent for `seconds`. Fails if the connection ends in that time."""
-    deadline = time.monotonic() + seconds
-    while (remaining := deadline - time.monotonic()) > 0:
-        phone._read(timeout=remaining)
-    assert not phone.ended.is_set(), 'the connection ended; it should have stayed open'
 
 
 @pytest.fixture
@@ -158,15 +164,21 @@ def test_asking_after_the_number_told_gives_the_newest_number_the_server_has(mar
 
 
 def test_another_members_phone_hears_nothing(marcel: AppDriver) -> None:
-    with open_phone(marcel, BEN) as ben:
+    live = marcel.server.state.live
+    # No comment goes down a connection until Ann's change was told, however long her message takes (MAR-386).
+    live._keep_alive = float('inf')
+    with open_phone(marcel, ANN) as ann, open_phone(marcel, BEN) as ben:
+        assert ann.next_change()['number'] == 0
         assert ben.next_change()['number'] == 0
 
         marcel.say_with(ANN_TOKEN, 'A secret for Ann only')
+        ann.next_change(after=0)
 
-        _silence(ben, 2.5)
-        assert [change['number'] for change in ben.changes()] == [0]
-        # Nor a comment: it was not quiet for long enough.
-        assert ben.kept_alive == 0
+        # From now on every look that finds nothing for Ben sends him a comment. The look behind the first may have
+        # begun before Ann's change; the one behind the second did not, so by then he would have been told of it.
+        live._keep_alive = 0
+        ben.hear_comments(2)
+        assert ben.events == [{'event': 'changed', 'number': 0}]
 
 
 def test_a_phone_whose_token_was_taken_back_is_cut_off(marcel: AppDriver) -> None:
@@ -324,34 +336,42 @@ def _wait_until_answering(address: str, server: subprocess.Popen[bytes]) -> None
 
 
 def test_a_quiet_connection_is_kept_alive_with_a_comment(marcel: AppDriver) -> None:
-    # The server sends a comment down a connection with nothing to tell for this long (15 seconds in the server). The
-    # server looks once a second, so over three seconds of silence a comment comes at least twice.
+    # The server sends a comment down a connection with nothing to tell for this long (15 seconds in the server).
     marcel.server.state.live._keep_alive = 0.5
     with open_phone(marcel, ANN) as phone:
         phone.next_change()
 
-        _silence(phone, 3.5)
+        phone.hear_comments(2)
 
-        assert phone.kept_alive >= 2, phone.events
+        assert phone.events == [{'event': 'changed', 'number': 0}]
 
 
-def test_the_comment_goes_down_a_connection_that_was_quiet_for_exactly_that_long(marcel: AppDriver) -> None:
-    live = Live(marcel.conversations, marcel.family, tick=0, keep_alive=15)
+def test_a_comment_comes_once_the_connection_was_quiet_for_exactly_that_long_and_not_before(marcel: AppDriver) -> None:
     clock = SimpleNamespace(now=100.0)
+
+    def look(_: str) -> None:
+        """The change log, empty. Each look at it takes a second of the test's clock, and no other time passes."""
+        clock.now += 1
+        assert clock.now < 200, 'no comment came, however long the connection was quiet'
+
+    conversations = SimpleNamespace(changes=SimpleNamespace(latest=look))
+    live = Live(conversations, marcel.family, tick=0, keep_alive=15)  # type: ignore[arg-type]
 
     async def heard() -> list[str]:
         # Only this loop's clock is the test's: the server's loop and the guard keep their own (MAR-301).
         asyncio.get_running_loop().time = lambda: clock.now
-        told = live.stream(FAMILY[0], ANN_TOKEN)
-        first = await anext(told)
-        clock.now += 15
-        second = await anext(told)
-        live.close()
-        return [first, second, *[more async for more in told]]
+        told: list[str] = []
+        async for piece in live.stream(FAMILY[0], ANN_TOKEN):
+            told.append(f'{clock.now:g} {piece}')
+            if len(told) == 3:
+                live.close()
+        return told
 
+    # The second comment comes as long after the first as the first after the number.
     assert _on_a_loop_of_its_own(heard) == [
-        'event: changed\ndata: {"number": 0}\n\n',
-        ': keep-alive\n\n',
+        '101 event: changed\ndata: {"number": 0}\n\n',
+        '116 : keep-alive\n\n',
+        '131 : keep-alive\n\n',
     ]
 
 
