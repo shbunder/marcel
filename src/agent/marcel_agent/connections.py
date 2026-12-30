@@ -466,12 +466,14 @@ class SignedProof(_Caller):
 @dataclass(frozen=True)
 class ForHelper:
     """How a group is used whose tools are small steps, for a helper with a goal (MAR-278): the one tool Marcel sees
-    in their place and its description, what the helper is told of the steps, and the step that ends a task."""
+    in their place and its description, what the helper is told of the steps, and the step that ends a task. `starts`:
+    the step that begins a task at a site Marcel names, signed in there, if the group has one (MAR-359)."""
 
     tool: str
     description: str
     how: str
     ends: str
+    starts: str | None = None
 
 
 @dataclass(frozen=True)
@@ -540,9 +542,10 @@ def _for_helper(said: object) -> ForHelper | None:
     if not isinstance(said, dict):
         return None
     parts = [part for key in ('tool', 'description', 'how', 'ends') if (part := _text(said.get(key))) is not None]
-    if len(parts) != len(dataclasses.fields(ForHelper)) or not _GROUP_ID.fullmatch(parts[0]):
+    if len(parts) != len(dataclasses.fields(ForHelper)) - 1 or not _GROUP_ID.fullmatch(parts[0]):
         return None
-    return ForHelper(*parts)
+    starts = said.get('starts')
+    return ForHelper(*parts, starts=starts if isinstance(starts, str) and _GROUP_ID.fullmatch(starts) else None)
 
 
 def _starts_loaded(tool: mcp_types.Tool) -> bool:
@@ -813,7 +816,7 @@ class KitService:
         copy = self._latest()
         # The group was read from a copy, so there is one; the [] is for the type (MAR-278).
         tools = copy.tools_of(group.id) if copy else []  # pragma: no mutate
-        steps = [tool for tool in tools if tool.name != group.helper.ends]
+        steps = [tool for tool in tools if tool.name not in (group.helper.ends, group.helper.starts)]
         return self._steps(group.id, steps, self._proof(member.member_id, member.role))
 
     async def end_task(self, group: 'HelpersGroup', member: MemberDeps) -> None:
@@ -826,6 +829,24 @@ class KitService:
                 await reader.direct_call_tool(group.helper.ends, {})  # pragma: no mutate
         except Exception as error:
             _log.warning('A task could not be ended at %s', address, exc_info=error)
+
+    async def start_task(self, group: 'HelpersGroup', member: MemberDeps, site: str) -> str | None:
+        """Begin the member's task at a site they keep a sign-in for: the service signs in there, by code, before the
+        helper starts (MAR-359). None when it did; else what the AI is told, in the service's fixed words."""
+        starts = group.helper.starts
+        if starts is None:
+            return _NO_SITES
+        address = f'{self.url}/{group.id}'
+        reader = self._reader(address, self._proof(member.member_id, member.role))
+        try:
+            async with asyncio.timeout(START_WITHIN), reader:
+                result = await reader.direct_call_tool(starts, {'site': site, 'alone': member.unattended})
+        except Exception as error:
+            # The service's own sentence, such as that the password did not work, comes as the error's text.
+            said = str(error).strip()
+            _log.info('A task at a site was not started at %s', address)
+            return said or _NOT_STARTED
+        return None if result is not None else _NOT_STARTED
 
     async def loaded(self, capability: object, ctx: RunContext[MemberDeps]) -> str | None:
         """Called when the AI loaded a capability. What to tell it instead of the library's words, if anything."""
@@ -852,7 +873,14 @@ class KitService:
     # The app's connection screens, relayed. Plain web requests, never tools: the model sees none of it.
 
     async def screens(
-        self, path: str, *, member: str, role: str, body: bytes | None = None, language: Language = ENGLISH
+        self,
+        path: str,
+        *,
+        member: str,
+        role: str,
+        body: bytes | None = None,
+        language: Language = ENGLISH,
+        wait: float = 0.0,
     ) -> 'Relayed':
         """Ask the service's connection screens at `path` (under /connections) for this member: GET
         without a body, POST with one. The body and the answer are passed on unchanged, and so is
@@ -863,7 +891,7 @@ class KitService:
         # Header names are the same in any case (RFC 9110), so a planted change of case changes nothing.
         headers = {**_JSON, 'Accept-Language': language}  # pragma: no mutate
         async with httpx2.AsyncClient(
-            auth=self._proof(member, role), transport=self._transport, timeout=SCREENS_WAIT
+            auth=self._proof(member, role), transport=self._transport, timeout=wait or SCREENS_WAIT
         ) as client:
             try:
                 answer = await client.request(method, f'{self.origin}{path}', content=body, headers=headers)
@@ -914,12 +942,19 @@ class HelpersGroup:
     async def end(self, member: MemberDeps) -> None:
         await self.service.end_task(self, member)
 
+    async def start(self, member: MemberDeps, site: str) -> str | None:
+        return await self.service.start_task(self, member, site)
+
     async def not_answering(self, ctx: RunContext[MemberDeps]) -> str | None:
         """What to tell the AI when the service does not answer; None when it does. Its tools are read again if they
         changed."""
         return await self.service.loaded(f'{self.service.service}/{self.id}', ctx)
 
 
+START_WITHIN = 120.0
+"""Seconds a sign-in at a kept site may take before the helper starts: it opens pages and waits for the site."""
+_NO_SITES = 'This browser keeps no sign-ins, so it cannot be signed in at a site. Leave out the site.'
+_NOT_STARTED = 'The sign-in at that site could not be started. Try again later, or leave out the site.'
 SCREENS_WAIT = 20.0
 """Seconds the service is given to answer a connection screen. A sign-in may ask an outside service first."""
 SCREENS_NOT_ANSWERING = Said(
@@ -948,8 +983,24 @@ def _kit_cannot_read(answer: httpx2.Response) -> bool:
     return isinstance(said, dict) and isinstance(said.get('error'), str)
 
 
+SITES_WAIT = 120.0
+"""Seconds a screen of the kept sites may take (MAR-359): adding a site opens its pages and signs in there."""
+_SET_UP = re.compile(r'[0-9a-f]{32}')
+_SITE = re.compile(r'[0-9a-f]{12}')
+SET_UP_STEPS = frozenset({'sign-in', 'name', 'code', 'done', 'cancel'})
+SITE_STEPS = frozenset({'password', 'code', 'forget'})
+
+
+def a_sites_path(*, set_up: str | None = None, site: str | None = None, step: str = '') -> bool:
+    """Whether the kit could have given this set-up or site its id, and has this step: nothing else is sent on."""
+    if set_up is not None:
+        return _SET_UP.fullmatch(set_up) is not None and step in SET_UP_STEPS
+    return site is not None and _SITE.fullmatch(site) is not None and step in SITE_STEPS
+
+
 NO_SUCH_CONNECTION = Said('There is no connection with that name.', 'Er is geen verbinding met die naam.')
 NO_SUCH_ENTRY = Said('There is no list or entry with that name.', 'Er is geen lijst of item met die naam.')
+NO_SUCH_SITE = Said('There is no such site, or it was closed.', 'Die site bestaat niet, of ze werd gesloten.')
 
 
 @dataclass(frozen=True)

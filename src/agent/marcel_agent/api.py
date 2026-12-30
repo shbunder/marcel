@@ -28,10 +28,13 @@ from marcel_agent.backup_watch import BackupWatch, watching
 from marcel_agent.connections import (
     NO_SUCH_CONNECTION,
     NO_SUCH_ENTRY,
+    NO_SUCH_SITE,
+    SITES_WAIT,
     KitService,
     Relayed,
     a_connection_id,
     a_list_and_entry,
+    a_sites_path,
     asked_card,
     says_not_known,
 )
@@ -340,6 +343,18 @@ class _Relay:
         path = f'/connections/{connection}/{action}'
         return _sent(await self.service.screens(path, member=member.id, role=member.role, body=body, language=language))
 
+    async def sites(self, path: str, request: Request, credentials: _Credentials, *, fits: bool = True) -> Response:
+        """Send one of the kept sites' screens on, as it is, for the member asking."""
+        member = _member_for(self.family, credentials)
+        language = _language(request)
+        if self.service is None or not fits:
+            return JSONResponse({'error': NO_SUCH_SITE.in_(language)}, status_code=404)
+        body = await request.body() if request.method == 'POST' else None
+        said = await self.service.screens(
+            path, member=member.id, role=member.role, body=body, language=language, wait=SITES_WAIT
+        )
+        return _sent(said)
+
 
 def _sent(relayed: Relayed) -> Response:
     return Response(relayed.content, status_code=relayed.status, media_type='application/json')
@@ -387,7 +402,30 @@ def _connection_screens(family: FamilyFile, service: KitService | None) -> APIRo
         action, fits = f'lists/{listed}/entries/{entry}/remove', a_list_and_entry(listed, entry)
         return await relay.change(connection, action, request, credentials, names_fit=fits)
 
+    _site_screens(door, relay)
     return door
+
+
+def _site_screens(door: APIRouter, relay: '_Relay') -> None:
+    """The app's screens of the sites a member keeps a password for (MAR-359), passed on unread: the password goes
+    from the app to the family's connection service, and reaches neither the model, the conversation nor a log."""
+
+    @door.get('/sites')
+    async def sites(request: Request, credentials: _Credentials) -> Response:
+        return await relay.sites('/sites', request, credentials)
+
+    @door.post('/sites/look')
+    async def look(request: Request, credentials: _Credentials) -> Response:
+        return await relay.sites('/sites/look', request, credentials)
+
+    @door.post('/sites/set-ups/{set_up}/{step}')
+    async def set_up(set_up: str, step: str, request: Request, credentials: _Credentials) -> Response:
+        fits = a_sites_path(set_up=set_up, step=step)
+        return await relay.sites(f'/sites/set-ups/{set_up}/{step}', request, credentials, fits=fits)
+
+    @door.post('/sites/{site}/{step}')
+    async def site(site: str, step: str, request: Request, credentials: _Credentials) -> Response:
+        return await relay.sites(f'/sites/{site}/{step}', request, credentials, fits=a_sites_path(site=site, step=step))
 
 
 def _stopped_or_took_too_long(

@@ -181,15 +181,22 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
         async def work_on(ctx: RunContext[MemberDeps], goal: str) -> str:
             return await self._start(ctx, group, goal)
 
+        async def work_at(ctx: RunContext[MemberDeps], goal: str, site: str | None = None) -> str:
+            return await self._start(ctx, group, goal, site=site or None)
+
         return Tool(
-            work_on,
+            work_at if group.helper.starts else work_on,
             name=group.helper.tool,
             description=group.helper.description,
             sequential=True,
             annotations=ToolAnnotations(open_world=True),
         )
 
-    async def _start(self, ctx: RunContext[MemberDeps], group: HelpersGroup, goal: str) -> str:
+    async def _start(
+        self, ctx: RunContext[MemberDeps], group: HelpersGroup, goal: str, *, site: str | None = None
+    ) -> str:
+        """`site`: a site the member keeps a sign-in for, which the service signs in at, by code, before the helper
+        starts. The helper itself cannot ask for one later, so no page can talk it into one (MAR-359)."""
         member = ctx.deps.member_id
         if (earlier := self._tasks.get(member)) is not None and not earlier.expired:
             raise ToolFailed(_ONE_AT_A_TIME)
@@ -203,6 +210,8 @@ class HelpWithTasks(AbstractCapability[MemberDeps]):
                 await asyncio.wait(self._closing)
             # A restart, of Marcel only, can have left the last task's open: nothing of it is for this one.
             await group.end(ctx.deps)
+            if site is not None and (refused := await group.start(ctx.deps, site)) is not None:
+                raise ToolFailed(refused)
             return await self._work(ctx, task, prompt=goal)
         finally:
             await self._close_unless_waiting(ctx.deps, task)
