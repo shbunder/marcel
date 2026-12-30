@@ -8,7 +8,7 @@ KIT := src/kit
 
 .PHONY: help install fmt check check-agent check-kit check-all land prove promote image mutation run audit \
 	deploy-dev deploy-prod rollback \
-	test-marcel-start test-marcel-update test-marcel-stop
+	test-marcel-start test-marcel-update test-marcel-stop marcel-test-app
 
 help:
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | sort
@@ -69,6 +69,9 @@ test-marcel-update:  ## Build the code of this folder and start the test Marcel 
 
 test-marcel-stop:  ## Stop the test Marcel; its folders stay
 	cd $(AGENT) && uv run python -m factory.marcel_test stop
+
+marcel-test-app:  ## Build the newest next and put the app Marcel Test on your iPhone, beside the family's Marcel
+	@python3 src/ios/scripts/iphone.py
 
 run:  ## Start marcel-agent on this machine
 	$(MAKE) -C $(AGENT) run

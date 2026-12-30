@@ -14,13 +14,15 @@ draws (`metadata.card`, questions.py): the connection's words with each value th
 
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta, tzinfo
+from functools import cached_property
 from typing import Any, ClassVar
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunFinishedCancelledOutcome
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import NativeToolReturnPart, ToolCallPart
-from pydantic_ai.tools import DeferredToolApprovalResult, ToolApproved
+from pydantic_ai.tools import DeferredToolApprovalResult, DeferredToolResults, ToolApproved, ToolDenied
 from pydantic_ai.ui import UIEventStream
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from pydantic_ai.ui.ag_ui._event_stream import AGUIEventStream
@@ -69,6 +71,16 @@ MAY_HAVE_BEEN_DONE = Said(
     'What you said yes to may have been done, and it will not be done again.',
     'Waar je ja op zei, kan gedaan zijn, en het wordt niet nog eens gedaan.',
 )
+
+
+MEMBER_SAID_NO = 'The member said no to this, so it was not done: nothing was sent or changed.'
+"""What the model is told after the member's no (MAR-366), in place of the library's "The tool call was denied.",
+which the model read as the service refusing, and then invented a setting to blame."""
+
+
+def _told_the_model(approval: DeferredToolApprovalResult | bool) -> DeferredToolApprovalResult | bool:
+    """The member's no in words that say it was theirs; a yes as it is."""
+    return replace(approval, message=MEMBER_SAID_NO) if isinstance(approval, ToolDenied) else approval
 
 
 def _answers(run: object) -> list[tuple[str, DeferredToolApprovalResult]]:
@@ -224,6 +236,15 @@ class PlainAdapter(AGUIAdapter):
     def where(cls, zone: tzinfo, language: Language = ENGLISH) -> type['PlainAdapter']:
         """The adapter for a family that lives in this time zone, for a member who reads this language."""
         return type(cls.__name__, (cls,), {'zone': zone, 'language': language})
+
+    @cached_property
+    def deferred_tool_results(self) -> DeferredToolResults | None:
+        """The member's answers, each no told to the model as the member's own (MAR-366)."""
+        results = super().deferred_tool_results
+        if results is None:
+            return None
+        approvals = {call: _told_the_model(approval) for call, approval in results.approvals.items()}
+        return replace(results, approvals=approvals)
 
     def build_event_stream(self) -> UIEventStream:
         built = super().build_event_stream()
