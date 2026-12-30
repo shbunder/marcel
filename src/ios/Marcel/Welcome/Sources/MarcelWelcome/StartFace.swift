@@ -114,6 +114,8 @@ struct StartFace: View {
             }
         }
         .aspectRatio(1 / share, contentMode: .fit)
+        // Its own height, also when the page is stretched to the screen's.
+        .fixedSize(horizontal: false, vertical: true)
         // Much higher than the page: it fills the room behind the clock, and shows when the page is pulled down.
         .background(alignment: .bottom) {
             UnevenRoundedRectangle(bottomLeadingRadius: 44, bottomTrailingRadius: 44, style: .continuous)

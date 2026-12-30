@@ -76,10 +76,11 @@ final class WelcomeLargeTextTests: XCTestCase {
     }
 
     /// The screen as the member sees it, and its scroll view.
-    private func live(_ screen: Screen, _ size: DynamicTypeSize, keyboard: Bool) throws -> UIScrollView {
+    private func live(_ screen: Screen, _ size: DynamicTypeSize, keyboard: Bool,
+                      on phone: CGSize = WelcomeLargeTextTests.smallest) throws -> UIScrollView {
         let host = UIHostingController(rootView: WelcomeView(flow: screen.flow()).dynamicTypeSize(size))
         host.additionalSafeAreaInsets.bottom = keyboard ? Self.keyboard : 0
-        let window = window(Self.smallest, host)
+        let window = window(phone, host)
         func find(_ view: UIView) -> UIScrollView? {
             (view as? UIScrollView) ?? view.subviews.lazy.compactMap(find).first
         }
@@ -134,6 +135,27 @@ final class WelcomeLargeTextTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// On a tall phone the first choices sit at the bottom, under a thumb, and nothing needs scrolling (MAR-371).
+    func testOnATallPhoneTheChoicesSitAtTheBottom() throws {
+        let tall = CGSize(width: 402, height: 874)
+        let scroll = try live(screens[0], .large, keyboard: false, on: tall)
+        let room = scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom
+        XCTAssertEqual(scroll.contentSize.height, room, accuracy: 1, "the page fills the screen, no more")
+
+        VoiceOverTree.switchOn()
+        let host = UIHostingController(rootView: WelcomeView(flow: WelcomeFlow { _ in }).environment(\.welcomeStill, true)
+            .dynamicTypeSize(.large))
+        host.safeAreaRegions = []
+        let elements = VoiceOverTree.elements(in: window(CGSize(width: tall.width, height: room), host))
+        func frame(_ label: String) throws -> CGRect {
+            try XCTUnwrap(elements.first { $0.label == label }, label).object.accessibilityFrame
+        }
+        // Its words are in the middle of a button of 44 points, 20 above the bottom.
+        XCTAssertEqual(try frame("Type the link").midY, room - 20 - 22, accuracy: 1)
+        // The title stays right under the gold, which keeps its height.
+        XCTAssertEqual(try frame("Welcome to Marcel").minY, tall.width * 0.9 + 28, accuracy: 2)
     }
 
     /// Reaching them is not enough: each button does what it says at every size.

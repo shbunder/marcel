@@ -17,6 +17,8 @@ public struct WelcomeView: View {
     @State private var face = StartEyes()
     /// The gold's place in the window, to know where a finger is from the eyes.
     @State private var gold = CGRect.zero
+    /// How high the screen is without its edges, so that the first choices can sit at its bottom.
+    @State private var room: CGFloat = 0
     private let note: String?
 
     /// After disconnecting from a home server that could not be reached (MAR-261).
@@ -58,7 +60,9 @@ public struct WelcomeView: View {
                     .padding(.top, 28)
                     .padding(.bottom, 20)
             }
+            .frame(minHeight: fillsTheScreen ? room : nil, alignment: .top)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .gesture(FingerWatcher(moved: follow))
         .animation(moves ? .smooth(duration: 0.35) : nil, value: flow.step)
         .onChange(of: flow.step) { _, step in face.looksDown = step != .choose }
@@ -69,6 +73,10 @@ public struct WelcomeView: View {
         // Plain, like the conversation: the logo is the only ornament.
         .background(Neutral.background(scheme).color.ignoresSafeArea())
     }
+
+    /// The first choices sit at the bottom, under a thumb. The camera and the link field stay under their words, clear of
+    /// the keyboard, and with large text the page is about as long as the screen anyway.
+    private var fillsTheScreen: Bool { flow.step == .choose && !textSize.isAccessibilitySize }
 
     private var moves: Bool { StartEyes.movesByItself(reduceMotion: reduceMotion, still: still) }
 
@@ -93,6 +101,7 @@ public struct WelcomeView: View {
             }
             step
                 .padding(.top, PixelMetrics.steps(5))
+                .frame(maxHeight: fillsTheScreen ? .infinity : nil, alignment: .bottom)
             if let problem = flow.problem {
                 Text(problem)
                     .font(.subheadline)
@@ -270,8 +279,8 @@ struct WelcomeField: View {
 
 /// "Paste": the system's paste button, so iOS asks nothing before it hands over what is copied (an app reading the
 /// clipboard itself gets the "Allow Paste" question first). Its words and icon are the system's; it gets the shape
-/// of the screen's other buttons and a grey its white words read well on, so that "Scan the code" is the one that pops. Still, for the pictures, a stand-in of the same size and look: `ImageRenderer`
-/// does not draw the system's button. The real one is in the simulator screenshots the owner approved (MAR-209).
+/// of the screen's other buttons and a grey its white words read well on, so that "Scan the code" is the one that pops.
+/// Still, for the pictures, a stand-in of the same size and look: `ImageRenderer` does not draw the system's button. The real one is in the simulator screenshots the owner approved (MAR-209).
 struct WelcomePasteButton: View {
     var still: Bool
     var enabled: Bool
