@@ -200,6 +200,8 @@ class AppDriver:
     # The members' jobs (JOB-1), on the test's clock.
     jobs: Jobs
     patience: Patience
+    # Every member's notes, as Marcel's memory tools keep them.
+    memory: InMemoryMemoryStore
     # How long the server waits for the app's word that a reply was shown (`SEEN_WITHIN`).
     seen_within: float = SEEN_WITHIN
 
@@ -522,9 +524,10 @@ def start_marcel(
     jobs = Jobs(members, settings.timezone, now=clock)
     conversations = MemberConversations(members, two_copies=writes_its_own(settings.model))
     spending = InMemorySpendStore()
+    memory = InMemoryMemoryStore()
     agent = build_agent(
         settings,
-        memory_store=InMemoryMemoryStore(),
+        memory_store=memory,
         toolsets=[tools],
         connections=connections(spending) if callable(connections) else connections,
         kept=Kept(jobs=jobs, conversations=conversations, spending=spending),
@@ -555,6 +558,7 @@ def start_marcel(
             cut_off_shown_within=CUT_OFF_SHOWN_WITHIN,
             # A test looks itself, with `look_at_the_cut_offs`.
             look_at_cut_offs_every=None,
+            memory=memory,
         ),
         family=family,
         proofs=proofs,
@@ -581,6 +585,7 @@ def start_marcel(
             server=app,
             jobs=jobs,
             patience=patience,
+            memory=memory,
             seen_within=seen_within,
         )
 

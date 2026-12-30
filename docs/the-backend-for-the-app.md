@@ -253,6 +253,38 @@ puts `userMessage`, or else the button's own words, in the message field. It nev
 is the card's words in reading order, for readers that cannot draw the card, such as the export and an app that does
 not know the version.
 
+## Memory
+
+What the member's Marcel remembers (MAR-240): the notes in their own `members/<id>/memory/`, one file each. Every
+request is the member's own, and only ever finds their own notes.
+
+| Request | Answer |
+|---|---|
+| `GET /memory` | `{"groups": [{"title": "People", "notes": [{"name": "ben.md", "line": "Ben is her brother."}]}]}`. Empty when there are none |
+| `GET /memory/<name>` | `{"name", "line", "text", "learned", "side_chat_id"}`: the note whole, and where it was last written |
+| `DELETE /memory/<name>` | "Forget this". `204`. The note's file is deleted, and the lines of `MEMORY.md` that name it with it |
+
+A note's `line` is its first line with words, without Markdown's marks such as `#` or `-`, at most 200 characters; its
+name when it has none. The groups are the `##` headings of `MEMORY.md`, the index Marcel keeps: a note named in a line
+under one stands in that group, in the index's order. The index itself, and a note it names under no heading or not at
+all, stand first, by name, in a group with `"title": null`.
+
+`learned` is `{"message_id", "at"}`: the id of the newest "remembered" mark of that note (see below) and its time, in
+the conversation, or in the side chat `side_chat_id` names. `null` when the note was written before the marks were
+kept, or its marks are gone with a deleted side chat.
+
+A name that is no note of the member's, another member's included, gets `404` with `{"detail": "There is no note of
+that name in your memory."}`. A note's name has no slash and no `..`.
+
+**The "remembered" mark.** Each time Marcel writes a note with text, the server keeps a mark with the tool's result.
+It comes to the app at once, as an AG-UI activity, and stays in the conversation (or the side chat) the same way. It
+is never sent to the model. `note` is the note's name, `text` the first line of what was written:
+
+```json
+{"type": "ACTIVITY_SNAPSHOT", "messageId": "<call id>-remembered", "activityType": "memory_saved",
+ "content": {"note": "drinks.md", "text": "Ann likes tea (2026-12-30)."}}
+```
+
 ## Push
 
 `PUT /push` (body `{"address": "...", "sandbox": true|false}`) gives this phone's address for

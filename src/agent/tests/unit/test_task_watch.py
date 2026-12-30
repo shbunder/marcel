@@ -832,7 +832,9 @@ def test_while_the_server_runs_it_keeps_looking_and_logs_a_look_that_fails(
     harry.instead = RuntimeError('something nobody thought of')
     told_in = tmp_path / 'tasks-told.json'
     server = create_app(
-        answering=Answering(marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in, look_at_tasks_every=0.01),
+        answering=Answering(
+            marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in, look_at_tasks_every=0.01, memory=marcel.memory
+        ),
         family=marcel.family,
         proofs=marcel.proofs,
         conversations=marcel.conversations,
@@ -851,7 +853,10 @@ def test_while_the_server_runs_it_keeps_looking_and_logs_a_look_that_fails(
 
 def test_the_server_looks_every_five_minutes_unless_told_otherwise(marcel: AppDriver) -> None:
     told_in = watch(marcel).told
-    assert Answering(marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in).look_at_tasks_every == 300
+    assert (
+        Answering(marcel.agent, 900, jobs=marcel.jobs, tasks_told=told_in, memory=marcel.memory).look_at_tasks_every
+        == 300
+    )
 
 
 WAITING = 'A notice kept from before a restart.'

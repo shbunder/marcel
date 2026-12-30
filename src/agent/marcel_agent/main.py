@@ -210,9 +210,10 @@ def assemble(
     jobs = Jobs(data / MEMBERS, settings.timezone)
     conversations = MemberConversations(data / MEMBERS, two_copies=writes_its_own(settings.model))
     spending = SqliteSpendStore(data / 'spending.sqlite')
+    notes = memory_store(data / MEMBERS)
     agent = build_agent(
         settings,
-        memory_store=memory_store(data / MEMBERS),
+        memory_store=notes,
         toolsets=toolsets,
         connections=[
             *(service.capability() for service in services),
@@ -242,6 +243,7 @@ def assemble(
             backups=backups,
             tasks_told=data / TASKS_TOLD,
             get_the_app=settings.get_the_app,
+            memory=notes,
         ),
         family=family,
         proofs=proofs,

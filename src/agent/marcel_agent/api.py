@@ -17,6 +17,7 @@ from pydantic_ai.conversation_store import ConversationEntry, ConversationRecord
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
+from pydantic_ai_harness.memory import MemoryStore
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -47,6 +48,7 @@ from marcel_agent.introduction import introduce, words
 from marcel_agent.job_runs import JobRuns, owes_an_answer, running_every
 from marcel_agent.jobs import Jobs, Outcome, UnreadableJobsError
 from marcel_agent.live import Live
+from marcel_agent.notes import Group, Learned, MemberNotes, grouped, learned_in
 from marcel_agent.proofs import Proofs
 from marcel_agent.push import ANSWERED, GO_ON, Push, PushAddress, PushAddresses
 from marcel_agent.questions import Card, asked_in
@@ -157,6 +159,8 @@ class Answering:
     # told, and how often what could not be told is tried again; None: not on its own (BE-7).
     cut_off_shown_within: float = field(default=SHOWN_WITHIN, kw_only=True)
     look_at_cut_offs_every: float | None = field(default=CUT_OFFS_EVERY, kw_only=True)
+    # Where each member's notes are kept, which the Memory page lists and forgets (MAR-240): the agent's own.
+    memory: MemoryStore = field(kw_only=True)
 
 
 def create_app(
@@ -249,6 +253,7 @@ def create_app(
     app.include_router(_side_chat_turns(answering, conversations, side, main_turns))
     app.include_router(_connection_screens(family, services[0] if services else None))
     app.include_router(_inbox(family, conversations))
+    app.include_router(_memory(family, MemberNotes(answering.memory), conversations, side.side_chats))
     return app
 
 
@@ -1032,6 +1037,59 @@ def _conversation(
             cut_off.shown(member.id, waiting_too=False)
             return since
         return await _so_far(answering, cut_off, pages, member, limit=limit, before=before)
+
+    return door
+
+
+_NO_NOTE = Said('There is no note of that name in your memory.', 'Er is geen notitie met die naam in je geheugen.')
+
+
+class _NoteSoFar(TypedDict):
+    name: str
+    line: str
+    text: str
+    # Where in the conversation or a side chat it was last written; None when that is not known.
+    learned: Learned | None
+    # The side chat it was last written in; None for the conversation, or when that is not known.
+    side_chat_id: str | None
+
+
+def _memory(
+    family: FamilyFile, notes: MemberNotes, conversations: MemberConversations, side_chats: SideChats
+) -> APIRouter:
+    """The Memory page (MAR-240): the member's own notes, one note with where it was learned, and "Forget this"."""
+    door = APIRouter()
+
+    @door.get('/memory')
+    async def list_notes(credentials: _Credentials) -> dict[str, list[Group]]:
+        """The member's notes, one line each, in the groups of their index."""
+        member = _member_for(family, credentials)
+        return {'groups': grouped(await notes.of(member.id))}
+
+    @door.get('/memory/{name}')
+    async def one_note(name: str, credentials: _Credentials) -> _NoteSoFar:
+        """One of the member's notes whole, and where it was last written: in the conversation, or in a side chat."""
+        member = _member_for(family, credentials)
+        note = await notes.one(member.id, name)
+        if note is None:
+            raise HTTPException(status_code=404, detail=_NO_NOTE)
+        store = conversations.of(member.id)
+        places: list[str | None] = [None, *(record.conversation_id for record in await side_chats.of(member.id))]
+        for place in places:
+            so_far = history.for_the_app(
+                await store.load_entries(member.id if place is None else place, scope=member.id) or []
+            )
+            if (learned := learned_in(so_far['messages'], so_far['times'], name)) is not None:
+                return {'name': name, 'line': note.line, 'text': note.text, 'learned': learned, 'side_chat_id': place}
+        return {'name': name, 'line': note.line, 'text': note.text, 'learned': None, 'side_chat_id': None}
+
+    @door.delete('/memory/{name}', status_code=204)
+    async def forget_note(name: str, credentials: _Credentials) -> Response:
+        """Forget this: the note is deleted, with the lines of the index that name it."""
+        member = _member_for(family, credentials)
+        if not await notes.forget(member.id, name):
+            raise HTTPException(status_code=404, detail=_NO_NOTE)
+        return Response(status_code=204)
 
     return door
 

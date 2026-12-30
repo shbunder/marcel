@@ -15,6 +15,7 @@ from marcel_agent.cut_off import Begun, cut_off_in
 from marcel_agent.introduction import introduction_in
 from marcel_agent.job_runs import JobNotePart, job_note_in
 from marcel_agent.jobs import JOB_LINE, Outcome
+from marcel_agent.notes import REMEMBERED
 from marcel_agent.side_chats import SideChatNotePart, note_in
 from marcel_agent.task_watch import TaskNotePart, task_note_in
 
@@ -123,9 +124,9 @@ def _without_summaries(messages: Sequence[Message]) -> list[Message]:
 _SUMMARY_ACTIVITY = 'pydantic_ai_compaction'
 
 
-_KEPT_WITH_RESULTS = (JOB_LINE, CONNECTION_OFFER, CARD)
+_KEPT_WITH_RESULTS = (JOB_LINE, CONNECTION_OFFER, CARD, REMEMBERED)
 """What a tool of the server's keeps with its result for the app: a job's line (JOB-3), the card of a connection
-offered (MAR-8), a card Marcel showed (MAR-227)."""
+offered (MAR-8), a card Marcel showed (MAR-227), the mark of a note Marcel wrote (MAR-240)."""
 
 
 def _job_lines(message: ModelMessage) -> list[ActivityMessage]:
