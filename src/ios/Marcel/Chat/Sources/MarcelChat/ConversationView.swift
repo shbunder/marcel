@@ -182,6 +182,14 @@ struct ConversationView: View {
             // animation: the words arriving are the motion. A load that brings nothing new moves nothing.
             .onChange(of: Feed.Newest(model.messages)) { showNews(proxy) }
             .onChange(of: model.unsent.count) { showNews(proxy) }
+            // "Show in the conversation" on a note (MAR-240): to the reply that wrote it, which stays in view.
+            .onChange(of: model.shownRow) { _, row in
+                guard let row else { return }
+                following.jumped()
+                earlierAnchor = nil
+                proxy.scrollTo(row, anchor: .top)
+                model.shownRow = nil
+            }
             .onChange(of: emptySpace > 0) { showNews(proxy) }
             // A member at the end stays there as every row takes its new height (MAR-180).
             .onChange(of: textSize) {

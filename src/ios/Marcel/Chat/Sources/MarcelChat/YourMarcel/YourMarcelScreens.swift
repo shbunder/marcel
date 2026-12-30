@@ -97,9 +97,9 @@ struct CreateStepButtons: View {
 // MARK: Your Marcel
 
 /// One row of "Your Marcel": a title, and on the same line what it is now. A row whose page does not exist yet is not
-/// there: Memory comes with MAR-240, Family with MAR-286 (ADR-030).
+/// there: Family comes with MAR-286 (ADR-030).
 struct YourMarcelRow: Identifiable, Equatable {
-    enum ID: Hashable { case lookAndName, behaviour, connections, thisPhone }
+    enum ID: Hashable { case lookAndName, behaviour, memory, connections, thisPhone }
 
     var id: ID
     var title: String
@@ -108,13 +108,17 @@ struct YourMarcelRow: Identifiable, Equatable {
     var needsYou = false
 
     /// `needsYou` is how many connections need signing in again; nil when this member has no connections to show.
-    static func rows(_ assistant: Assistant, needsYou: Int?) -> [YourMarcelRow] {
+    /// `memory`: whether the Memory row is there (MAR-240).
+    static func rows(_ assistant: Assistant, needsYou: Int?, memory: Bool = false) -> [YourMarcelRow] {
         let animal = assistant.look.isStandIn ? "" : assistant.look.shortName
         var rows = [
             YourMarcelRow(id: .lookAndName, title: String(localized: "Look and name", bundle: .module),
                           value: animal.prefix(1).uppercased() + animal.dropFirst()),
             YourMarcelRow(id: .behaviour, title: String(localized: "Behaviour", bundle: .module), value: assistant.knownTone.title),
         ]
+        if memory {
+            rows.append(YourMarcelRow(id: .memory, title: String(localized: "Memory", bundle: .module), value: ""))
+        }
         if let needsYou {
             rows.append(YourMarcelRow(id: .connections, title: String(localized: "Connections", bundle: .module), value: needsYouWords(needsYou),
                                       needsYou: needsYou > 0))
@@ -140,6 +144,9 @@ enum YourMarcelPlace: Hashable {
     case connection(ConnectionRoute)
     case thisPhone
     case widget
+    /// The Memory page, and one note of it, by its name (MAR-240).
+    case memory
+    case note(String)
 }
 
 /// "Your Marcel" (PROFILE-1, ADR-030): a full page behind the avatar, with the animal and its name, then one card of
@@ -147,26 +154,34 @@ enum YourMarcelPlace: Hashable {
 public struct YourMarcelScreen: View {
     @Bindable var model: YourMarcelModel
     var connections: ConnectionsModel?
+    /// The member's notes, for the Memory row. Nil: no row.
+    var memory: MemoryModel?
     var phone: PairedBackend?
     var settings: PhoneSettings
     var disconnect: () -> Void
     /// Back to the conversation.
     var close: () -> Void
+    /// "Show in the conversation" on a note: the conversation shows the reply that wrote it, once this page is closed.
+    var showNote: (MemoryNote) -> Void = { _ in }
 
     @State private var path: [YourMarcelPlace]
     @Environment(\.colorScheme) private var scheme
 
-    public init(model: YourMarcelModel, connections: ConnectionsModel?, phone: PairedBackend?,
-                settings: PhoneSettings, disconnect: @escaping () -> Void, close: @escaping () -> Void) {
-        self.init(model: model, connections: connections, phone: phone, settings: settings, path: [],
+    public init(model: YourMarcelModel, connections: ConnectionsModel?, memory: MemoryModel? = nil,
+                phone: PairedBackend?, settings: PhoneSettings, disconnect: @escaping () -> Void,
+                close: @escaping () -> Void) {
+        self.init(model: model, connections: connections, memory: memory, phone: phone, settings: settings, path: [],
                   disconnect: disconnect, close: close)
     }
 
-    /// Starts further in than the page, for the tests.
-    init(model: YourMarcelModel, connections: ConnectionsModel?, phone: PairedBackend?, settings: PhoneSettings,
-         path: [YourMarcelPlace], disconnect: @escaping () -> Void, close: @escaping () -> Void) {
+    /// Starts further in than the page: at a note its "remembered" mark opened, and for the tests.
+    init(model: YourMarcelModel, connections: ConnectionsModel?, memory: MemoryModel? = nil, phone: PairedBackend?,
+         settings: PhoneSettings, path: [YourMarcelPlace], disconnect: @escaping () -> Void,
+         close: @escaping () -> Void, showNote: @escaping (MemoryNote) -> Void = { _ in }) {
         self.model = model
         self.connections = connections
+        self.memory = memory
+        self.showNote = showNote
         self.phone = phone
         self.settings = settings
         self.disconnect = disconnect
@@ -177,7 +192,8 @@ public struct YourMarcelScreen: View {
     public var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                YourMarcelContent(assistant: model.assistant, needsYou: connections.map(\.needsYou), back: close) { row in
+                YourMarcelContent(assistant: model.assistant, needsYou: connections.map(\.needsYou), memory: memory != nil,
+                                  back: close) { row in
                     path.append(Self.place(of: row))
                 }
                 .padding(ConnectionMetrics.inset)
@@ -195,6 +211,7 @@ public struct YourMarcelScreen: View {
         switch row {
         case .lookAndName: .page(.lookAndName)
         case .behaviour: .page(.behaviour)
+        case .memory: .memory
         case .connections: .connections
         case .thisPhone: .thisPhone
         }
@@ -229,6 +246,15 @@ public struct YourMarcelScreen: View {
             }
         case .widget:
             WidgetHowToScreen(assistant: model.assistant, back: back)
+        case .memory:
+            if let memory { MemoryScreen(model: memory, back: back) { path.append(.note($0)) } }
+        case .note(let name):
+            if let memory {
+                NoteScreen(model: memory, name: name, back: back) { note in
+                    close()
+                    showNote(note)
+                }
+            }
         }
     }
 }
@@ -237,6 +263,8 @@ public struct YourMarcelScreen: View {
 struct YourMarcelContent: View {
     var assistant: Assistant
     var needsYou: Int?
+    /// Whether the Memory row is there (MAR-240).
+    var memory = false
     var back: () -> Void
     var open: (YourMarcelRow.ID) -> Void
     @Environment(\.colorScheme) private var scheme
@@ -255,7 +283,7 @@ struct YourMarcelContent: View {
                     .accessibilityAddTraits(.isHeader)
             }
             .frame(maxWidth: .infinity)
-            RowCard(items: YourMarcelRow.rows(assistant, needsYou: needsYou)) { row in
+            RowCard(items: YourMarcelRow.rows(assistant, needsYou: needsYou, memory: memory)) { row in
                 ValueRow(title: row.title, value: row.value, needsYou: row.needsYou) { open(row.id) }
             }
         }

@@ -1,0 +1,51 @@
+{
+  "messages": [
+    {
+      "id": "d78803e7-c433-4923-a16d-b9e938012f6c",
+      "role": "user",
+      "content": "I like tea"
+    },
+    {
+      "id": "01a2c47f-1256-7018-8429-5a77b891efff.0",
+      "role": "assistant",
+      "toolCalls": [
+        {
+          "id": "pyd_ai_0b4283e1e227437393201d6b307367dd",
+          "type": "function",
+          "function": {
+            "name": "write_memory",
+            "arguments": "{\"content\":\"- Ann likes tea (2026-12-30).\",\"file\":\"drinks.md\"}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "01a2c47f-1256-7018-8429-5a7838470ca6.0",
+      "role": "tool",
+      "content": "{\"file\":\"drinks.md\",\"version\":\"1\",\"replayed\":false,\"status\":\"created\"}",
+      "toolCallId": "pyd_ai_0b4283e1e227437393201d6b307367dd"
+    },
+    {
+      "id": "01a2c47f-1256-7018-8429-5a7838470ca6.1",
+      "role": "activity",
+      "activityType": "memory_saved",
+      "content": {
+        "note": "drinks.md",
+        "text": "Ann likes tea (2026-12-30)."
+      }
+    },
+    {
+      "id": "01a2c47f-1256-7018-8429-5a791e0e6ec8.0",
+      "role": "assistant",
+      "content": "Noted."
+    }
+  ],
+  "times": {
+    "d78803e7-c433-4923-a16d-b9e938012f6c": "2026-12-30T01:09:51.744032+00:00",
+    "01a2c47f-1256-7018-8429-5a77b891efff.0": "2026-12-30T01:09:51.761105+00:00",
+    "01a2c47f-1256-7018-8429-5a7838470ca6.0": "2026-12-30T01:09:51.818899+00:00",
+    "01a2c47f-1256-7018-8429-5a7838470ca6.1": "2026-12-30T01:09:51.818899+00:00",
+    "01a2c47f-1256-7018-8429-5a791e0e6ec8.0": "2026-12-30T01:09:51.824953+00:00"
+  },
+  "running": false
+}

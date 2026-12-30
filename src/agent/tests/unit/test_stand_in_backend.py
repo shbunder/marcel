@@ -229,6 +229,20 @@ def test_find_someone_asks_the_contacts_by_the_name_typed(tmp_path: Path) -> Non
     assert reply_text(answered) == 'Heard 1. Last: Find Anna'
 
 
+def test_remember_that_writes_a_note_and_the_app_sees_it_remembered(tmp_path: Path) -> None:
+    """MAR-240: the journey through the Memory page needs a note Marcel wrote."""
+    app, link = start(tmp_path, port=7466)
+    with TestClient(app) as client:
+        token = client.post('/pair', json={'code': link.partition('#')[2]}).json()['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        reply = client.post('/agent', json=turn_body('Remember that Tess likes tea'), headers=headers)
+        memory = client.get('/memory', headers=headers).json()
+    marks = [event['content'] for event in events_in(reply.text) if event.get('activityType') == 'memory_saved']
+    assert marks == [{'note': 'notes.md', 'text': 'Tess likes tea'}]
+    assert reply_text(reply.text) == 'Heard 1. Last: Remember that Tess likes tea'
+    assert memory == {'groups': [{'title': None, 'notes': [{'name': 'notes.md', 'line': 'Tess likes tea'}]}]}
+
+
 def test_an_answer_is_held_back_as_long_as_the_file_says(tmp_path: Path) -> None:
     app, link = start(tmp_path, port=7466)
     held = tmp_path / HELD

@@ -21,6 +21,8 @@ struct AppStart {
     var sideUnsent: any SideUnsentStores = MemorySideUnsentStores()
     /// Tells the backend this phone was paired with that it disconnected (MAR-261).
     var disconnecting: (PairedBackend) -> any DisconnectTelling = { BackendDisconnect(address: $0.address) }
+    /// The member's memory at the backend this phone is paired with (MAR-240).
+    var memory: (PairedBackend) -> any MemoryClient = { _ in MemoryInTheApp() }
     /// Face ID (or the passcode) before the app opens. Off only in the demo, where nobody is there to unlock it.
     var locks = true
     /// A message the app sends by itself once the conversation has loaded.
@@ -54,6 +56,7 @@ struct AppStart {
             sideTransport: { backend, id in pairing.transport(for: backend, phone: ThePhone()).sideChat(id) },
             unsent: UserDefaultsUnsentStore(),
             sideUnsent: UserDefaultsSideUnsentStores(),
+            memory: { pairing.memory(for: $0) },
             push: { pairing.push(for: $0) })
     }
 
@@ -137,9 +140,23 @@ extension AppStart {
             sideChats: { _ in MemorySideChats() },
             unsent: MemoryUnsentStore(),
             disconnecting: { _ in NobodyToTell() },
+            memory: { _ in demoMemory(at: asked) },
             locks: false,
             firstMessage: "What can you do?") // not shown: the demo
     }
+}
+
+/// The demo's memory: two notes, one learned in the conversation (MAR-240). Not shown to a member: a debug build's
+/// switch (make run-demo).
+private func demoMemory(at learned: Date) -> MemoryInTheApp {
+    let weather = MemoryNote(name: "weather.md", line: "Likes to know the weather in Ghent", // not shown: the demo
+                             text: "# Likes to know the weather in Ghent\n- Asks most mornings.", // not shown: the demo
+                             learned: .init(messageId: "demo-2", at: learned))
+    let family = MemoryNote(name: "family.md", line: "Has a sister, Ann", text: "- Has a sister, Ann.") // not shown: the demo
+    let lines = [weather, family].map { MemoryLine(name: $0.name, line: $0.line) }
+    return MemoryInTheApp(groups: [MemoryGroup(title: "People", notes: [lines[1]]), // not shown: the demo
+                                   MemoryGroup(title: "Days", notes: [lines[0]])], // not shown: the demo
+                          notes: [weather, family])
 }
 
 /// The demo has no backend to tell that it disconnected.

@@ -72,7 +72,7 @@ final class YourMarcelSnapshotTests: XCTestCase {
     /// the member.
     func testYourMarcel() {
         let juno = Assistant(name: "Juno", tone: "warm", avatar: "axolotl")
-        Snapshot.assert(Screen(avatar: juno.look) { YourMarcelContent(assistant: juno, needsYou: 1, back: {}) { _ in } },
+        Snapshot.assert(Screen(avatar: juno.look) { YourMarcelContent(assistant: juno, needsYou: 1, memory: true, back: {}) { _ in } },
                         named: "YourMarcel", variants: [.light, .dark, .largestText], padding: 0)
     }
 

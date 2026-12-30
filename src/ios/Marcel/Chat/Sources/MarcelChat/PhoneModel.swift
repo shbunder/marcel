@@ -23,11 +23,13 @@ public final class PhoneModel {
     @ObservationIgnored private let sideChats: (PairedBackend) -> any SideChatsClient
     @ObservationIgnored private let sideTransport: (PairedBackend, String) -> any ChatTransport
     @ObservationIgnored private let disconnecting: (PairedBackend) -> any DisconnectTelling
+    @ObservationIgnored private let memory: (PairedBackend) -> any MemoryClient
 
     /// The last three make what talks to the backend this phone is paired with. `creates` starts with "Create your
     /// Marcel" on a phone that is already paired, for a screenshot.
     /// `sideChats` and `sideTransport` make the side chats list and each side chat's conversation (ADR-025).
     /// `sideUnsent` keeps each side chat's unsent messages on the phone, by the side chat's id (ADR-025).
+    /// `memory` reads and forgets the member's notes, for the Memory page (MAR-240).
     public init(pairing: Pairing, unsent: any UnsentStore, creates: Bool = false,
                 transport: @escaping (PairedBackend) -> any ChatTransport,
                 connections: @escaping (PairedBackend) -> any ConnectionsClient,
@@ -37,7 +39,8 @@ public final class PhoneModel {
                 sideUnsent: any SideUnsentStores = MemorySideUnsentStores(),
                 disconnecting: @escaping (PairedBackend) -> any DisconnectTelling = {
                     BackendDisconnect(address: $0.address)
-                }) {
+                },
+                memory: @escaping (PairedBackend) -> any MemoryClient = { _ in MemoryInTheApp() }) {
         self.pairing = pairing
         self.unsent = unsent
         self.sideUnsent = sideUnsent
@@ -47,6 +50,7 @@ public final class PhoneModel {
         self.sideChats = sideChats
         self.sideTransport = sideTransport
         self.disconnecting = disconnecting
+        self.memory = memory
         member = pairing.backend.map { member(for: $0, creates: creates) }
     }
 
@@ -135,7 +139,8 @@ public final class PhoneModel {
         // The note shows in the conversation once it has loaded again (SIDE-1b).
         sides.answerSent = { [weak chat] in Task { await chat?.reload() } }
         return MemberModel(backend: backend, chat: chat, connections: ConnectionsModel(client: connections(backend)),
-                           assistant: assistant(backend), sides: sides, creates: creates)
+                           assistant: assistant(backend), sides: sides, memory: MemoryModel(client: memory(backend)),
+                           creates: creates)
     }
 }
 
@@ -152,10 +157,13 @@ public final class MemberModel {
     public private(set) var create: CreateMarcel?
     /// The side chats: the list under the bar, and each one's conversation (ADR-025).
     public let sides: SideChatsModel
+    /// What their Marcel remembers: the Memory page (MAR-240).
+    public let memory: MemoryModel
 
     init(backend: PairedBackend, chat: ChatModel, connections: ConnectionsModel, assistant: any AssistantClient,
-         sides: SideChatsModel, creates: Bool) {
+         sides: SideChatsModel, memory: MemoryModel, creates: Bool) {
         self.backend = backend
+        self.memory = memory
         self.chat = chat
         self.connections = connections
         self.sides = sides
@@ -173,5 +181,5 @@ public final class MemberModel {
 
     public func created() { create = nil }
 
-    var signedOut: Bool { chat.signedOut || connections.signedOut || yours.signedOut }
+    var signedOut: Bool { chat.signedOut || connections.signedOut || yours.signedOut || memory.signedOut }
 }

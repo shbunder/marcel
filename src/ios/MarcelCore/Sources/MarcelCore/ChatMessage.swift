@@ -31,11 +31,14 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var attachments: [Attachment]
     /// The side chat this row was sent from, when it is an answer from a side chat (ADR-017). Nil for every other row.
     public var fromSideChat: SideChatReference?
+    /// The notes Marcel wrote in this reply, each a "remembered" mark under its words (MAR-240).
+    public var remembered: [Remembered]
 
     public init(id: String = UUID().uuidString, author: Author, text: String, isArriving: Bool = false,
                 time: Date? = nil, work: Work? = nil, jobLines: [String] = [], approvals: [Approval] = [],
                 stopped: Bool = false, offers: [ConnectionOffer] = [], cards: [A2UICard] = [],
-                attachments: [Attachment] = [], fromSideChat: SideChatReference? = nil) {
+                attachments: [Attachment] = [], fromSideChat: SideChatReference? = nil,
+                remembered: [Remembered] = []) {
         self.id = id
         self.author = author
         self.text = text
@@ -49,15 +52,18 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         self.cards = cards
         self.attachments = attachments
         self.fromSideChat = fromSideChat
+        self.remembered = remembered
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, author, text, isArriving, time, work, jobLines, approvals, stopped, offers, cards, attachments, fromSideChat
+        case remembered
     }
 
     /// A message from the phone's copy. One kept by a version before cards has no approvals; one kept before replies
     /// could be stopped has no `stopped`: none of its replies was. One kept before offers has none (MAR-8). One kept
     /// before photos and files could be sent has no `attachments` (MAR-242), and one kept before cards none (MAR-227).
+    /// One kept before the "remembered" marks has none (MAR-240).
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id)
@@ -74,10 +80,37 @@ public struct ChatMessage: Identifiable, Codable, Equatable, Sendable {
         cards = try values.decodeIfPresent([A2UICard].self, forKey: .cards) ?? []
         attachments = try values.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         fromSideChat = try values.decodeIfPresent(SideChatReference.self, forKey: .fromSideChat)
+        remembered = try values.decodeIfPresent([Remembered].self, forKey: .remembered) ?? []
     }
 
     /// The small grey line under a reply the member stopped.
     public static var stoppedLine: String { String(localized: "You stopped this reply.", bundle: .module) }
+}
+
+/// A note Marcel wrote in a reply (MAR-240): the "remembered" mark under its words, which opens the note. Written by the
+/// backend, never by Marcel.
+public struct Remembered: Codable, Equatable, Sendable {
+    /// The mark's own id, as the backend gives it.
+    public var id: String
+    /// The note's name in the member's memory, such as `people.md`.
+    public var note: String
+    /// The first line of what was written.
+    public var text: String
+
+    public init(id: String, note: String, text: String) {
+        self.id = id
+        self.note = note
+        self.text = text
+    }
+
+    /// The backend's activity kind for it.
+    static let activity = "memory_saved"
+
+    /// From an activity's content, `{"note", "text"}`. Nil when it has no note.
+    init?(id: String, json: [String: Any]) {
+        guard let note = json["note"] as? String, !note.isEmpty else { return nil }
+        self.init(id: id, note: note, text: json["text"] as? String ?? "")
+    }
 }
 
 /// The side chat an answer was sent from. The title is the one it had when it was sent; nil when it had none.

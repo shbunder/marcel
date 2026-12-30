@@ -548,6 +548,36 @@
         }
       }
     },
+    "Forget": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergeten"
+          }
+        }
+      }
+    },
+    "Forget this": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vergeet dit"
+          }
+        }
+      }
+    },
+    "Forget this note?": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze notitie vergeten?"
+          }
+        }
+      }
+    },
     "Friendly, with a few more words.": {
       "localizations": {
         "nl": {
@@ -658,6 +688,36 @@
         }
       }
     },
+    "In a side chat": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In een zijgesprek"
+          }
+        }
+      }
+    },
+    "In the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In het gesprek"
+          }
+        }
+      }
+    },
+    "It is deleted from your memory at home. This cannot be undone.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ze wordt thuis uit je geheugen gewist. Dit kun je niet ongedaan maken."
+          }
+        }
+      }
+    },
     "It will rain from three, so maybe take an umbrella for the way home.": {
       "localizations": {
         "nl": {
@@ -708,6 +768,16 @@
         }
       }
     },
+    "Learned": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geleerd"
+          }
+        }
+      }
+    },
     "Light, with a wink.": {
       "localizations": {
         "nl": {
@@ -734,6 +804,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Uiterlijk en naam"
+          }
+        }
+      }
+    },
+    "Memory": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geheugen"
           }
         }
       }
@@ -934,6 +1014,16 @@
         }
       }
     },
+    "Nothing remembered yet.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nog niets onthouden."
+          }
+        }
+      }
+    },
     "Notifications": {
       "localizations": {
         "nl": {
@@ -1024,6 +1114,16 @@
         }
       }
     },
+    "Opens the note in your memory": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opent de notitie in je geheugen"
+          }
+        }
+      }
+    },
     "Opens the side chat": {
       "localizations": {
         "nl": {
@@ -1100,6 +1200,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Regen vanaf drie uur. Je paraplu heeft hier lang op gewacht."
+          }
+        }
+      }
+    },
+    "Remembered": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onthouden"
+          }
+        }
+      }
+    },
+    "Remembered: %@": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onthouden: %@"
           }
         }
       }
@@ -1286,6 +1406,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kort en bondig."
+          }
+        }
+      }
+    },
+    "Show in the conversation": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toon in het gesprek"
           }
         }
       }
@@ -1764,6 +1894,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wat je toevoegt, gaat rechtstreeks naar de Marcel van je gezin thuis. De AI ziet het nooit."
+          }
+        }
+      }
+    },
+    "When": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wanneer"
           }
         }
       }

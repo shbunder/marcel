@@ -41,9 +41,10 @@ struct FeedRow: View {
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped {
+            if !message.text.isEmpty || message.work != nil || !message.jobLines.isEmpty || message.stopped
+                || !message.remembered.isEmpty {
                 MarcelReply(text: message.text, work: message.work, jobLines: message.jobLines,
-                            stopped: message.stopped, isArriving: message.isArriving)
+                            remembered: message.remembered, stopped: message.stopped, isArriving: message.isArriving)
             }
             ForEach(message.approvals) { approval in
                 ApprovalCard(approval: approval, look: look, assistant: assistant,
@@ -206,6 +207,8 @@ struct MarcelReply: View {
     var work: Work?
     /// The jobs this reply added or cancelled, in the backend's words (JOB-3).
     var jobLines: [String]
+    /// The notes Marcel wrote in this reply, each a "remembered" mark (MAR-240).
+    var remembered: [Remembered] = []
     /// The member stopped it while it was written (MAR-259).
     var stopped = false
     /// True while more of the text is on its way.
@@ -232,6 +235,8 @@ struct MarcelReply: View {
                 }
             }
             ForEach(Array(jobLines.enumerated()), id: \.offset) { _, line in JobLine(text: line) }
+            // By place: one note written twice in one reply is two marks.
+            ForEach(Array(remembered.enumerated()), id: \.offset) { _, mark in RememberedMark(mark: mark) }
             if let work, !work.steps.isEmpty { WorkLine(work: work) }
             // The same small grey line as a job's: it is the app's word, not Marcel's.
             if stopped { JobLine(text: ChatMessage.stoppedLine) }
@@ -254,6 +259,60 @@ struct JobLine: View {
             .foregroundStyle(Neutral.quiet(scheme).color)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
+
+/// "Remembered", small, under the reply in which Marcel wrote a note (MAR-240). It is the backend's mark, never Marcel's
+/// words, so a note Marcel does not mention is still seen. A tap opens the note on the Memory page, where it can be
+/// forgotten. VoiceOver reads what was remembered.
+struct RememberedMark: View {
+    var mark: Remembered
+
+    @Environment(\.openRememberedNote) private var open
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.memberLook) private var look
+
+    var body: some View {
+        Button { open?(mark) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "bookmark.fill")
+                    .font(.caption2)
+                    .foregroundStyle(look.button.color)
+                    .accessibilityHidden(true)
+                Text(Self.word)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Neutral.text(scheme).color)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(ConnectionColors.surface(scheme).color, in: Capsule())
+            // The capsule is small; the tap is the size of a finger (44 points).
+            .frame(minHeight: PixelMetrics.minTapTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(open == nil)
+        // One button in words for VoiceOver, which a double tap presses, as the tone cards do.
+        .accessibilityRepresentation {
+            if let open {
+                Button(Self.spoken(mark)) { open(mark) }
+                    .accessibilityHint(String(localized: "Opens the note in your memory", bundle: .module))
+            } else {
+                Text(Self.spoken(mark))
+            }
+        }
+    }
+
+    static var word: String { String(localized: "Remembered", bundle: .module) }
+
+    /// "Remembered: Ann likes tea."
+    static func spoken(_ mark: Remembered) -> String {
+        mark.text.isEmpty ? word : String(localized: "Remembered: \(mark.text)", bundle: .module)
+    }
+}
+
+extension EnvironmentValues {
+    /// Opens a note from its "remembered" mark (MAR-240). The conversation sets it; nil: the mark only shows.
+    @Entry var openRememberedNote: ((Remembered) -> Void)? = nil
 }
 
 /// "Worked 6 s · 2 steps", small and grey, at the foot of a reply; "Working · 5 s · 2 steps" while it lasts, counting

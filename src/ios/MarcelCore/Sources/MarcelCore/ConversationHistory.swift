@@ -202,6 +202,9 @@ public enum ConversationHistory {
             case "activity" where message.activityType == A2UICard.activity:
                 // A card Marcel showed in this reply, as the backend checked it (MAR-227).
                 if let card = message.card { reply?.cards.append(card) }
+            case "activity" where message.activityType == Remembered.activity:
+                // A note Marcel wrote in this reply, as the backend marked it (MAR-240).
+                if let mark = message.remembered { reply?.remembered.append(mark) }
             case "activity" where message.activityType == "job_note" || message.activityType == "task_note":
                 // Added by the backend while nobody watched: what a job the member asked for did (JOB-1), or, for the
                 // owner only, that a connection's background task keeps failing or works again (KIT-13b).
@@ -243,6 +246,8 @@ private struct ReplySoFar {
     var offers: [ConnectionOffer] = []
     /// The cards Marcel showed in this reply (MAR-227).
     var cards: [A2UICard] = []
+    /// The notes Marcel wrote in this reply (MAR-240).
+    var remembered: [Remembered] = []
     /// What Marcel asked the member's yes for in this reply (MAR-10).
     var approvals: [Approval] = []
     /// The member stopped this reply (MAR-259).
@@ -287,7 +292,7 @@ private struct ReplySoFar {
         let work = steps.isEmpty ? nil : Work(steps: steps, started: self.asked, finished: last)
         return ChatMessage(id: id, author: .marcel, text: shown.joined(separator: "\n\n"), time: time, work: work,
                            jobLines: jobLines, approvals: approvals, stopped: stopped, offers: offers,
-                           cards: cards)
+                           cards: cards, remembered: remembered)
     }
 }
 
@@ -319,6 +324,8 @@ private struct SoFar: Decodable {
         var offer: ConnectionOffer?
         /// An activity's content when it is a card Marcel showed (MAR-227).
         var card: A2UICard?
+        /// An activity's content when it is the mark of a note Marcel wrote (MAR-240).
+        var remembered: Remembered?
         /// Marcel's words in a reply the member stopped (MAR-259).
         var stopped: Bool
 
@@ -326,6 +333,11 @@ private struct SoFar: Decodable {
         var sideChat: SideChatNote?
 
         struct Note: Decodable { var text: String? }
+
+        struct Mark: Decodable {
+            var note: String
+            var text: String?
+        }
 
         struct SideChatNote: Decodable {
             var id: String
@@ -373,6 +385,10 @@ private struct SoFar: Decodable {
             offer = try? values.decodeIfPresent(ConnectionOffer.self, forKey: .content)
             card = (try? values.decodeIfPresent(A2UICard.Wire.self, forKey: .content)).flatMap(A2UICard.init(wire:))
             stopped = try values.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
+            if activityType == Remembered.activity, let mark = try? values.decodeIfPresent(Mark.self, forKey: .content),
+               !mark.note.isEmpty {
+                remembered = Remembered(id: id, note: mark.note, text: mark.text ?? "")
+            }
             if content == nil, let parts = try? values.decodeIfPresent([Part].self, forKey: .content) {
                 let messageId = id
                 content = parts.compactMap(\.text).joined(separator: " ")

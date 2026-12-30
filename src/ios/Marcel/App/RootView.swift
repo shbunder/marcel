@@ -33,7 +33,7 @@ struct RootView: View {
                                                 transport: start.transport, connections: start.connections,
                                                 assistant: start.assistant, sideChats: start.sideChats,
                                                 sideTransport: start.sideTransport, sideUnsent: start.sideUnsent,
-                                                disconnecting: start.disconnecting))
+                                                disconnecting: start.disconnecting, memory: start.memory))
     }
 
     var body: some View {
@@ -58,7 +58,7 @@ struct RootView: View {
             } else {
                 ChatScreen(model: member.chat, phone: member.backend, connections: member.connections,
                            yours: member.yours, settings: settings, showsYourMarcel: start.showsYourMarcel,
-                           sides: member.sides,
+                           sides: member.sides, memory: member.memory,
                            disconnect: { Task { await phone.disconnect() } })
                     .task { takeShared() }
                     .task { await begin(member) }

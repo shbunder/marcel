@@ -151,7 +151,10 @@ def test_what_marcel_did_with_a_tool_is_in_the_conversation_and_its_own_notes_ar
 
     loaded = marcel.client.get('/conversation', headers=ANN).json()['messages']
 
-    assert [message['role'] for message in loaded] == ['user', 'assistant', 'tool', 'assistant', 'user', 'assistant']
+    # The note written has the server's "remembered" mark after the tool step (MAR-240).
+    roles = ['user', 'assistant', 'tool', 'activity', 'assistant', 'user', 'assistant']
+    assert [message['role'] for message in loaded] == roles
+    assert loaded[3]['activityType'] == 'memory_saved'
     [call] = loaded[1]['toolCalls']
     assert call['function']['name'] == 'write_memory'
     assert loaded[2]['toolCallId'] == call['id']

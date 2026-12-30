@@ -107,6 +107,8 @@ final class InDutchTests: LargeTextTests {
 
         let work = Work(steps: ["agenda"], started: now.addingTimeInterval(-6), finished: now)
         texts += read(MarcelReply(text: "Je hebt morgen niets.", work: work, jobLines: []))
+        let tea = Remembered(id: "m", note: "drinks.md", text: "Houdt van thee")
+        texts += read(RememberedMark(mark: tea).environment(\.openRememberedNote) { _ in })
         assertDutch(texts, "the conversation")
         XCTAssertEqual(FailureLine(failed).sentence, String(localized: "That didn't work. Your message is kept on this phone, so you can try again.", bundle: AppLanguage.bundle))
     }
@@ -123,10 +125,32 @@ final class InDutchTests: LargeTextTests {
         }
         texts += ThisPhoneRow.rows(notifications: nil, phone: nil).map(\.value)
         texts += read(ThisPhoneContent(settings: settings, phone: phone, back: {}, widget: {}, disconnect: {}))
+        texts += YourMarcelRow.rows(.marcel, needsYou: nil, memory: true).map(\.title)
         texts.append(ChatAvatarButton.hint)
         assertDutch(texts.filter { $0 != "Marcel" && $0 != "marcel.example" && $0 != "Face ID" }, "Your Marcel")
         XCTAssertTrue(texts.contains("Uiterlijk en naam"), "\(texts)")
         XCTAssertTrue(texts.contains("Thuisserver, marcel.example"), "\(texts)")
+    }
+
+    /// The Memory page and one note (MAR-240). The notes themselves are the member's words, not the app's.
+    func testTheMemoryPagesAreDutch() async {
+        let note = MemoryNote(name: "drinks.md", line: "Houdt van thee", text: "- Houdt van thee",
+                              learned: .init(messageId: "m", at: Date()))
+        let model = MemoryModel(client: MemoryInTheApp(groups: [MemoryGroup(title: "Eten",
+            notes: [MemoryLine(name: note.name, line: note.line)])], notes: [note]))
+        await model.load()
+        await model.open(note.name)
+        var texts = read(MemoryContent(model: model, back: {}, open: { _ in }))
+        texts += read(NoteContent(model: model, name: note.name, back: {}, show: { _ in }))
+        texts += read(NoteButtons(model: model, forget: {}))
+        texts += [MemoryError.gone.sentence]
+        let empty = MemoryModel(client: MemoryInTheApp())
+        await empty.load()
+        texts += read(MemoryContent(model: empty, back: {}, open: { _ in }))
+        let shown = texts.filter { !$0.hasPrefix("Houdt van thee") && $0 != "Eten" && !$0.contains(":") }
+        assertDutch(shown, "Memory")
+        XCTAssertTrue(texts.contains("Geheugen"), "\(texts)")
+        XCTAssertTrue(texts.contains("Vergeet dit"), "\(texts)")
     }
 
     func testThePagesAndCreatingYourMarcelAreDutch() async {

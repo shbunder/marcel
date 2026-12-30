@@ -35,6 +35,8 @@ public final class ChatModel {
     public private(set) var messages: [ChatMessage]
     /// Where the messages not yet shown begin; nil once the very first message is shown (MAR-107).
     public private(set) var olderCursor: String?
+    /// The row the conversation scrolls to, once: "Show in the conversation" on a note (MAR-240). The screen sets it back.
+    public var shownRow: String?
     /// Whether the last request for older messages failed. The top of the conversation then offers to try again.
     public private(set) var earlierFailed = false
     /// Whether older messages are being asked for now.
@@ -556,7 +558,8 @@ public final class ChatModel {
             ? nil : Work(steps: reply.steps.map(\.name), started: started, finished: over ? now() : nil)
         let row = ChatMessage(id: id, author: .marcel, text: reply.shownText, isArriving: !over, time: started,
                               work: work, jobLines: reply.jobLines, approvals: reply.approvals,
-                              stopped: reply.outcome == .stopped, offers: reply.offers, cards: reply.cards)
+                              stopped: reply.outcome == .stopped, offers: reply.offers, cards: reply.cards,
+                              remembered: reply.remembered)
         if let at { messages[at] = row } else { messages.append(row) }
     }
 
@@ -745,6 +748,28 @@ public final class ChatModel {
         } catch {
             earlierFailed = true
         }
+    }
+
+    /// "Show in the conversation" on a note (MAR-240): the reply with its "remembered" mark, the one of `mark` when it is
+    /// shown, else the newest that wrote this note. Older pages are loaded until one is found, or none is left. False
+    /// when the conversation holds none, as for a note whose mark the phone's copy never had.
+    @discardableResult
+    public func showRemembered(note: String, mark: String?) async -> Bool {
+        while true {
+            if let row = Self.row(of: note, mark: mark, in: messages) {
+                shownRow = row
+                return true
+            }
+            guard let before = olderCursor else { return false }
+            await showEarlier()
+            // A page that did not come, or brought nothing new: no more to look in now.
+            if earlierFailed || olderCursor == before { return false }
+        }
+    }
+
+    static func row(of note: String, mark: String?, in messages: [ChatMessage]) -> String? {
+        if let mark, let row = messages.last(where: { $0.remembered.contains { $0.id == mark } }) { return row.id }
+        return messages.last { $0.remembered.contains { $0.note == note } }?.id
     }
 
     /// Loads the conversation from the backend and shows it in place of what was shown. Does nothing while a reply

@@ -267,6 +267,16 @@
         }
       }
     },
+    "This note is no longer in your memory.": {
+      "localizations": {
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deze notitie staat niet meer in je geheugen."
+          }
+        }
+      }
+    },
     "This phone could not read its sign-in just now. It tries again by itself.": {
       "localizations": {
         "nl": {

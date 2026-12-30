@@ -24,12 +24,16 @@ public struct ChatScreen: View {
     var inbox: AskInbox
     /// The member's side chats. Nil: no bar, and no side chats (previews).
     var sides: SideChatsModel?
+    /// What the member's Marcel remembers: the Memory page, which a "remembered" mark opens (MAR-240). Nil: neither.
+    var memory: MemoryModel?
     var disconnect: () -> Void
 
     /// The full screens over the conversation: "Your Marcel" behind the avatar (PROFILE-1), and the sign-in a
     /// connection card opens (MAR-8).
     private enum Place: Hashable, Identifiable {
         case yourMarcel
+        /// "Your Marcel", opened at one note by its "remembered" mark (MAR-240).
+        case note(String)
         case connect(ConnectionRoute)
         var id: Self { self }
     }
@@ -49,7 +53,7 @@ public struct ChatScreen: View {
 
     public init(model: ChatModel, phone: PairedBackend? = nil, connections: ConnectionsModel? = nil,
                 yours: YourMarcelModel, settings: PhoneSettings = .standIn(), inbox: AskInbox = .shared,
-                showsYourMarcel: Bool = false, sides: SideChatsModel? = nil,
+                showsYourMarcel: Bool = false, sides: SideChatsModel? = nil, memory: MemoryModel? = nil,
                 disconnect: @escaping () -> Void = {}) {
         self.model = model
         self.phone = phone
@@ -58,6 +62,7 @@ public struct ChatScreen: View {
         self.settings = settings
         self.inbox = inbox
         self.sides = sides
+        self.memory = memory
         self.disconnect = disconnect
         _place = State(initialValue: showsYourMarcel ? .yourMarcel : nil)
     }
@@ -99,6 +104,8 @@ public struct ChatScreen: View {
             }
             // So the avatar's mark turns orange when a connection needs the member, before the menu is opened (MAR-210).
             .task { await connections?.load() }
+            // A "remembered" mark opens its note (MAR-240). In the conversation only: a side chat's sheet does not have it.
+            .environment(\.openRememberedNote, memory == nil ? nil : { place = .note($0.note) })
     }
 
     @ViewBuilder private var sidesSheet: some View {
@@ -115,8 +122,13 @@ public struct ChatScreen: View {
         Group {
             switch open {
             case .yourMarcel:
-                YourMarcelScreen(model: yours, connections: connections, phone: phone, settings: settings,
-                                 disconnect: disconnect) { place = nil }
+                YourMarcelScreen(model: yours, connections: connections, memory: memory, phone: phone,
+                                 settings: settings, path: [], disconnect: disconnect, close: { place = nil },
+                                 showNote: showInTheConversation)
+            case .note(let name):
+                YourMarcelScreen(model: yours, connections: connections, memory: memory, phone: phone,
+                                 settings: settings, path: [.memory, .note(name)], disconnect: disconnect,
+                                 close: { place = nil }, showNote: showInTheConversation)
             case .connect(let route):
                 // The same screens as Connections, opened at the offered connection's sign-in.
                 if let connections {
@@ -125,6 +137,11 @@ public struct ChatScreen: View {
             }
         }
         .onOpenURL(perform: openedFromWidget)
+    }
+
+    /// "Show in the conversation" on a note (MAR-240): the reply that wrote it, loading older pages until it is there.
+    private func showInTheConversation(_ note: MemoryNote) {
+        Task { await model.showRemembered(note: note.name, mark: note.learned?.messageId) }
     }
 
     /// The place the bar shows: the side chats while their sheet is up. Choosing one opens or closes the sheet.

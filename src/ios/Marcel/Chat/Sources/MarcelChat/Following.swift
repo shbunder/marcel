@@ -94,6 +94,12 @@ struct Following: Equatable {
         return missedSome && follows
     }
 
+    /// The conversation was taken to an older reply ("Show in the conversation", MAR-240): stay there.
+    mutating func jumped() {
+        follows = false
+        resized = false
+    }
+
     /// The member sent a message: show it, wherever they were.
     mutating func sent() { self = Following() }
 

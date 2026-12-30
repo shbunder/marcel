@@ -20,6 +20,8 @@ public enum AGUIEvent: Equatable, Sendable {
     case connectionOffer(ConnectionOffer)
     /// Marcel shows a card, described in A2UI, as the backend checked it (MAR-227).
     case card(A2UICard)
+    /// Marcel wrote a note in the member's memory: the "remembered" mark the backend wrote for it (MAR-240).
+    case remembered(Remembered)
     /// The turn is over. `interrupts` holds what Marcel asks the member's yes for, each as its card (MAR-10); empty
     /// when it simply finished.
     case runFinished(interrupts: [Approval])
@@ -69,6 +71,11 @@ public enum AGUIEvent: Equatable, Sendable {
             guard let content = object["content"] as? [String: Any], let offer = ConnectionOffer(json: content)
             else { return .other(type: type) }
             return .connectionOffer(offer)
+        case "ACTIVITY_SNAPSHOT" where text("activityType") == Remembered.activity:
+            guard let content = object["content"] as? [String: Any],
+                  let mark = Remembered(id: text("messageId"), json: content)
+            else { return .other(type: type) }
+            return .remembered(mark)
         case "ACTIVITY_SNAPSHOT" where text("activityType") == A2UICard.activity:
             guard let content = object["content"] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: content),
@@ -137,6 +144,8 @@ public struct Reply: Equatable, Sendable {
     public private(set) var offers: [ConnectionOffer] = []
     /// The cards Marcel showed in this reply (MAR-227).
     public private(set) var cards: [A2UICard] = []
+    /// The notes Marcel wrote in this reply (MAR-240).
+    public private(set) var remembered: [Remembered] = []
     /// What Marcel asks the member's yes for, once the turn ended asking (MAR-10).
     public private(set) var approvals: [Approval] = []
     /// Nil until the turn is over.
@@ -165,6 +174,7 @@ public struct Reply: Equatable, Sendable {
         case .jobLine(let line): jobLines.append(line)
         case .connectionOffer(let offer): offers.append(offer)
         case .card(let card): cards.append(card)
+        case .remembered(let mark): remembered.append(mark)
         case .runFinished(let interrupts):
             approvals = interrupts
             outcome = interrupts.isEmpty ? .finished : .needsApproval

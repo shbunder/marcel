@@ -26,6 +26,9 @@ It has no key from Apple, so it sends no notification. Each one it would send is
 folder instead, one line of JSON each: the phone's push address, its title and its text (MAR-306). To see it arrive on
 a simulator, hand it to `xcrun simctl push`.
 
+"Remember that Tess likes tea" has it write the note "- Tess likes tea" to `notes.md` (MAR-240), as Marcel does with
+its memory tool. It answers as always once the note is written.
+
 "Work on it" starts a long piece of work: twenty steps of three seconds each. With --seconds-per-message 10 it reaches
 that limit after its third step, keeps what it did and asks with a card whether to go on (MAR-226); a yes gives it ten
 seconds more, from where it was.
@@ -104,6 +107,11 @@ FIND_OR_TEXT = re.compile(r'^(Find|Text) (\w+) ?(.*)$')
 a message to them (MAR-231)."""
 
 
+REMEMBER = re.compile(r'^Remember that (.+)$', re.DOTALL)
+"""A message that has Marcel write a note: "Remember that Tess likes tea" writes "- Tess likes tea" to `notes.md`, and the
+app shows the "remembered" mark (MAR-240)."""
+
+
 WORK = 'Work on it'
 """A message that starts a long piece of work (MAR-226)."""
 WORK_STEPS = 20
@@ -137,6 +145,10 @@ class HeldBack(ScriptedModel):
         for text in typed:
             if isinstance(text, str) and (found := FIND_OR_TEXT.match(text)):
                 yield _ask('phone_contacts', {'name': found[2]})
+                return
+        for text in typed:
+            if isinstance(text, str) and (found := REMEMBER.match(text)):
+                yield _ask('write_memory', {'content': f'- {found[1]}', 'file': 'notes.md'})
                 return
         if (work := _work_step(messages)) is not None:
             await asyncio.sleep(STEP_SECONDS)
