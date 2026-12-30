@@ -578,6 +578,10 @@ class Browsers:
             _log.warning('The session of a site could not be kept', exc_info=error)
 
 
+class _ShowsThePasswordError(Exception):
+    """A page the gate did not pass on, because it may show a kept password (MAR-359)."""
+
+
 def _gone(task: _Task) -> bool:
     """Whether nothing can be done in it any more. Its pages go before the browser itself does, and a page can close
     itself, the only one too."""
@@ -633,6 +637,8 @@ async def _go(page: Page, address: str) -> None:
                 timeout=_ERROR_PAGE_WITHIN,
             )
         raise ToolError(_NOT_OPENED) from error
+    if answer is not None and answer.headers.get(REFUSED.lower()) == 'password':
+        raise _ShowsThePasswordError
     if answer is not None and REFUSED.lower() in answer.headers:
         raise ToolError(await answer.text())
 
@@ -979,7 +985,11 @@ def _add_looking(made: Connector, open_now: Browsers) -> None:
             if task.site is not None and not _of_the_site(task.site, wanted):
                 raise ToolError(_ONE_SITE.format(site=task.site.name))
             task.click = None
-            await _go(task.page, wanted)
+            try:
+                await _go(task.page, wanted)
+            except _ShowsThePasswordError:
+                await _look_what_was_sent(task)
+                raise ToolError(_NOT_OPENED) from None
             return await _shown(task)
 
     @made.tool(read_only=True, summary='I read the web page that is open')
