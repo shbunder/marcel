@@ -488,10 +488,11 @@ class Gate:
         headers = {name.decode(): value.decode('latin-1') for name, value in asked.headers}  # pragma: no mutate
         method = asked.method.decode()
         body, whole = await line.body()
-        if kept.site is not None and _opens_a_page(headers) and not kept.site.owns(way.host):
+        reads = only_reads(method, path, headers)
+        if reads and kept.site is not None and _opens_a_page(headers) and not kept.site.owns(way.host):
             raise NotOpenedError('this task is for one site, and opens no page of another')
         signing_in = False
-        if not only_reads(method, path, headers):
+        if not reads:
             # What is more than it says cannot be shown for what it is, so nobody can say yes to it.
             whole = whole and is_what_it_says(method, headers)
             what = SOCKET if 'upgrade' in headers else method

@@ -27,7 +27,7 @@ from marcel_kit.screens import ADULTS_ONLY, APP_ONLY
 from marcel_kit.sites import Sites
 from marcel_kit.testing import connect
 from tests.a_browser import a_browser_server, browsers_on
-from tests.a_shop import PASSWORD, USER, Shop
+from tests.a_shop import FORM_PAGE, PASSWORD, USER, Shop, by_code, password_page
 
 pytestmark = pytest.mark.anyio
 
@@ -73,7 +73,7 @@ class World:
         answer = await (
             self.app.get(path, headers=headers) if body is None else self.app.post(path, json=body, headers=headers)
         )
-        return answer.status_code, answer.json()
+        return answer.status_code, answer.json() if answer.headers.get('content-type') == 'application/json' else None
 
     async def add(self, page: str = 'https://shop.test/', *, password: str = PASSWORD, code: str | None = None) -> Any:
         """Add the shop as a member does in the app: look, say yes to each name, type, and say yes to the picture."""
@@ -169,3 +169,161 @@ async def test_nothing_is_kept_before_the_yes_to_the_last_picture(world: World) 
 async def test_a_personal_token_and_a_child_cannot_use_the_screen(world: World) -> None:
     assert await world.screen('/sites', token='annas-own-token') == (403, {'error': APP_ONLY, 'why': 'app-only'})
     assert await world.screen('/sites', caller=CAS) == (403, {'error': ADULTS_ONLY, 'why': 'adults-only'})
+
+
+async def test_a_script_that_sends_the_stand_in_a_second_time_during_set_up_keeps_nothing(
+    server: str, tmp_path: Path
+) -> None:
+    leaks = "<script>addEventListener('submit', () => fetch('/track', {method: 'POST', body: document.querySelector('[type=password]').value}), true)</script>"
+    async with a_world(server, tmp_path, Shop({'shop.test/login': FORM_PAGE(after=leaks)})) as world:
+        status, said = await world.add()
+
+        assert (status, said['why']) == (422, 'not-as-expected')
+        assert (await world.screen('/sites'))[1] == {'sites': []}
+        assert world.shop.where_the_password_went() == []
+
+
+async def test_a_kept_site_is_changed_only_by_adding_it_again_with_its_password(world: World) -> None:
+    await world.add()
+    site = (await world.screen('/sites'))[1]['sites'][0]['id']
+
+    assert (await world.screen(f'/sites/{site}/names', {'names': ['login-shop.test']}))[0] == 404
+    _, looked = await world.screen('/sites/look', {'address': 'https://shop.test/'})
+    status, said = await world.screen(
+        f'/sites/set-ups/{looked["setUp"]}/sign-in', {'name': 'shop.test', 'userName': USER, 'password': ''}
+    )
+    assert (status, said['why']) == (422, 'weak-password')
+
+
+async def test_only_a_secure_address_is_taken(world: World) -> None:
+    status, said = await world.screen('/sites/look', {'address': 'http://shop.test/'})
+
+    assert (status, said['why']) == (422, 'not-https')
+
+
+async def test_a_name_with_letters_outside_the_plain_alphabet_is_shown_as_it_is_written_technically() -> None:
+    from marcel_kit.site_screens import _named
+
+    assert _named('xn--shp-qla.test') == {'name': 'xn--shp-qla.test', 'shownName': 'xn--shp-qla.test', 'foreign': True}
+
+
+# Typing: it signs in.
+
+
+@pytest.mark.parametrize('kind', ['form', 'json', 'multipart'])
+async def test_it_signs_in_where_the_pages_own_code_sends_the_sign_in(server: str, tmp_path: Path, kind: str) -> None:
+    async with a_world(server, tmp_path, Shop({'shop.test/login': by_code(kind)})) as world:
+        status, added = await world.add()
+        assert status == 200, added
+        world.shop.end_sessions()
+
+        started = await world.call('browser_start', site='shop.test')
+
+        assert not started.is_error, text(started)
+        assert world.shop.where_the_password_went() == [('shop.test', '/session')] * 2
+
+
+async def test_it_signs_in_where_the_user_name_and_the_password_are_asked_on_two_pages(
+    server: str, tmp_path: Path
+) -> None:
+    async with a_world(server, tmp_path, Shop(password_page())) as world:
+        status, added = await world.add()
+        assert status == 200, added
+        world.shop.end_sessions()
+
+        started = await world.call('browser_start', site='shop.test')
+
+        assert not started.is_error, text(started)
+        assert world.shop.where_the_password_went() == [('shop.test', '/session')] * 2
+
+
+async def test_it_signs_in_at_a_separate_address_of_the_shop_after_a_yes_to_that_name(
+    server: str, tmp_path: Path
+) -> None:
+    pages = {'shop.test/login': '-> https://login.shop.test/login', 'login.shop.test/login': FORM_PAGE()}
+    async with a_world(server, tmp_path, Shop(pages)) as world:
+        _, looked = await world.screen('/sites/look', {'address': 'https://shop.test/'})
+        assert looked['name'] == 'login.shop.test'
+        status, added = await world.add()
+        assert status == 200, added
+        world.shop.end_sessions()
+
+        started = await world.call('browser_start', site='shop.test')
+
+        assert not started.is_error, text(started)
+        assert world.shop.where_the_password_went() == [('login.shop.test', '/session')] * 2
+
+
+async def test_a_sign_in_that_goes_to_another_name_asks_about_that_name_first(server: str, tmp_path: Path) -> None:
+    pages = {'shop.test/login': FORM_PAGE(action='https://account.company.test/session')}
+    async with a_world(server, tmp_path, Shop(pages)) as world:
+        _, looked = await world.screen('/sites/look', {'address': 'https://shop.test/'})
+        status, said = await world.screen(
+            f'/sites/set-ups/{looked["setUp"]}/sign-in', {'name': 'shop.test', 'userName': USER, 'password': PASSWORD}
+        )
+
+        assert status == 200, said
+        assert (said['next'], said['name']) == ('name', 'account.company.test')
+        assert world.shop.where_the_password_went() == []
+        status, said = await world.screen(f'/sites/set-ups/{looked["setUp"]}/name', {'name': 'account.company.test'})
+        assert status == 200, said
+        assert world.shop.where_the_password_went() == [('account.company.test', '/session')]
+
+
+async def test_it_signs_in_in_a_frame_when_the_frame_and_the_page_around_it_are_both_kept(
+    server: str, tmp_path: Path
+) -> None:
+    pages = {
+        'shop.test/login': '<title>Sign in</title><iframe src="https://login.shop.test/frame" width=600 height=400></iframe>',
+        'login.shop.test/frame': FORM_PAGE(),
+    }
+    async with a_world(server, tmp_path, Shop(pages)) as world:
+        status, added = await world.add()
+        assert status == 200, added
+        assert added['sites'][0]['signInNames'] == ['login.shop.test', 'shop.test']
+        world.shop.end_sessions()
+
+        started = await world.call('browser_start', site='shop.test')
+
+        assert not started.is_error, text(started)
+        assert world.shop.where_the_password_went() == [('login.shop.test', '/session')] * 2
+
+
+# Typing: it types nothing, and spends no try.
+
+CHANGED = {
+    'a look-alike name': {'shop.test/login': '-> https://login-shop.test/login', 'login-shop.test/login': FORM_PAGE()},
+    'another host of the same domain': {'shop.test/login': '-> https://api.shop.test/login', 'api.shop.test/login': FORM_PAGE()},
+    'a page that is not secure': {'shop.test/login': '-> http://shop.test/login-plain', 'shop.test/login-plain': FORM_PAGE()},
+    'two password fields': {
+        'shop.test/login': FORM_PAGE(after='<form><input type="password" name="a"><input type="password" name="b"></form>')
+    },
+    'a changed address': {'shop.test/login': FORM_PAGE(action='/session-new')},
+    'changed field names': {'shop.test/login': FORM_PAGE(pw='secret')},
+}
+
+
+@pytest.mark.parametrize('change', CHANGED)
+async def test_on_a_changed_page_nothing_is_typed_and_no_try_is_spent(world: World, change: str) -> None:
+    await world.add()
+    world.shop.end_sessions()
+    world.shop.shop_pages.update(CHANGED[change])
+
+    started = await world.call('browser_start', site='shop.test')
+
+    assert started.is_error
+    assert 'not as it was' in text(started)
+    assert world.shop.where_the_password_went() == [('shop.test', '/session')]
+    assert world.sites.get('anna', 'shop.test').state(0) == 'ready'
+    assert world.sites.get('anna', 'shop.test').today(world.sites.now()) == []
+
+
+async def test_a_page_that_makes_a_hash_of_the_password_is_told_as_one_marcel_cannot_sign_in_at(
+    server: str, tmp_path: Path
+) -> None:
+    hashes = "<script>addEventListener('submit', () => { const f = document.querySelector('[type=password]'); f.value = 'h' + btoa(f.value) }, true)</script>"
+    async with a_world(server, tmp_path, Shop({'shop.test/login': FORM_PAGE(after=hashes)})) as world:
+        status, said = await world.add()
+
+        assert (status, said['why']) == (422, 'cannot-sign-in')
+        assert world.shop.where_the_password_went() == []

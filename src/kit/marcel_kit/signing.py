@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, Error, Frame, Page
 
+from marcel_kit.gate import REFUSED as BY_THE_GATE
 from marcel_kit.orders import Orders, Report
 from marcel_kit.password import Learned, Seen, stand_in, too_weak
 from marcel_kit.sending import FORM
@@ -236,7 +237,8 @@ async def _stops(page: Page, site: str, status: int | None = None) -> None:
 
 
 async def _form(page: Page) -> _Form | None:
-    """The sign-in of this page, in the one frame that has one, or None. Two password fields count as none."""
+    """The sign-in of this page, in the one frame that has one, or None. Two password fields are a sign-in too, where
+    code types nothing: a new account, or a changed password."""
     mark = f'data-marcel-{secrets.token_hex(6)}'
     found: list[_Form] = []
     for frame in page.frames:
@@ -244,8 +246,6 @@ async def _form(page: Page) -> _Form | None:
             seen = await frame.evaluate(_FIND, mark)
         except Error:
             continue
-        if seen['passwords'] > 1:
-            return None
         if seen['passwords'] or seen['user'] or seen['code']:
             found.append(
                 _Form(
@@ -285,6 +285,9 @@ async def _opened(page: Page, address: str, site: str) -> None:
         answer = await page.goto(address, wait_until='domcontentloaded', timeout=_OPENS_WITHIN)
     except Error:
         raise NotGoingOnError(NOT_OPENED, site) from None
+    if answer is not None and BY_THE_GATE.lower() in answer.headers:
+        # The gate's own: a page this task may not open, as one of another site.
+        raise NotGoingOnError(NOT_AS_EXPECTED, site)
     await _settled(page)
     await _stops(page, site, answer.status if answer is not None else None)
 
@@ -436,9 +439,9 @@ class Signer:
         for _ in range(3):
             page = made.window.page
             form = await _form(page)
-            if form is None or form.code:
+            if form is None or form.code or any(learned.step == 'password' for learned in made.learned):
                 break
-            if not _frames_at(form, made.names):
+            if form.passwords > 1 or not _frames_at(form, made.names):
                 raise NotGoingOnError(NOT_AS_EXPECTED, made.name)
             step = 'password' if form.passwords else 'user'
             secret = stand_in()
@@ -580,7 +583,7 @@ class Signer:
             said, keeps_open = await self._signed_in(member, site, window, alone=alone)
             return said
         except NotGoingOnError as stops:
-            return str(stops)
+            return NOT_AS_IT_WAS.format(site=site.name) if stops.why == NOT_AS_EXPECTED else str(stops)
         finally:
             if not keeps_open:
                 await window.close()
