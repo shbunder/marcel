@@ -20,6 +20,7 @@ public struct WelcomeView: View {
     /// How high the screen is without its edges, so that the first choices can sit at its bottom.
     @State private var room: CGFloat = 0
     private let note: String?
+    private var pause: StartEyes.Pause = { try await Task.sleep(for: $0) }
 
     /// After disconnecting from a home server that could not be reached (MAR-261).
     public static var serverNotTold: String {
@@ -43,10 +44,12 @@ public struct WelcomeView: View {
         self.note = note
     }
 
-    /// A given flow, for the snapshot tests of each step.
-    init(flow: WelcomeFlow, note: String? = nil) {
+    /// A given flow, for the snapshot tests of each step; and given eyes and their pauses, to see what they do.
+    init(flow: WelcomeFlow, note: String? = nil, face: StartEyes = StartEyes(), pause: StartEyes.Pause? = nil) {
         _flow = State(initialValue: flow)
+        _face = State(initialValue: face)
         self.note = note
+        if let pause { self.pause = pause }
     }
 
     public var body: some View {
@@ -54,7 +57,7 @@ public struct WelcomeView: View {
             VStack(spacing: 0) {
                 StartFace(face: face, share: StartFace.share(flow.step, largeText: textSize.isAccessibilitySize))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gold = $0 }
-                    .onTapGesture { Task { await face.smile { try await Task.sleep(for: $0) } } }
+                    .onTapGesture { Task { await face.smile(pause) } }
                 words
                     .padding(.horizontal, 24)
                     .padding(.top, 28)
@@ -65,10 +68,10 @@ public struct WelcomeView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         .gesture(FingerWatcher(moved: follow))
         .animation(moves ? .smooth(duration: 0.35) : nil, value: flow.step)
-        .onChange(of: flow.step) { _, step in face.looksDown = step != .choose }
+        .onChange(of: flow.step, initial: true) { _, step in face.looksDown = step != .choose }
         .task(id: moves) {
             guard moves else { return }
-            await face.live { try await Task.sleep(for: $0) }
+            await face.live(pause)
         }
         // Plain, like the conversation: the logo is the only ornament.
         .background(Neutral.background(scheme).color.ignoresSafeArea())

@@ -146,6 +146,45 @@ final class StartFaceTests: XCTestCase {
         XCTAssertEqual(Set(touched.map(\.x)), [2])
     }
 
+    /// What happens during a blink is not lost: the finger lifted, another step opened, the gold tapped.
+    func testABlinkMissesNothing() async {
+        func blinking(_ meanwhile: @escaping (StartEyes) -> Void) async -> StartEyes {
+            let face = StartEyes()
+            face.look(at: CGPoint(x: -190, y: 0), width: 390)
+            await face.blink { _ in if face.eyes.lids == .shut { meanwhile(face) } }
+            return face
+        }
+        let lifted = await blinking { $0.rest() }
+        XCTAssertEqual(lifted.eyes, LogoEyes())
+        let stepped = await blinking { $0.looksDown = true }
+        XCTAssertEqual(stepped.eyes, LogoEyes(x: 0, y: 1.5))
+        let followed = await blinking { $0.look(at: CGPoint(x: 190, y: 0), width: 390) }
+        XCTAssertEqual(followed.eyes, LogoEyes(x: 2, y: 0))
+    }
+
+    /// A tap during a blink makes them smile at once, and the blink does not end the smile.
+    func testATapDuringABlinkMakesThemSmile() async {
+        let face = StartEyes(), film = Film()
+        var smile: Task<Void, Never>?
+        await face.blink { _ in
+            guard face.eyes.lids == .half, smile == nil else { return }
+            smile = Task { await face.smile { _ in for _ in 0..<5 { film.shown.append(face.eyes); await Task.yield() } } }
+            await Task.yield()
+        }
+        await smile?.value
+        XCTAssertEqual(film.shown, Array(repeating: LogoEyes(lids: .smile), count: 5))
+        XCTAssertEqual(face.eyes, LogoEyes())
+    }
+
+    /// The gold gets lower after the eyes look down: they stay inside it, whichever is told first.
+    func testTheyLookLessFarDownWhenTheGoldGetsLower() {
+        let face = StartEyes()
+        face.looksDown = true
+        XCTAssertEqual(face.eyes, LogoEyes(x: 0, y: 1.5))
+        face.rows = 7.4
+        XCTAssertEqual(face.eyes, LogoEyes(x: 0, y: 1))
+    }
+
     /// Stopped halfway a blink (the page went away), the eyes are open.
     func testStoppedHalfwayTheyAreOpen() async {
         let face = StartEyes()
@@ -160,6 +199,61 @@ final class StartFaceTests: XCTestCase {
         XCTAssertTrue(StartEyes.movesByItself(reduceMotion: false, still: false))
         XCTAssertFalse(StartEyes.movesByItself(reduceMotion: true, still: false))
         XCTAssertFalse(StartEyes.movesByItself(reduceMotion: false, still: true))
+    }
+
+    /// The page itself: its eyes live, but with Reduce Motion they do nothing by themselves; opening a step makes them look
+    /// down at it, and "Back" up again.
+    func testThePageGivesItsEyesTheirLife() async throws {
+        /// Waits until it is so, at most 20 seconds; says how long it took, or nil.
+        func wait(until isSo: () -> Bool) async throws -> Duration? {
+            let start = ContinuousClock.now
+            while !isSo() {
+                if ContinuousClock.now - start > .seconds(20) { return nil }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return ContinuousClock.now - start
+        }
+        var untilABlink = Duration.zero
+        for reduceMotion in [false, true] {
+            let face = StartEyes(), flow = WelcomeFlow { _ in }, film = Film()
+            let page = WelcomeView(flow: flow, face: face) { _ in
+                film.shown.append(face.eyes)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            window.rootViewController = UIHostingController(rootView: page.environment(\._accessibilityReduceMotion, reduceMotion))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            if reduceMotion {
+                // Three times as long as the blink took without it.
+                try await Task.sleep(for: untilABlink * 3 + .milliseconds(500))
+                XCTAssertEqual(film.shown, [], "moves by itself with Reduce Motion on")
+            } else {
+                let took = try await wait { film.shown.contains { $0.lids == .shut } }
+                untilABlink = try XCTUnwrap(took, "never blinks by itself")
+            }
+            flow.type()
+            let down = try await wait { face.looksDown }
+            XCTAssertNotNil(down, "does not look down at the link field")
+            flow.back()
+            let up = try await wait { !face.looksDown }
+            XCTAssertNotNil(up, "keeps looking down after Back")
+        }
+    }
+
+    /// The finger watcher says when the finger is gone, also when iOS takes the touch away, and holds nothing back.
+    func testTheFingerWatcherLetsGo() {
+        for end in [FingerWatcher.Recognizer.touchesEnded, FingerWatcher.Recognizer.touchesCancelled] {
+            let watcher = FingerWatcher.Recognizer()
+            var told: [CGPoint?] = []
+            watcher.moved = { told.append($0) }
+            end(watcher)([], UIEvent())
+            XCTAssertEqual(told, [nil])
+            XCTAssertFalse(watcher.cancelsTouchesInView)
+            XCTAssertFalse(watcher.delaysTouchesEnded)
+            XCTAssertFalse(watcher.canPrevent(UITapGestureRecognizer()))
+            XCTAssertFalse(watcher.canBePrevented(by: UIPanGestureRecognizer()))
+        }
     }
 
     /// The gold is nearly as high as the screen is wide, lower for the camera and the field, lowest with large text.

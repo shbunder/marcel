@@ -9,17 +9,19 @@ final class StartEyes {
 
     private(set) var eyes = LogoEyes()
     /// How many of the logo's pixels the gold is high. The eyes stay inside it.
-    var rows = 10.0
+    var rows = 10.0 { didSet { if !touched { rest() } } }
     /// At rest they look at you, or down at the camera or the link field.
     var looksDown = false { didSet { rest() } }
     private var touched = false
-    /// A blink or a smile is going on; nothing breaks it off.
-    private var busy = false
+    /// While they smile they look at you, whatever a finger does. A blink only moves the lids, and a smile takes over from it.
+    private var smiling = false
+    /// Which blink or smile has the lids: the last one started.
+    private var turn = 0
 
     /// Looks at a point, measured from the middle of the gold, on a page of this width.
     func look(at point: CGPoint, width: CGFloat) {
         touched = true
-        guard !busy, width > 0 else { return }
+        guard !smiling, width > 0 else { return }
         func toward(_ distance: CGFloat, over length: CGFloat, atMost most: Double) -> Double {
             Self.half(min(max(distance / length * 4, -most), most))
         }
@@ -29,18 +31,21 @@ final class StartEyes {
     /// The finger is gone.
     func rest() {
         touched = false
-        if !busy { gaze(0, looksDown ? min(1.5, down) : 0) }
+        if !smiling { gaze(0, looksDown ? min(1.5, down) : 0) }
     }
 
     func blink(_ pause: Pause) async {
+        guard !smiling else { return }
         await show([(.half, 50), (.shut, 90), (.half, 50)], pause)
     }
 
     func smile(_ pause: Pause) async {
-        guard !busy else { return }
+        guard !smiling else { return }
+        smiling = true
         gaze(0, 0)
         await show([(.smile, 900)], pause)
-        rest()
+        smiling = false
+        if !touched { rest() }
     }
 
     /// What they do by themselves, until the page goes away: `pause` then throws. `chance` is a number from 0 to 1.
@@ -48,7 +53,7 @@ final class StartEyes {
         do {
             while true {
                 try await pause(.seconds(2.6 + 2.6 * chance()))
-                if touched || busy || chance() > 0.3 {
+                if touched || smiling || chance() > 0.3 {
                     await blink(pause)
                 } else {
                     gaze([-1.5, -1, 1, 1.5].randomElement()!, eyes.y)
@@ -69,15 +74,13 @@ final class StartEyes {
 
     private func gaze(_ x: Double, _ y: Double) { (eyes.x, eyes.y) = (x, y) }
 
-    /// Shows each moment for so many milliseconds, then open eyes again, also when it is stopped halfway.
+    /// Shows each moment for so many milliseconds, then open eyes again, also when it is stopped halfway; until another
+    /// one takes over.
     private func show(_ moments: [(LogoEyes.Lids, Int)], _ pause: Pause) async {
-        guard !busy else { return }
-        busy = true
-        defer {
-            busy = false
-            eyes.lids = .open
-        }
-        for (lids, time) in moments {
+        turn += 1
+        let mine = turn
+        defer { if turn == mine { eyes.lids = .open } }
+        for (lids, time) in moments where turn == mine {
             eyes.lids = lids
             do { try await pause(.milliseconds(time)) } catch { return }
         }

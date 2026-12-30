@@ -74,7 +74,7 @@ AI provider you chose.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="src/ios/Marcel/Welcome/Tests/MarcelWelcomeTests/__Snapshots__/Welcome.dark.png">
-    <img width="280" alt="The app's welcome screen: the giraffe above &quot;Welcome to Marcel&quot;, with the buttons &quot;Scan the code&quot; and &quot;Paste the link&quot;" src="src/ios/Marcel/Welcome/Tests/MarcelWelcomeTests/__Snapshots__/Welcome.light.png">
+    <img width="280" alt="The app's start page: the logo's two eyes on gold above &quot;Welcome to Marcel&quot;, with &quot;Scan the code&quot;, &quot;Paste&quot; and &quot;Type the link&quot;" src="src/ios/Marcel/Welcome/Tests/MarcelWelcomeTests/__Snapshots__/Welcome.light.png">
   </picture>
 </p>
 
