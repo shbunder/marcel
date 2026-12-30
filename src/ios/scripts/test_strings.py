@@ -219,6 +219,27 @@ class TheCheck(unittest.TestCase):
         problems = [p.what for p in strings.check(package.root, package.root / ".build", {"MarcelShareExtension": both})]
         self.assertEqual(problems, ["no CFBundleDisplayName"])
 
+    def test_the_apps_name_is_left_to_the_info_plist(self) -> None:
+        """Each version has its own name (MAR-356): a name in the app's catalog would win over Marcel Test's."""
+        package = self.package("let x = 1\n", [], {})
+        (package.sources / "InfoPlist.xcstrings").write_text(
+            json.dumps({"strings": {"CFBundleDisplayName": entry("Marcel")}})
+        )
+        both = ("Kit/Sources/Kit", ["Localizable.xcstrings", "InfoPlist.xcstrings"])
+        problems = [p.what for p in strings.check(package.root, package.root / ".build", {"Marcel": both})]
+        self.assertIn("CFBundleDisplayName must not be here: each version's Info.plist gives its own name", problems)
+
+    def test_marcel_tests_share_sheet_name_needs_dutch_too(self) -> None:
+        package = self.package("let x = 1\n", [], {})
+        (package.sources / "InfoPlist.xcstrings").write_text(
+            json.dumps({"strings": {"CFBundleDisplayName": entry("Vraag Marcel")}})
+        )
+        (package.sources / "TestOnly").mkdir()
+        (package.sources / "TestOnly" / "InfoPlist.xcstrings").write_text(json.dumps({"strings": {}}))
+        both = ("Kit/Sources/Kit", ["Localizable.xcstrings", "InfoPlist.xcstrings", "TestOnly/InfoPlist.xcstrings"])
+        problems = [p.what for p in strings.check(package.root, package.root / ".build", {"MarcelShareExtension": both})]
+        self.assertEqual(problems, ["no CFBundleDisplayName"])
+
     def test_the_extensions_own_texts_need_no_bundle_either(self) -> None:
         package = self.package('Button("Close") {}\n', [("Close", 1, 8)], {"Close": entry("Sluiten")})
         for target in ("MarcelWidgetExtension", "MarcelShareExtension"):

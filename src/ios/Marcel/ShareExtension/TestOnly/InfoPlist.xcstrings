@@ -1,0 +1,24 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "CFBundleDisplayName": {
+      "comment": "The share sheet's name for Marcel Test (MAR-356), so that it is never taken for the family's Marcel.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Marcel Test"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vraag Marcel Test"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
