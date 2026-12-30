@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from html.parser import HTMLParser
 
@@ -6,6 +7,7 @@ import pytest
 from httpx2 import Response
 from pydantic_ai import Conversation
 from pydantic_ai.messages import (
+    ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
     ModelResponse,
@@ -13,6 +15,7 @@ from pydantic_ai.messages import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai_harness.spend_limits import SpendLimitExceeded
 
@@ -282,6 +285,48 @@ def test_a_question_answered_no_is_shown_as_answered_no(marcel: AppDriver) -> No
     marcel.answer('ann', question, approve=False)
 
     assert _questions(marcel) == [{**SEND_MAIL_CARD, 'id': question, 'answer': 'no'}]
+
+
+MEMBER_SAID_NO = 'The member said no to this, so it was not done: nothing was sent or changed.'
+
+
+def _what_the_model_is_told(marcel: AppDriver, question: str, payload: dict[str, object]) -> list[str]:
+    """What the model gets back from the asked tool, when the member answers the question with this payload."""
+    told: list[str] = []
+
+    async def heard(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        told.extend(
+            str(part.content)
+            for part in messages[-1].parts
+            if isinstance(part, ToolReturnPart) and part.tool_name == 'send_mail'
+        )
+        yield 'All right.'
+
+    body = turn_body('')
+    body['messages'] = []
+    body['resume'] = [{'interruptId': question, 'status': 'resolved', 'payload': payload}]
+    with marcel.agent.override(model=FunctionModel(stream_function=heard)):
+        marcel.client.post('/agent', json=body, headers={'Authorization': 'Bearer ann-app-token'})
+    return told
+
+
+def test_after_a_no_the_model_is_told_the_member_said_no_and_nothing_was_done(marcel: AppDriver) -> None:
+    """MAR-366: not the library's "The tool call was denied.", which the model read as the service refusing."""
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    told = _what_the_model_is_told(marcel, question, {'approved': False})
+
+    assert told == [MEMBER_SAID_NO]
+    assert marcel.outbox == []
+
+
+def test_after_a_yes_the_model_gets_what_the_tool_returned(marcel: AppDriver) -> None:
+    question = marcel.ask_marcel_to_send_a_mail('ann')
+
+    told = _what_the_model_is_told(marcel, question, {'approved': True})
+
+    assert told == ['sent']
+    assert marcel.outbox == ['a']
 
 
 def test_a_question_answered_yes_is_shown_as_answered_yes(marcel: AppDriver) -> None:

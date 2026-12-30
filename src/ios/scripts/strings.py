@@ -46,13 +46,17 @@ PARTS = {
     "MarcelWidget": ("Marcel/Widget/Sources/MarcelWidget", ["Localizable.xcstrings"]),
     "Marcel": ("Marcel/App", ["Localizable.xcstrings", "InfoPlist.xcstrings", "AppShortcuts.xcstrings"]),
     "MarcelWidgetExtension": ("Marcel/WidgetExtension", ["Localizable.xcstrings"]),
-    "MarcelShareExtension": ("Marcel/ShareExtension", ["Localizable.xcstrings", "InfoPlist.xcstrings"]),
+    # TestOnly/: Marcel Test's own share-sheet name (MAR-356), in its build instead of the family's.
+    "MarcelShareExtension": (
+        "Marcel/ShareExtension",
+        ["Localizable.xcstrings", "InfoPlist.xcstrings", "TestOnly/InfoPlist.xcstrings"],
+    ),
 }
 
-# What iOS shows from each target's Info.plist: each must be in its InfoPlist.xcstrings, in Dutch.
+# What iOS shows from each target's Info.plist: each must be in its InfoPlist.xcstrings, in Dutch. The app's own name is
+# not: it is "Marcel" in every language, and Marcel Test's Info.plist gives "Marcel Test", which a catalog would hide.
 INFO_PLIST_KEYS = {
     "Marcel": [
-        "CFBundleDisplayName",
         "NSCalendarsFullAccessUsageDescription",
         "NSCameraUsageDescription",
         "NSContactsUsageDescription",
@@ -62,6 +66,8 @@ INFO_PLIST_KEYS = {
     ],
     "MarcelShareExtension": ["CFBundleDisplayName"],
 }
+# What must stay out of a target's InfoPlist.xcstrings, so that each version's Info.plist gives it (MAR-356).
+NOT_IN_INFO_PLIST = {"Marcel": ["CFBundleDisplayName"]}
 
 # The Xcode targets (the app and its extensions) look texts up in their own bundle; every package in its own
 # (`bundle: .module`).
@@ -453,10 +459,17 @@ def check(root: Path, build: Path, parts: dict[str, tuple[str, list[str]]] = PAR
                 problems += without_bundle(swift, marks)
         if localizable.exists():
             problems += stale(localizable)
-        info = sources / "InfoPlist.xcstrings"
-        if "InfoPlist.xcstrings" in catalogs and info.exists():
+        for catalog in catalogs:
+            info = sources / catalog
+            if Path(catalog).name != "InfoPlist.xcstrings" or not info.exists():
+                continue
             have = catalog_keys(info)
             problems += [Problem(str(info), f"no {key}") for key in INFO_PLIST_KEYS.get(name, []) if key not in have]
+            problems += [
+                Problem(str(info), f"{key} must not be here: each version's Info.plist gives its own name")
+                for key in NOT_IN_INFO_PLIST.get(name, [])
+                if key in have
+            ]
     return problems
 
 
