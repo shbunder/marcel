@@ -16,5 +16,10 @@
 			<string>SUBQUERY(extensionItems, $item, SUBQUERY($item.attachments, $a, ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text").@count &gt;= 1).@count &gt;= 1</string>
 		</dict>
 	</dict>
+	<!-- Which Marcel this is (MAR-356): the code reads its names from here (MarcelCore, AppEdition). -->
+	<key>MarcelAppGroup</key>
+	<string>$(MARCEL_APP_GROUP)</string>
+	<key>MarcelURLScheme</key>
+	<string>$(MARCEL_URL_SCHEME)</string>
 </dict>
 </plist>
